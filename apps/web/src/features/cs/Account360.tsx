@@ -316,6 +316,51 @@ export function Account360({ contactId }: { contactId: string }) {
       {(dlg === 'plan' || dlg === 'occ') && <PlanDialog contactId={contactId} open kind={dlg === 'occ' ? 'ocorrencia' : 'plano'} alert={planAlert} onClose={() => setDlg(null)} />}
       <VisitResult contactId={contactId} visit={visit} onClose={() => setVisit(null)} />
       <ClosePlan contactId={contactId} plan={closing} onClose={() => setClosing(null)} />
+      <AccountHistory contactId={contactId} />
     </div>
+  );
+}
+
+type HistoryItem = { at: string; source: 'funil_cs' | 'oportunidade' | 'contrato' | 'atividade' | 'avaliacao'; kind: string; title: string; detail: string | null; who: string | null; ref_id: string | null; ref_label: string | null };
+const HIST_SOURCE: Record<HistoryItem['source'], string> = { funil_cs: 'Funil de CS', oportunidade: 'Oportunidade', contrato: 'Contrato', atividade: 'Tarefa concluída', avaliacao: 'Avaliação' };
+const HIST_KIND: Record<string, string> = {
+  created: 'Criada', stage_changed: 'Mudou para', won: 'Venda fechada', lost: 'Perdida', conta_acionada: 'Conta acionada no Sucesso do Cliente', contrato_incluido: 'Contrato incluído na conta',
+  glpi_ticket_opened: 'Chamado GLPI aberto', approval_requested: 'Aprovação solicitada', approval_decided: 'Aprovação decidida', approval_escalated: 'Aprovação escalada',
+  proposal_sent: 'Proposta enviada', ipc_revisao_agendada: 'Revisão semestral do IPC agendada', ipc_revisado: 'IPC revisado', duplicated_from: 'Card criado a partir da negociação',
+};
+
+/** Histórico consolidado da conta: o CSM acompanha tudo (funil, oportunidades, contratos, tarefas e avaliações) num lugar só. */
+function AccountHistory({ contactId }: { contactId: string }) {
+  const [source, setSource] = useState<'todos' | HistoryItem['source']>('todos');
+  const q = useQuery({ queryKey: ['cs', 'history', contactId], queryFn: () => api<{ items: HistoryItem[] }>(`/cs/accounts/${contactId}/history`) });
+  const items = (q.data?.items ?? []).filter((i) => source === 'todos' || i.source === source);
+  const link = (i: HistoryItem) => (i.source === 'contrato' && i.ref_id ? `/contracts/${i.ref_id}` : (i.source === 'oportunidade' || i.source === 'funil_cs') && i.ref_id ? `/opportunities/${i.ref_id}` : null);
+  return (
+    <section className="card p-5" aria-label="Histórico da conta">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div><h3 className="text-md font-bold text-ink">Histórico da conta</h3><p className="text-sm text-muted">Funil do Sucesso do Cliente, oportunidades, contratos, tarefas concluídas e avaliações, do mais recente para o mais antigo.</p></div>
+        <Select aria-label="Origem do histórico" className="w-auto" value={source} onChange={(e) => setSource(e.target.value as typeof source)}>
+          <option value="todos">Tudo</option>{(Object.keys(HIST_SOURCE) as HistoryItem['source'][]).map((k) => <option key={k} value={k}>{HIST_SOURCE[k]}</option>)}
+        </Select>
+      </div>
+      {q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : q.isLoading ? <LoadingRows rows={4} /> : !items.length ? <EmptyState title="Sem histórico" description="Os movimentos da conta aparecem aqui." /> : (
+        <ol className="divide-y divide-line">
+          {items.map((i, n) => {
+            const to = link(i);
+            const kind = HIST_KIND[i.kind] ?? (i.source === 'atividade' ? i.kind : i.kind.replace(/_/g, ' '));
+            const title = i.source === 'oportunidade' || i.source === 'funil_cs' ? `${kind}${i.kind === 'stage_changed' && i.title ? ` ${i.title.replace(/_/g, ' ')}` : ''}` : i.source === 'avaliacao' ? i.title : i.title;
+            return (
+              <li key={n} className="grid grid-cols-[110px_1fr] gap-3 py-2 text-sm">
+                <time className="num text-xs text-muted" dateTime={i.at}>{fmtDateTime(i.at)}</time>
+                <div className="min-w-0">
+                  <p className="text-ink"><span className="mr-2 text-2xs font-bold uppercase text-muted">{HIST_SOURCE[i.source]}</span>{title}{i.ref_label && (to ? <Link className="link ml-2" to={to}>{i.ref_label}</Link> : <span className="ml-2 text-muted">{i.ref_label}</span>)}</p>
+                  {(i.detail || i.who) && <p className="truncate text-xs text-muted">{[i.who, i.detail].filter(Boolean).join(' · ')}</p>}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
   );
 }

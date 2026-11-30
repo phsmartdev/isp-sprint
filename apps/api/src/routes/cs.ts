@@ -1,7 +1,7 @@
 /** Sucesso do Cliente: carteira, cobertura, conta 360°, IPC, prioridade, pesquisas, visitas, planos, jornadas, kickoff e configuração. */
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { csmUsers } from '../services/cs';
+import { completeIpcReview, csmUsers } from '../services/cs';
 import {
   CS_ACTIVITY_KINDS, CS_LEVELS, IPC_CRITERIA, coverage, distributeAccounts, levelRank, validateCsConfig, type CsConfig, type CsLevel,
 } from '@isp/domain';
@@ -74,6 +74,66 @@ async function slideTables(db: DbOrTx, j: { id: string; contractId: string | nul
 }
 
 export const csRoutes = [
+  // ------------------------------------------------------------------ funil do Sucesso do Cliente (30/11/2026)
+  defineRoute({
+    method: 'GET', url: '/cs/funnel', summary: 'Funil do Sucesso do Cliente: um card por conta (contratos, oportunidades, saúde e próximos passos) e os KPIs da carteira', tag: 'Sucesso do Cliente', module: 'clientes',
+    query: z.object({ csmId: z.string().uuid().optional(), q: z.string().trim().max(100).optional() }),
+    handler: async ({ app, auth, query }) => {
+      const [pipe] = await app.db.select().from(s.pipelines).where(and(eq(s.pipelines.tenantId, auth.tenantId), eq(s.pipelines.key, 'sucesso_cliente'))).limit(1);
+      if (!pipe) return { pipeline: null, stages: [], kpis: null };
+      const stages = await app.db.select({ key: s.pipelineStages.key, name: s.pipelineStages.name, color: s.pipelineStages.color, kind: s.pipelineStages.kind }).from(s.pipelineStages)
+        .where(and(eq(s.pipelineStages.pipelineId, pipe.id), eq(s.pipelineStages.active, true))).orderBy(asc(s.pipelineStages.position));
+      const own = level(auth, 'clientes') === 'proprio';
+      const rows = await app.db.execute<{ id: string; contact_id: string; name: string; stage: string; row_version: number; stage_changed_at: string; value_cents: string | null; owner_id: string; owner_name: string; csm_id: string | null; csm_name: string | null; snapshot: Snapshot | null; next_action: string | null; next_action_at: string | null }>(sql`
+        select o.id, o.contact_id, c.name, o.stage, o.row_version, o.stage_changed_at, o.value_cents, o.owner_id, uo.name as owner_name, a.csm_id, uc.name as csm_name, a.snapshot, o.next_action, o.next_action_at
+          from opportunities o join contacts c on c.id = o.contact_id join users uo on uo.id = o.owner_id
+          left join cs_accounts a on a.tenant_id = o.tenant_id and a.contact_id = o.contact_id left join users uc on uc.id = a.csm_id
+         where o.tenant_id = ${auth.tenantId} and o.pipeline_id = ${pipe.id} and o.deleted_at is null and o.stage not in ('ganha','perdida')
+           ${own ? sql`and (o.owner_id = ${auth.userId} or a.csm_id = ${auth.userId})` : sql``}
+           ${query.csmId ? sql`and coalesce(a.csm_id, o.owner_id) = ${query.csmId}` : sql``}
+           ${query.q ? sql`and c.name ilike ${`%${query.q.replace(/[%_\\]/g, '\\$&')}%`}` : sql``}
+         order by o.stage_changed_at desc limit 2000`);
+      const ids = [...new Set(rows.rows.map((r) => r.contact_id))];
+      // oportunidades e contratos atrelados à conta do card
+      const counts = ids.length ? (await app.db.execute<{ contact_id: string; opps: number; opp_cents: string; contracts: number; tasks: number; late: number }>(sql`
+        select x.contact_id,
+          (select count(*)::int from opportunities o join pipelines p on p.id = o.pipeline_id where o.tenant_id = ${auth.tenantId} and o.contact_id = x.contact_id and o.deleted_at is null and p.key <> 'sucesso_cliente' and o.stage not in ('ganha','perdida')) as opps,
+          (select coalesce(sum(o.value_cents), 0) from opportunities o join pipelines p on p.id = o.pipeline_id where o.tenant_id = ${auth.tenantId} and o.contact_id = x.contact_id and o.deleted_at is null and p.key <> 'sucesso_cliente' and o.stage not in ('ganha','perdida')) as opp_cents,
+          (select count(*)::int from contracts k where k.tenant_id = ${auth.tenantId} and k.contact_id = x.contact_id and k.stage <> 'arquivado' and k.validated_at is not null) as contracts,
+          (select count(*)::int from activities t where t.tenant_id = ${auth.tenantId} and t.contact_id = x.contact_id and t.deleted_at is null and t.status not in ('concluida','cancelada')) as tasks,
+          (select count(*)::int from activities t where t.tenant_id = ${auth.tenantId} and t.contact_id = x.contact_id and t.deleted_at is null and t.status not in ('concluida','cancelada') and t.due_at < now()) as late
+        from unnest(array[${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}]) as x(contact_id)`)).rows : [];
+      const byContact = new Map(counts.map((c) => [c.contact_id, c]));
+      const cards = rows.rows.map((r) => {
+        const sn = r.snapshot, c = byContact.get(r.contact_id);
+        return {
+          id: r.id, contactId: r.contact_id, name: r.name, stage: r.stage, rowVersion: r.row_version, stageChangedAt: r.stage_changed_at,
+          mrrCents: Number(r.value_cents ?? 0), csmId: r.csm_id ?? r.owner_id, csmName: r.csm_name ?? r.owner_name,
+          health: sn?.health.score ?? null, healthLabel: sn?.health.label ?? null, tier: sn?.tier ?? null, ipc: sn?.ipc.total ?? null, ipcReviewDue: sn?.ipc.reviewDue ?? false,
+          daysToEnd: sn?.daysToEnd ?? null, nextAction: r.next_action, nextActionAt: r.next_action_at,
+          openOpportunities: c?.opps ?? 0, openOpportunitiesCents: Number(c?.opp_cents ?? 0), contracts: c?.contracts ?? 0, openTasks: c?.tasks ?? 0, lateTasks: c?.late ?? 0,
+        };
+      });
+      // KPIs do playbook (4.2 Indicadores Operacionais): % contas saudáveis, receita em risco (R$ e %), mais carteira, renovações e expansão
+      const total = cards.length;
+      const scored = cards.filter((c) => c.health !== null);
+      const healthy = scored.filter((c) => c.health! >= 75).length;
+      const mrr = cards.reduce((t, c) => t + c.mrrCents, 0);
+      const atRisk = cards.filter((c) => c.health !== null && c.health < 75);
+      const riskCents = atRisk.reduce((t, c) => t + c.mrrCents, 0);
+      const renewals = cards.filter((c) => c.daysToEnd !== null && c.daysToEnd >= 0 && c.daysToEnd <= 90);
+      const expansionCents = cards.reduce((t, c) => t + c.openOpportunitiesCents, 0);
+      const kpis = [
+        { key: 'contas', label: 'Contas na carteira', value: total, hint: `${scored.length} com Health Score calculado` },
+        { key: 'saudaveis', label: 'Contas saudáveis', value: scored.length ? Math.round((healthy / scored.length) * 100) : null, unit: '%', hint: `${healthy} de ${scored.length} com Health Score alto (PCSC)` },
+        { key: 'mrr', label: 'Receita sob gestão', value: mrr, unit: 'brl_mes', hint: 'Mensal dos contratos recorrentes vigentes das contas' },
+        { key: 'risco', label: 'Receita em risco', value: riskCents, unit: 'brl_mes', hint: `${mrr ? Math.round((riskCents / mrr) * 100) : 0}% da carteira · ${atRisk.length} conta(s) em atenção ou risco` },
+        { key: 'renovacoes', label: 'Renovações em 90 dias', value: renewals.length, hint: `${renewals.reduce((t, c) => t + c.mrrCents, 0) / 100 ? `R$ ${(renewals.reduce((t, c) => t + c.mrrCents, 0) / 100).toLocaleString('pt-BR', { maximumFractionDigits: 0 })}/mês a renovar` : 'nenhuma receita a renovar no período'}` },
+        { key: 'expansao', label: 'Expansão em negociação', value: expansionCents, unit: 'brl', hint: `${cards.reduce((t, c) => t + c.openOpportunities, 0)} oportunidade(s) aberta(s) nas contas` },
+      ];
+      return { pipeline: { id: pipe.id, name: pipe.name }, stages: stages.filter((x) => x.kind === 'open'), closedStages: stages.filter((x) => x.kind !== 'open'), cards, kpis, riskPct: mrr ? Math.round((riskCents / mrr) * 100) : 0 };
+    },
+  }),
   defineRoute({
     method: 'GET', url: '/cs/csms', summary: 'CSMs (membros do time Sucesso do Cliente; sem esse time, o setor no cadastro)', tag: 'Sucesso do Cliente', module: 'clientes',
     handler: async ({ app, auth }) => ({ items: await csmUsers(app.db, auth.tenantId) }),
@@ -336,6 +396,35 @@ export const csRoutes = [
   }),
 
   defineRoute({
+    method: 'GET', url: '/cs/accounts/:contactId/history', summary: 'Histórico consolidado da conta: card do funil de CS, todas as oportunidades, contratos, tarefas concluídas e avaliações (IPC, pesquisas)', tag: 'Sucesso do Cliente', module: 'clientes', params: ContactParams,
+    query: z.object({ limit: z.coerce.number().int().min(10).max(500).default(200) }),
+    handler: async ({ app, auth, params, query }) => {
+      await account(app.db, auth, params.contactId);
+      const t = auth.tenantId, c = params.contactId;
+      const r = await app.db.execute<{ at: string; source: string; kind: string; title: string; detail: string | null; who: string | null; ref_id: string | null; ref_label: string | null }>(sql`
+        select * from (
+          select e.occurred_at as at, case when p.key = 'sucesso_cliente' then 'funil_cs' else 'oportunidade' end as source, e.type as kind,
+                 coalesce(e.to_value, '') as title, e.reason as detail, u.name as who, o.id as ref_id, 'OP-' || o.code || ' · ' || o.title as ref_label
+            from opportunity_events e join opportunities o on o.id = e.opportunity_id join pipelines p on p.id = o.pipeline_id left join users u on u.id = e.actor_id
+           where e.tenant_id = ${t} and o.contact_id = ${c} and o.deleted_at is null
+             and e.type in ('created','stage_changed','won','lost','conta_acionada','contrato_incluido','glpi_ticket_opened','approval_requested','approval_decided','approval_escalated','proposal_sent','ipc_revisao_agendada','ipc_revisado','duplicated_from')
+          union all
+          select ce.occurred_at, 'contrato', ce.type, ce.summary, null, u.name, k.id, coalesce((select v.number from contract_versions v where v.contract_id = k.id order by v.version desc limit 1), 'CT-' || k.code)
+            from contract_events ce join contracts k on k.id = ce.contract_id left join users u on u.id = ce.actor_id
+           where ce.tenant_id = ${t} and k.contact_id = ${c}
+          union all
+          select a.completed_at, 'atividade', a.type, a.title, a.notes, u.name, a.id, null
+            from activities a left join users u on u.id = a.completed_by
+           where a.tenant_id = ${t} and a.contact_id = ${c} and a.deleted_at is null and a.status = 'concluida' and a.completed_at is not null
+          union all
+          select x.created_at, 'avaliacao', x.kind, case x.kind when 'ipc' then 'Avaliação do IPC' else 'Avaliação: ' || x.kind end, x.justification, u.name, x.id, case when x.score is null then null else 'Score ' || x.score end
+            from cs_assessments x left join users u on u.id = x.actor_id
+           where x.tenant_id = ${t} and x.contact_id = ${c}
+        ) h order by at desc limit ${query.limit}`);
+      return { items: r.rows };
+    },
+  }),
+  defineRoute({
     method: 'GET', url: '/cs/accounts/:contactId/jornada-3d', summary: 'Jornada 3D (somente leitura): etapa da conta no funil Sucesso do Cliente, histórico de etapas, marcos e oportunidades da conta', tag: 'Sucesso do Cliente', module: 'clientes', params: ContactParams,
     handler: async ({ app, auth, params }) => {
       await account(app.db, auth, params.contactId);
@@ -426,6 +515,7 @@ export const csRoutes = [
       const sc = ipcScore(merged as never, cfg);
       await app.db.insert(s.csAssessments).values({ tenantId: auth.tenantId, contactId: params.contactId, kind: 'ipc', data: levels, score: sc.total, level: sc.complete ? 'completa' : 'incompleta', justification: body.justification, evidence: body.evidence, ruleVersion: version, actorId: auth.userId });
       await recomputeAccounts(app.db, auth.tenantId, [params.contactId]);
+      await completeIpcReview(app.db, auth.tenantId, params.contactId, auth.userId, sc.total);
       return { total: sc.total, pending: sc.pending };
     },
   }),

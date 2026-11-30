@@ -76,6 +76,7 @@ const ContractDetailPage = lazy(() => import('./pages/contracts/ContractDetail')
 const NewContractPage = lazy(() => import('./pages/contracts/NewContract').then((m) => ({ default: m.NewContractPage })));
 const ArpDetailPage = lazy(() => import('./pages/contracts/ArpDetail').then((m) => ({ default: m.ArpDetailPage })));
 const CustomerSuccessPage = lazy(() => import('./pages/cs/CustomerSuccess').then((m) => ({ default: m.CustomerSuccessPage })));
+const CsFunnelPage = lazy(() => import('./pages/cs/CsFunnel').then((m) => ({ default: m.CsFunnelPage })));
 const TeamPanelPage = lazy(() => import('./pages/results/TeamPanel').then((m) => ({ default: m.TeamPanelPage })));
 const TeamPeoplePage = lazy(() => import('./pages/results/TeamHubs').then((m) => ({ default: m.TeamPeoplePage })));
 const TeamTrackingPage = lazy(() => import('./pages/results/TeamHubs').then((m) => ({ default: m.TeamTrackingPage })));
@@ -229,6 +230,7 @@ export function App() {
         <Route path="customers" element={<Gate module="clientes" feature="crm.contas"><CustomersPage /></Gate>} />
         <Route path="customers/:id" element={<Gate module="clientes"><CustomerDetailPage /></Gate>} />
         <Route path="sucesso" element={<Gate module="clientes" feature="crm.sucesso_cliente"><CustomerSuccessPage /></Gate>} />
+        <Route path="sucesso/funil" element={<Gate module="clientes" feature="crm.sucesso_cliente"><CsFunnelPage /></Gate>} />
         <Route path="sucesso/jornadas/:id" element={<Gate module="clientes" feature="crm.sucesso_cliente"><JourneyPage /></Gate>} />
         <Route path="sucesso/jornada/teste" element={<Gate module="clientes" feature="crm.sucesso_cliente"><JourneyViewDemoPage /></Gate>} />
         <Route path="sucesso/pesquisas/:id" element={<Gate module="clientes" feature="crm.sucesso_cliente"><SurveyPage /></Gate>} />

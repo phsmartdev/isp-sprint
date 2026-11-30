@@ -97,7 +97,7 @@ describe('Sucesso do Cliente na oportunidade de cliente da base', () => {
     const copy = (await lucas.get(`/opportunities/${yes.customerSuccessId}`)).json();
     const pipes = (await carlos.get('/admin/journeys')).json().items as { id: string; key: string; name: string }[];
     expect(pipes.find((p) => p.id === copy.pipelineId)!.key).toBe('sucesso_cliente');
-    expect(copy.stage).toBe('acionado');
+    expect(copy.stage).toBe('analise_demanda');
     const no = ok(await lucas.post('/opportunities', { contactId: cust!.contact_id, planId: plan.id, customerSuccess: false }), 201).json();
     expect(no.customerSuccessId).toBeNull();
     const copies = (await ctx.app.db.execute(sql`select 1 from opportunities where duplicated_from_id = ${no.id}`)).rows;

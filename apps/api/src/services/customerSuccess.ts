@@ -8,15 +8,23 @@ import * as s from '../db/schema';
 import { unprocessable } from '../http/errors';
 
 export const CS_KEY = 'sucesso_cliente';
-const STAGES = [
-  { key: 'acionado', name: 'Acionado', kind: 'open', color: '#3B82F6' },
+/** Etapas da jornada do cliente (playbook de CS, 30/11/2026). Cards = contas. */
+export const CS_STAGES = [
+  { key: 'analise_demanda', name: 'Análise da Demanda', kind: 'open', color: '#3B82F6' },
   { key: 'planejamento', name: 'Planejamento', kind: 'open', color: '#2F5986' },
-  { key: 'diagnostico', name: 'Diagnóstico', kind: 'open', color: '#8B5CF6' },
-  { key: 'plano_acao', name: 'Plano de ação', kind: 'open', color: '#F59E0B' },
-  { key: 'acompanhamento', name: 'Acompanhamento', kind: 'open', color: '#14B8A6' },
+  { key: 'entrega', name: 'Entrega', kind: 'open', color: '#6B7280' },
+  { key: 'acompanhamento_inicial', name: 'Acompanhamento Inicial', kind: 'open', color: '#1E3A5F' },
+  { key: 'adocao_engajamento', name: 'Adoção e Engajamento', kind: 'open', color: '#06B6D4' },
+  { key: 'consolidacao_valor', name: 'Consolidação de Valor', kind: 'open', color: '#16A34A' },
+  { key: 'expansao', name: 'Expansão', kind: 'open', color: '#84CC16' },
   { key: 'ganha', name: 'Cliente atendido', kind: 'won', color: '#22C55E' },
   { key: 'perdida', name: 'Não resolvido', kind: 'lost', color: '#EF4444' },
 ];
+const STAGES = CS_STAGES;
+/** Primeira etapa do funil: onde a conta entra. */
+export const CS_FIRST_STAGE = 'analise_demanda';
+/** Etapas do funil antigo (até 30/11/2026) → etapa nova equivalente (configurações gravadas e integrações). */
+export const CS_LEGACY_STAGES: Record<string, string> = { acionado: 'analise_demanda', diagnostico: 'analise_demanda', plano_acao: 'planejamento', acompanhamento: 'acompanhamento_inicial' };
 
 export async function ensureCustomerSuccessPipeline(db: DbOrTx, tenantId: string) {
   const [p] = await db.select().from(s.pipelines).where(and(eq(s.pipelines.tenantId, tenantId), eq(s.pipelines.key, CS_KEY))).limit(1);
@@ -36,11 +44,11 @@ export async function isBaseCustomer(db: DbOrTx, tenantId: string, contactId: st
   return !!c && c.lifecycle !== 'prospect';
 }
 
-/** Garante a etapa Planejamento no funil Sucesso do Cliente (gatilho padrão da jornada), logo depois de "Acionado". */
+/** Garante a etapa Planejamento no funil Sucesso do Cliente (gatilho padrão da jornada), logo depois da primeira etapa. */
 export async function ensurePlanningStage(db: DbOrTx, tenantId: string, pipelineId: string) {
   const stages = await db.select().from(s.pipelineStages).where(eq(s.pipelineStages.pipelineId, pipelineId));
   if (stages.some((x) => x.key === 'planejamento')) return;
-  const after = stages.find((x) => x.key === 'acionado')?.position ?? 0;
+  const after = stages.find((x) => x.key === CS_FIRST_STAGE || x.key === 'acionado')?.position ?? 0;
   await db.update(s.pipelineStages).set({ position: sql`${s.pipelineStages.position} + 1` }).where(and(eq(s.pipelineStages.pipelineId, pipelineId), sql`${s.pipelineStages.position} > ${after}`));
   await db.insert(s.pipelineStages).values({ tenantId, pipelineId, key: 'planejamento', name: 'Planejamento', kind: 'open', color: '#2F5986', requirements: {}, position: after + 1, isTerminal: false });
 }
@@ -71,7 +79,7 @@ async function refreshCardValue(db: DbOrTx, tenantId: string, cardId: string, co
 
 /**
  * Garante o card da conta no funil Sucesso do Cliente. Já existe card aberto → devolve ele (a conta não ganha card novo).
- * Não existe → cria em "Acionado": copiando a negociação de origem (histórico e atividades) ou do zero.
+ * Não existe → cria em "Análise da Demanda": copiando a negociação de origem (histórico e atividades) ou do zero.
  */
 export async function ensureAccountCard(db: DbOrTx, tenantId: string, actorId: string | null, input: { contactId: string; sourceOpportunityId: string | null; ownerId: string | null; reason: string }) {
   const cs = await ensureCustomerSuccessPipeline(db, tenantId);
@@ -82,17 +90,17 @@ export async function ensureAccountCard(db: DbOrTx, tenantId: string, actorId: s
   let id: string;
   if (input.sourceOpportunityId) {
     const { duplicateOpportunity } = await import('./automations');
-    id = await duplicateOpportunity(db as never, tenantId, actorId, input.sourceOpportunityId, { tipo: 'duplicar', jornada: cs.key, etapa: 'acionado', responsavel: input.ownerId ?? 'mesmo' }, input.reason);
+    id = await duplicateOpportunity(db as never, tenantId, actorId, input.sourceOpportunityId, { tipo: 'duplicar', jornada: cs.key, etapa: CS_FIRST_STAGE, responsavel: input.ownerId ?? 'mesmo' }, input.reason);
   } else {
     const ownerId = input.ownerId ?? contact?.ownerId ?? actorId;
     if (!ownerId) throw unprocessable('Conta sem responsável para o card do Sucesso do Cliente.');
-    const [o] = await db.insert(s.opportunities).values({ tenantId, contactId: input.contactId, ownerId, title: `Conta · ${contact?.name ?? ''}`.slice(0, 160), pipelineId: cs.id, stage: 'acionado', createdBy: actorId, reasons: [] }).returning({ id: s.opportunities.id });
+    const [o] = await db.insert(s.opportunities).values({ tenantId, contactId: input.contactId, ownerId, title: `Conta · ${contact?.name ?? ''}`.slice(0, 160), pipelineId: cs.id, stage: CS_FIRST_STAGE, createdBy: actorId, reasons: [] }).returning({ id: s.opportunities.id });
     id = o!.id;
-    await db.insert(s.opportunityEvents).values({ tenantId, opportunityId: id, type: 'created', actorId, toValue: 'acionado', rowVersion: 1, payload: { pipeline: cs.key, reason: input.reason } });
+    await db.insert(s.opportunityEvents).values({ tenantId, opportunityId: id, type: 'created', actorId, toValue: CS_FIRST_STAGE, rowVersion: 1, payload: { pipeline: cs.key, reason: input.reason } });
   }
   await db.update(s.opportunities).set({ title: `Conta · ${contact?.name ?? ''}`.slice(0, 160) }).where(eq(s.opportunities.id, id));
   await db.insert(s.opportunityEvents).values({ tenantId, opportunityId: id, type: 'conta_acionada', actorId, payload: { reason: input.reason } });
-  return { id, stage: 'acionado', created: true, pipelineId: cs.id };
+  return { id, stage: CS_FIRST_STAGE, created: true, pipelineId: cs.id };
 }
 
 /** Etapa do card já passou do gatilho da jornada? (contrato novo numa conta já em acompanhamento começa a jornada na hora) */
@@ -123,7 +131,7 @@ function contractMatches(t: { billingTypes: string[]; kinds: string[] }, c: { bi
 
 /**
  * Contrato validado: vai, com as informações dele, para o card da CONTA no funil Sucesso do Cliente.
- * Conta sem card aberto ganha um (em "Acionado"); conta com card recebe o contrato na lista e no histórico.
+ * Conta sem card aberto ganha um (em "Análise da Demanda"); conta com card recebe o contrato na lista e no histórico.
  * Se o card já passou da etapa que inicia a jornada, a jornada deste contrato começa na hora.
  */
 export async function handoffContractToCs(db: DbOrTx, tenantId: string, actorId: string | null, contract: { id: string; opportunityId: string | null; arpId: string | null }, config?: Config) {

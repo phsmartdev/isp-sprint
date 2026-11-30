@@ -186,7 +186,7 @@ export type ModuleGrant = { module: BusinessModule; subjectType: 'equipe' | 'usu
 /** Sem configuração gravada = módulo ligado para todos (comportamento anterior à Etapa 1). */
 /** Pessoas & Cultura nasce em teste: ligado, mas só para quem a empresa liberar (equipe ou pessoa). */
 /** Funcionalidades que começam desligadas (a empresa liga quando for adotar): os Quadros de Tarefas dos departamentos. */
-export const OPT_IN_FEATURES: Partial<Record<BusinessModule, string[]>> = { crm: ['crm.quadro_tarefas', 'crm.quadro_sucesso'], produto: ['produto.quadro_tarefas'] };
+export const OPT_IN_FEATURES: Partial<Record<BusinessModule, string[]>> = { crm: ['crm.quadro_tarefas'], produto: ['produto.quadro_tarefas'] }; // Quadro do Sucesso do Cliente vem ligado desde 30/11/2026
 export const defaultTenantModule = (module: BusinessModule): TenantModule => ({ module, enabled: true, mode: module === 'pessoas_cultura' ? 'liberados' : 'todos', disabledFeatures: [...(OPT_IN_FEATURES[module] ?? [])] });
 
 export type ModuleDecision = { enabled: boolean; reason: 'empresa_desligou' | 'pessoa_bloqueada' | 'pessoa_liberada' | 'perfil_liberado' | 'equipe_bloqueada' | 'equipe_liberada' | 'todos' | 'nao_liberado' };
