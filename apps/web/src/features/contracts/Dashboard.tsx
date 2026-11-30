@@ -1,6 +1,7 @@
 /**
  * Painel da Gestão de Contratos: carteira estratificada, vencimentos, faturamento por tipo no período e visão executiva.
- * A ordem e as seções visíveis vêm de Configurações → Módulos e liberação → Contratos (padrão: faturamento e visão executiva no fim).
+ * Seções (inclusive Relatórios e Comunicações): padrão da empresa em Configurações → Módulos e liberação → Contratos,
+ * ou painel próprio de cada usuário (botão "Liberação por usuário", só administração).
  */
 import { useAuth } from '../../auth/AuthProvider';
 import { Link } from 'react-router-dom';
@@ -17,6 +18,12 @@ import { FitText } from '../../components/ui/FitText';
 import { ContractLifeDrawer } from './ContractLife';
 import { useMemo, useState } from 'react';
 import { ArrangeButton, useArrangement } from '../Arrange';
+import { UserCog } from 'lucide-react';
+import { Button } from '../../components/ui/primitives';
+import { Modal } from '../../components/ui/overlay';
+import { FullReport } from './FullReport';
+import { CommunicationsSection, ExpiringMonthReport, IndicatorsShortcut } from './ReportSections';
+import { UserContractAccess } from './UserAccess';
 
 type Exec = {
   contractedAnnualCents: number; backlogCents: number; publicAnnualCents: number;
@@ -488,7 +495,11 @@ export function ContractsDashboard() {
   const q = useQuery({ queryKey: ['contracts', 'dashboard', f.from, f.to], queryFn: () => api<Dash>(`/contracts/dashboard${qs({ from: f.from, to: f.to })}`) });
   const [health, setHealth] = useState<Health | null>(null);
   const [life, setLife] = useState<string | null>(null);
-  const view = useQuery({ queryKey: ['contracts', 'view'], queryFn: () => api<{ dashboard: DashboardConfig }>('/contracts/view'), staleTime: 60_000 });
+  const [access, setAccess] = useState(false);
+  const { can } = useAuth();
+  const isAdmin = can('configuracoes', 'total');
+  // a configuração vem por pessoa: padrão da empresa ou o painel próprio liberado pela administração
+  const view = useQuery({ queryKey: ['contracts', 'view'], queryFn: () => api<{ dashboard: DashboardConfig; ownDashboard?: boolean }>('/contracts/view'), staleTime: 60_000 });
   // o padrão vem da configuração da empresa; cada pessoa pode reorganizar o seu painel
   const base = (view.data?.dashboard ?? DEFAULT_DASHBOARD);
   const baseKeys = useMemo(() => base.order.filter((k) => !base.hidden.includes(k)), [base]);
@@ -522,6 +533,10 @@ export function ContractsDashboard() {
       </div>
     ),
     executivo: () => <Executive e={d.executive} money={money} />,
+    comunicacoes: () => <CommunicationsSection />,
+    relatorio: () => <FullReport />,
+    vencem_mes: () => <ExpiringMonthReport />,
+    indicadores_link: () => <IndicatorsShortcut />,
     indicadores: () => <Headline d={d} money={money} />,
     desempenho: () => <Performance p={d.performance} money={money} />,
     saude: () => <HealthSection d={d} money={money} filter={health} setFilter={setHealth} />,
@@ -554,8 +569,17 @@ export function ContractsDashboard() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div><h2 className="text-xl font-bold text-ink">Painel</h2><p className="text-xs text-muted">Atualizado em {new Date().toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</p></div>
-        <div className="flex flex-wrap items-center gap-3"><ArrangeButton a={arr} /><DateRange from={f.from} to={f.to} onChange={(r) => setF(r)} /></div>
+        <div className="flex flex-wrap items-center gap-3">
+          {isAdmin && <Button icon={<UserCog className="h-4 w-4" />} onClick={() => setAccess(true)}>Liberação por usuário</Button>}
+          <ArrangeButton a={arr} /><DateRange from={f.from} to={f.to} onChange={(r) => setF(r)} />
+        </div>
       </div>
+      {isAdmin && (
+        <Modal open={access} onClose={() => setAccess(false)} title="Liberação por usuário" size="xl">
+          <p className="mb-4 text-sm text-muted">Escolha a pessoa e defina quais subitens da Gestão de Contratos ela acessa e quais informações aparecem no Painel dela.</p>
+          <UserContractAccess />
+        </Modal>
+      )}
       {arr.order.filter((k) => typeof sections[k as DashboardSection] === 'function' && (arr.editing || !arr.isHidden(k))).map((k) => <div key={k} className={arr.cls(k)}>{arr.bar(k)}{sections[k as DashboardSection]()}</div>)}
       <ContractLifeDrawer id={life} onClose={() => setLife(null)} />
     </div>

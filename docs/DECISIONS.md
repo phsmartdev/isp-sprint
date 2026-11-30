@@ -411,3 +411,12 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 - **Consequência:**
   - A leitura por IMAP é feita em lotes: 50 mensagens na primeira vez e 100 nas seguintes, para caber no tempo da função.
   - A assinatura ainda não aceita imagem, porque os e-mails saem em texto simples.
+
+## ADR-073 — Contratos: Painel com relatórios, liberação por usuário e comunicação por canal; exclusão de usuário (30/11/2026)
+- **Contexto:** pedido do Paulo: Relatórios e Comunicações dentro do Painel; Quadro de Tarefas fora do módulo (é o mesmo time do Comercial); escolher por usuário o que aparece no Painel e cada subitem liberado; parametrizar tipos e canais de alerta/notificação; poder excluir usuário.
+- **Decisão:**
+  - `relatorios` e `comunicacoes` deixaram de ser abas (`CONTRACT_TABS`). Viraram seções do Painel: `comunicacoes`, `relatorio` (relatório completo), `vencem_mes` e `indicadores_link`. As rotas dos relatórios seguem a permissão do Painel.
+  - Liberação por usuário em `contract_settings.settings`: `userTabs[userId]` (lista exata dos subitens, vale no lugar da regra por perfil) e `userDashboards[userId]` (ordem e seções ocultas). Sem registro, vale o perfil e o Painel da empresa. Edição em Configurações → Contratos e no botão "Liberação por usuário" do Painel (só administração). Rota `PUT /admin/contract-view/users/:userId`, auditada.
+  - Comunicação: `commChannels[tipo]` com os canais `sistema` (sino), `email` (SMTP), `whatsapp` (Z-API) e `tarefa`, para os 16 alertas, os 6 avisos de atividade e o resumo diário. O padrão repete o comportamento anterior. Desligar todos os canais mantém o alerta na Central de atenção, sem avisar. Os avisos de atividade valem para os usuários; atores externos seguem os canais do cadastro deles. `dailyDigest` fica em sincronia com o resumo diário.
+  - Excluir usuário (`DELETE /admin/users/:id`): sem histórico, o registro sai do banco. Com histórico (qualquer vínculo ou tabela append-only), o usuário perde acesso, contatos, times e setores, e o e-mail troca para `excluido.<id>@usuario-excluido.invalid` (sai da lista e libera o e-mail original). O nome fica nos registros antigos. Ninguém exclui a si mesmo.
+- **Consequência:** nenhuma migration. Links antigos `?t=relatorios` e `?t=comunicacoes` abrem o Painel.

@@ -1,16 +1,17 @@
-/** Configurações → Módulos e liberação → Contratos: abas por perfil, Painel, prazos dos alertas, e-mails, assuntos e modelo institucional do ofício. */
+/** Configurações → Módulos e liberação → Contratos: abas por perfil, liberação por usuário, Painel, comunicação (canais por tipo), prazos, e-mails, assuntos e ofício. */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import {
-  CONTRACT_TABS, CONTRACT_TAB_LABELS, DASHBOARD_SECTION_LABELS, PROFILE_KEYS, PROFILE_LABELS,
-  type ContractTab, type ContractTabAccess, type DashboardConfig,
+  CONTRACT_COMM_GROUPS, CONTRACT_COMM_LABELS, CONTRACT_TABS, CONTRACT_TAB_LABELS, DASHBOARD_SECTION_LABELS, NOTICE_CHANNELS, NOTICE_CHANNEL_HINTS, NOTICE_CHANNEL_LABELS, PROFILE_KEYS, PROFILE_LABELS,
+  commChannelsAllowed, type ContractCommConfig, type ContractCommType, type ContractTab, type DashboardConfig, type NoticeChannel,
 } from '@isp/domain';
 import { api } from '../../lib/api';
 import { Button, ErrorState, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { useToast } from '../../components/ui/overlay';
 import { errMsg } from '../../features/contracts/shared';
+import { UserContractAccess, type ContractViewAdmin } from '../../features/contracts/UserAccess';
 
 type S = {
   renewalAlertDays: number; closureNoticeDays: number; closureFinalDays: number; guaranteeAlertDays: number; adjustmentAlertDays: number;
@@ -48,6 +49,12 @@ export function AdminContractSettings() {
   return (
     <div className="space-y-4">
       <ContractViewSettings />
+      <section className="card p-5" aria-label="Liberação por usuário">
+        <h2 className="text-lg font-bold text-ink">Liberação por usuário</h2>
+        <p className="mb-4 max-w-3xl text-sm text-muted">Libere ou retire cada subitem do menu para uma pessoa e escolha as informações do Painel dela (inclusive Relatórios e Comunicações). Sem liberação própria, vale a regra por perfil e o Painel da empresa. Também abre pelo botão “Liberação por usuário” no Painel.</p>
+        <UserContractAccess />
+      </section>
+      <ContractCommSettings />
       <ZenithLists />
       <section className="card p-5">
         <h2 className="text-lg font-bold text-ink">Contratos</h2>
@@ -69,7 +76,6 @@ export function AdminContractSettings() {
           <FormField label="Assunto do ofício de renovação" htmlFor="cs-rs" className="md:col-span-3" hint="[Nº] e [Nome] viram o número do contrato e o cliente."><Input id="cs-rs" value={f.renewalSubject} onChange={(e) => set({ renewalSubject: e.target.value })} /></FormField>
           <FormField label="Assunto do aviso de encerramento" htmlFor="cs-cs" className="md:col-span-3"><Input id="cs-cs" value={f.closureSubject} onChange={(e) => set({ closureSubject: e.target.value })} /></FormField>
         </div>
-        <label className="mt-4 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={f.dailyDigest !== false} onChange={(e) => set({ dailyDigest: e.target.checked })} /><span><b className="text-ink">Resumo diário da central de atenção</b><span className="block text-muted">Todo dia cedo, cada pessoa recebe por e-mail o que está com ela; Inteligência Comercial, Diretoria e Administração recebem o resumo da carteira inteira.</span></span></label>
       </section>
       <section className="card p-5">
         <h2 className="mb-1 text-md font-bold text-ink">Ofício de renovação</h2>
@@ -86,7 +92,7 @@ export function AdminContractSettings() {
   );
 }
 
-type View = { tabAccess: ContractTabAccess; dashboard: DashboardConfig };
+type View = ContractViewAdmin;
 
 /** Cada aba da Gestão de Contratos é uma permissão por perfil; e a ordem e as seções do Painel. Salvos juntos, com auditoria. */
 function ContractViewSettings() {
@@ -96,7 +102,7 @@ function ContractViewSettings() {
   const [v, setV] = useState<View | null>(null);
   useEffect(() => { if (q.data && !v) setV(q.data); }, [q.data, v]);
   const save = useMutation({
-    mutationFn: () => api<View>('/admin/contract-view', { method: 'PUT', body: v }),
+    mutationFn: () => api<View>('/admin/contract-view', { method: 'PUT', body: { tabAccess: v!.tabAccess, dashboard: v!.dashboard } }),
     onSuccess: (r) => { setV(r); qc.setQueryData(['admin', 'contract-view'], r); void qc.invalidateQueries({ queryKey: ['contracts', 'view'] }); toast({ tone: 'success', message: 'Abas e painel salvos' }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
@@ -107,11 +113,12 @@ function ContractViewSettings() {
   const dash = v.dashboard;
   const setDash = (p: Partial<DashboardConfig>) => setV({ ...v, dashboard: { ...dash, ...p } });
   const move = (i: number, by: -1 | 1) => { const o = [...dash.order]; [o[i], o[i + by]] = [o[i + by]!, o[i]!]; setDash({ order: o }); };
-  const changed = JSON.stringify(v) !== JSON.stringify(q.data);
+  const pick = (x: View | undefined) => (x ? { tabAccess: x.tabAccess, dashboard: x.dashboard } : null);
+  const changed = JSON.stringify(pick(v)) !== JSON.stringify(pick(q.data));
   const saveBar = (
     <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
       {changed && <span className="mr-auto text-sm font-semibold text-[#C2610C]">Alterações não salvas</span>}
-      {changed && <Button onClick={() => setV(q.data!)}>Desfazer</Button>}
+      {changed && <Button onClick={() => setV({ ...v, tabAccess: q.data!.tabAccess, dashboard: q.data!.dashboard })}>Desfazer</Button>}
       <Button variant="primary" disabled={!changed} loading={save.isPending} onClick={() => save.mutate()}>Salvar abas e painel</Button>
     </div>
   );
@@ -119,7 +126,7 @@ function ContractViewSettings() {
     <>
       <section className="card p-5" aria-label="Abas por perfil">
         <h2 className="text-lg font-bold text-ink">Abas da Gestão de Contratos por perfil</h2>
-        <p className="mb-3 max-w-3xl text-sm text-muted">Cada aba é uma permissão. Quem tem mais de um perfil vê a aba se qualquer um deles liberar. Vale para todos os perfis, inclusive a administração; aba desmarcada some do menu e da tela. O Painel, a Central de atenção e os Relatórios também recusam os dados na API para quem não tem a aba.</p>
+        <p className="mb-3 max-w-3xl text-sm text-muted">Cada aba é uma permissão. Quem tem mais de um perfil vê a aba se qualquer um deles liberar. Vale para todos os perfis, inclusive a administração; aba desmarcada some do menu e da tela. O Painel (com Relatórios e Comunicações) e a Central de atenção também recusam os dados na API para quem não tem a aba. A liberação própria de um usuário, logo abaixo, vale no lugar desta regra.</p>
         <div className="scroll-thin overflow-x-auto">
           <table className="w-full min-w-[640px] text-sm">
             <thead><tr className="border-b border-line text-left text-muted"><th className="py-2 pr-3 font-semibold">Aba</th>{PROFILE_KEYS.map((p) => <th key={p} className="px-2 py-2 text-center font-semibold">{PROFILE_LABELS[p]}</th>)}</tr></thead>
@@ -135,7 +142,7 @@ function ContractViewSettings() {
       </section>
       <section className="card p-5" aria-label="Configuração do painel">
         <h2 className="text-lg font-bold text-ink">Painel</h2>
-        <p className="mb-3 max-w-3xl text-sm text-muted">Ordem e seções do Painel de contratos para toda a empresa. Desmarque para esconder; use as setas para mudar a posição.</p>
+        <p className="mb-3 max-w-3xl text-sm text-muted">Ordem e seções do Painel de contratos para toda a empresa (padrão de quem não tem painel próprio). Relatórios e Comunicações também são seções. Desmarque para esconder; use as setas para mudar a posição.</p>
         <ol className="divide-y divide-line rounded-md border border-line">{dash.order.map((k, i) => (
           <li key={k} className="flex items-center gap-3 px-3 py-2">
             <input type="checkbox" className="h-4 w-4 shrink-0 accent-primary" aria-label={`Mostrar ${DASHBOARD_SECTION_LABELS[k]}`} checked={!dash.hidden.includes(k)} onChange={(e) => setDash({ hidden: e.target.checked ? dash.hidden.filter((x) => x !== k) : [...dash.hidden, k] })} />
@@ -169,6 +176,79 @@ function ZenithLists() {
         <FormField label="Tipos de SLA" htmlFor="zl-s" hint="Lista fechada no contrato. Mantenha “Nenhum SLA definido”."><Textarea id="zl-s" rows={5} value={v.slaTypes} onChange={(e) => setV({ ...v, slaTypes: e.target.value })} /></FormField>
       </div>
       <div className="mt-3 flex justify-end"><Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar listas</Button></div>
+    </section>
+  );
+}
+
+/**
+ * Parametrização da comunicação: para cada tipo de alerta e notificação, os canais que a ferramenta usa
+ * (aviso no sistema, e-mail, WhatsApp pela Z-API e tarefa). Canal sem configuração aparece marcado como indisponível.
+ */
+function ContractCommSettings() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ['admin', 'contract-comm'], queryFn: () => api<{ channels: ContractCommConfig; available: Record<NoticeChannel, boolean> }>('/admin/contract-comm') });
+  const [v, setV] = useState<ContractCommConfig | null>(null);
+  useEffect(() => { if (q.data && !v) setV(q.data.channels); }, [q.data, v]);
+  const save = useMutation({
+    mutationFn: () => api<{ channels: ContractCommConfig }>('/admin/contract-comm', { method: 'PUT', body: { channels: v } }),
+    onSuccess: (r) => { setV(r.channels); qc.setQueryData(['admin', 'contract-comm'], { ...q.data!, channels: r.channels }); toast({ tone: 'success', message: 'Comunicação de contratos salva' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
+  if (!v || !q.data) return <div className="card"><LoadingRows rows={6} /></div>;
+  const avail = q.data.available;
+  const toggle = (t: ContractCommType, c: NoticeChannel, on: boolean) => setV({ ...v, [t]: on ? NOTICE_CHANNELS.filter((x) => x === c || v[t].includes(x)) : v[t].filter((x) => x !== c) });
+  const setColumn = (types: readonly ContractCommType[], c: NoticeChannel, on: boolean) => {
+    const next = { ...v };
+    for (const t of types) if (commChannelsAllowed(t).includes(c)) next[t] = on ? NOTICE_CHANNELS.filter((x) => x === c || next[t].includes(x)) : next[t].filter((x) => x !== c);
+    setV(next);
+  };
+  const changed = JSON.stringify(v) !== JSON.stringify(q.data.channels);
+  return (
+    <section className="card p-5" aria-label="Parametrização da comunicação">
+      <h2 className="text-lg font-bold text-ink">Comunicação: tipos de alerta e notificação por canal</h2>
+      <p className="mb-3 max-w-3xl text-sm text-muted">Escolha por quais canais sai cada alerta e cada aviso da Gestão de Contratos. Quem recebe continua vindo dos setores, dos responsáveis do contrato e da matriz de responsabilidades. As esteiras e os modelos de mensagem para clientes ficam em <Link className="link" to="/settings/contratos-comunicacao">Comunicação de contratos</Link>.</p>
+      <ul className="mb-4 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2 xl:grid-cols-4">
+        {NOTICE_CHANNELS.map((c) => (
+          <li key={c} className="border border-line p-3">
+            <span className="flex items-center justify-between gap-2"><b className="text-ink">{NOTICE_CHANNEL_LABELS[c]}</b><span className={avail[c] ? 'text-xs font-semibold text-success' : 'text-xs font-semibold text-danger'}>{avail[c] ? 'Disponível' : 'Não configurado'}</span></span>
+            <span className="block text-xs text-muted">{NOTICE_CHANNEL_HINTS[c]}</span>
+            {!avail[c] && <Link className="link text-xs" to="/settings/integrations">Configurar</Link>}
+          </li>
+        ))}
+      </ul>
+      {CONTRACT_COMM_GROUPS.map((g) => (
+        <div key={g.key} className="mb-4">
+          <h3 className="font-bold text-ink">{g.label}</h3>
+          {g.hint && <p className="mb-2 text-xs text-muted">{g.hint}</p>}
+          <div className="scroll-thin overflow-x-auto">
+            <table className="w-full min-w-[640px] text-sm">
+              <thead><tr className="border-b border-line text-left text-muted">
+                <th className="py-2 pr-3 font-semibold">Tipo</th>
+                {NOTICE_CHANNELS.map((c) => {
+                  const usable = g.types.filter((t) => commChannelsAllowed(t).includes(c));
+                  const all = usable.length > 0 && usable.every((t) => v[t].includes(c));
+                  return <th key={c} className="px-2 py-2 text-center font-semibold">{NOTICE_CHANNEL_LABELS[c]}{usable.length > 1 && <label className="mt-1 flex items-center justify-center gap-1 text-[11px] font-normal"><input type="checkbox" className="h-3.5 w-3.5 accent-primary" checked={all} onChange={(e) => setColumn(g.types, c, e.target.checked)} />todos</label>}</th>;
+                })}
+              </tr></thead>
+              <tbody>{g.types.map((t) => (
+                <tr key={t} className="border-b border-line last:border-0">
+                  <td className="py-2 pr-3 text-ink">{CONTRACT_COMM_LABELS[t]}{!v[t].length && <span className="ml-2 text-xs text-[#C2610C]">sem aviso</span>}</td>
+                  {NOTICE_CHANNELS.map((c) => <td key={c} className="px-2 py-2 text-center">{commChannelsAllowed(t).includes(c)
+                    ? <input type="checkbox" className="h-4 w-4 accent-primary" aria-label={`${CONTRACT_COMM_LABELS[t]} por ${NOTICE_CHANNEL_LABELS[c]}`} checked={v[t].includes(c)} onChange={(e) => toggle(t, c, e.target.checked)} />
+                    : <span className="text-muted" aria-label="não se aplica">—</span>}</td>)}
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {changed && <span className="mr-auto text-sm font-semibold text-[#C2610C]">Alterações não salvas</span>}
+        {changed && <Button onClick={() => setV(q.data!.channels)}>Desfazer</Button>}
+        <Button variant="primary" disabled={!changed} loading={save.isPending} onClick={() => save.mutate()}>Salvar comunicação</Button>
+      </div>
     </section>
   );
 }

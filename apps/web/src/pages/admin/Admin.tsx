@@ -455,6 +455,18 @@ function AdminUserList() {
   const [newTeam, setNewTeam] = useState('');
   const file = useRef<HTMLInputElement>(null);
   const [avatarFor, setAvatarFor] = useState<AdminUser | null>(null);
+  const [removing, setRemoving] = useState<AdminUser | null>(null);
+  const { me } = useAuth();
+  const remove = useMutation({
+    mutationFn: (u: AdminUser) => api<{ mode: 'definitiva' | 'historico' }>(`/admin/users/${u.id}`, { method: 'DELETE' }),
+    onSuccess: (r, u) => {
+      setRemoving(null);
+      qc.invalidateQueries({ queryKey: ['admin', 'users'] });
+      qc.invalidateQueries({ queryKey: ['lookups'] });
+      toast({ tone: 'success', message: r.mode === 'definitiva' ? `${u.name} excluído` : `${u.name} excluído: o nome continua só no histórico dos registros` });
+    },
+    onError: (e) => toast({ tone: 'error', message: (e as Error).message }),
+  });
   const reset = useMutation({
     mutationFn: (u: AdminUser) => api<{ temporaryPassword: string }>(`/admin/users/${u.id}/reset-password`, { method: 'POST' }),
     onSuccess: (r, u) => setTemp({ name: u.name, password: r.temporaryPassword }),
@@ -508,6 +520,7 @@ function AdminUserList() {
                   <td className="whitespace-nowrap px-5 py-3 text-right">
                     <Button size="sm" variant="ghost" onClick={() => setEditing(u)}>Editar</Button>
                     <Button size="sm" variant="ghost" icon={<KeyRound className="h-4 w-4" />} onClick={() => reset.mutate(u)}>Nova senha</Button>
+                    {u.id !== me?.user.id && <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} aria-label={`Excluir ${u.name}`} title="Excluir usuário" onClick={() => setRemoving(u)} />}
                   </td>
                 </tr>
               ))}
@@ -528,6 +541,12 @@ function AdminUserList() {
       <Drawer open={editing !== null} onClose={() => setEditing(null)} title={editing === 'new' ? 'Novo usuário' : editing?.name ?? ''} footer={<><Button onClick={() => setEditing(null)}>Cancelar</Button><Button variant="primary" type="submit" form="user-form">{editing === 'new' ? 'Cadastrar' : 'Salvar'}</Button></>}>
         {editing && <UserForm key={editing === 'new' ? 'new' : editing.id} user={editing === 'new' ? undefined : editing} teams={teams} users={users} onDone={(tp) => { if (tp && editing === 'new') setTemp({ name: 'novo usuário', password: tp }); setEditing(null); }} />}
       </Drawer>
+      <Modal open={!!removing} onClose={() => setRemoving(null)} title={`Excluir ${removing?.name ?? ''}?`} size="sm"
+        footer={<><Button onClick={() => setRemoving(null)}>Cancelar</Button><Button variant="danger" loading={remove.isPending} onClick={() => removing && remove.mutate(removing)}>Excluir usuário</Button></>}>
+        <p className="text-sm text-text">O usuário perde o acesso na hora e sai da lista, dos times e dos setores. O e-mail <b>{removing?.email}</b> fica livre para um novo cadastro.</p>
+        <p className="mt-2 text-sm text-muted">Se ele já tiver registros (oportunidades, contratos, tarefas, histórico), o nome continua só nesses registros, para a rastreabilidade. Para só bloquear o acesso temporariamente, use Editar → desmarcar “Usuário ativo”.</p>
+        <p className="mt-2 text-sm font-semibold text-danger">Não dá para desfazer.</p>
+      </Modal>
       <Modal open={!!temp} onClose={() => setTemp(null)} title="Senha temporária" size="sm" footer={<Button variant="primary" onClick={() => setTemp(null)}>Já copiei</Button>}>
         <p className="text-sm">Senha temporária para {temp?.name}. Ela aparece só agora; peça para trocar no primeiro acesso em Meu perfil.</p>
         <p className="num mt-3 select-all rounded-sm border border-line bg-surface-2 px-3 py-2 text-center text-lg font-bold text-ink">{temp?.password}</p>

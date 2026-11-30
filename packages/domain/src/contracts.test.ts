@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTRACT_TABS, DASHBOARD_LAYOUT, DASHBOARD_SECTIONS, DEFAULT_CONTRACT_SETTINGS as C, adjustedCents, allowedContractTabs, normalizeDashboard, documentName, dueAlerts, endFromTerm, fillSubject, nextAnniversary, type AlertInput } from './contracts';
+import { CONTRACT_TABS, DASHBOARD_LAYOUT, DASHBOARD_SECTIONS, DEFAULT_CONTRACT_SETTINGS as C, adjustedCents, allowedContractTabs, dashboardFor, normalizeContractComm, normalizeDashboard, documentName, dueAlerts, endFromTerm, fillSubject, nextAnniversary, type AlertInput } from './contracts';
 
 const base: AlertInput = { today: '2026-10-19', stage: 'vigente', endAt: null, closureExpected: false, closureAt: null, guaranteeExpiresAt: null, adjustmentBaseDate: null, signedAt: '2025-01-10', activationAt: '2025-02-01', validatedAt: null, hasSignedContractDoc: true, provisioningDone: true, openSignatureSince: null };
 const kinds = (i: Partial<AlertInput>) => dueAlerts({ ...base, ...i }, C).map((a) => a.kind);
@@ -159,13 +159,39 @@ describe('central de atenção e painel executivo', () => {
 
 describe('abas e painel de contratos', () => {
   it('aba liberada se qualquer perfil libera, inclusive para a administração', () => {
-    const d = { vendedor: ['painel' as const, 'relatorios' as const], implantacao: ['painel' as const] };
+    const d = { vendedor: ['painel' as const, 'funil' as const], implantacao: ['painel' as const] };
     expect(allowedContractTabs(d, ['vendedor'])).not.toContain('painel');
     expect(allowedContractTabs(d, ['vendedor', 'supervisor'])).toContain('painel');
-    expect(allowedContractTabs(d, ['vendedor', 'implantacao'])).toContain('relatorios');
+    expect(allowedContractTabs(d, ['vendedor', 'implantacao'])).toContain('funil');
     expect(allowedContractTabs(d, ['vendedor', 'implantacao'])).not.toContain('painel');
     expect(allowedContractTabs(d, [])).toEqual([...CONTRACT_TABS]);
     expect(CONTRACT_TABS).not.toContain('modelos' as never); // parâmetros ficam em Configurações
+    expect(CONTRACT_TABS).not.toContain('relatorios' as never); // viraram seções do Painel
+  });
+  it('liberação por usuário vale no lugar da regra por perfil', () => {
+    const d = { vendedor: ['painel' as const] };
+    expect(allowedContractTabs(d, ['vendedor'], ['painel', 'lista'])).toEqual(['painel', 'lista']);
+    expect(allowedContractTabs({}, ['administrador'], [])).toEqual([]);
+    expect(allowedContractTabs(d, ['vendedor'], null)).not.toContain('painel');
+  });
+  it('painel por usuário: ordem e ocultas próprias, valores da empresa', () => {
+    const company = { ...normalizeDashboard(null), compactValues: false };
+    const own = dashboardFor(company, { order: ['comunicacoes', 'indicadores'], hidden: ['executivo', 'xpto'] });
+    expect(own.order.slice(0, 2)).toEqual(['comunicacoes', 'indicadores']);
+    expect(own.hidden).toEqual(['executivo']);
+    expect(own.compactValues).toBe(false);
+    expect(dashboardFor(company, null)).toBe(company);
+  });
+  it('comunicação: padrão repete o comportamento anterior e respeita os canais de cada tipo', () => {
+    const c = normalizeContractComm(null);
+    expect(c.renovacao).toEqual(['tarefa', 'email']);
+    expect(c.garantia).toEqual(['tarefa']);
+    expect(c.tarefa_vencida).toEqual(['email']);
+    expect(normalizeContractComm(null, false).resumo_diario).toEqual([]);
+    const x = normalizeContractComm({ garantia: ['whatsapp', 'sistema', 'fax'], tarefa_criada: ['tarefa', 'sistema'], resumo_diario: ['whatsapp'] });
+    expect(x.garantia).toEqual(['whatsapp', 'sistema']);
+    expect(x.tarefa_criada).toEqual(['sistema']);
+    expect(x.resumo_diario).toEqual([]);
   });
   it('painel: completa seções que faltam e ignora as desconhecidas', () => {
     // ordem gravada num arranjo anterior volta ao padrão novo; as ocultas ficam
@@ -176,7 +202,8 @@ describe('abas e painel de contratos', () => {
     expect([...n.order].sort()).toEqual([...DASHBOARD_SECTIONS].sort());
     expect(n.hidden).toEqual(['clientes']);
     expect(n.compactValues).toBe(false);
-    expect(normalizeDashboard(null).order.slice(-2)).toEqual(['faturamento', 'executivo']);
+    expect(normalizeDashboard(null).order.slice(-6, -4)).toEqual(['faturamento', 'executivo']);
+    expect(normalizeDashboard(null).order.slice(-4)).toEqual(['comunicacoes', 'relatorio', 'vencem_mes', 'indicadores_link']);
   });
 });
 

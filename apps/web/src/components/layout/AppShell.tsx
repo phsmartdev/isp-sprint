@@ -49,15 +49,12 @@ const NAV: NavEntry[] = [
     { to: '/contracts?t=painel', label: 'Painel', module: 'contratos', contractTab: 'painel' },
     { to: '/contracts?t=atencao', label: 'Central de atenção', module: 'contratos', contractTab: 'atencao' },
     { to: '/contracts?t=lista', label: 'Lista de contratos', module: 'contratos', contractTab: 'lista' },
-    { to: '/contracts?t=comunicacoes', label: 'Comunicações', module: 'contratos', contractTab: 'comunicacoes' },
     { to: '/contracts?t=funil', label: 'Funil', module: 'contratos', contractTab: 'funil' },
     { to: '/contracts?t=atestados', label: 'Atestados', module: 'contratos', contractTab: 'atestados' },
     { to: '/contracts?t=atas', label: 'Atas de Registro de Preço', module: 'contratos', contractTab: 'atas', feature: 'contratos.atas' },
     { to: '/contracts?t=empenhos', label: 'Controle de Empenhos', module: 'contratos', contractTab: 'empenhos' },
     { to: '/contracts?t=calendario', label: 'Calendário', module: 'contratos', contractTab: 'calendario' },
-    { to: '/contracts?t=relatorios', label: 'Relatórios', module: 'contratos', contractTab: 'relatorios' },
-    // mesmo quadro do Comercial (é o mesmo time): sem quadro próprio de Contratos
-    { to: '/quadro/comercial', label: 'Quadro de Tarefas', module: 'atividades', feature: 'crm.quadro_tarefas' },
+    // Relatórios e Comunicações ficam dentro do Painel; tarefas de contratos ficam no Quadro do Comercial (mesmo time)
   ] },
   { to: '/pessoas', label: 'Pessoas & Gestão', icon: <UsersRound className={ICON} />, module: 'pessoas', feature: 'pessoas_cultura.experiencia' },
   { key: 'sucesso', label: 'Sucesso do Cliente', icon: <HeartHandshake className={ICON} />, children: [

@@ -102,22 +102,30 @@ export type ContractSettings = typeof DEFAULT_CONTRACT_SETTINGS & { financeEmail
 // ------------------------------------------------------------------ abas e painel
 /** Abas da Gestão de Contratos, na ordem do menu. Cada aba é uma permissão por perfil (Configurações → Módulos e liberação → Contratos). */
 /** Telas do módulo. Parâmetros (modelos, responsabilidades) ficam em Configurações, não aqui (04/11/2026). */
-export const CONTRACT_TABS = ['painel', 'atencao', 'lista', 'comunicacoes', 'funil', 'atestados', 'atas', 'empenhos', 'calendario', 'relatorios'] as const;
+/**
+ * Relatórios e Comunicações deixaram de ser abas em 30/11/2026: viraram seções do Painel (liberadas por usuário).
+ * O Quadro de Tarefas também saiu do módulo: as tarefas de contratos ficam no quadro do Comercial (mesmo time).
+ */
+export const CONTRACT_TABS = ['painel', 'atencao', 'lista', 'funil', 'atestados', 'atas', 'empenhos', 'calendario'] as const;
 export type ContractTab = (typeof CONTRACT_TABS)[number];
 export const CONTRACT_TAB_LABELS: Record<ContractTab, string> = {
-  atencao: 'Central de atenção', painel: 'Painel', funil: 'Funil', lista: 'Lista de contratos', comunicacoes: 'Comunicações', atestados: 'Atestados',
-  atas: 'Atas de registro de preços', empenhos: 'Controle de Empenhos', calendario: 'Calendário', relatorios: 'Relatórios',
+  atencao: 'Central de atenção', painel: 'Painel', funil: 'Funil', lista: 'Lista de contratos', atestados: 'Atestados',
+  atas: 'Atas de registro de preços', empenhos: 'Controle de Empenhos', calendario: 'Calendário',
 };
 /** Abas que viram submenu de Gestão de Contratos na barra lateral; as demais ficam juntas no item "Contratos". */
-export const CONTRACT_MENU_TABS = ['painel', 'atencao', 'lista', 'comunicacoes', 'funil', 'atestados', 'atas', 'empenhos', 'calendario', 'relatorios'] as const satisfies readonly ContractTab[];
+export const CONTRACT_MENU_TABS = ['painel', 'atencao', 'lista', 'funil', 'atestados', 'atas', 'empenhos', 'calendario'] as const satisfies readonly ContractTab[];
 export const isContractTab = (t: unknown): t is ContractTab => CONTRACT_TABS.includes(t as ContractTab);
 /** Abas negadas por perfil (chave = perfil). Sem registro = todas liberadas, como antes. */
 export type ContractTabAccess = Partial<Record<string, ContractTab[]>>;
+/** Liberação por usuário (chave = id do usuário): lista exata dos subitens liberados. Sem registro = segue o perfil. */
+export type ContractUserTabs = Partial<Record<string, ContractTab[]>>;
 /**
  * Abas que a pessoa vê: liberada se QUALQUER perfil dela libera (mesma regra do maior nível na matriz).
+ * Se a pessoa tem liberação própria (por usuário), ela vale no lugar da regra por perfil.
  * Vale para todos, inclusive a administração: a configuração fica em Configurações, fora das abas.
  */
-export function allowedContractTabs(denied: ContractTabAccess, profiles: string[]): ContractTab[] {
+export function allowedContractTabs(denied: ContractTabAccess, profiles: string[], own?: readonly ContractTab[] | null): ContractTab[] {
+  if (own) return CONTRACT_TABS.filter((t) => own.includes(t));
   if (!profiles.length) return [...CONTRACT_TABS];
   return CONTRACT_TABS.filter((t) => profiles.some((p) => !(denied[p] ?? []).includes(t)));
 }
@@ -127,7 +135,7 @@ export function allowedContractTabs(denied: ContractTabAccess, profiles: string[
  * Seções do Painel. Perfil da carteira, estratificações e o gráfico de vencimentos em 12 meses saíram em 04/11/2026:
  * não ajudavam a decidir nem a operar. No lugar entrou "Operação" (o que exige ação).
  */
-export const DASHBOARD_SECTIONS = ['indicadores', 'risco', 'desempenho', 'saude', 'acao', 'vencimentos', 'reajustes', 'clientes', 'etapas', 'faturamento', 'executivo'] as const;
+export const DASHBOARD_SECTIONS = ['indicadores', 'risco', 'desempenho', 'saude', 'acao', 'vencimentos', 'reajustes', 'clientes', 'etapas', 'faturamento', 'executivo', 'comunicacoes', 'relatorio', 'vencem_mes', 'indicadores_link'] as const;
 export type DashboardSection = (typeof DASHBOARD_SECTIONS)[number];
 export const DASHBOARD_SECTION_LABELS: Record<DashboardSection, string> = {
   indicadores: 'Indicadores (total, MRR, vencendo em 30/60/90 dias, receita em risco)',
@@ -141,7 +149,21 @@ export const DASHBOARD_SECTION_LABELS: Record<DashboardSection, string> = {
   etapas: 'Etapas, próximos vencimentos e notificações',
   faturamento: 'Faturamento por tipo no período',
   executivo: 'Visão executiva (carteira, backlog e dependência dos maiores clientes)',
+  comunicacoes: 'Comunicações: aprovações e envios das esteiras de comunicação',
+  relatorio: 'Relatório completo da carteira (impressão e planilha)',
+  vencem_mes: 'Relatório de contratos que vencem no mês (planilha)',
+  indicadores_link: 'Atalho para os indicadores contratuais (Inteligência)',
 };
+/** Seções que vieram das antigas abas Comunicações e Relatórios. */
+export const DASHBOARD_REPORT_SECTIONS = ['comunicacoes', 'relatorio', 'vencem_mes', 'indicadores_link'] as const satisfies readonly DashboardSection[];
+/** Painel por usuário (chave = id do usuário): ordem e seções ocultas próprias. Sem registro = segue o padrão da empresa. */
+export type ContractUserDashboards = Partial<Record<string, { order: DashboardSection[]; hidden: DashboardSection[] }>>;
+/** Painel efetivo de uma pessoa: o padrão da empresa, com a ordem e as seções do usuário quando houver. */
+export function dashboardFor(company: DashboardConfig, own?: { order: unknown; hidden: unknown } | null): DashboardConfig {
+  if (!own) return company;
+  const n = normalizeDashboard({ order: own.order, hidden: own.hidden, layout: DASHBOARD_LAYOUT });
+  return { ...company, order: n.order, hidden: n.hidden };
+}
 export type DashboardConfig = { order: DashboardSection[]; hidden: DashboardSection[]; compactValues: boolean; layout?: number };
 /** Versão do arranjo padrão: ordem gravada antes desta versão volta ao padrão novo (as seções ocultas são mantidas). */
 export const DASHBOARD_LAYOUT = 3;
@@ -180,6 +202,64 @@ export const ALERT_LABELS: Record<AlertKind, string> = {
   sem_empenho: 'Sem empenho com saldo',
   relatorio_mensal: 'Relatório mensal a enviar',
 };
+
+// ------------------------------------------------------------------ parametrização da comunicação
+/**
+ * Canais de comunicação da ferramenta: aviso no sistema (sino do topo), e-mail (SMTP/Gmail configurado),
+ * WhatsApp (Z-API) e tarefa no Quadro do Comercial. Cada tipo de alerta/notificação escolhe os seus (30/11/2026).
+ */
+export const NOTICE_CHANNELS = ['sistema', 'email', 'whatsapp', 'tarefa'] as const;
+export type NoticeChannel = (typeof NOTICE_CHANNELS)[number];
+export const NOTICE_CHANNEL_LABELS: Record<NoticeChannel, string> = { sistema: 'Aviso no sistema', email: 'E-mail', whatsapp: 'WhatsApp', tarefa: 'Tarefa' };
+export const NOTICE_CHANNEL_HINTS: Record<NoticeChannel, string> = {
+  sistema: 'Sino do topo da tela, com link para o contrato.',
+  email: 'Pelo servidor de e-mail (SMTP) configurado em Configurações.',
+  whatsapp: 'Pela Z-API (Configurações → Integrações), para o WhatsApp do cadastro do usuário.',
+  tarefa: 'Cria a tarefa para quem executa (aparece no Quadro de Tarefas do Comercial).',
+};
+/** Avisos das atividades de contrato (matriz de responsabilidades). */
+export const COMM_TASK_EVENTS = ['tarefa_criada', 'tarefa_vence_em_breve', 'tarefa_vencida', 'tarefa_devolvida', 'tarefa_concluida', 'tarefa_escalada'] as const;
+export type CommTaskEvent = (typeof COMM_TASK_EVENTS)[number];
+/** Tudo o que a Gestão de Contratos comunica: alertas do monitoramento, avisos das atividades e o resumo diário. */
+export const CONTRACT_COMM_TYPES = [...ALERT_KINDS, ...COMM_TASK_EVENTS, 'resumo_diario'] as const;
+export type ContractCommType = (typeof CONTRACT_COMM_TYPES)[number];
+export const CONTRACT_COMM_GROUPS: { key: string; label: string; hint: string; types: readonly ContractCommType[] }[] = [
+  { key: 'alertas', label: 'Alertas do monitoramento diário', hint: 'Gerados pela rotina das 7h a partir dos prazos acima. Desligar todos os canais mantém o alerta na Central de atenção, sem avisar ninguém.', types: ALERT_KINDS },
+  { key: 'atividades', label: 'Avisos das atividades de contrato', hint: 'Quem recebe sai da matriz de responsabilidades. Vale para os usuários; atores externos recebem pelos canais do cadastro deles.', types: COMM_TASK_EVENTS },
+  { key: 'resumo', label: 'Resumo', hint: '', types: ['resumo_diario'] },
+];
+export const CONTRACT_COMM_LABELS: Record<ContractCommType, string> = {
+  ...ALERT_LABELS,
+  tarefa_criada: 'Atividade criada', tarefa_vence_em_breve: 'Atividade perto de vencer', tarefa_vencida: 'Atividade vencida',
+  tarefa_devolvida: 'Atividade devolvida', tarefa_concluida: 'Atividade concluída', tarefa_escalada: 'Escalonamento por atraso',
+  resumo_diario: 'Resumo diário da central de atenção',
+};
+/** Canais que fazem sentido para cada tipo (tarefa só existe para alertas; o resumo diário é por e-mail). */
+export function commChannelsAllowed(t: ContractCommType): readonly NoticeChannel[] {
+  if (t === 'resumo_diario') return ['email'];
+  if ((COMM_TASK_EVENTS as readonly string[]).includes(t)) return ['sistema', 'email', 'whatsapp'];
+  return NOTICE_CHANNELS;
+}
+/** Alertas que já mandavam e-mail antes da parametrização (o padrão repete o comportamento anterior). */
+const ALERTS_WITH_EMAIL: readonly AlertKind[] = ['renovacao', 'encerramento_90', 'encerramento_30', 'consumo_acelerado', 'consumo_lento', 'saldo_baixo', 'esgotamento', 'empenho_baixo', 'sem_empenho', 'relatorio_mensal'];
+export type ContractCommConfig = Record<ContractCommType, NoticeChannel[]>;
+export const DEFAULT_CONTRACT_COMM: ContractCommConfig = Object.fromEntries(CONTRACT_COMM_TYPES.map((t) => [t,
+  t === 'resumo_diario' || (COMM_TASK_EVENTS as readonly string[]).includes(t) ? ['email']
+    : ALERTS_WITH_EMAIL.includes(t as AlertKind) ? ['tarefa', 'email'] : ['tarefa'],
+])) as ContractCommConfig;
+/** Lê a configuração gravada: tipos novos entram com o padrão; canais fora do permitido são descartados. */
+export function normalizeContractComm(v: unknown, dailyDigest?: boolean): ContractCommConfig {
+  const x = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const out = {} as ContractCommConfig;
+  for (const t of CONTRACT_COMM_TYPES) {
+    const ok = commChannelsAllowed(t);
+    const raw = x[t];
+    out[t] = Array.isArray(raw) ? [...new Set(raw.filter((c): c is NoticeChannel => ok.includes(c as NoticeChannel)))] : [...DEFAULT_CONTRACT_COMM[t]];
+  }
+  // o resumo diário nasceu como liga/desliga: sem parametrização gravada, segue o interruptor antigo
+  if (!Array.isArray(x.resumo_diario) && dailyDigest === false) out.resumo_diario = [];
+  return out;
+}
 
 export type AlertInput = {
   today: string;

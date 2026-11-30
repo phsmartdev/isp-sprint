@@ -6,7 +6,7 @@
  *  - GLPI e IXC não recebem avisos sociais (não é a finalidade deles).
  *  - Cada aviso tem chave de deduplicação; cada canal tentado fica registrado (notification_deliveries).
  */
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql } from 'drizzle-orm';
 import * as s from '../../db/schema';
 import type { DbOrTx } from '../../db/client';
 import type { Config } from '../../config';
@@ -109,9 +109,10 @@ export async function canSeePost(db: DbOrTx, post: { communityId: string | null 
 
 /** Avisos do módulo para o ícone do topo. */
 export async function myPeopleNotifications(db: DbOrTx, tenantId: string, userId: string, limit = 30, onlyBell = false) {
-  return db.select({ id: s.userNotifications.id, event: s.userNotifications.event, title: s.userNotifications.title, body: s.userNotifications.body, link: s.userNotifications.link, at: s.userNotifications.createdAt, readAt: s.userNotifications.readAt, author: s.users.name })
+  return db.select({ id: s.userNotifications.id, module: s.userNotifications.module, event: s.userNotifications.event, title: s.userNotifications.title, body: s.userNotifications.body, link: s.userNotifications.link, at: s.userNotifications.createdAt, readAt: s.userNotifications.readAt, author: s.users.name })
     .from(s.userNotifications).leftJoin(s.users, eq(s.users.id, s.userNotifications.actorId))
-    .where(and(eq(s.userNotifications.tenantId, tenantId), eq(s.userNotifications.userId, userId), onlyBell ? inArray(s.userNotifications.event, BELL_EVENTS) : undefined))
+    // o sino mostra marcações e comunicação institucional de Pessoas e os avisos da Gestão de Contratos (canal "Aviso no sistema")
+    .where(and(eq(s.userNotifications.tenantId, tenantId), eq(s.userNotifications.userId, userId), onlyBell ? or(inArray(s.userNotifications.event, BELL_EVENTS), eq(s.userNotifications.module, 'contratos')) : undefined))
     .orderBy(sql`${s.userNotifications.createdAt} desc`).limit(limit);
 }
 

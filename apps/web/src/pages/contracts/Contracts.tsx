@@ -1,5 +1,5 @@
 import { TvArea, TvBar, TvButton, useTvMode } from '../../features/TvMode';
-/** Gestão de Contratos: central de atenção, lista e modelos; painel, funil, atestados, atas, calendário e relatórios entram como submenus. */
+/** Gestão de Contratos: painel (com relatórios e comunicações), central de atenção, lista, funil, atestados, atas, empenhos e calendário como submenus. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,12 +16,10 @@ import { Modal, useToast } from '../../components/ui/overlay';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { ContractsDashboard } from '../../features/contracts/Dashboard';
 import { AttentionCenter } from '../../features/contracts/AttentionCenter';
-import { FullReport } from '../../features/contracts/FullReport';
 import { AtasTab } from '../../features/arp/AtasTab';
 import { CommitmentPortfolio } from '../../features/contracts/CommitmentPortfolio';
 import { CertificatesLibrary } from '../../features/contracts/ExecutionPanel';
 import { ContractLifeDrawer } from '../../features/contracts/ContractLife';
-import { CommApprovals } from '../../features/contracts/CommApprovals';
 import { DaysLeft, KIND_LABEL, MoneyRows, PendBadge, StageChip, errMsg, todayIso, type ContractRow } from '../../features/contracts/shared';
 
 type View = ContractTab;
@@ -217,40 +215,6 @@ function Calendario() {
   );
 }
 
-// ------------------------------------------------------------------ relatórios
-function Relatorios() {
-  const next = (() => { const n = new Date(); return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + 1, 1)).toISOString().slice(0, 7); })();
-  const [month, setMonth] = useState(next);
-  const q = useQuery({ queryKey: ['contracts', 'report', month], queryFn: () => api<{ items: (ContractRow & { renewal: string })[]; monthlyCents: number }>(`/contracts/reports/expiring${qs({ month })}`) });
-  return (
-    <div className="space-y-4">
-      <FullReport />
-      <section className="card p-5 print:hidden">
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-          <div><h2 className="text-lg font-bold text-ink">Contratos que vencem no mês</h2><p className="text-sm text-muted">Relatório mensal: por padrão, o mês seguinte.</p></div>
-          <div className="flex items-end gap-2">
-            <FormField label="Mês" htmlFor="rp-month"><Input id="rp-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></FormField>
-            <a className="inline-flex h-10 items-center gap-2 rounded-md border border-primary/60 bg-surface px-4 font-semibold text-primary hover:bg-primary-soft" href={`/api/v1/contracts/reports/expiring${qs({ month, format: 'csv' })}`} download><Download className="h-4 w-4" />Planilha (CSV)</a>
-          </div>
-        </div>
-        {q.isLoading ? <LoadingRows rows={3} /> : !q.data?.items.length ? <p className="py-4 text-sm text-muted">Nenhum contrato vence neste mês.</p> : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-sm">
-              <thead className="bg-surface-2 text-xs text-muted"><tr>{['Contrato', 'Cliente', 'Tipo', 'Término', 'Valor mensal', 'Responsável', 'Renovação'].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}</tr></thead>
-              <tbody>{q.data.items.map((r) => <tr key={r.id} className="border-t border-line"><td className="px-3 py-2"><Link className="font-semibold text-ink hover:underline" to={`/contracts/${r.id}`}>{r.number}</Link></td><td className="px-3 py-2">{r.clientName}</td><td className="px-3 py-2">{KIND_LABEL[r.kind]}</td><td className="num px-3 py-2">{fmtDate(r.endAt)}</td><td className="num px-3 py-2">{fmtBRL(r.monthlyCents)}</td><td className="px-3 py-2">{r.ownerName}</td><td className="px-3 py-2">{r.renewal}</td></tr>)}</tbody>
-              <tfoot><tr className="border-t border-line font-semibold"><td className="px-3 py-2" colSpan={4}>{q.data.items.length} contrato(s)</td><td className="num px-3 py-2">{fmtBRL(q.data.monthlyCents)}</td><td colSpan={2} /></tr></tfoot>
-            </table>
-          </div>
-        )}
-      </section>
-      <section className="card flex flex-wrap items-center justify-between gap-3 p-5">
-        <div><h2 className="font-bold text-ink">Indicadores contratuais</h2><p className="text-sm text-muted">Taxa de renovação, receita em risco, reajustes, garantias e tempo de implantação, com filtros, ficam em Inteligência → Contratos.</p></div>
-        <Link to="/intelligence?v=contratos" className="inline-flex h-10 items-center gap-2 rounded-md bg-primary px-4 font-semibold text-white hover:bg-primary-hover"><TrendingUp className="h-4 w-4" />Abrir indicadores</Link>
-      </section>
-    </div>
-  );
-}
-
 export function ContractsPage() {
   const nav = useNavigate();
   const { feature } = useAuth();
@@ -267,7 +231,7 @@ export function ContractsPage() {
   const shownTabs = mainTabs.map((t) => (t.key === 'atencao' && urgent ? { ...t, count: urgent } : t));
   const tvRef = useRef<HTMLDivElement>(null);
   const tv = useTvMode(tvRef);
-  const TV_TABS = tabs.filter((t) => ['atencao', 'painel', 'lista', 'atas', 'empenhos', 'funil', 'calendario', 'relatorios'].includes(t.key));
+  const TV_TABS = tabs.filter((t) => ['atencao', 'painel', 'lista', 'atas', 'empenhos', 'funil', 'calendario'].includes(t.key));
   return (
     <div className="w-full">
       <PageHeader
@@ -290,8 +254,6 @@ export function ContractsPage() {
       {view === 'empenhos' && <CommitmentPortfolio />}
       {view === 'funil' && <Funil />}
       {view === 'calendario' && <Calendario />}
-      {view === 'relatorios' && <Relatorios />}
-      {view === 'comunicacoes' && <CommApprovals />}
       </TvArea>
     </div>
   );

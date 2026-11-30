@@ -44,7 +44,7 @@ function ItemBody({ m }: { m: Mention }) {
       <p className="flex items-center gap-2 text-xs text-muted">
         {m.unread && <span className="h-2 w-2 shrink-0 rounded-circle bg-[#F5B400]" aria-label="não lida" />}
         {m.kind === 'aviso'
-          ? <span><span className="font-semibold text-ink">Pessoas & Gestão</span> · {fmtRelative(m.at)}</span>
+          ? <span><span className="font-semibold text-ink">{m.source.startsWith('contratos_') ? 'Gestão de Contratos' : 'Pessoas & Gestão'}</span> · {fmtRelative(m.at)}</span>
           : m.kind === 'gestao'
           ? <span>{m.author && <span className="font-semibold text-ink">{m.author} </span>}{TASK_TEXT[m.source] ?? 'Atualização de gestão'} · {fmtRelative(m.at)}</span>
           : m.kind === 'intervencao'

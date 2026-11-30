@@ -230,7 +230,17 @@ describe('consumo do contrato e empenho', () => {
     expect(['acelerado', 'no_ritmo']).toContain(k.indicator.pace);
     expect(k.commitments[0]).toMatchObject({ id: e1, used: 90_000, available: 10_000 });
     expect(k.monthly).toEqual([{ month: today.slice(0, 7), cents: 90_000 }]);
+    // parametrização da comunicação: esgotamento só como aviso no sistema (sem tarefa nem e-mail)
+    ok(await carlos.put('/admin/contract-comm', { channels: { esgotamento: ['sistema'] } }));
     const r1 = ok(await carlos.post('/contracts/alerts/run')).json();
+    const bell = ok(await lucas.get('/me/mentions')).json() as { items?: { title: string | null; source: string; contactName: string | null }[] } | { title: string | null; source: string; contactName: string | null }[];
+    const bellItems = Array.isArray(bell) ? bell : bell.items ?? [];
+    expect(bellItems.some((m) => m.source === 'contratos_alerta_esgotamento' && m.contactName === `/contracts/${pub.id}`)).toBe(true);
+    const made = await ctx.db.execute<{ n: number }>(sql`select count(*)::int as n from activities where contract_id = ${pub.id} and title like 'Saldo acaba antes da vigência%'`);
+    expect(made.rows[0]!.n).toBe(0);
+    const emp = await ctx.db.execute<{ n: number }>(sql`select count(*)::int as n from activities where contract_id = ${pub.id} and title like 'Empenho perto do fim%'`);
+    expect(emp.rows[0]!.n).toBeGreaterThan(0); // os demais alertas seguem o padrão (com tarefa)
+    ok(await carlos.put('/admin/contract-comm', { channels: { esgotamento: ['tarefa', 'email'] } }));
     const kinds = async () => ((await carlos.get(`/contracts/${pub.id}`)).json().alerts as { kind: string; status: string }[]).filter((a) => a.status === 'aberto').map((a) => a.kind);
     let open = await kinds();
     expect(open).toEqual(expect.arrayContaining(['esgotamento', 'empenho_baixo']));

@@ -7,6 +7,7 @@ import {
   BILLING_TYPES, BILLING_TYPE_LABELS, CONTRACT_KINDS, CONTRACT_STAGES, CONTRACT_STAGE_LABELS, CONTRACT_TABS, DASHBOARD_SECTIONS, DEFAULT_CONTRACT_SETTINGS, LEGAL_REGIMES, ALERT_LABELS, PROFILE_KEYS,
   SEGMENT_LABELS, addDays, annualValueCents, backlogCents, concentration, daysBetween, revenueAtRisk, endFromTerm, ledgerTotals, nextAnniversary, recurringBilledInPeriod, HEALTH_STATES, adjustmentsDue, contractHealth, contractPerformance, expiringPlan, healthSummary, pareto, renewalState, type AlertKind, type Segment,
   SECTOR_KEY, CONTRACT_ITEM_KINDS, itemKindOf, contractItemFromOpportunity, contractValuesFromItems, reportTermsIssues, type ReportTerms,
+  CONTRACT_COMM_TYPES, NOTICE_CHANNELS, dashboardFor, normalizeContractComm,
 } from '@isp/domain';
 import { deliveryErrors, DELIVERY_MAX_COLUMNS, DELIVERY_MAX_ROWS } from '@isp/domain';
 import { ZenithBody, syncZenithSlas } from './zenith';
@@ -23,9 +24,10 @@ import { usersWithModule } from '../services/moduleAccess';
 import { audit } from '../services/audit';
 import { level } from '../services/scope';
 import { oppVisibility } from '../services/opportunities';
-import { brl } from '../services/email';
+import { brl, smtpConfig } from '../services/email';
+import { zapiCfg } from '../services/contractNotify';
 import {
-  addEvent, contractScope, contractSettingsOf, contractSummary, contractTabsOf, contractViewOf, createTask, currentVersion, hasSector, isAdmin, loadContract, mailTo,
+  addEvent, contractCommOf, contractScope, contractSettingsOf, contractSummary, contractTabsOf, contractViewOf, createTask, currentVersion, hasSector, isAdmin, loadContract, mailTo,
   newVersion, openPendencies, openProcess, requireContractTab, sectorOwners, setStage, userById, type ContractRow, type VersionPatch,
 } from '../services/contracts';
 import { runContractAlerts } from '../services/contractAlerts';
@@ -610,7 +612,7 @@ export const contractRoutes = [
     module: 'contratos',
     query: z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).optional(), format: z.enum(['json', 'csv']).default('json') }),
     handler: async ({ app, auth, query, reply }) => {
-      await requireContractTab(app.db, auth, 'relatorios');
+      await requireContractTab(app.db, auth, 'painel');
       if (query.format === 'csv') { requireAction(auth, 'exportar'); requireAction(auth, 'ver_financeiro', 'A planilha inclui valores financeiros que seu perfil não vê.'); }
       const now = new Date();
       const month = query.month ?? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
@@ -640,7 +642,7 @@ export const contractRoutes = [
     module: 'contratos',
     query: z.object({ from: day.optional(), to: day.optional(), status: z.enum(['ativos', 'encerrados', 'todos']).default('todos'), billingType: z.enum(BILLING_TYPES).optional(), kind: z.enum(CONTRACT_KINDS).optional(), stage: z.enum(CONTRACT_STAGES).optional(), ownerId: uuid.optional(), format: z.enum(['json', 'csv']).default('json') }),
     handler: async ({ app, auth, query, reply }) => {
-      await requireContractTab(app.db, auth, 'relatorios');
+      await requireContractTab(app.db, auth, 'painel');
       if (query.format === 'csv') { requireAction(auth, 'exportar'); requireAction(auth, 'ver_financeiro', 'A planilha inclui valores financeiros que seu perfil não vê.'); }
       const today = new Date().toISOString().slice(0, 10);
       const from = query.from ?? `${today.slice(0, 4)}-01-01`, to = query.to ?? today;
@@ -1078,7 +1080,10 @@ export const contractRoutes = [
     summary: 'Abas da Gestão de Contratos liberadas para a pessoa (por perfil) e a configuração do Painel',
     tag: 'Contratos',
     module: 'contratos',
-    handler: async ({ app, auth }) => ({ tabs: await contractTabsOf(app.db, auth), dashboard: (await contractViewOf(app.db, auth.tenantId)).dashboard }),
+    handler: async ({ app, auth }) => {
+      const v = await contractViewOf(app.db, auth.tenantId);
+      return { tabs: await contractTabsOf(app.db, auth), dashboard: dashboardFor(v.dashboard, v.userDashboards[auth.userId] ?? null), ownDashboard: !!v.userDashboards[auth.userId] };
+    },
   }),
   defineRoute({
     method: 'GET',
@@ -1106,6 +1111,63 @@ export const contractRoutes = [
       await app.db.insert(s.contractSettings).values({ tenantId: auth.tenantId, settings: patch, updatedBy: auth.userId }).onConflictDoUpdate({ target: s.contractSettings.tenantId, set: { settings: sql`${s.contractSettings.settings} || ${JSON.stringify(patch)}::jsonb`, updatedBy: auth.userId, updatedAt: new Date() } });
       await audit(app.db, req, { action: 'contract.view', entityType: 'tenant', entityId: auth.tenantId, metadata: { from: before, to: patch } });
       return contractViewOf(app.db, auth.tenantId);
+    },
+  }),
+  defineRoute({
+    method: 'PUT',
+    url: '/admin/contract-view/users/:userId',
+    summary: 'Liberação de um usuário na Gestão de Contratos: subitens do menu e informações do Painel (null = segue o padrão). Auditado',
+    tag: 'Contratos',
+    module: 'configuracoes',
+    min: 'total',
+    params: z.object({ userId: uuid }),
+    body: z.object({
+      tabs: z.array(z.enum(CONTRACT_TABS)).max(CONTRACT_TABS.length).nullable(),
+      dashboard: z.object({ order: z.array(z.enum(DASHBOARD_SECTIONS)).max(DASHBOARD_SECTIONS.length), hidden: z.array(z.enum(DASHBOARD_SECTIONS)).max(DASHBOARD_SECTIONS.length) }).nullable(),
+    }),
+    handler: async ({ app, auth, params, body, req }) => {
+      const [u] = await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(and(eq(s.users.id, params.userId), eq(s.users.tenantId, auth.tenantId))).limit(1);
+      if (!u) throw notFound('Usuário não encontrado.');
+      const before = await contractViewOf(app.db, auth.tenantId);
+      const userTabs = { ...before.userTabs };
+      const userDashboards = { ...before.userDashboards };
+      if (body.tabs) userTabs[u.id] = [...new Set(body.tabs)]; else delete userTabs[u.id];
+      if (body.dashboard) userDashboards[u.id] = { order: [...new Set(body.dashboard.order)], hidden: [...new Set(body.dashboard.hidden)] }; else delete userDashboards[u.id];
+      const patch = { userTabs, userDashboards };
+      // grava o mapa inteiro (|| do jsonb substitui as chaves de primeiro nível): remover um usuário funciona
+      await app.db.insert(s.contractSettings).values({ tenantId: auth.tenantId, settings: patch, updatedBy: auth.userId }).onConflictDoUpdate({ target: s.contractSettings.tenantId, set: { settings: sql`${s.contractSettings.settings} || ${JSON.stringify(patch)}::jsonb`, updatedBy: auth.userId, updatedAt: new Date() } });
+      await audit(app.db, req, { action: 'contract.view_user', entityType: 'user', entityId: u.id, metadata: { name: u.name, from: { tabs: before.userTabs[u.id] ?? null, dashboard: before.userDashboards[u.id] ?? null }, to: body } });
+      return contractViewOf(app.db, auth.tenantId);
+    },
+  }),
+  defineRoute({
+    method: 'GET',
+    url: '/admin/contract-comm',
+    summary: 'Parametrização da comunicação de contratos: canais (sistema, e-mail, WhatsApp, tarefa) de cada tipo de alerta e notificação',
+    tag: 'Contratos',
+    module: 'configuracoes',
+    min: 'total',
+    handler: async ({ app, auth }) => {
+      const [channels, smtp, zapi] = await Promise.all([contractCommOf(app.db, auth.tenantId), smtpConfig(app.db, auth.tenantId), zapiCfg(app.db, auth.tenantId)]);
+      return { channels, available: { sistema: true, email: !!smtp, whatsapp: !!zapi, tarefa: true } };
+    },
+  }),
+  defineRoute({
+    method: 'PUT',
+    url: '/admin/contract-comm',
+    summary: 'Salva os canais de cada tipo de alerta e notificação de contratos (auditado)',
+    tag: 'Contratos',
+    module: 'configuracoes',
+    min: 'total',
+    body: z.object({ channels: z.record(z.enum(CONTRACT_COMM_TYPES), z.array(z.enum(NOTICE_CHANNELS)).max(NOTICE_CHANNELS.length)) }),
+    handler: async ({ app, auth, body, req }) => {
+      const before = await contractCommOf(app.db, auth.tenantId);
+      const channels = normalizeContractComm({ ...before, ...body.channels });
+      // o resumo diário continua obedecendo ao interruptor antigo (dailyDigest), mantido em sincronia
+      const patch = { commChannels: channels, dailyDigest: channels.resumo_diario.includes('email') };
+      await app.db.insert(s.contractSettings).values({ tenantId: auth.tenantId, settings: patch, updatedBy: auth.userId }).onConflictDoUpdate({ target: s.contractSettings.tenantId, set: { settings: sql`${s.contractSettings.settings} || ${JSON.stringify(patch)}::jsonb`, updatedBy: auth.userId, updatedAt: new Date() } });
+      await audit(app.db, req, { action: 'contract.comm', entityType: 'tenant', entityId: auth.tenantId, metadata: { from: before, to: channels } });
+      return { channels };
     },
   }),
 ];

@@ -19,6 +19,7 @@ import { decryptSecret, sendAlert } from './email';
 import { publicLink } from './alerts';
 import { integrationRow } from './integrations';
 import { sendZapiText, waPhone } from './whatsapp';
+import { contractCommOf } from './contracts';
 
 export async function notifyRulesOf(db: DbOrTx, tenantId: string): Promise<NotifyRules> {
   const [r] = await db.select({ settings: s.contractSettings.settings }).from(s.contractSettings).where(eq(s.contractSettings.tenantId, tenantId)).limit(1);
@@ -120,9 +121,13 @@ export async function notifyTask(db: DbOrTx, config: Config, taskId: string, eve
     const [task] = await db.select().from(s.activities).where(eq(s.activities.id, taskId)).limit(1);
     if (!task || !task.contractId || task.deletedAt) return { sent: 0 };
     const rules = await notifyRulesOf(db, task.tenantId);
+    // canais deste evento para os usuários (Configurações → Contratos → Comunicação); atores externos seguem o cadastro deles
+    const allowed = (await contractCommOf(db, task.tenantId))[`tarefa_${event}` as const] ?? [];
+    const userChannels = allowed.filter((c): c is 'email' | 'whatsapp' => c === 'email' || c === 'whatsapp');
     let recipients: Recipient[];
     if (event === 'escalada') recipients = opts.escalationRole ? await holdersOf(db, task.tenantId, [opts.escalationRole], null) : [];
     else recipients = await recipientsFor(db, task, opts.letters ?? rules.events[event]);
+    recipients = recipients.map((r) => (r.kind === 'user' ? { ...r, channels: userChannels } : r));
     if (!recipients.length) return { sent: 0 };
     const [ctr] = await db.select({ code: s.contracts.code, client: s.contacts.name }).from(s.contracts).innerJoin(s.contacts, eq(s.contacts.id, s.contracts.contactId)).where(eq(s.contracts.id, task.contractId)).limit(1);
     const row = raciRow(task.raciKey);
@@ -130,6 +135,16 @@ export async function notifyTask(db: DbOrTx, config: Config, taskId: string, eve
     const title = `${label} — ${task.title}`;
     const zapi = recipients.some((r) => r.channels.includes('whatsapp')) ? await zapiCfg(db, task.tenantId) : null;
     let sent = 0;
+    if (allowed.includes('sistema')) {
+      const users = [...new Map(recipients.filter((r) => r.kind === 'user').map((r) => [r.id, r])).values()];
+      if (users.length) {
+        const rows = await db.insert(s.userNotifications).values(users.map((r) => ({
+          tenantId: task.tenantId, userId: r.id, module: 'contratos', event: `tarefa_${event}`, title: title.slice(0, 200),
+          body: `CT-${ctr?.code ?? ''} · ${ctr?.client ?? ''}`.slice(0, 300), link: `/contracts/${task.contractId}`, dedupeKey: `ctt:${task.id}:${event}:${opts.cycle ?? ''}`,
+        }))).onConflictDoNothing().returning({ id: s.userNotifications.id });
+        sent += rows.length;
+      }
+    }
     for (const r of recipients) {
       for (const channel of r.channels) {
         const token = randomBytes(24).toString('base64url');
