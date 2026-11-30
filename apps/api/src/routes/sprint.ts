@@ -388,24 +388,7 @@ export const sprintRoutes = [
     },
   }),
 
-  defineRoute({
-    method: 'GET',
-    url: '/opportunities/:id/emails',
-    summary: 'E-mails enviados a partir desta oportunidade',
-    tag: 'Sprint',
-    module: 'oportunidades',
-    params: IdParams,
-    handler: async ({ app, auth, params }) => {
-      await loadOpportunity(app.db, auth, params.id);
-      const items = await app.db
-        .select({ id: s.emailMessages.id, kind: s.emailMessages.kind, to: s.emailMessages.toAddress, subject: s.emailMessages.subject, status: s.emailMessages.status, error: s.emailMessages.error, createdAt: s.emailMessages.createdAt })
-        .from(s.emailMessages)
-        .where(and(eq(s.emailMessages.opportunityId, params.id), eq(s.emailMessages.tenantId, auth.tenantId)))
-        .orderBy(asc(s.emailMessages.createdAt));
-      return { items };
-    },
-  }),
-
+  // GET /opportunities/:id/emails passou para routes/mail.ts (aba E-mail: origem, conversas e enviados)
   defineRoute({
     method: 'POST',
     url: '/opportunities/:id/attachments/:aid/whatsapp',

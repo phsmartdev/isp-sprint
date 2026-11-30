@@ -17,7 +17,7 @@ type Res = { contracts: Ctr[]; reserved: { contractId: string; lineId: string; q
 const num = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
 const parse = (s: string) => { const n = Number(s.replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
 
-export function ContractItemsBox({ opp }: { opp: Opportunity }) {
+export function ContractItemsBox({ opp, always = false }: { opp: Opportunity; /** consumo de contrato: mostra a seção mesmo sem contrato com itens */ always?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: ['opp-contract-items', opp.id], queryFn: () => api<Res>(`/opportunities/${opp.id}/contract-items`) });
@@ -40,14 +40,25 @@ export function ContractItemsBox({ opp }: { opp: Opportunity }) {
       if ((ctr?.lines ?? []).some((l) => (qty[l.id] ?? '').trim() && Number.isNaN(parse(qty[l.id]!)))) throw new Error('Quantidade inválida.');
       return api(`/opportunities/${opp.id}/contract-items`, { method: 'PUT', body: { contractId: contractId || null, lines } });
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['opp-contract-items', opp.id] }); toast({ tone: 'success', message: contractId ? 'Itens reservados: saem do saldo do contrato quando a venda fechar' : 'Reserva liberada' }); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['opp-contract-items', opp.id] }); qc.invalidateQueries({ queryKey: ['opportunity', opp.id] }); toast({ tone: 'success', message: contractId ? 'Itens reservados: saem do saldo do contrato quando a venda fechar' : 'Reserva liberada' }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
-  if (!q.data || (!q.data.contracts.length && !q.data.reserved.length)) return null;
+  if (!q.data) return null;
+  if (!q.data.contracts.length && !q.data.reserved.length) {
+    if (!always) return null;
+    const legacy = typeof opp.custom?.objeto_item === 'string' ? opp.custom.objeto_item : null;
+    return (
+      <section className="mt-4 border border-line bg-surface-2 p-3" aria-labelledby="ci-h">
+        <h3 id="ci-h" className="text-sm font-bold text-ink">Itens do contrato a consumir</h3>
+        <p className="mt-1 text-sm text-muted">Este cliente ainda não tem contrato ativo com itens cadastrados. Cadastre os itens no contrato (Gestão de Contratos → Controle de Empenhos) para escolher daqui o que esta venda consome.</p>
+        {legacy && <p className="mt-2 whitespace-pre-line text-sm text-text"><span className="block text-xs text-muted">Registrado antes:</span>{legacy}</p>}
+      </section>
+    );
+  }
   const locked = q.data.locked;
   return (
     <section className="mt-4 rounded-md border border-[#0E7490]/40 bg-surface-2 p-3" aria-labelledby="ci-h">
-      <h3 id="ci-h" className="text-sm font-bold text-ink">Itens do contrato (empenho)</h3>
+      <h3 id="ci-h" className="text-sm font-bold text-ink">{always ? 'Itens do contrato a consumir' : 'Itens do contrato (empenho)'}</h3>
       <p className="mt-1 text-xs text-muted">{locked ? 'Venda encerrada: os itens abaixo já foram lançados no Controle de Empenhos do contrato.' : 'Este cliente tem contrato com itens e empenhos. Adicione os itens e quanto desta venda sai de cada um: o saldo fica reservado agora e vira medição quando a venda fechar.'}</p>
       <div className="mt-2 space-y-2">
         <FormField label="Contrato" htmlFor="ci-c"><Select id="ci-c" value={contractId} disabled={locked} onChange={(e) => setContractId(e.target.value)}><option value="">Não usar itens de contrato</option>{q.data.contracts.map((c) => <option key={c.id} value={c.id}>{c.number} · {c.object.slice(0, 60)}</option>)}</Select></FormField>

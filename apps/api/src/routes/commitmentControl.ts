@@ -726,6 +726,13 @@ export const commitmentControlRoutes = [
         }
         await addEvent(tx, auth.tenantId, ct.id, auth.userId, 'empenho', `OP-${o.code} reservou ${items.length} item(ns) do contrato.`, { opportunityId: o.id });
       }
+      // "Objeto ou item contratual" do consumo de contrato passa a ser a lista dos itens escolhidos (relatórios e proposta leem este campo)
+      let objeto: string | null = null;
+      if (body.contractId && body.lines.length) {
+        const d = await controlData(tx, body.contractId);
+        objeto = body.lines.map((l) => { const x = d.raw.lines.find((y) => y.id === l.lineId); return x ? `${x.itemNumber ? `${x.itemNumber} · ` : ''}${x.description} — ${l.qty.toLocaleString('pt-BR')} ${x.unit}` : null; }).filter(Boolean).join('\n').slice(0, 5000) || null;
+      }
+      await tx.update(s.opportunities).set({ custom: sql`coalesce(${s.opportunities.custom}, '{}'::jsonb) || ${JSON.stringify({ objeto_item: objeto })}::jsonb` }).where(eq(s.opportunities.id, o.id));
       await tx.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: o.id, type: 'contrato_itens', actorId: auth.userId, payload: { contractId: body.contractId, lines: body.lines.length } });
       await audit(tx, req, { action: 'opportunity.contract_items', entityType: 'opportunity', entityId: o.id, metadata: body });
       return { ok: true };

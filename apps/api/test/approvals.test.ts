@@ -189,7 +189,8 @@ describe('configurações e WhatsApp', () => {
     expect(toCarlos.body.message).toContain(`OP-`);
     const chat = ok(await lucas.get(`/opportunities/${o.id}/chat`)).json().items;
     expect(chat.at(-1).body).toContain('WhatsApp para Carlos Silva.');
-    expect(chat.at(-1).body).toContain('sem número no cadastro'); // outros aprovadores sem WhatsApp
+    // fluxo padrão (30/11): vai para a Gerência, mesmo sem desconto; a supervisão não recebe o aviso
+    expect(chat.at(-1).body).not.toContain('Ana');
     ok(await carlos.put('/admin/approval-settings', st));
     ok(await carlos.put('/admin/integrations/zapi', { enabled: false, config: { instanceId: 'INSTAPR' }, secrets: {} }));
   });

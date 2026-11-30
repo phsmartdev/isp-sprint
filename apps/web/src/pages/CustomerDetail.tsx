@@ -211,10 +211,10 @@ export function CustomerDetailPage() {
             ...(can('contratos') ? [{ key: 'contratos', label: 'Contratos' }, { key: 'medicao', label: 'Medição' }] : []),
             ...(can('projetos') ? [{ key: 'projetos', label: 'Tarefas e projetos' }] : []),
             { key: 'evolucao', label: 'Evolução' },
-            { key: 'financeiro', label: 'Financeiro' },
+            ...(feature('crm.conta_financeiro') ? [{ key: 'financeiro', label: 'Financeiro' }] : []),
             { key: 'atendimentos', label: 'Atendimentos/OS' },
             ...(c.segment !== 'residencial' ? [{ key: 'stakeholders', label: 'Stakeholders' }, { key: 'relacoes', label: 'Contas relacionadas' }] : []),
-            { key: 'brindes', label: 'Brindes' },
+            ...(feature('crm.conta_brindes') ? [{ key: 'brindes', label: 'Brindes' }] : []),
             { key: 'apoio', label: 'Comentários e apoio' },
           ]} />
         </div>
@@ -266,10 +266,10 @@ export function CustomerDetailPage() {
             </ul>
           ))}
           {tab === 'atividades' && (!can('atividades') ? <p className="text-sm text-muted">Seu perfil não tem acesso ao módulo Atividades.</p> : acts.isLoading ? <LoadingRows rows={3} /> : acts.data?.items.length ? <ul className="divide-y divide-line">{acts.data.items.map((a) => <ActivityRow key={a.id} a={a} showOwner compact />)}</ul> : <EmptyState title="Nenhuma interação registrada" />)}
-          {tab === 'financeiro' && (action('ver_financeiro') ? <IxcFinance contactId={c.id} /> : <EmptyState title="Sem acesso aos valores financeiros" description="Seu perfil não vê valores financeiros. Fale com a administração." />)}
+          {tab === 'financeiro' && feature('crm.conta_financeiro') && (action('ver_financeiro') ? <IxcFinance contactId={c.id} /> : <EmptyState title="Sem acesso aos valores financeiros" description="Seu perfil não vê valores financeiros. Fale com a administração." />)}
           {tab === 'atendimentos' && <IxcOrders contactId={c.id} />}
           {tab === 'stakeholders' && <StakeholdersPanel contactId={c.id} />}
-          {tab === 'brindes' && <AccountGifts contactId={c.id} name={c.name} />}
+          {tab === 'brindes' && feature('crm.conta_brindes') && <AccountGifts contactId={c.id} name={c.name} />}
           {tab === 'relacoes' && <AccountRelationsPanel contactId={c.id} />}
           {tab === 'apoio' && <EntitySupport entityType="conta" entityId={c.id} />}
           {FUTURE_TABS[tab] && <EmptyState title="Ainda sem dados" description={FUTURE_TABS[tab]} />}

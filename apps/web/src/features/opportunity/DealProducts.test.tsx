@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { emptyEconInput, type EconInput } from '@isp/domain';
 import { DealProducts } from './DealProducts';
 import { api } from '../../lib/api';
 import type { Opportunity } from '../../lib/types';
 
 vi.mock('../../lib/api', async (original) => ({ ...await original<typeof import('../../lib/api')>(), api: vi.fn() }));
-vi.mock('../../lib/hooks', () => ({ useLookups: () => ({ data: { plans: [] } }) }));
+vi.mock('../../lib/hooks', () => ({ useLookups: () => ({ data: { plans: [] } }), useDebounced: <T,>(v: T) => v }));
 const { toast } = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock('../../components/ui/overlay', async (original) => ({ ...await original<typeof import('../../components/ui/overlay')>(), useToast: () => toast }));
 vi.mock('./DeliveryAddresses', () => ({ NewDeliveryAddressModal: () => null, addressLine: () => 'Endereço' }));
@@ -25,11 +26,13 @@ function setup(hidden = false, onlyMonthly = false, bid = false) {
     if (options?.method === 'PUT') { requests.push(options.body as never); return { id: 'opp', rowVersion: 2 } as never; }
     if (url.endsWith('/items')) return { items, editable: true, rowVersion: 1, bid } as never;
     if (url.endsWith('/economics')) return { input: hidden ? null : input, editable: !hidden, financeHidden: hidden, settings: hidden ? null : settings, publicSector: false } as never;
+    if (url.startsWith('/catalog-search?type=produto')) return { items: [{ id: 'p1', name: 'Link dedicado 100 Mb', unit: 'un', createdAt: '2026-10-01T15:00:00Z', lastPriceCents: 150000, fiscalDocTypeId: 'doc', fiscalDoc: 'NFS-E · Serviço', lastContract: { id: 'c1', label: 'CT-2026/10' } }] } as never;
+    if (url.startsWith('/catalog-search?type=custo')) return { items: [{ id: 'k1', name: 'Cabo 01FO', unit: 'm', kind: 'investimento', impact: 'material', createdAt: '2026-09-01T00:00:00Z', lastPriceCents: 150, fiscalDoc: null, lastContract: null }] } as never;
     if (url === '/fiscal-docs') return { items: [{ id: 'doc', branchId: 'branch', fiscalKind: 'servico', code: 'NFS-E', name: 'Serviço', rates: { percentBp: 1000, fixedCents: 0, complete: true } }] } as never;
     return { items: [] } as never;
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }); clients.push(client);
-  render(<QueryClientProvider client={client}><DealProducts opp={{ id: 'opp', branchId: 'branch' } as Opportunity} /></QueryClientProvider>);
+  render(<MemoryRouter><QueryClientProvider client={client}><DealProducts opp={{ id: 'opp', branchId: 'branch' } as Opportunity} /></QueryClientProvider></MemoryRouter>);
   return requests;
 }
 describe('produtos e custos por tipo de negócio', () => {
@@ -47,12 +50,41 @@ describe('produtos e custos por tipo de negócio', () => {
     fireEvent.change(costImport, { target: { files: [file] } });
     await within(recurrence).findByDisplayValue('Cabo importado');
     fireEvent.click(within(productActions).getByRole('button', { name: 'Adicionar produto ou serviço' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cadastrar item novo' }));
     fireEvent.change(within(recurrence).getByLabelText('Produto ou serviço 1.2'), { target: { value: 'Produto adicionado' } });
     fireEvent.change(within(recurrence).getByLabelText('Valor unitário do custo 1'), { target: { value: '200,00' } });
     fireEvent.click(screen.getAllByRole('button', { name: 'Salvar produtos e custos' })[0]!);
     await waitFor(() => expect(requests[0]?.economics?.capex[0]?.unitCents).toBe(20000));
     expect(requests[0]?.economics?.capex).toContainEqual(expect.objectContaining({ description: 'Cabo importado', unitCents: 1500 }));
     expect(requests[0]?.items).toHaveLength(2);
+  });
+  it('busca no catálogo em pop-up: mostra cadastro, último contrato, documento e último preço; só o preço é editável', async () => {
+    const requests = setup(false, true);
+    const recurrence = await screen.findByRole('region', { name: 'Negociação Recorrência' });
+    fireEvent.click(within(recurrence).getByRole('button', { name: 'Adicionar produto ou serviço' }));
+    const results = await screen.findByRole('table', { name: 'Resultados de produto ou serviço' });
+    expect(within(results).getByText('CT-2026/10')).toBeTruthy();
+    expect(within(results).getByText('NFS-E · Serviço')).toBeTruthy();
+    expect(within(results).getByText('01/10/2026')).toBeTruthy();
+    fireEvent.click(within(results).getByRole('button', { name: 'Selecionar Link dedicado 100 Mb' }));
+    const price = await screen.findByLabelText('Valor unitário nesta negociação') as HTMLInputElement;
+    expect(price.value).toBe('1.500,00');
+    fireEvent.change(price, { target: { value: '1.400,00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Incluir na negociação' }));
+    const name = await within(recurrence).findByDisplayValue('Link dedicado 100 Mb') as HTMLInputElement;
+    expect(name.readOnly).toBe(true);
+    expect((within(recurrence).getByLabelText('Valor Link dedicado 100 Mb') as HTMLInputElement).value).toBe('1.400,00');
+    fireEvent.change(within(recurrence).getByLabelText('Valor Produto recorrencia'), { target: { value: '100,00' } });
+    // custo do catálogo: descrição e medida travadas, preço sugerido pelo último uso
+    fireEvent.click(within(recurrence).getByRole('button', { name: 'Adicionar custo' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Selecionar Cabo 01FO' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Incluir na negociação' }));
+    const cost = await within(recurrence).findByDisplayValue('Cabo 01FO') as HTMLInputElement;
+    expect(cost.readOnly).toBe(true);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar produtos e custos' })[0]!);
+    await waitFor(() => expect(requests[0]).toBeTruthy());
+    expect(requests[0]!.items).toContainEqual(expect.objectContaining({ description: 'Link dedicado 100 Mb', unitCents: 140000, fiscalDocTypeId: 'doc' }));
+    expect(requests[0]!.economics?.capex).toContainEqual(expect.objectContaining({ description: 'Cabo 01FO', unitCents: 150, costItemId: 'k1' }));
   });
   it('separa Instalação, Venda, Aluguel e Recorrência; Quando distingue único e mensal', async () => {
     setup();

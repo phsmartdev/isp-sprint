@@ -13,6 +13,9 @@ import type { DB } from '../db/client';
 import * as s from '../db/schema';
 import { brl, sendEmail, tenantName } from './email';
 import { publicLink } from './alerts';
+import { zapiCfg } from './contractNotify';
+import { sendZapiText, waPhone } from './whatsapp';
+import { createHash, randomBytes } from 'node:crypto';
 
 export type AutomationEvent = { type: 'criada' | 'entrou_na_etapa' | 'ganha' | 'perdida' | 'parada' | 'chamado_retorno' | 'email_lido'; stage?: string; automationId?: string; origem?: 'glpi' | 'ixc' | 'email'; detail?: string };
 type Ctx = { db: DB; config: Config; tenantId: string; actorId: string | null; depth: number };
@@ -118,6 +121,69 @@ async function execute(ctx: Ctx, automationName: string, opportunityId: string, 
     return { sent };
   }
 
+  if (action.tipo === 'enviar_whatsapp' || action.tipo === 'enviar_pesquisa' || action.tipo === 'notificar') {
+    const vars = {
+      'cliente.nome': o.contactName, 'cliente.telefone': o.contactPhone ?? '', 'responsavel.nome': o.ownerName, 'oportunidade.titulo': o.opp.title,
+      'etapa.nome': o.opp.stage, 'jornada.nome': o.pipelineName, 'plano.nome': o.planName ?? '', 'plano.valor': brl(o.opp.valueCents),
+      link: publicLink(ctx.config, `/opportunities/${opportunityId}`), 'empresa.nome': await tenantName(db, tenantId),
+    };
+    const people = await recipientsOf(db, tenantId, o, action.para);
+    if (action.tipo === 'enviar_whatsapp') {
+      const zapi = await zapiCfg(db, tenantId);
+      if (!zapi) throw new Error('WhatsApp (Z-API) não configurado');
+      const text = renderTemplate(action.mensagem, vars), sent: string[] = [], missing: string[] = [];
+      for (const p of people) {
+        const to = waPhone(p.phone);
+        if (!to) { missing.push(p.name); continue; }
+        await sendZapiText(zapi, to, text);
+        sent.push(p.name);
+      }
+      if (!sent.length) return { skipped: `sem WhatsApp${missing.length ? `: ${missing.join(', ')}` : ''}` };
+      return { sent, missing };
+    }
+    if (action.tipo === 'notificar') {
+      const text = renderTemplate(action.mensagem, vars).slice(0, 500), done: string[] = [];
+      const users = people.filter((p) => p.userId);
+      if (!users.length) return { skipped: 'sem responsável ou participantes' };
+      if (action.canais.includes('sistema')) {
+        await db.insert(s.userNotifications).values(users.map((p) => ({ tenantId, userId: p.userId!, module: 'oportunidades', event: 'automacao', title: `${automationName}: ${o.contactName}`.slice(0, 200), body: text, link: `/opportunities/${opportunityId}`, dedupeKey: `auto:${opportunityId}:${automationName}:${p.userId}:${Date.now()}` })));
+        done.push('sistema');
+      }
+      if (action.canais.includes('email')) {
+        for (const p of users) if (p.email) await sendEmail(db, { tenantId, kind: 'automacao', to: p.email, subject: `${automationName}: ${o.contactName}`, text: `${text}\n\n${vars.link}`, opportunityId, createdBy: ctx.actorId });
+        done.push('email');
+      }
+      if (action.canais.includes('whatsapp')) {
+        const zapi = await zapiCfg(db, tenantId);
+        if (zapi) { for (const p of users) { const to = waPhone(p.phone); if (to) await sendZapiText(zapi, to, `*${automationName}*\n${text}\n${vars.link}`); } done.push('whatsapp'); }
+      }
+      return { notified: users.map((p) => p.name), channels: done };
+    }
+    // pesquisa de satisfação: convite pessoal por pessoa (mesmo link público das pesquisas do Sucesso do Cliente)
+    const [sv] = await db.select({ id: s.surveys.id, active: s.surveys.active, version: s.surveys.currentVersion, definition: s.surveyVersions.definition })
+      .from(s.surveys).innerJoin(s.surveyVersions, and(eq(s.surveyVersions.surveyId, s.surveys.id), eq(s.surveyVersions.version, s.surveys.currentVersion)))
+      .where(and(eq(s.surveys.id, action.pesquisa), eq(s.surveys.tenantId, tenantId))).limit(1);
+    if (!sv) throw new Error('Pesquisa não encontrada');
+    if (!sv.active) return { skipped: 'pesquisa desativada' };
+    const def = sv.definition as { title?: string; intro?: string };
+    const zapi = action.canal === 'whatsapp' ? await zapiCfg(db, tenantId) : null;
+    if (action.canal === 'whatsapp' && !zapi) throw new Error('WhatsApp (Z-API) não configurado');
+    const invited: string[] = [];
+    for (const p of people) {
+      if (action.canal === 'email' ? !p.email : !waPhone(p.phone)) continue;
+      const token = randomBytes(24).toString('base64url');
+      const expiresAt = new Date(Date.now() + action.validadeDias * 86_400_000);
+      await db.insert(s.surveyInvites).values({ tenantId, surveyId: sv.id, version: sv.version, contactId: o.opp.contactId, stakeholderId: p.stakeholderId ?? null, respondentName: p.name, respondentEmail: p.email ?? null, tokenHash: createHash('sha256').update(token).digest('hex'), expiresAt, createdBy: ctx.actorId ?? o.opp.ownerId });
+      const url = `${ctx.config.publicUrl}/p/${token}`;
+      const msg = `Olá, ${p.name.split(' ')[0]}!\n\n${def.intro || 'Gostaríamos de ouvir sua opinião.'}\n\nResponda aqui: ${url}\n\nO link é pessoal e vale até ${expiresAt.toLocaleDateString('pt-BR')}.`;
+      if (action.canal === 'email') await sendEmail(db, { tenantId, kind: 'pesquisa', to: p.email!, subject: def.title || 'Pesquisa de satisfação', text: msg, opportunityId, createdBy: ctx.actorId });
+      else await sendZapiText(zapi!, waPhone(p.phone)!, msg);
+      invited.push(p.name);
+    }
+    if (!invited.length) return { skipped: `ninguém com ${action.canal === 'email' ? 'e-mail' : 'WhatsApp'} para receber a pesquisa` };
+    return { invited };
+  }
+
   if (action.tipo === 'mover_etapa') {
     if (['ganha', 'perdida'].includes(o.opp.stage)) return { skipped: 'oportunidade encerrada' };
     if (o.opp.stage === action.etapa) return { skipped: 'já está na etapa' };
@@ -154,6 +220,37 @@ async function execute(ctx: Ctx, automationName: string, opportunityId: string, 
     return { opportunityId: newId };
   }
   return {};
+}
+
+type Recipient = { name: string; email: string | null; phone: string | null; userId?: string; stakeholderId?: string };
+/**
+ * Quem recebe a mensagem da automação. Participantes da negociação: usuários com tarefa/atividade na oportunidade
+ * (responsáveis e participantes das tarefas), fora o responsável. Contatos: pessoas da conta ligadas à oportunidade.
+ */
+async function recipientsOf(db: DB, tenantId: string, o: NonNullable<Awaited<ReturnType<typeof loadOpp>>>, para: string): Promise<Recipient[]> {
+  const out: Recipient[] = [];
+  const owner = async () => {
+    const [u] = await db.select({ id: s.users.id, name: s.users.name, email: s.users.email, phone: s.users.phone }).from(s.users).where(eq(s.users.id, o.opp.ownerId)).limit(1);
+    if (u) out.push({ name: u.name, email: u.email, phone: u.phone, userId: u.id });
+  };
+  const participants = async () => {
+    const r = await db.execute<{ id: string; name: string; email: string; phone: string | null }>(sql`
+      select u.id, u.name, u.email, u.phone from users u
+      where u.tenant_id = ${tenantId} and u.active and u.id <> ${o.opp.ownerId}
+        and exists (select 1 from activities a where a.opportunity_id = ${o.opp.id} and a.deleted_at is null and (a.owner_id = u.id or u.id = any(a.participants)))`);
+    out.push(...r.rows.map((u) => ({ name: u.name, email: u.email, phone: u.phone, userId: u.id })));
+  };
+  if (para === 'cliente') out.push({ name: o.contactName, email: o.contactEmail, phone: o.contactPhone });
+  if (para === 'contatos') {
+    const r = await db.execute<{ stakeholder_id: string; name: string; email: string | null; phone: string | null }>(sql`
+      select st.id as stakeholder_id, p.name, p.email, p.phone from stakeholder_links l
+      join account_stakeholders st on st.id = l.stakeholder_id join people p on p.id = st.person_id
+      where l.entity_type = 'oportunidade' and l.entity_id = ${o.opp.id} and l.removed_at is null and st.active`);
+    out.push(...r.rows.map((x) => ({ name: x.name, email: x.email, phone: x.phone, stakeholderId: x.stakeholder_id })));
+  }
+  if (para === 'responsavel' || para === 'responsavel_e_participantes') await owner();
+  if (para === 'participantes' || para === 'responsavel_e_participantes') await participants();
+  return out;
 }
 
 /** Cria uma cópia em outra jornada com todo o histórico: eventos, atividades, respostas e anexos. */

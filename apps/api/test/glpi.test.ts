@@ -66,6 +66,11 @@ describe('GLPI', () => {
     if (opp.customerId) expect(ok(await lucas.get(`/glpi/entities?opportunityId=${oppId}`)).json().linked).toEqual({ id: 3, name: 'Raiz > Clientes > Prefeitura de Lagarto' });
     const tl = ok(await lucas.get(`/opportunities/${oppId}/timeline`)).json();
     expect(JSON.stringify(tl)).toContain('glpi_ticket_opened');
+    // tarefa automática de acompanhamento, SLA de 48h, prioridade alta (urgência 4)
+    expect(r.slaHours).toBe(48);
+    const [task] = (await ctx.db.execute(sql`select title, priority, status, extract(epoch from (due_at - created_at))/3600 as hours from activities where opportunity_id = ${oppId} and title like ${`Acompanhar chamado GLPI #${glpiId}:%`}`)).rows as { title: string; priority: string; status: string; hours: string }[];
+    expect(task).toMatchObject({ title: `Acompanhar chamado GLPI #${glpiId}: Viabilidade de link dedicado 200 Mb`, priority: 'alta' });
+    expect(Math.round(Number(task!.hours))).toBe(48);
   });
 
   it('retorno pelo webhook: assinatura conferida; acompanhamento, tarefa e solução entram sem duplicar; solução vira tarefa do dono', async () => {
@@ -92,6 +97,8 @@ describe('GLPI', () => {
     expect(ok(await lucas.get(`/opportunities/${oppId}/glpi-tickets/unseen`)).json().unseen).toBe(0); // abriu a aba
     const acts = ok(await lucas.get('/activities?status=abertas&pageSize=50')).json();
     expect(acts.items.some((a: { title: string }) => a.title === `Dar retorno ao cliente: chamado GLPI #${glpiId} solucionado`)).toBe(true);
+    // solucionado: a tarefa de SLA de 48h fica concluída
+    expect((await ctx.db.execute(sql`select status from activities where opportunity_id = ${oppId} and title like ${`Acompanhar chamado GLPI #${glpiId}:%`}`)).rows[0]).toMatchObject({ status: 'concluida' });
     await expect(ctx.db.execute(sql`update glpi_ticket_events set text = 'x' where ticket_id = ${ticketId}`)).rejects.toThrow(/append-only/);
   });
 

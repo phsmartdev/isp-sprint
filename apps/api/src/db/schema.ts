@@ -2545,6 +2545,29 @@ export const approvalDecisions = pgTable(
   }),
 );
 
+/**
+ * Encaminhamento do pedido de aprovação (30/11/2026): fluxo padrão (Gerência, e Diretoria se ninguém decidir em 24h)
+ * ou aprovador escolhido (Gestão ou Diretoria); a Gestão pode escalar para a Diretoria. Append-only: vale a linha mais recente.
+ */
+export const approvalRoutings = pgTable(
+  'approval_routings',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    requestId: uuid('request_id').notNull().references(() => approvalRequests.id),
+    level: text('level').notNull(),
+    kind: text('kind').notNull(),
+    reason: text('reason'),
+    actorId: uuid('actor_id').references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    reqIdx: index('approval_routings_req_idx').on(t.requestId, t.createdAt),
+    levelCk: check('approval_routings_level_ck', inList('level', ['supervisor', 'gerencia', 'diretoria'])),
+    kindCk: check('approval_routings_kind_ck', inList('kind', ['padrao', 'escolhido', 'escalada', 'escalada_automatica'])),
+  }),
+);
+
 /** Chat da negociação: conversa interna da oportunidade (não entra no histórico do relacionamento). Append-only. */
 export const negotiationMessages = pgTable(
   'negotiation_messages',

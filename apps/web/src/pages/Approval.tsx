@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { AlertTriangle, CheckCircle2, RotateCcw, Send, XCircle } from 'lucide-react';
+import { AlertTriangle, ArrowUpCircle, CheckCircle2, RotateCcw, Send, XCircle } from 'lucide-react';
 import { APPROVAL_LEVEL_LABELS, NEGOTIATION_TYPES, NEGOTIATION_TYPE_LABELS, toCents, type NegotiationType } from '@isp/domain';
 import { api, qs } from '../lib/api';
 import { fmtBRL, fmtDateTime } from '../lib/format';
@@ -91,6 +91,8 @@ function DecisionPanel({ a }: { a: Analysis }) {
   const toast = useToast();
   const [comment, setComment] = useState('');
   const [ack, setAck] = useState(false);
+  // a Gestão (supervisão/gerência) pode escalar para a Diretoria quando não tem certeza ou alçada suficiente
+  const canEscalate = !a.viewer.isRequester && r.requiredLevel !== 'diretoria' && (a.viewer.level === 'gerencia' || a.viewer.level === 'supervisor');
   const decide = useMutation({
     mutationFn: (decision: 'aprovada' | 'reprovada' | 'correcao') => api(`/approval-requests/${r.id}/decision`, { method: 'POST', body: { decision, comment, acknowledgeChanges: ack, analysisAt: a.generatedAt } }),
     onSuccess: (_, d) => { qc.invalidateQueries({ queryKey: ['approval', a.opportunity.id] }); qc.invalidateQueries({ queryKey: ['approvals'] }); qc.invalidateQueries({ queryKey: ['chat', a.opportunity.id] }); toast({ tone: 'success', message: d === 'aprovada' ? 'Aprovada' : d === 'reprovada' ? 'Reprovada' : 'Correção solicitada' }); },
@@ -111,6 +113,12 @@ function DecisionPanel({ a }: { a: Analysis }) {
         {r.termMonths && <div><dt className="text-xs text-muted">Prazo</dt><dd className="font-semibold text-ink">{r.termMonths} meses</dd></div>}
         {r.conditions && <div className="col-span-2"><dt className="text-xs text-muted">Condições</dt><dd className="text-ink">{r.conditions}</dd></div>}
         <div className="col-span-2"><dt className="text-xs text-muted">Pedido por</dt><dd className="text-ink">{r.requesterName} em {fmtDateTime(r.createdAt)}</dd></div>
+        {!!r.route?.length && (
+          <div className="col-span-2"><dt className="text-xs text-muted">Encaminhamento</dt><dd>
+            <ol className="mt-1 space-y-1">{r.route.map((x, i) => <li key={i} className="text-ink"><b>{x.levelLabel}</b> · {x.label}{x.by ? ` por ${x.by}` : ''} · {fmtDateTime(x.at)}{x.reason && x.kind !== 'padrao' ? <span className="block text-xs text-muted">{x.reason}</span> : null}</li>)}</ol>
+            {r.escalationDueAt && <p className="mt-1 text-xs text-[#9A4B00]">Sem decisão até {fmtDateTime(r.escalationDueAt)}, sobe sozinho para a Diretoria.</p>}
+          </dd></div>
+        )}
       </dl>
       <div className="border-t border-line px-5 py-4">
         {a.viewer.isApprover ? (
@@ -129,12 +137,38 @@ function DecisionPanel({ a }: { a: Analysis }) {
               </div>
             </div>
             <p className="mt-2 text-2xs text-muted">Sua alçada: {a.viewer.levelLabel}. A decisão fica ligada à versão {r.version} e grava o resumo financeiro desta tela.</p>
+            {canEscalate && <EscalateBox requestId={r.id} oppId={a.opportunity.id} />}
           </>
         ) : (
-          <p className="text-sm text-muted">{a.viewer.isRequester ? 'Você pediu esta aprovação; a decisão é de outra pessoa com alçada.' : `Aguardando alguém com alçada ${r.requiredLabel} ou superior. Sua alçada: ${a.viewer.levelLabel}.`}</p>
+          <>
+            <p className="text-sm text-muted">{a.viewer.isRequester ? 'Você pediu esta aprovação; a decisão é de outra pessoa com alçada.' : `Aguardando alguém com alçada ${r.requiredLabel} ou superior. Sua alçada: ${a.viewer.levelLabel}.`}</p>
+            {canEscalate && <EscalateBox requestId={r.id} oppId={a.opportunity.id} />}
+          </>
         )}
       </div>
     </section>
+  );
+}
+
+function EscalateBox({ requestId, oppId }: { requestId: string; oppId: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const esc = useMutation({
+    mutationFn: () => api(`/approval-requests/${requestId}/escalate`, { method: 'POST', body: { reason } }),
+    onSuccess: () => { setOpen(false); qc.invalidateQueries({ queryKey: ['approval', oppId] }); qc.invalidateQueries({ queryKey: ['approvals'] }); qc.invalidateQueries({ queryKey: ['chat', oppId] }); toast({ tone: 'success', message: 'Pedido escalado para a Diretoria' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  return (
+    <div className="mt-3 border-t border-line pt-3">
+      {!open ? <Button size="sm" icon={<ArrowUpCircle className="h-4 w-4" />} onClick={() => setOpen(true)}>Escalar para a Diretoria</Button> : (
+        <>
+          <FormField label="Por que escalar?" htmlFor="esc-r" hint="Ex.: sem alçada para este desconto, ou cliente estratégico que pede decisão da Diretoria."><Textarea id="esc-r" value={reason} onChange={(e) => setReason(e.target.value)} className="min-h-[64px]" /></FormField>
+          <div className="mt-2 flex justify-end gap-2"><Button size="sm" onClick={() => setOpen(false)}>Cancelar</Button><Button size="sm" variant="primary" disabled={reason.trim().length < 5} loading={esc.isPending} onClick={() => esc.mutate()}>Escalar</Button></div>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -167,6 +201,8 @@ function RequestDialog({ a, onClose }: { a: Analysis; onClose: () => void }) {
     conditions: base?.conditions ?? '',
     justification: base?.status === 'correcao' ? '' : base?.justification ?? '',
     risks: base?.risks ?? '',
+    route: 'padrao' as 'padrao' | 'escolhido',
+    approver: 'gerencia' as 'gerencia' | 'diretoria',
   });
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }));
   const proposedCents = f.proposed.trim() ? toCents(f.proposed) : null;
@@ -183,7 +219,7 @@ function RequestDialog({ a, onClose }: { a: Analysis; onClose: () => void }) {
   const preview = useQuery({ queryKey: ['approval', a.opportunity.id, 'preview', params], enabled: proposedCents !== null, queryFn: () => api<Analysis>(`/opportunities/${a.opportunity.id}/approval${params}`), placeholderData: keepPreviousData });
   const p = preview.data;
   const send = useMutation({
-    mutationFn: () => api<{ version: number; notified: string[] }>(`/opportunities/${a.opportunity.id}/approval/requests`, { method: 'POST', body: { negotiationType: f.negotiationType, proposedMonthlyCents: proposedCents, activationFeeCents: activationCents, replacesMonthlyCents: replacesCents, termMonths: f.termMonths ? Number(f.termMonths) : null, conditions: f.conditions.trim() || null, justification: f.justification.trim(), risks: f.risks.trim() || null } }),
+    mutationFn: () => api<{ version: number; notified: string[] }>(`/opportunities/${a.opportunity.id}/approval/requests`, { method: 'POST', body: { negotiationType: f.negotiationType, proposedMonthlyCents: proposedCents, activationFeeCents: activationCents, replacesMonthlyCents: replacesCents, termMonths: f.termMonths ? Number(f.termMonths) : null, conditions: f.conditions.trim() || null, justification: f.justification.trim(), risks: f.risks.trim() || null, route: f.route, approver: f.route === 'escolhido' ? f.approver : null } }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['approval', a.opportunity.id] }); qc.invalidateQueries({ queryKey: ['approvals'] }); toast({ tone: 'success', message: `Aprovação solicitada (v${r.version})` }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
@@ -205,6 +241,17 @@ function RequestDialog({ a, onClose }: { a: Analysis; onClose: () => void }) {
         <FormField label="Condições propostas" htmlFor="rq-cond" className="md:col-span-2"><Textarea id="rq-cond" value={f.conditions} onChange={(e) => set({ conditions: e.target.value })} placeholder="Ex.: isenção da ativação, 3 meses com 10% de desconto" /></FormField>
         <FormField label="Justificativa comercial" htmlFor="rq-just" required className="md:col-span-2"><Textarea id="rq-just" value={f.justification} onChange={(e) => set({ justification: e.target.value })} /></FormField>
         <FormField label="Riscos" htmlFor="rq-risk" className="md:col-span-2"><Textarea id="rq-risk" value={f.risks} onChange={(e) => set({ risks: e.target.value })} className="min-h-[64px]" /></FormField>
+        <fieldset className="border border-line p-3 md:col-span-2">
+          <legend className="px-1 text-sm font-semibold text-ink">Quem aprova</legend>
+          <label className="flex items-start gap-2 text-sm"><input type="radio" name="rq-route" className="mt-0.5 accent-primary" checked={f.route === 'padrao'} onChange={() => set({ route: 'padrao' })} /><span><b className="text-ink">Seguir o fluxo padrão</b><span className="block text-muted">Vai para a Gerência. Sem decisão em 24h, sobe sozinho para a Diretoria.</span></span></label>
+          <label className="mt-2 flex items-start gap-2 text-sm"><input type="radio" name="rq-route" className="mt-0.5 accent-primary" checked={f.route === 'escolhido'} onChange={() => set({ route: 'escolhido' })} /><span><b className="text-ink">Escolher o aprovador</b><span className="block text-muted">Sem escalonamento automático. A Gestão ainda pode escalar para a Diretoria.</span></span></label>
+          {f.route === 'escolhido' && (
+            <div role="radiogroup" aria-label="Aprovador" className="ml-6 mt-2 flex gap-4 text-sm">
+              {(['gerencia', 'diretoria'] as const).map((k) => <label key={k} className="flex items-center gap-2"><input type="radio" name="rq-approver" className="accent-primary" checked={f.approver === k} onChange={() => set({ approver: k })} />{k === 'gerencia' ? 'Gestão' : 'Diretoria'}</label>)}
+            </div>
+          )}
+          {p && (f.route === 'padrao' || f.approver === 'gerencia') && p.policy.required.level === 'diretoria' && <p className="mt-2 text-xs text-[#9A4B00]">Com estas condições a política exige a Diretoria: o pedido vai direto para ela.</p>}
+        </fieldset>
         <div className="rounded-md border border-line bg-surface-2 p-3 md:col-span-2" aria-live="polite">
           <p className="mb-1 text-xs font-bold text-muted">Prévia com estas condições {preview.isFetching && '· calculando…'}</p>
           {p ? (
