@@ -5,8 +5,8 @@
  */
 import { and, asc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import {
-  CONTRACT_TAB_LABELS, DEFAULT_CONTRACT_SETTINGS, DEFAULT_OFICIO, SECTOR_LABELS, allowedContractTabs, isContractTab, normalizeDashboard, processSteps,
-  type ContractKind, type ContractSettings, type ContractTab, type ContractTabAccess, type ProcessKind, type Sector, type StepDef,
+  CONTRACT_TAB_LABELS, DEFAULT_CONTRACT_SETTINGS, DEFAULT_OFICIO, SECTOR_LABELS, allowedContractTabs, dashboardFor, isContractTab, normalizeContractComm, normalizeDashboard, processSteps,
+  type ContractCommConfig, type ContractKind, type ContractSettings, type ContractTab, type ContractTabAccess, type ContractUserDashboards, type ContractUserTabs, type ProcessKind, type Sector, type StepDef,
 } from '@isp/domain';
 import type { Config } from '../config';
 import type { DbOrTx } from '../db/client';
@@ -27,16 +27,29 @@ export async function contractSettingsOf(db: DbOrTx, tenantId: string): Promise<
   return { ...DEFAULT_CONTRACT_SETTINGS, financeEmail: null, deliveryEmail: null, oficioTemplate: DEFAULT_OFICIO, oficioTemplateId: null, ...v } as ContractSettings & { oficioTemplateId: string | null };
 }
 
-/** Abas negadas por perfil e configuração do Painel (guardadas junto dos parâmetros de contratos). */
+/** Abas negadas por perfil, liberação por usuário e configuração do Painel (empresa e por usuário), junto dos parâmetros de contratos. */
 export async function contractViewOf(db: DbOrTx, tenantId: string) {
   const [r] = await db.select({ settings: s.contractSettings.settings }).from(s.contractSettings).where(eq(s.contractSettings.tenantId, tenantId)).limit(1);
-  const v = (r?.settings ?? {}) as { tabAccess?: ContractTabAccess; dashboard?: unknown };
-  // abas que saíram do sistema (renovações, reajustes, encerramentos, notificações) somem da configuração gravada
+  const v = (r?.settings ?? {}) as { tabAccess?: ContractTabAccess; dashboard?: unknown; userTabs?: ContractUserTabs; userDashboards?: Record<string, { order?: unknown; hidden?: unknown } | null> };
+  // abas que saíram do sistema (renovações, reajustes, encerramentos, notificações, relatórios, comunicações) somem da configuração gravada
   const tabAccess = Object.fromEntries(Object.entries(v.tabAccess ?? {}).map(([p, ts]) => [p, (ts ?? []).filter(isContractTab)])) as ContractTabAccess;
-  return { tabAccess, dashboard: normalizeDashboard(v.dashboard) };
+  const userTabs = Object.fromEntries(Object.entries(v.userTabs ?? {}).filter(([, ts]) => Array.isArray(ts)).map(([u, ts]) => [u, ts!.filter(isContractTab)])) as ContractUserTabs;
+  const dashboard = normalizeDashboard(v.dashboard);
+  const userDashboards = Object.fromEntries(Object.entries(v.userDashboards ?? {}).filter(([, d]) => !!d).map(([u, d]) => {
+    const n = dashboardFor(dashboard, { order: d!.order, hidden: d!.hidden });
+    return [u, { order: n.order, hidden: n.hidden }];
+  })) as ContractUserDashboards;
+  return { tabAccess, dashboard, userTabs, userDashboards };
 }
 export async function contractTabsOf(db: DbOrTx, auth: AuthContext) {
-  return allowedContractTabs((await contractViewOf(db, auth.tenantId)).tabAccess, auth.profiles);
+  const v = await contractViewOf(db, auth.tenantId);
+  return allowedContractTabs(v.tabAccess, auth.profiles, v.userTabs[auth.userId] ?? null);
+}
+/** Canais de cada tipo de alerta e notificação (Configurações → Contratos → Comunicação). */
+export async function contractCommOf(db: DbOrTx, tenantId: string): Promise<ContractCommConfig> {
+  const [r] = await db.select({ settings: s.contractSettings.settings }).from(s.contractSettings).where(eq(s.contractSettings.tenantId, tenantId)).limit(1);
+  const v = (r?.settings ?? {}) as { commChannels?: unknown; dailyDigest?: boolean };
+  return normalizeContractComm(v.commChannels, v.dailyDigest);
 }
 /** Rotas que só servem a uma aba respeitam a permissão da aba (não só a tela). */
 export async function requireContractTab(db: DbOrTx, auth: AuthContext, tab: ContractTab) {

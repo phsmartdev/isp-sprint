@@ -62,6 +62,10 @@ async function userRow(db: DbOrTx, auth: AuthContext, id: string) {
   return u;
 }
 
+/** Usuário excluído que tinha histórico: e-mail trocado por este marcador (some da lista e libera o e-mail original). */
+const DELETED_USER_PREFIX = 'excluido.';
+const DELETED_USER_DOMAIN = '@usuario-excluido.invalid';
+
 const SUP_NEEDS_TEAM = 'O supervisor precisa supervisionar ao menos um time: ele só vê as informações dos times que lidera.';
 async function setTeams(db: DbOrTx, auth: AuthContext, userId: string, teamIds: string[], leadTeamIds: string[]) {
   const all = [...new Set([...teamIds, ...leadTeamIds])];
@@ -195,7 +199,7 @@ export const adminRoutes = [
         })
         .from(s.users)
         // usuários de webservice ficam em Configurações → Webservice (API)
-        .where(and(eq(s.users.tenantId, auth.tenantId), eq(s.users.service, false)))
+        .where(and(eq(s.users.tenantId, auth.tenantId), eq(s.users.service, false), sql`${s.users.email} not like ${`%${DELETED_USER_DOMAIN}`}`))
         .orderBy(asc(s.users.name));
       const memberships = users.length
         ? await app.db.select().from(s.teamMemberships).where(inArray(s.teamMemberships.userId, users.map((u) => u.id)))
@@ -278,6 +282,48 @@ export const adminRoutes = [
         await audit(tx, req, { action: 'user.update', entityType: 'user', entityId: u.id, metadata: { name: body.name ?? u.name, profile: body.profile, active: body.active, sectors: body.sectors, playbookRoles: body.playbookRoles, ipBypass: body.ipBypass, ...(body.email && body.email !== u.email.toLowerCase() ? { emailFrom: u.email, emailTo: body.email } : {}) } });
       });
       return { ok: true };
+    },
+  }),
+
+  defineRoute({
+    method: 'DELETE',
+    url: '/admin/users/:id',
+    summary: 'Exclui o usuário: sem histórico sai do banco; com histórico, o acesso e os dados de contato são apagados e o nome fica só nos registros antigos',
+    tag: 'Administração',
+    ...ADMIN,
+    params: IdParams,
+    handler: async ({ app, auth, params, req }) => {
+      if (params.id === auth.userId) throw unprocessable('Você não pode excluir o próprio usuário.');
+      const u = await userRow(app.db, auth, params.id);
+      if (u.service) throw unprocessable('Usuário de webservice: exclua em Configurações → Webservice (API).');
+      const mode = await app.db.transaction(async (tx) => {
+        // 1) tenta apagar de vez (usuário sem histórico); qualquer vínculo com registros desfaz só este passo (savepoint)
+        try {
+          await tx.transaction(async (sp) => {
+            await sp.delete(s.sessions).where(eq(s.sessions.userId, u.id));
+            await sp.delete(s.teamMemberships).where(eq(s.teamMemberships.userId, u.id));
+            await sp.delete(s.userRoles).where(eq(s.userRoles.userId, u.id));
+            await sp.delete(s.userAvatars).where(eq(s.userAvatars.userId, u.id));
+            await sp.delete(s.users).where(eq(s.users.id, u.id));
+          });
+          return 'definitiva' as const;
+        } catch (e) {
+          const code = (e as { code?: string; cause?: { code?: string } }).code ?? (e as { cause?: { code?: string } }).cause?.code;
+          if (code !== '23503' && code !== '23514' && code !== 'P0001') throw e;
+        }
+        // 2) tem histórico (oportunidades, contratos, tarefas, eventos): some da lista, perde o acesso e os contatos;
+        //    o nome continua nos registros antigos para a rastreabilidade. O e-mail fica livre para um novo cadastro.
+        await tx.update(s.users).set({
+          active: false, email: `${DELETED_USER_PREFIX}${u.id}${DELETED_USER_DOMAIN}`, googleSub: null, passwordHash: await hashPassword(randomBytes(24).toString('base64url')),
+          phone: null, ipBypass: false, sectors: [], playbookRoles: [], isCsm: false, glpiUserId: null, glpiUserName: null, glpiGroupIds: [], glpiGroupNames: [], updatedAt: new Date(),
+        }).where(eq(s.users.id, u.id));
+        await tx.update(s.sessions).set({ revokedAt: new Date() }).where(and(eq(s.sessions.userId, u.id), isNull(s.sessions.revokedAt)));
+        await tx.delete(s.teamMemberships).where(eq(s.teamMemberships.userId, u.id));
+        await tx.delete(s.userAvatars).where(eq(s.userAvatars.userId, u.id));
+        return 'historico' as const;
+      });
+      await audit(app.db, req, { action: 'user.delete', entityType: 'user', entityId: u.id, metadata: { name: u.name, email: u.email, mode } });
+      return { ok: true, mode };
     },
   }),
 

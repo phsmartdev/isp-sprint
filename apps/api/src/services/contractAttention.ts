@@ -14,7 +14,7 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { publicLink } from './alerts';
 import { brl, sendAlert, smtpConfig, tenantName } from './email';
-import { contractSettingsOf, usersBySector } from './contracts';
+import { contractCommOf, usersBySector } from './contracts';
 
 export type AttentionSource = 'notificacao' | 'processo' | 'validacao' | 'execucao';
 export const SOURCE_LABELS: Record<AttentionSource, string> = { notificacao: 'Notificação', processo: 'Processo atrasado', validacao: 'Validação do cadastro', execucao: 'Execução (SLA, ocorrências, cláusulas, atestados)' };
@@ -169,8 +169,9 @@ export async function sendContractDigests(db: DbOrTx, config: Config, opts: { te
   const tenants = opts.tenantId ? [{ id: opts.tenantId }] : await db.select({ id: s.tenants.id }).from(s.tenants);
   let sent = 0, skipped = 0;
   for (const t of tenants) {
-    const cfg = await contractSettingsOf(db, t.id);
-    if (cfg.dailyDigest === false || !(await smtpConfig(db, t.id))) continue;
+    // canal do resumo diário na parametrização da comunicação (sem parametrização gravada, segue o antigo liga/desliga)
+    const comm = await contractCommOf(db, t.id);
+    if (!comm.resumo_diario.includes('email') || !(await smtpConfig(db, t.id))) continue;
     const items = await attentionItems(db, t.id, eq(s.contracts.tenantId, t.id), today);
     if (!items.length) continue;
     const managers = await usersBySector(db, t.id, PORTFOLIO_SECTORS);

@@ -4,7 +4,10 @@
  * Nada é encerrado sozinho: o sistema avisa, abre o processo e cria tarefas; pessoas validam.
  */
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { ALERT_LABELS, addDays, daysBetween, dueAlerts, fillSubject, type AlertKind, type ContractStage, type DueAlert } from '@isp/domain';
+import { ALERT_LABELS, addDays, daysBetween, dueAlerts, fillSubject, type AlertKind, type ContractCommConfig, type ContractStage, type DueAlert } from '@isp/domain';
+import { publicLink } from './alerts';
+import { zapiCfg } from './contractNotify';
+import { sendZapiText, waPhone } from './whatsapp';
 import type { Config } from '../config';
 import { brl as brlOf } from './email';
 import type { DbOrTx } from '../db/client';
@@ -13,7 +16,7 @@ import { consumptionOf } from './contractLedger';
 import { runCompanyDocAlerts } from './companyDocs';
 import { adjustmentSuggestion } from './indices';
 import { sendReportMessage } from './contractReports';
-import { addEvent, contractSettingsOf, contractSummary, createTask, mailTo, openProcess, sectorOwners, setStage, userById, type ContractRow } from './contracts';
+import { addEvent, contractCommOf, contractSettingsOf, contractSummary, createTask, mailTo, openProcess, sectorOwners, setStage, userById, type ContractRow } from './contracts';
 
 type Settings = Awaited<ReturnType<typeof contractSettingsOf>>;
 const due = (iso: string) => new Date(`${iso}T12:00:00Z`);
@@ -54,7 +57,10 @@ async function inputFor(db: DbOrTx, c: ContractRow, today: string) {
 }
 
 /** Executa o que cada alerta pede. Devolve responsável, tarefas e e-mails para o registro do alerta. */
-async function act(db: DbOrTx, config: Config, c: ContractRow, a: DueAlert, cfg: Settings, today: string) {
+/** Alertas que têm e-mail próprio (texto específico); os demais, com o canal e-mail ligado, recebem o e-mail padrão. */
+const OWN_EMAIL: readonly AlertKind[] = ['renovacao', 'encerramento_90', 'encerramento_30', 'consumo_acelerado', 'consumo_lento', 'saldo_baixo', 'esgotamento', 'empenho_baixo', 'sem_empenho', 'relatorio_mensal'];
+
+async function act(db: DbOrTx, config: Config, c: ContractRow, a: DueAlert, cfg: Settings, today: string, comm: ContractCommConfig) {
   const sum = await contractSummary(db, c, config);
   const client = sum.contact?.name ?? '';
   const days = daysBetween(today, a.dueAt);
@@ -63,12 +69,21 @@ async function act(db: DbOrTx, config: Config, c: ContractRow, a: DueAlert, cfg:
   const emails: { to: string; status: string; error: string | null }[] = [];
   let owner: string | null = c.commercialOwnerId;
   let detail = '';
-  const taskFor = async (people: { id: string }[], title: string, notes: string, dueAt: string, priority: 'media' | 'alta' = 'media') => {
-    for (const p of people.slice(0, 5)) tasks.push(await createTask(db, c, p.id, title, notes, due(dueAt), SYSTEM, priority));
+  // canais deste tipo de alerta (Configurações → Contratos → Comunicação); quem seria avisado fica em "reached"
+  const ch = new Set(comm[a.kind as AlertKind] ?? []);
+  const reached = new Map<string, { id: string; email?: string | null }>();
+  const taskFor = async (people: { id: string; email?: string | null }[], title: string, notes: string, dueAt: string, priority: 'media' | 'alta' = 'media') => {
+    for (const p of people.slice(0, 5)) {
+      reached.set(p.id, p);
+      if (ch.has('tarefa')) tasks.push(await createTask(db, c, p.id, title, notes, due(dueAt), SYSTEM, priority));
+    }
     if (people[0]) owner = owner ?? people[0].id;
   };
-  const mailPeople = async (people: { email: string }[], kind: string, subject: string, text: string, cc: string | null = null) => {
-    for (const p of people) emails.push(await mailTo(db, c, kind, p.email, subject, text, SYSTEM, { cc }));
+  const mailPeople = async (people: { email: string; id?: string }[], kind: string, subject: string, text: string, cc: string | null = null) => {
+    for (const p of people) {
+      if (p.id) reached.set(p.id, { id: p.id, email: p.email });
+      if (ch.has('email')) emails.push(await mailTo(db, c, kind, p.email, subject, text, SYSTEM, { cc }));
+    }
   };
   const commercial = await sectorOwners(db, c.tenantId, ['comercial'], [c.commercialOwnerId]);
   const ownerUser = await userById(db, c.tenantId, c.commercialOwnerId);
@@ -184,6 +199,7 @@ async function act(db: DbOrTx, config: Config, c: ContractRow, a: DueAlert, cfg:
       const t = sum.v.reportTerms;
       const people = t?.sector ? await sectorOwners(db, c.tenantId, [t.sector], [c.commercialOwnerId]) : [];
       await taskFor(people, `Enviar relatório mensal: contrato ${sum.v.number} – ${client}`, `Prazo de envio ${when}. Depois do envio, quem valida confere o relatório.\n\n${sum.text}`, a.dueAt, 'alta');
+      if (!ch.has('email') && !ch.has('whatsapp')) { detail = `Relatório mensal com prazo ${when}. Lembrete desligado na parametrização da comunicação.`; break; }
       const r = await sendReportMessage(db, config, c, 'lembrete', a.cycleKey, today);
       detail = `Relatório mensal com prazo ${when}.${'skipped' in r && r.skipped === 'sem_modelo' ? ' Modelo de lembrete não configurado: só a tarefa foi criada.' : ` ${r.sent} aviso(s) enviado(s).`}`;
       break;
@@ -195,17 +211,50 @@ async function act(db: DbOrTx, config: Config, c: ContractRow, a: DueAlert, cfg:
       break;
     }
   }
+  await deliver(db, config, c, a, { ch, reached, client, number: sum.v.number, detail, summary: sum.text, emails });
   return { owner, tasks, emails, detail };
+}
+
+/** Canais além de tarefa e e-mail específico: e-mail padrão, aviso no sistema (sino) e WhatsApp (Z-API). */
+async function deliver(db: DbOrTx, config: Config, c: ContractRow, a: DueAlert, o: { ch: Set<string>; reached: Map<string, { id: string; email?: string | null }>; client: string; number: string; detail: string; summary: string; emails: { to: string; status: string; error: string | null }[] }) {
+  const ids = [...o.reached.keys()];
+  if (!ids.length) return;
+  const label = ALERT_LABELS[a.kind as AlertKind] ?? a.kind;
+  const people = await db.select({ id: s.users.id, name: s.users.name, email: s.users.email, phone: s.users.phone }).from(s.users).where(and(inArray(s.users.id, ids), eq(s.users.active, true)));
+  if (o.ch.has('email') && !OWN_EMAIL.includes(a.kind as AlertKind)) {
+    for (const p of people) o.emails.push(await mailTo(db, c, 'contrato_alerta', p.email, `${label} – Contrato ${o.number} – ${o.client}`, `${o.detail}\n\n${o.summary}`, SYSTEM));
+  }
+  if (o.ch.has('sistema')) {
+    await db.insert(s.userNotifications).values(people.map((p) => ({
+      tenantId: c.tenantId, userId: p.id, module: 'contratos', event: `alerta_${a.kind}`, title: `${label}: ${o.client || `contrato ${o.number}`}`.slice(0, 200),
+      body: `Contrato ${o.number} · ${o.detail}`.slice(0, 300), link: `/contracts/${c.id}`, dedupeKey: `ct:${c.id}:${a.kind}:${a.cycleKey}`,
+    }))).onConflictDoNothing();
+  }
+  if (o.ch.has('whatsapp')) {
+    const zapi = await zapiCfg(db, c.tenantId);
+    for (const p of people) {
+      const to = waPhone(p.phone);
+      if (!to) { o.emails.push({ to: `WhatsApp ${p.name}`, status: 'sem_contato', error: 'Sem WhatsApp no cadastro do usuário.' }); continue; }
+      if (!zapi) { o.emails.push({ to: `WhatsApp ${p.name}`, status: 'nao_configurado', error: 'WhatsApp (Z-API) não configurado.' }); continue; }
+      try {
+        await sendZapiText(zapi, to, `*${label}*\nContrato ${o.number} · ${o.client}\n${o.detail}\n\nAbrir no RevOps: ${publicLink(config, `/contracts/${c.id}`)}`);
+        o.emails.push({ to: `WhatsApp ${p.name}`, status: 'enviado', error: null });
+      } catch (e) { o.emails.push({ to: `WhatsApp ${p.name}`, status: 'falhou', error: (e as Error).message.slice(0, 300) }); }
+    }
+  }
 }
 
 export async function runContractAlerts(db: DbOrTx, config: Config, opts: { tenantId?: string; today?: string } = {}) {
   const today = opts.today ?? new Date().toISOString().slice(0, 10);
   const list = await db.select().from(s.contracts).where(and(sql`${s.contracts.stage} not in ('arquivado','cadastro_validacao')`, opts.tenantId ? eq(s.contracts.tenantId, opts.tenantId) : undefined)).limit(5000);
   const settings = new Map<string, Settings>();
+  const comms = new Map<string, ContractCommConfig>();
   let created = 0, resolved = 0;
   for (const c of list) {
     const cfg = settings.get(c.tenantId) ?? (await contractSettingsOf(db, c.tenantId));
     settings.set(c.tenantId, cfg);
+    const comm = comms.get(c.tenantId) ?? (await contractCommOf(db, c.tenantId));
+    comms.set(c.tenantId, comm);
     const { input } = await inputFor(db, c, today);
     const wanted = dueAlerts(input, cfg);
     const existing = await db.select().from(s.contractAlerts).where(eq(s.contractAlerts.contractId, c.id));
@@ -215,7 +264,7 @@ export async function runContractAlerts(db: DbOrTx, config: Config, opts: { tena
       const [row] = await db.insert(s.contractAlerts).values({ tenantId: c.tenantId, contractId: c.id, kind: a.kind, cycleKey: a.cycleKey, dueAt: a.dueAt }).onConflictDoNothing().returning({ id: s.contractAlerts.id });
       if (!row) continue;
       try {
-        const r = await act(db, config, c, a, cfg, today);
+        const r = await act(db, config, c, a, cfg, today, comm);
         await db.update(s.contractAlerts).set({ ownerId: r.owner, activityIds: r.tasks, emails: r.emails, detail: r.detail }).where(eq(s.contractAlerts.id, row.id));
         await addEvent(db, c.tenantId, c.id, null, 'alerta', `Alerta: ${ALERT_LABELS[a.kind]} — ${r.detail}${r.emails.length ? ` E-mails: ${r.emails.map((e) => `${e.to} (${e.status})`).join(', ')}.` : ''}${r.tasks.length ? ` ${r.tasks.length} tarefa(s) criada(s).` : ''}`, { alertId: row.id, kind: a.kind, cycleKey: a.cycleKey, emails: r.emails, tasks: r.tasks });
         created++;
