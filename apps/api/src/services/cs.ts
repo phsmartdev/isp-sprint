@@ -48,7 +48,13 @@ export async function csConfigOf(db: DbOrTx, tenantId: string): Promise<{ config
   if (!r) return { config: DEFAULT_CS_CONFIG, version: 0 };
   // campos novos da configuração padrão entram sem sobrescrever o que o admin gravou
   const c = r.config as Partial<CsConfig>;
-  return { config: { ...DEFAULT_CS_CONFIG, ...c, alerts: { ...DEFAULT_CS_CONFIG.alerts, ...(c.alerts ?? {}) }, trigger: { ...DEFAULT_CS_CONFIG.trigger, ...(c.trigger ?? {}) } }, version: r.version };
+  const trigger = { ...DEFAULT_CS_CONFIG.trigger, ...(c.trigger ?? {}) };
+  // revisão do IPC passou a ser semestral (30/11/2026): o antigo padrão de 90 dias vira 6 meses
+  if (c.ipcRevisionDays === 90) c.ipcRevisionDays = 182;
+  // funil novo (30/11/2026): etapa gravada do funil antigo vira a equivalente
+  const legacy: Record<string, string> = { acionado: 'analise_demanda', diagnostico: 'analise_demanda', plano_acao: 'planejamento', acompanhamento: 'acompanhamento_inicial' };
+  if (trigger.pipelineKey === 'sucesso_cliente' && legacy[trigger.stageKey]) trigger.stageKey = legacy[trigger.stageKey]!;
+  return { config: { ...DEFAULT_CS_CONFIG, ...c, alerts: { ...DEFAULT_CS_CONFIG.alerts, ...(c.alerts ?? {}) }, trigger }, version: r.version };
 }
 
 // ------------------------------------------------------------------ fotografia da conta
@@ -532,9 +538,57 @@ export async function syncAlerts(db: DbOrTx, tenantId: string, contactId: string
 }
 
 /** Rotina diária do Sucesso do Cliente: recalcula contas, abre tarefas de marcos, gera cadência, alertas e escalonamento. */
+/** Revisão do IPC: a cada 6 meses por padrão (pedido do Paulo, 30/11/2026); ajustável em Configurações → Sucesso do Cliente. */
+export const IPC_REVIEW_DAYS_DEFAULT = 182;
+export const ipcReviewTitle = (name: string) => `Revisão semestral do IPC: ${name}`.slice(0, 200);
+
+/**
+ * Gatilho da revisão do IPC: conta da carteira sem avaliação de IPC dentro do prazo (padrão 6 meses) ganha a tarefa de
+ * revisão para o CSM (ou o responsável do card), registrada no histórico da conta (card do funil do Sucesso do Cliente).
+ * Uma tarefa aberta por conta; ela é concluída quando a avaliação do IPC é salva. Contas que herdam o IPC ficam de fora.
+ */
+export async function scheduleIpcReviews(db: DbOrTx, tenantId: string, days: number) {
+  const due = await db.execute<{ contact_id: string; name: string; owner_id: string | null; card_id: string | null; last_at: string | null }>(sql`
+    select a.contact_id, c.name, coalesce(a.csm_id, card.owner_id) as owner_id, card.id as card_id,
+           (select max(x.created_at) from cs_assessments x where x.tenant_id = a.tenant_id and x.contact_id = a.contact_id and x.kind = 'ipc') as last_at
+      from cs_accounts a
+      join contacts c on c.id = a.contact_id
+      left join lateral (select o.id, o.owner_id from opportunities o join pipelines p on p.id = o.pipeline_id and p.key = 'sucesso_cliente'
+                          where o.tenant_id = a.tenant_id and o.contact_id = a.contact_id and o.deleted_at is null and o.stage not in ('ganha','perdida')
+                          order by o.created_at limit 1) card on true
+     where a.tenant_id = ${tenantId}
+       and ((a.snapshot -> 'ipc' -> 'inherited') is null or jsonb_typeof(a.snapshot -> 'ipc' -> 'inherited') = 'null')
+       and (a.csm_id is not null or card.id is not null)
+       and not exists (select 1 from cs_assessments x where x.tenant_id = a.tenant_id and x.contact_id = a.contact_id and x.kind = 'ipc'
+                        and x.created_at > now() - make_interval(days => ${days}))
+       and not exists (select 1 from activities t where t.tenant_id = a.tenant_id and t.contact_id = a.contact_id and t.deleted_at is null
+                        and (t.title like 'Revisão semestral do IPC:%' or t.title like 'Revisar Score IPC%') and t.status not in ('concluida','cancelada'))`);
+  for (const r of due.rows) {
+    if (!r.owner_id) continue;
+    const [task] = await db.insert(s.activities).values({
+      tenantId, type: 'tarefa', title: ipcReviewTitle(r.name), priority: 'media', ownerId: r.owner_id, contactId: r.contact_id, opportunityId: r.card_id, csKind: 'revisao',
+      notes: r.last_at ? `Última avaliação do IPC em ${new Date(r.last_at).toLocaleDateString('pt-BR')}. Revise os critérios na conta (Sucesso do Cliente → IPC).` : 'A conta ainda não tem avaliação de IPC. Avalie os critérios na conta (Sucesso do Cliente → IPC).',
+      dueAt: new Date(Date.now() + 7 * 86_400_000),
+    }).returning({ id: s.activities.id });
+    await db.insert(s.activityEvents).values({ tenantId, activityId: task!.id, type: 'created', actorId: null, payload: { trigger: 'ipc_revisao', days } });
+    if (r.card_id) await db.insert(s.opportunityEvents).values({ tenantId, opportunityId: r.card_id, type: 'ipc_revisao_agendada', actorId: null, payload: { activityId: task!.id, lastAt: r.last_at } });
+  }
+  return due.rows.length;
+}
+
+/** Avaliação do IPC salva: conclui a tarefa semestral aberta e registra no histórico da conta. */
+export async function completeIpcReview(db: DbOrTx, tenantId: string, contactId: string, actorId: string, score: number | null) {
+  await db.update(s.activities).set({ status: 'concluida', completedAt: new Date(), completedBy: actorId, updatedAt: new Date() })
+    .where(and(eq(s.activities.tenantId, tenantId), eq(s.activities.contactId, contactId), sql`(${s.activities.title} like 'Revisão semestral do IPC:%' or ${s.activities.title} like 'Revisar Score IPC%')`, sql`${s.activities.status} not in ('concluida','cancelada')`, isNull(s.activities.deletedAt)));
+  const [card] = await db.select({ id: s.opportunities.id }).from(s.opportunities).innerJoin(s.pipelines, eq(s.pipelines.id, s.opportunities.pipelineId))
+    .where(and(eq(s.opportunities.tenantId, tenantId), eq(s.opportunities.contactId, contactId), eq(s.pipelines.key, 'sucesso_cliente'), isNull(s.opportunities.deletedAt), sql`${s.opportunities.stage} not in ('ganha','perdida')`)).limit(1);
+  if (card) await db.insert(s.opportunityEvents).values({ tenantId, opportunityId: card.id, type: 'ipc_revisado', actorId, payload: { score } });
+}
+
 export async function runCsDaily(db: DbOrTx, config: Config, tenantId: string) {
   const { config: cfg } = await csConfigOf(db, tenantId);
   const accounts = await recomputeAccounts(db, tenantId);
+  const ipcReviews = await scheduleIpcReviews(db, tenantId, cfg.ipcRevisionDays);
   const tasks = await openMilestoneTasks(db, tenantId);
   const cadence = await generateCadence(db, tenantId);
   const accs = await db.select({ contactId: s.csAccounts.contactId, snapshot: s.csAccounts.snapshot, csmId: s.csAccounts.csmId, name: s.contacts.name }).from(s.csAccounts).innerJoin(s.contacts, eq(s.contacts.id, s.csAccounts.contactId)).where(eq(s.csAccounts.tenantId, tenantId));
@@ -560,14 +614,8 @@ export async function runCsDaily(db: DbOrTx, config: Config, tenantId: string) {
       escalated = old.length;
     }
   }
-  // revisão do IPC vencida vira tarefa (uma aberta por conta)
-  for (const a of accs) {
-    const sn = a.snapshot as Snapshot | null;
-    if (!sn?.ipc.reviewDue || !a.csmId) continue;
-    const key = `ipc:${todayIso().slice(0, 7)}`;
-    await db.insert(s.activities).values({ tenantId, type: 'tarefa', title: `Revisar Score IPC · ${a.name}`.slice(0, 200), notes: 'Revisão trimestral (ou pendente) do Score IPC.', dueAt: new Date(`${addDays(todayIso(), 7)}T12:00:00Z`), priority: 'media', ownerId: a.csmId, contactId: a.contactId, csKind: 'revisao', csCadenceKey: key, createdBy: null }).onConflictDoNothing();
-  }
-  return { accounts, milestoneTasks: tasks, cadence, alerts, notified, escalated };
+  // revisão do IPC: scheduleIpcReviews (no começo da rotina), uma tarefa aberta por conta, com registro no histórico
+  return { accounts, milestoneTasks: tasks, cadence, alerts, notified, escalated, ipcReviews };
 }
 
 export const IPC_KEYS = IPC_CRITERIA;

@@ -1366,6 +1366,13 @@
       "when": 1796065227385,
       "tag": "0194_approval_routings",
       "breakpoints": true
+    },
+    {
+      "idx": 195,
+      "version": "7",
+      "when": 1796067920217,
+      "tag": "0195_cs_funil_contas",
+      "breakpoints": true
     }
   ]
 }

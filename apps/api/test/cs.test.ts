@@ -29,7 +29,7 @@ describe('jornada automática e kickoff', () => {
     contractId = ok(await carlos.post('/contracts', { opportunityId: o.id, billingType: 'recorrente', commercialOwnerId: lucas.me.user.id, version: { number: 'CS-1', object: 'Conectividade hospitalar fictícia', signedAt: addDays(today, -400), startAt: addDays(today, -400), termMonths: 24, monthlyCents: 1_500_000, items: [{ planId: null, description: 'Link dedicado 1 Gbps', qty: 1, unitCents: 1_500_000 }] } }), 201).json().id;
     ok(await carlos.post(`/contracts/${contractId}/validate`));
     const [cs] = (await ctx.db.execute(sql`select o.id, o.stage, o.row_version from opportunities o join pipelines p on p.id = o.pipeline_id where p.key = 'sucesso_cliente' and o.duplicated_from_id = ${o.id}`)).rows as { id: string; stage: string; row_version: number }[];
-    expect(cs!.stage).toBe('acionado');
+    expect(cs!.stage).toBe('analise_demanda');
     csOppId = cs!.id;
     ok(await carlos.patch(`/cs/accounts/${contactId}`, { csmId: marianaId, justification: 'Carteira hospitalar' }));
     ok(await carlos.post(`/opportunities/${csOppId}/transition`, { toStage: 'planejamento', rowVersion: cs!.row_version }));
@@ -39,7 +39,7 @@ describe('jornada automática e kickoff', () => {
     expect(js[0]).toMatchObject({ csmId: marianaId, status: 'ativa' });
     // volta e entra de novo na etapa: sem duplicar
     const rv = (await carlos.get(`/opportunities/${csOppId}`)).json().rowVersion;
-    ok(await carlos.post(`/opportunities/${csOppId}/transition`, { toStage: 'acionado', rowVersion: rv, reason: 'teste' }));
+    ok(await carlos.post(`/opportunities/${csOppId}/transition`, { toStage: 'analise_demanda', rowVersion: rv, reason: 'teste' }));
     ok(await carlos.post(`/opportunities/${csOppId}/transition`, { toStage: 'planejamento', rowVersion: rv + 1 }));
     expect(ok(await carlos.get(`/cs/journeys?contractId=${contractId}`)).json().items).toHaveLength(1);
   });
@@ -199,5 +199,37 @@ describe('cadência, cobertura, alertas e painéis', () => {
     ok(await carlos.post('/cs/config', { config: { coverageWeights: { baixa: 1, moderada: 2, alta: 4, critica: 6 } }, note: 'Pesos de cobertura revistos' }), 201);
     expect(ok(await carlos.get('/cs/config')).json().version).toBe(cfg.version + 1);
     ok(await mariana.post('/cs/config', { config: {}, note: 'sem permissão' }), 403);
+  });
+});
+
+describe('funil de contas do Sucesso do Cliente (30/11/2026)', () => {
+  it('etapas da jornada do playbook, um card por conta com contratos e oportunidades, e KPIs de CS', async () => {
+    const f = ok(await carlos.get('/cs/funnel')).json();
+    expect(f.stages.map((s: { key: string }) => s.key)).toEqual(['analise_demanda', 'planejamento', 'entrega', 'acompanhamento_inicial', 'adocao_engajamento', 'consolidacao_valor', 'expansao']);
+    const card = f.cards.find((c: { contactId: string }) => c.contactId === contactId);
+    expect(card).toMatchObject({ id: csOppId, stage: 'planejamento' });
+    expect(card.contracts).toBeGreaterThanOrEqual(2);
+    expect(f.kpis.map((k: { key: string }) => k.key)).toEqual(['contas', 'saudaveis', 'mrr', 'risco', 'renovacoes', 'expansao']);
+    expect(f.kpis.find((k: { key: string }) => k.key === 'contas').value).toBe(f.cards.length);
+    // o funil não aparece mais como opção nas Oportunidades do Comercial? (continua sendo uma jornada; o filtro é na tela)
+    expect(ok(await carlos.get(`/cs/funnel?q=${encodeURIComponent('nenhuma conta assim')}`)).json().cards).toEqual([]);
+  });
+
+  it('revisão do IPC: tarefa para o CSM com registro no histórico da conta; concluída ao avaliar', async () => {
+    const { scheduleIpcReviews } = await import('../src/services/cs');
+    const tenantId = ((await ctx.db.execute(sql`select tenant_id from contacts where id = ${contactId}`)).rows[0] as { tenant_id: string }).tenant_id;
+    const n = await scheduleIpcReviews(ctx.db, tenantId, 0); // prazo zero: toda avaliação já venceu
+    expect(n).toBeGreaterThanOrEqual(1);
+    const [task] = (await ctx.db.execute(sql`select id, owner_id, status from activities where contact_id = ${contactId} and title like 'Revisão semestral do IPC:%'`)).rows as { id: string; owner_id: string; status: string }[];
+    expect(task).toMatchObject({ owner_id: marianaId, status: 'a_fazer' });
+    expect(await scheduleIpcReviews(ctx.db, tenantId, 0)).toBe(0); // uma tarefa aberta por conta
+    expect(((await ctx.db.execute(sql`select count(*)::int n from activities where contact_id = ${contactId} and title like 'Revisão semestral do IPC:%'`)).rows[0] as { n: number }).n).toBe(1);
+    ok(await mariana.post(`/cs/accounts/${contactId}/ipc`, { levels: { potencial: 'alto', segmento: 'alto', criticidade: 'alto', relacionamento: 'medio', maturidade: 'medio' }, justification: 'Revisão semestral do IPC' }));
+    expect((await ctx.db.execute(sql`select status from activities where id = ${task!.id}`)).rows[0]).toMatchObject({ status: 'concluida' });
+    const h = ok(await mariana.get(`/cs/accounts/${contactId}/history`)).json().items as { source: string; kind: string }[];
+    expect(h.some((x) => x.source === 'funil_cs' && x.kind === 'ipc_revisao_agendada')).toBe(true);
+    expect(h.some((x) => x.source === 'funil_cs' && x.kind === 'ipc_revisado')).toBe(true);
+    expect(h.some((x) => x.source === 'contrato')).toBe(true);
+    expect(h.some((x) => x.source === 'avaliacao')).toBe(true);
   });
 });

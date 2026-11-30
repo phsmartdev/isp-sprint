@@ -59,6 +59,8 @@ const NAV: NavEntry[] = [
   { to: '/pessoas', label: 'Pessoas & Gestão', icon: <UsersRound className={ICON} />, module: 'pessoas', feature: 'pessoas_cultura.experiencia' },
   { key: 'sucesso', label: 'Sucesso do Cliente', icon: <HeartHandshake className={ICON} />, children: [
     { to: '/sucesso', label: 'Painel', module: 'clientes', feature: 'crm.sucesso_cliente' },
+    // funil de contas do Sucesso do Cliente (saiu das Oportunidades do Comercial em 30/11/2026)
+    { to: '/sucesso/funil', label: 'Funil', module: 'clientes', feature: 'crm.sucesso_cliente' },
     { to: '/quadro/sucesso_cliente', label: 'Quadro de Tarefas', module: 'atividades', feature: 'crm.quadro_sucesso' },
   ] },
   { to: '/email', label: 'E-mail', icon: <Mail className={ICON} />, module: 'email', also: ['/email/caixas'] },

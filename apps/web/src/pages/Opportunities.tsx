@@ -176,7 +176,8 @@ export function OpportunitiesPage() {
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
   }, [advanced]);
-  const journeys = (lookups.data?.pipelines ?? []).filter((p) => p.allowed);
+  // o funil do Sucesso do Cliente mora no módulo Sucesso do Cliente (cards = contas), fora das Oportunidades
+  const journeys = (lookups.data?.pipelines ?? []).filter((p) => p.allowed && p.key !== 'sucesso_cliente');
   const [search, setSearch] = useState(f.q);
   const dq = useDebounced(search);
   useEffect(() => { if (dq !== f.q) setF({ q: dq }); }, [dq]); // eslint-disable-line react-hooks/exhaustive-deps
