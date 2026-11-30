@@ -160,20 +160,33 @@ export const AutomationTriggerSchema = z.object({
 export type AutomationException = z.infer<typeof AutomationExceptionSchema>;
 /** Responsável: 'dono' (o da oportunidade) ou o id/e-mail de um usuário. */
 const person = z.string().trim().min(3).max(200);
-export const ACTION_TYPES = ['criar_tarefa', 'enviar_email', 'mover_etapa', 'duplicar', 'atribuir'] as const;
+export const ACTION_TYPES = ['criar_tarefa', 'enviar_email', 'enviar_whatsapp', 'enviar_pesquisa', 'notificar', 'mover_etapa', 'duplicar', 'atribuir'] as const;
 export const ACTION_LABELS: Record<(typeof ACTION_TYPES)[number], string> = {
   criar_tarefa: 'Criar tarefa',
   enviar_email: 'Enviar e-mail',
+  enviar_whatsapp: 'Enviar WhatsApp',
+  enviar_pesquisa: 'Enviar pesquisa de satisfação',
+  notificar: 'Notificar responsável ou participantes',
   mover_etapa: 'Mover para etapa',
-  duplicar: 'Duplicar em outro funil (com histórico)',
-  atribuir: 'Trocar responsável',
+  duplicar: 'Duplicar oportunidade (com histórico)',
+  atribuir: 'Reatribuir responsável',
 };
+/** Destinatários das mensagens das automações (30/11/2026). Participantes = usuários com tarefa ou atividade na negociação. */
+export const AUTOMATION_RECIPIENTS = ['cliente', 'contatos', 'responsavel', 'participantes', 'responsavel_e_participantes'] as const;
+export const AUTOMATION_RECIPIENT_LABELS: Record<(typeof AUTOMATION_RECIPIENTS)[number], string> = {
+  cliente: 'Cliente (telefone/e-mail da conta)', contatos: 'Contatos da oportunidade', responsavel: 'Responsável da oportunidade',
+  participantes: 'Participantes da negociação', responsavel_e_participantes: 'Responsável e participantes',
+};
+export const NOTIFY_CHANNELS_AUTOMATION = ['sistema', 'email', 'whatsapp'] as const;
 export const AutomationActionSchema = z.discriminatedUnion('tipo', [
   z.object({ tipo: z.literal('criar_tarefa'), titulo: text(200), tipoAtividade: z.enum(['tarefa', 'ligacao', 'reuniao', 'email', 'whatsapp', 'visita']).default('tarefa'), prazoDias: z.number().int().min(0).max(365).default(1), responsavel: person.default('dono') }),
   z.object({ tipo: z.literal('enviar_email'), para: z.enum(['cliente', 'responsavel', 'gerencia']), assunto: text(200), corpo: text(5000) }),
   z.object({ tipo: z.literal('mover_etapa'), etapa: slug }),
   z.object({ tipo: z.literal('duplicar'), jornada: slug, etapa: slug.optional().nullable(), responsavel: person.default('mesmo') }),
   z.object({ tipo: z.literal('atribuir'), responsavel: person }),
+  z.object({ tipo: z.literal('enviar_whatsapp'), para: z.enum(AUTOMATION_RECIPIENTS), mensagem: text(1000) }),
+  z.object({ tipo: z.literal('enviar_pesquisa'), pesquisa: z.string().uuid(), para: z.enum(['cliente', 'contatos']), canal: z.enum(['email', 'whatsapp']).default('email'), validadeDias: z.number().int().min(1).max(90).default(15) }),
+  z.object({ tipo: z.literal('notificar'), para: z.enum(['responsavel', 'participantes', 'responsavel_e_participantes']), mensagem: text(500), canais: z.array(z.enum(NOTIFY_CHANNELS_AUTOMATION)).min(1).max(3).default(['sistema']) }),
 ]);
 export const AutomationSchema = z.object({
   nome: text(80),
@@ -320,7 +333,7 @@ export const INSTRUCTION_README = [
   'perguntas: roteiro mostrado no Sprint daquela etapa. tipo texto, sim_nao ou opcoes (com "opcoes").',
   'objecoes: respostas sugeridas; "jornadas" vazio vale para todas.',
   'membros: e-mails de quem trabalha na jornada (vazio = todos). campos: campos personalizados do cadastro (texto, texto_longo, numero, moeda, data, lista, sim_nao).',
-  'automacoes: gatilho (criada, entrou_na_etapa, ganha, perdida, parada) e ações (criar_tarefa, enviar_email, mover_etapa, duplicar, atribuir). Em responsavel use "dono", "mesmo" ou o e-mail do usuário.',
+  'automacoes: gatilho (criada, entrou_na_etapa, ganha, perdida, parada) e ações (criar_tarefa, enviar_email, enviar_whatsapp, enviar_pesquisa, notificar, mover_etapa, duplicar, atribuir). Em responsavel use "dono", "mesmo" ou o e-mail do usuário.',
   'insights: amostraMinima é o mínimo de registros para gerar uma frase; cada regra pode ser desligada.',
   'emails.modelos: use {{variavel}}; o sistema recusa variáveis que não existem para aquele modelo.',
 ];

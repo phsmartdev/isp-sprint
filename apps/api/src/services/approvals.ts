@@ -103,8 +103,8 @@ export async function loadForAnalysis(db: DbOrTx, auth: AuthContext, oppId: stri
     const opp = await loadOpportunity(db, auth, oppId);
     return { opp, viaApproval: false };
   } catch (e) {
-    const [req] = await db.select({ level: s.approvalRequests.requiredLevel }).from(s.approvalRequests).where(and(eq(s.approvalRequests.tenantId, auth.tenantId), eq(s.approvalRequests.opportunityId, oppId))).orderBy(desc(s.approvalRequests.version)).limit(1);
-    if (!req || !canDecide(approvalLevelOf(auth), req.level as ApprovalLevel)) throw e;
+    const [req] = await requestsOf(db, auth.tenantId, [oppId]);
+    if (!req || !canDecide(approvalLevelOf(auth), req.requiredLevel)) throw e;
     const [opp] = await opportunityQuery(db).where(and(eq(s.opportunities.id, oppId), eq(s.opportunities.tenantId, auth.tenantId), isNull(s.opportunities.deletedAt))).limit(1);
     if (!opp) throw notFound('Oportunidade não encontrada.');
     return { opp, viaApproval: true };
@@ -112,6 +112,46 @@ export async function loadForAnalysis(db: DbOrTx, auth: AuthContext, oppId: stri
 }
 
 // ------------------------------------------------------------------ pedidos e decisões
+
+// ------------------------------------------------------------------ encaminhamento (30/11/2026)
+
+/** Fluxo padrão: vai para a Gerência; sem decisão em 24h, escala sozinho para a Diretoria. */
+export const APPROVAL_ESCALATION_HOURS = 24;
+export const APPROVAL_ROUTE_LABELS = { padrao: 'Fluxo padrão', escolhido: 'Aprovador escolhido', escalada: 'Escalado pela Gestão', escalada_automatica: `Escalado sozinho (sem decisão em ${APPROVAL_ESCALATION_HOURS}h)` } as const;
+export type ApprovalRouteKind = keyof typeof APPROVAL_ROUTE_LABELS;
+const lvlRank = (l: ApprovalLevel) => (['vendedor', 'supervisor', 'gerencia', 'diretoria'] as ApprovalLevel[]).indexOf(l);
+/** Maior das duas alçadas: a escolha de quem pede nunca fica abaixo do que a política exige. */
+export const higherLevel = (a: ApprovalLevel, b: ApprovalLevel) => (lvlRank(a) >= lvlRank(b) ? a : b);
+
+/** Encaminhamentos de cada pedido (o mais recente vale), com quem fez. */
+export async function routingsOf(db: DbOrTx, requestIds: string[]) {
+  if (!requestIds.length) return new Map<string, { level: ApprovalLevel; kind: ApprovalRouteKind; reason: string | null; at: Date; by: string | null }[]>();
+  const rows = await db.select({ r: s.approvalRoutings, by: s.users.name }).from(s.approvalRoutings).leftJoin(s.users, eq(s.users.id, s.approvalRoutings.actorId))
+    .where(inArray(s.approvalRoutings.requestId, requestIds)).orderBy(asc(s.approvalRoutings.createdAt));
+  const out = new Map<string, { level: ApprovalLevel; kind: ApprovalRouteKind; reason: string | null; at: Date; by: string | null }[]>();
+  for (const { r, by } of rows) out.set(r.requestId, [...(out.get(r.requestId) ?? []), { level: r.level as ApprovalLevel, kind: r.kind as ApprovalRouteKind, reason: r.reason, at: r.createdAt, by }]);
+  return out;
+}
+
+/**
+ * Rede de segurança do fluxo padrão: pedidos pendentes na Gerência há mais de 24h sobem para a Diretoria.
+ * Roda na rotina diária, na rotina frequente e ao abrir a fila/análise (então não depende de agendador por hora).
+ */
+export async function escalateOverdueApprovals(db: DbOrTx, tenantId?: string) {
+  const due = await db.execute<{ id: string; tenant_id: string; opportunity_id: string; requested_by: string }>(sql`
+    select r.id, r.tenant_id, r.opportunity_id, r.requested_by from approval_requests r
+    join lateral (select level, kind from approval_routings x where x.request_id = r.id order by x.created_at desc limit 1) last on true
+    where last.kind = 'padrao' and last.level <> 'diretoria'
+      and not exists (select 1 from approval_decisions d where d.request_id = r.id)
+      and r.created_at < now() - make_interval(hours => ${APPROVAL_ESCALATION_HOURS})
+      ${tenantId ? sql`and r.tenant_id = ${tenantId}` : sql``}
+    limit 200`);
+  for (const r of due.rows) {
+    await db.insert(s.approvalRoutings).values({ tenantId: r.tenant_id, requestId: r.id, level: 'diretoria', kind: 'escalada_automatica', reason: `Sem decisão da Gerência em ${APPROVAL_ESCALATION_HOURS}h.` });
+    await db.insert(s.negotiationMessages).values({ tenantId: r.tenant_id, opportunityId: r.opportunity_id, kind: 'sistema', requestId: r.id, body: `Pedido escalado para a Diretoria: a Gerência não decidiu em ${APPROVAL_ESCALATION_HOURS}h (fluxo padrão).` });
+  }
+  return due.rows;
+}
 
 export async function requestsOf(db: DbOrTx, tenantId: string, oppIds: string[]) {
   if (!oppIds.length) return [];
@@ -126,14 +166,21 @@ export async function requestsOf(db: DbOrTx, tenantId: string, oppIds: string[])
     ? await db.select({ d: s.approvalDecisions, decider: s.users.name }).from(s.approvalDecisions).leftJoin(s.users, eq(s.users.id, s.approvalDecisions.decidedBy)).where(inArray(s.approvalDecisions.requestId, ids))
     : [];
   const byReq = new Map(decs.map((x) => [x.d.requestId, x]));
+  const routes = await routingsOf(db, ids);
   return req.map(({ r, requester }) => {
     const d = byReq.get(r.id);
+    const route = routes.get(r.id) ?? [];
+    const last = route[route.length - 1];
+    // alçada que decide agora: a do encaminhamento mais recente (pedidos antigos, sem encaminhamento, seguem a política)
+    const level = last ? higherLevel(last.level, r.requiredLevel as ApprovalLevel) : r.requiredLevel as ApprovalLevel;
     return {
+      policyLevel: r.requiredLevel as ApprovalLevel, route: route.map((x) => ({ ...x, label: APPROVAL_ROUTE_LABELS[x.kind], levelLabel: APPROVAL_LEVEL_LABELS[x.level] })),
+      escalationDueAt: last?.kind === 'padrao' && last.level !== 'diretoria' && !d ? new Date(r.createdAt.getTime() + APPROVAL_ESCALATION_HOURS * 3_600_000) : null,
       id: r.id, opportunityId: r.opportunityId, version: r.version, requestedBy: r.requestedBy, requesterName: requester, createdAt: r.createdAt,
       negotiationType: r.negotiationType as NegotiationType, negotiationLabel: NEGOTIATION_TYPE_LABELS[r.negotiationType as NegotiationType] ?? r.negotiationType,
       listMonthlyCents: r.listMonthlyCents, proposedMonthlyCents: r.proposedMonthlyCents, discountBp: r.discountBp, activationFeeCents: r.activationFeeCents,
       replacesMonthlyCents: r.replacesMonthlyCents, termMonths: r.termMonths, conditions: r.conditions, justification: r.justification, risks: r.risks,
-      proposalAttachmentId: r.proposalAttachmentId, requiredLevel: r.requiredLevel as ApprovalLevel, requiredLabel: APPROVAL_LEVEL_LABELS[r.requiredLevel as ApprovalLevel], exceptional: r.exceptional,
+      proposalAttachmentId: r.proposalAttachmentId, requiredLevel: level, requiredLabel: APPROVAL_LEVEL_LABELS[level], exceptional: r.exceptional,
       snapshot: r.snapshot, fingerprint: r.fingerprint as unknown as AnalysisFingerprint,
       status: (d?.d.decision ?? 'pendente') as 'pendente' | 'aprovada' | 'reprovada' | 'correcao' | 'substituida',
       decision: d ? { decision: d.d.decision, by: d.decider, level: d.d.level, comment: d.d.comment, at: d.d.createdAt, materialChanges: d.d.materialChanges, approvedConditions: d.d.approvedConditions, dataVersion: d.d.dataVersion, financialSummary: d.d.financialSummary } : null,

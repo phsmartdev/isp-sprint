@@ -13,7 +13,7 @@ import { pipelinesOf } from '../services/instructions';
 import { assertDeliveryAddresses, deliveryAddressesOf } from './deliveryAddresses';
 
 import { EconBody } from './economicsInput';
-import { publicSectorOf, econSettingsOf, resolveCostLines, learnCostLines, saveEconomics } from '../services/economics';
+import { costItemsOf, publicSectorOf, econSettingsOf, resolveCostLines, learnCostLines, saveEconomics } from '../services/economics';
 import { requireAction } from '../services/modules';
 
 const OppParams = z.object({ id: z.string().uuid() });
@@ -44,6 +44,57 @@ export const opportunityItemRoutes = [
         .from(s.productCatalog).where(and(eq(s.productCatalog.tenantId, auth.tenantId), t ? ilike(s.productCatalog.description, t) : undefined))
         .orderBy(desc(s.productCatalog.timesUsed), asc(s.productCatalog.description)).limit(300);
       return { items };
+    },
+  }),
+  defineRoute({
+    method: 'GET', url: '/catalog-search', summary: 'Busca de produto/serviço ou custo para lançar na negociação: nome, data de cadastro, último contrato, documento fiscal e último preço', tag: 'Oportunidades', module: 'oportunidades',
+    query: z.object({ type: z.enum(['produto', 'custo']), q: z.string().trim().max(100).optional(), dealKind: z.string().max(30).optional() }),
+    handler: async ({ app, auth, query }) => {
+      const like = query.q ? `%${query.q.replace(/[%_\\]/g, '\\$&')}%` : '%';
+      if (query.type === 'produto') {
+        // último contrato: o contrato mais recente nascido de uma negociação que usou o item (mesma descrição)
+        const r = await app.db.execute<{ id: string; name: string; unit: string; created_at: string; last_unit_cents: string; last_price_defined: boolean; deal_kind: string; fiscal_doc_type_id: string | null; doc_label: string | null; contract_id: string | null; contract_number: string | null; contract_code: number | null; last_used_at: string }>(sql`
+          select p.id, p.description as name, p.unit, p.created_at, p.last_unit_cents, p.last_price_defined, p.deal_kind, p.fiscal_doc_type_id, p.last_used_at,
+                 case when d.id is null then null else d.code || ' · ' || d.name end as doc_label,
+                 lc.id as contract_id, lc.number as contract_number, lc.code as contract_code
+          from product_catalog p
+          left join fiscal_doc_types d on d.id = p.fiscal_doc_type_id and d.tenant_id = p.tenant_id
+          left join lateral (
+            select c.id, c.code, (select v.number from contract_versions v where v.contract_id = c.id order by v.version desc limit 1) as number
+            from opportunity_items oi join contracts c on c.opportunity_id = oi.opportunity_id and c.tenant_id = oi.tenant_id
+            where oi.tenant_id = p.tenant_id and lower(oi.description) = lower(p.description)
+            order by c.created_at desc limit 1
+          ) lc on true
+          where p.tenant_id = ${auth.tenantId} and p.description ilike ${like}
+          order by p.times_used desc, p.description asc limit 100`);
+        return { items: r.rows.map((x) => ({
+          id: x.id, name: x.name, unit: x.unit, createdAt: x.created_at, lastUsedAt: x.last_used_at,
+          lastPriceCents: x.last_price_defined ? Number(x.last_unit_cents) : null, dealKind: x.deal_kind,
+          fiscalDocTypeId: x.fiscal_doc_type_id, fiscalDoc: x.doc_label,
+          lastContract: x.contract_id ? { id: x.contract_id, label: x.contract_number || `CT-${x.contract_code}` } : null,
+        })) };
+      }
+      // custos: item do catálogo de custos; último uso = linha com o item na viabilidade de uma negociação que virou contrato
+      const cat = (await costItemsOf(app.db, auth.tenantId)).filter((i) => i.active && (!query.q || i.name.toLowerCase().includes(query.q.toLowerCase())));
+      if (!cat.length) return { items: [] };
+      const ids = cat.map((c) => c.id);
+      const used = await app.db.execute<{ item_id: string; unit_cents: string | null; contract_id: string | null; contract_number: string | null; contract_code: number | null }>(sql`
+        select distinct on (line->>'costItemId') line->>'costItemId' as item_id, line->>'unitCents' as unit_cents, c.id as contract_id, c.code as contract_code,
+               (select v.number from contract_versions v where v.contract_id = c.id order by v.version desc limit 1) as contract_number
+        from opportunity_economics e
+        cross join lateral jsonb_array_elements(coalesce(e.input->'capex', '[]'::jsonb) || coalesce(e.input->'opex', '[]'::jsonb)) line
+        left join contracts c on c.opportunity_id = e.opportunity_id and c.tenant_id = e.tenant_id
+        where e.tenant_id = ${auth.tenantId} and line->>'costItemId' = any(array[${sql.join(ids.map((i) => sql`${i}`), sql`, `)}]::text[])
+        order by line->>'costItemId', (c.id is null), c.created_at desc nulls last, e.updated_at desc`);
+      const created = await app.db.select({ id: s.costItems.id, createdAt: s.costItems.createdAt }).from(s.costItems).where(and(eq(s.costItems.tenantId, auth.tenantId), inArray(s.costItems.id, ids)));
+      return { items: cat.slice(0, 100).map((c) => {
+        const u = used.rows.find((x) => x.item_id === c.id);
+        return {
+          id: c.id, name: c.name, unit: c.unit, kind: c.kind, impact: c.impact, createdAt: created.find((x) => x.id === c.id)?.createdAt ?? null,
+          currentPriceCents: c.unitCents, lastPriceCents: u?.unit_cents != null ? Number(u.unit_cents) : c.unitCents,
+          fiscalDoc: null, lastContract: u?.contract_id ? { id: u.contract_id, label: u.contract_number || `CT-${u.contract_code}` } : null,
+        };
+      }) };
     },
   }),
   defineRoute({

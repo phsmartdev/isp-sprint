@@ -22,7 +22,7 @@
 import { enqueueAutomation } from './automationQueue';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
-import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, isNull, like as sqlLike, lt, notInArray, or, sql } from 'drizzle-orm';
 import { glpiBody, glpiReplyHeader, glpiStatusLabel, glpiTicketHeader, parseTimeline } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
@@ -246,7 +246,16 @@ export async function syncTicket(db: DbOrTx, c: GlpiCfg, row: TicketRow): Promis
   }
 }
 
+/** SLA da tarefa aberta junto com o chamado pela negociação. */
+export const GLPI_SLA_HOURS = 48;
+export const glpiSlaTaskTitle = (glpiId: number, title: string) => `Acompanhar chamado GLPI #${glpiId}: ${title}`.slice(0, 200);
+
 async function taskForOwner(db: DbOrTx, row: TicketRow, status: number) {
+  // chamado solucionado: a tarefa de SLA (48h) aberta junto com ele está cumprida
+  await db.update(s.activities).set({ status: 'concluida', completedAt: new Date(), updatedAt: new Date() }).where(and(
+    eq(s.activities.tenantId, row.tenantId), eq(s.activities.opportunityId, row.opportunityId), sqlLike(s.activities.title, `Acompanhar chamado GLPI #${row.glpiId}:%`),
+    notInArray(s.activities.status, ['concluida', 'cancelada']),
+  ));
   const [o] = await db.select({ ownerId: s.opportunities.ownerId, code: s.opportunities.code, contactId: s.opportunities.contactId }).from(s.opportunities).where(eq(s.opportunities.id, row.opportunityId)).limit(1);
   if (!o) return;
   await db.insert(s.activities).values({

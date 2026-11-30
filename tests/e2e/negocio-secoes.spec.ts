@@ -37,6 +37,7 @@ test('seções: recorrência e venda, custos importados da viabilidade técnica,
   const s1 = page.getByRole('region', { name: 'Negociação Recorrência' });
   await s1.getByLabel('Vigência em meses 1').fill('36');
   await s1.getByRole('button', { name: 'Adicionar produto ou serviço' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cadastrar item novo' }).click();
   await s1.getByLabel('Produto ou serviço 1.1').fill('Link dedicado 200 Mbps');
   await s1.getByRole('row').filter({ has: page.getByLabel('Produto ou serviço 1.1') }).getByLabel(/^Documento fiscal /).selectOption({ label: `${`SRV${st}`.slice(0, 12).toUpperCase()} · Serviço fictício E2E` });
   // custos: importa a planilha da viabilidade técnica (Frequência e "Impacta o quê?" preenchem Quando e Dedução)
@@ -49,9 +50,11 @@ test('seções: recorrência e venda, custos importados da viabilidade técnica,
   const s2 = page.getByRole('region', { name: 'Negociação Venda' });
   await expect(page.getByRole('radiogroup', { name: 'Tipo de negócio 2' }).getByRole('radio', { name: 'Venda' })).toHaveAttribute('aria-checked', 'true');
   await s2.getByRole('button', { name: 'Adicionar produto ou serviço' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cadastrar item novo' }).click();
   await s2.getByLabel('Produto ou serviço 2.1').fill('Roteador Wi-Fi 6');
   await s2.getByRole('row').filter({ has: page.getByLabel('Produto ou serviço 2.1') }).getByLabel(/^Quantidade /).fill('2');
   await s2.getByRole('button', { name: 'Adicionar custo' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cadastrar custo novo' }).click();
   await s2.getByLabel('Descrição do custo 1').fill('Roteador Wi-Fi 6 (custo)');
   await s2.getByLabel('Quantidade do custo 1').fill('2');
   await s2.getByLabel('Valor unitário do custo 1').fill('420,00');

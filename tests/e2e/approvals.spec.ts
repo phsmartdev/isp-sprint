@@ -25,6 +25,7 @@ test('aprovação: vendedor pede com desconto, gerência analisa e aprova; fila 
   await seller.getByRole('tab', { name: /^Produtos/ }).click();
   const items = seller.getByRole('region', { name: 'Produtos e serviços' });
   await items.getByRole('button', { name: 'Adicionar produto ou serviço' }).click();
+  await seller.getByRole('dialog').getByRole('button', { name: 'Cadastrar item novo' }).click();
   await items.getByLabel('Produto ou serviço 1.1').fill('Link dedicado 100 Mb');
   await items.getByRole('button', { name: 'Editar valores' }).click();
   await items.getByLabel('Valor unitário 1.1').fill('1.200,00');

@@ -76,6 +76,9 @@ describe('Controle de Empenhos', () => {
     expect(ct.lines.find((l: { id: string }) => l.id === L['24']).available4).toBe(900_000);
     ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: L['24'], qty: 91 }] }), 422); // passa do saldo
     ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: L['24'], qty: 30 }] }));
+    // consumo de contrato: "Objeto ou item contratual" passa a ser a lista dos itens escolhidos
+    const custom = ok(await carlos.get(`/opportunities/${o.id}`)).json().custom as Record<string, string>;
+    expect(custom.objeto_item).toMatch(/— 30 /);
     let g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
     expect(g.lines.find((l: { id: string }) => l.id === L['24']).balance).toMatchObject({ reserved4: 300_000, available4: 600_000 });
     // ganha

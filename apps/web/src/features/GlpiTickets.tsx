@@ -31,7 +31,7 @@ export function GlpiTickets({ oppId, contactName, hasCustomer }: { oppId: string
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted">Chamados abertos no GLPI para esta negociação. Situação, acompanhamentos e solução voltam para cá sozinhos.</p>
+        <p className="text-sm text-muted">Chamados abertos no GLPI para esta negociação. Situação, acompanhamentos e solução voltam para cá sozinhos. Cada chamado aberto daqui cria uma tarefa de acompanhamento com SLA de 48h, concluída quando o chamado é solucionado.</p>
         {ready && <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setOpening(true)}>Abrir chamado no GLPI</Button>}
       </div>
       {status.data && !ready && <Notice tone="warning">{status.data.message}</Notice>}
@@ -154,7 +154,8 @@ function OpenTicketDialog({ open, onClose, oppId, contactName, hasCustomer }: { 
     }),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['glpi'] });
-      toast({ tone: r.warning ? 'error' : 'success', message: r.warning ?? `Chamado #${r.glpiId} aberto no GLPI` });
+      for (const k of ['tasks', 'activities', 'timeline', 'opp-tasks']) void qc.invalidateQueries({ queryKey: [k] });
+      toast({ tone: r.warning ? 'error' : 'success', message: r.warning ?? `Chamado #${r.glpiId} aberto no GLPI. Tarefa de acompanhamento criada com SLA de 48h.` });
       setF({ entityId: '', categoryId: '', groupId: '', type: '2', urgency: '3', title: '', content: '', remember: true });
       onClose();
     },

@@ -790,6 +790,47 @@ export const mailRoutes = [
     },
   }),
   defineRoute({
+    method: 'GET', url: '/opportunities/:id/emails', summary: 'Todos os e-mails da negociação: o que deu origem, as conversas ligadas a ela e os enviados pelo CRM, com os endereços que participaram', tag: 'E-mail', module: 'oportunidades', params: IdParams,
+    handler: async ({ app, auth, params }) => {
+      const opp = await loadOpportunity(app.db, auth, params.id);
+      const [o] = await app.db.select({ tid: s.opportunities.originMailThreadId }).from(s.opportunities).where(eq(s.opportunities.id, opp.id)).limit(1);
+      const threads = await app.db.select({ t: s.mailThreads, box: s.mailboxes.address }).from(s.mailThreads).innerJoin(s.mailboxes, eq(s.mailboxes.id, s.mailThreads.mailboxId))
+        .where(and(eq(s.mailThreads.tenantId, auth.tenantId), o?.tid ? sql`(${s.mailThreads.opportunityId} = ${opp.id} or ${s.mailThreads.id} = ${o.tid})` : eq(s.mailThreads.opportunityId, opp.id)))
+        .orderBy(desc(s.mailThreads.lastMessageAt)).limit(50);
+      const msgs = threads.length ? await app.db.select({ m: s.mailMessages, by: s.users.name }).from(s.mailMessages).leftJoin(s.users, eq(s.users.id, s.mailMessages.sentBy))
+        .where(inArray(s.mailMessages.threadId, threads.map((x) => x.t.id))).orderBy(asc(s.mailMessages.sentAt)) : [];
+      const sent = await app.db.select({ e: s.emailMessages, by: s.users.name, opens: sql<number>`(select count(*)::int from email_opens eo where eo.email_message_id = ${s.emailMessages.id})` })
+        .from(s.emailMessages).leftJoin(s.users, eq(s.users.id, s.emailMessages.createdBy))
+        .where(and(eq(s.emailMessages.tenantId, auth.tenantId), eq(s.emailMessages.opportunityId, opp.id))).orderBy(desc(s.emailMessages.createdAt)).limit(200);
+      // endereços que deram origem ou participaram: remetentes e destinatários das conversas e dos envios
+      const seen = new Map<string, { address: string; name: string | null; origin: boolean; count: number }>();
+      const add = (addr: string | null | undefined, name: string | null = null, origin = false) => {
+        for (const raw of (addr ?? '').split(/[,;]/)) {
+          const a = raw.trim().toLowerCase().replace(/^.*<([^>]+)>.*$/, '$1');
+          if (!a.includes('@')) continue;
+          const cur = seen.get(a) ?? { address: a, name: null, origin: false, count: 0 };
+          seen.set(a, { ...cur, name: cur.name ?? name, origin: cur.origin || origin, count: cur.count + 1 });
+        }
+      };
+      for (const { m } of msgs) {
+        const first = !!o?.tid && m.threadId === o.tid && m.direction === 'entrada' && msgs.find((x) => x.m.threadId === o.tid)?.m.id === m.id;
+        add(m.fromAddr, m.fromName, first);
+        m.toAddrs.forEach((x) => add(x)); m.ccAddrs.forEach((x) => add(x));
+      }
+      for (const { e } of sent) { add(e.toAddress); add(e.ccAddress); }
+      return {
+        participants: [...seen.values()].sort((a, b) => Number(b.origin) - Number(a.origin) || b.count - a.count),
+        threads: threads.map(({ t, box }) => ({
+          id: t.id, subject: t.subject, mailbox: box, origin: t.id === o?.tid, status: t.status, lastMessageAt: t.lastMessageAt,
+          messages: msgs.filter((x) => x.m.threadId === t.id).map(({ m, by }) => ({ id: m.id, direction: m.direction, from: m.fromAddr, fromName: m.fromName, to: m.toAddrs, cc: m.ccAddrs, sentAt: m.sentAt, text: m.bodyText ?? m.snippet ?? '', hasAttachments: m.hasAttachments, sentBy: by })),
+        })),
+        sent: sent.map(({ e, by, opens }) => ({ id: e.id, kind: e.kind, to: e.toAddress, cc: e.ccAddress, subject: e.subject, status: e.status, error: e.error, at: e.createdAt, by, opens })),
+        /** formato antigo (enviados pela oportunidade), mantido para integrações */
+        items: [...sent].reverse().map(({ e }) => ({ id: e.id, kind: e.kind, to: e.toAddress, subject: e.subject, status: e.status, error: e.error, createdAt: e.createdAt })),
+      };
+    },
+  }),
+  defineRoute({
     method: 'GET', url: '/opportunities/:id/origin-email', summary: 'E-mail que deu origem à negociação (mensagens) e se quem vê pode responder por ele', tag: 'E-mail', module: 'oportunidades', params: IdParams,
     handler: async ({ app, auth, params }) => {
       const opp = await loadOpportunity(app.db, auth, params.id);

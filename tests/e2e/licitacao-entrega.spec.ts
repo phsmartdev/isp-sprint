@@ -20,6 +20,7 @@ test('licitação com objeto longo, endereços por produto e edital grande', asy
   await page.locator('#no-cf-lance_minimo').fill('800');
   // objeto do edital costuma passar de 2 mil caracteres
   await page.locator('#no-cf-objeto').fill('Contratação de empresa para prestação de serviço de conectividade. '.repeat(60));
+  await page.getByRole('button', { name: 'Informar endereço de entrega' }).click();
   await page.locator('#no-ad-street').fill('Rua da Prefeitura');
   await page.locator('#no-ad-city').fill('Aracaju');
   await page.getByRole('button', { name: 'Adicionar outro endereço de entrega' }).click();

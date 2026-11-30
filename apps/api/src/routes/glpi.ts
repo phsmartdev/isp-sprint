@@ -12,7 +12,7 @@ import type { DB } from '../db/client';
 import { audit } from '../services/audit';
 import { loadOpportunity } from '../services/opportunities';
 import { integrationRow, logEvent } from '../services/integrations';
-import { crcAnswer, GlpiError, glpiAnswerValidation, glpiCategories, glpiConfig, glpiCreateTicket, glpiEntities, glpiFollowup, glpiGroups, syncTicket, validWebhookSignature, type GlpiCfg } from '../services/glpi';
+import { GLPI_SLA_HOURS, glpiSlaTaskTitle, crcAnswer, GlpiError, glpiAnswerValidation, glpiCategories, glpiConfig, glpiCreateTicket, glpiEntities, glpiFollowup, glpiGroups, syncTicket, validWebhookSignature, type GlpiCfg } from '../services/glpi';
 
 const ENTITY_SYSTEM = 'glpi_entidade';
 const TicketParams = z.object({ id: z.string().uuid('ID inválido') });
@@ -134,6 +134,13 @@ export const glpiRoutes = [
           type: body.type, urgency: body.urgency, title: body.title, status: 1, statusName: glpiStatusLabel(1), openedBy: auth.userId,
         }).returning();
         await tx.insert(s.glpiTicketEvents).values({ tenantId: auth.tenantId, ticketId: r[0]!.id, kind: 'Abertura', externalId: `Abertura:${created.id}`, direction: 'saida', author: null, text: body.content, occurredAt: new Date(Math.floor(Date.now() / 1000) * 1000), actorId: auth.userId });
+        // tarefa automática de acompanhamento com SLA de 48h (pedido do Paulo, 30/11): concluída sozinha quando o chamado é solucionado
+        const [task] = await tx.insert(s.activities).values({
+          tenantId: auth.tenantId, type: 'tarefa', title: glpiSlaTaskTitle(created.id, body.title), priority: body.urgency >= 4 ? 'alta' : 'media',
+          notes: `SLA de 48h para o chamado GLPI #${created.id}${body.groupName ? ` (grupo ${body.groupName})` : ''}. Acompanhe na aba Chamados da OP-${opp.code}.`,
+          dueAt: new Date(Date.now() + GLPI_SLA_HOURS * 3_600_000), ownerId: opp.ownerId ?? auth.userId, opportunityId: opp.id, contactId: opp.contactId, createdBy: auth.userId,
+        }).returning({ id: s.activities.id });
+        await tx.insert(s.activityEvents).values({ tenantId: auth.tenantId, activityId: task!.id, type: 'created', actorId: auth.userId, payload: { glpiId: created.id, slaHours: GLPI_SLA_HOURS } });
         await tx.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: opp.id, type: 'glpi_ticket_opened', actorId: auth.userId, toValue: `#${created.id}`, reason: body.title.slice(0, 500), payload: { glpiId: created.id, entityId: body.entityId, entityName: body.entityName ?? null }, sourceSystem: 'crm' });
         if (body.rememberEntity && opp.customerId) {
           await tx.delete(s.customerExternalIds).where(and(eq(s.customerExternalIds.tenantId, auth.tenantId), eq(s.customerExternalIds.customerId, opp.customerId), eq(s.customerExternalIds.system, ENTITY_SYSTEM)));
@@ -143,7 +150,7 @@ export const glpiRoutes = [
       });
       await audit(app.db, req, { action: 'glpi.ticket_open', entityType: 'opportunity', entityId: opp.id, metadata: { glpiId: created.id, entityId: body.entityId } });
       reply.code(201);
-      return { id: row!.id, glpiId: created.id, warning: created.groupWarning ? `Chamado aberto, mas o grupo não foi atribuído: ${created.groupWarning}` : null };
+      return { id: row!.id, glpiId: created.id, slaHours: GLPI_SLA_HOURS, warning: created.groupWarning ? `Chamado aberto, mas o grupo não foi atribuído: ${created.groupWarning}` : null };
     },
   }),
   defineRoute({

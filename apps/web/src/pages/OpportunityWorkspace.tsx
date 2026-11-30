@@ -13,12 +13,12 @@ import { BidParticipants, OurBid } from '../features/opportunity/BidParticipants
 import { BidTimeline } from '../features/opportunity/BidTimeline';
 import { BidProjectAttention, BidProjectsTab } from '../features/bids/OpportunityBidProjects';
 import { BidItemResults } from '../features/opportunity/BidItemResults';
-import { OriginEmail, useOriginEmail } from '../features/opportunity/OriginEmail';
+import { OpportunityEmails, useOppEmails } from '../features/opportunity/OpportunityEmails';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Trash2, Building2, CalendarPlus, FileSignature, FileText, CheckCircle2, Handshake, ListChecks, Mail, MapPin, PauseCircle, Phone, PlayCircle, RotateCcw, Scale, Send, UserRound, XCircle } from 'lucide-react';
+import { Plus, Trash2, Building2, CalendarPlus, FileSignature, FileText, CheckCircle2, Handshake, ListChecks, Mail, MapPin, PauseCircle, Phone, PlayCircle, RotateCcw, Scale, Send, UserRound, XCircle } from 'lucide-react';
 import {
   LOSS_REASON_LABELS, OPPORTUNITY_REASONS, REASON_LABELS, SEGMENTS, SEGMENT_LABELS, toCents,
   type CustomerLifecycle, type LossReason, type OpportunityReason, type SaleType, type Segment,
@@ -79,6 +79,8 @@ export function NewOpportunityPage() {
   const [segment, setSegment] = useState<Segment>('empresarial');
   const [document_, setDocument] = useState('');
   const [accAddress, setAccAddress] = useState<AddressValue>(emptyAddress);
+  const [showAcc, setShowAcc] = useState(false);
+  const [showDelivery, setShowDelivery] = useState(false);
   const [search, setSearch] = useState('');
   const [contact, setContact] = useState<ContactHit | null>(null);
   const [cs, setCs] = useState<'' | 'sim' | 'nao'>('');
@@ -246,10 +248,15 @@ export function NewOpportunityPage() {
                     <Input id="no-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
                   </FormField>
                 </div>
-                <div>
-                  <p className="mb-2 text-sm font-semibold text-ink">Endereço do cliente</p>
-                  <AddressFields value={accAddress} onChange={(v) => setAccAddress((a) => ({ ...a, ...v }))} idPrefix="no-acc" hideCondominium />
-                </div>
+                {/* endereço é opcional na abertura (pedido do Paulo, 30/11): fica recolhido até ser pedido */}
+                {showAcc || Object.keys(errors).some((k) => k.startsWith('newContact.address')) ? (
+                  <div>
+                    <p className="mb-2 flex items-center justify-between text-sm font-semibold text-ink">Endereço do cliente <span className="font-normal text-muted">opcional</span></p>
+                    <AddressFields value={accAddress} onChange={(v) => setAccAddress((a) => ({ ...a, ...v }))} idPrefix="no-acc" hideCondominium />
+                  </div>
+                ) : (
+                  <button type="button" className="inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline" onClick={() => setShowAcc(true)}><Plus className="h-4 w-4" />Informar endereço do cliente (opcional)</button>
+                )}
               </div>
             ) : (
               <div>
@@ -291,7 +298,13 @@ export function NewOpportunityPage() {
             )}
           </Panel>
 
-          <Panel title="Endereço de entrega" icon={<MapPin className="h-5 w-5 text-primary" />}>
+          {!showDelivery && !errors.installCep && !Object.keys(errors).some((k) => k.startsWith("deliveryAddresses.")) ? (
+            <div className="card flex flex-wrap items-center justify-between gap-3 p-5">
+              <span className="flex items-center gap-2"><MapPin className="h-5 w-5 text-primary" /><span><b className="text-ink">Endereço de entrega</b><span className="block text-sm text-muted">Opcional na abertura. Também dá para informar depois, na própria oportunidade.</span></span></span>
+              <Button icon={<Plus className="h-4 w-4" />} onClick={() => setShowDelivery(true)}>Informar endereço de entrega</Button>
+            </div>
+          ) : (
+          <Panel title="Endereço de entrega (opcional)" icon={<MapPin className="h-5 w-5 text-primary" />}>
             <p className="mb-2 text-sm font-semibold text-ink">Endereço 1 (principal)</p>
             <AddressFields value={address} onChange={(v) => setAddress((a) => ({ ...a, ...v }))} idPrefix="no-ad" hideCondominium />
             {errors.installCep && <p className="mt-1 text-sm text-danger">CEP: {errors.installCep}</p>}
@@ -300,6 +313,7 @@ export function NewOpportunityPage() {
               {extraAddresses.length > 0 && <p className="mt-2 text-xs text-muted">Depois de criar, em Produtos e serviços você escolhe o endereço de entrega de cada produto.</p>}
             </div>
           </Panel>
+          )}
 
           {saleKind && kindFields.length > 0 && (
             <Panel title={`Informações de ${SALE_TYPE_LABELS[saleKind]}`}>
@@ -636,7 +650,7 @@ export function OpportunityWorkspacePage() {
   const [taskOpen, setTaskOpen] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<'cliente' | 'conversa' | 'passo'>(() => { const t = search.get('aba'); return t === 'chat' ? 'passo' : t === 'pessoas' ? 'cliente' : t ? 'conversa' : 'cliente'; });
   const unread = useUnread(id!);
-  const origin = useOriginEmail(id!);
+  const emails = useOppEmails(id!);
   const glpiUnseen = useQuery({ queryKey: ['glpi', 'unseen', id], enabled: feature('crm.chamados'), refetchInterval: 60_000, queryFn: () => api<{ total: number; open: number; unseen: number }>(`/opportunities/${id}/glpi-tickets/unseen`) });
   const setBranch = useMutation({
     mutationFn: (branchId: string) => api<Opportunity>(`/opportunities/${id}`, { method: 'PATCH', body: { branchId: branchId || null, rowVersion: (a.base ?? q.data)!.rowVersion } }),
@@ -769,14 +783,16 @@ export function OpportunityWorkspacePage() {
             <SavableSection id="tipo" title={kindLabel ? `Informações de ${kindLabel}` : 'Informações do tipo de venda'} summary={unmetFields.length ? `Falta: ${unmetFields.join(', ')}` : `${kindFields.length} campo(s)`} editable={editable}
               startEditing={unmetFields.length > 0 || kindFields.every((x) => f.custom[x.key] == null || f.custom[x.key] === '')} onSave={a.save}
               view={[...kindFields.map((x) => [x.label, customText(x, f.custom[x.key])]), ...(opp.saleKind === 'licitacao' ? [['Valor do pregão', opp.itemCount ? fmtBRL(opp.valueCents) : 'Lance os produtos']] : [])]}>
-              <CustomFieldsEditor fields={kindFields} value={f.custom} disabled={!editable} onChange={(k, v) => a.setFields((x) => (x ? { ...x, custom: { ...x.custom, [k]: v } } : x))} idPrefix="ws-cf" />
+              <CustomFieldsEditor fields={opp.saleKind === 'consumo_contrato' ? kindFields.filter((x) => x.key !== 'objeto_item') : kindFields} value={f.custom} disabled={!editable} onChange={(k, v) => a.setFields((x) => (x ? { ...x, custom: { ...x.custom, [k]: v } } : x))} idPrefix="ws-cf" />
             </SavableSection>
           )}
+          {/* consumo de contrato: os itens do contrato a consumir saem da lista do contrato, não de texto livre (pedido do Paulo, 30/11) */}
+          {opp.saleKind === 'consumo_contrato' && <ContractItemsBox opp={opp} always />}
           {opp.saleKind === 'licitacao' && <><OurBid oppId={opp.id} editable={editable} /><BidParticipants oppId={opp.id} /></>}
         </div>
       </section>
       <OpportunityContacts oppId={opp.id} editable={editable} />
-      <AccountPanel opp={opp} openMore={search.get('aba') === 'pessoas'} extra={opp.saleKind === 'consumo_contrato' || opp.measurementContractId ? <><MeasurementBox opp={opp} /><ContractItemsBox opp={opp} /></> : undefined} />
+      <AccountPanel opp={opp} openMore={search.get('aba') === 'pessoas'} extra={opp.saleKind === 'consumo_contrato' || opp.measurementContractId ? <><MeasurementBox opp={opp} />{opp.saleKind !== 'consumo_contrato' && <ContractItemsBox opp={opp} />}</> : undefined} />
     </div>
   );
 
@@ -800,18 +816,19 @@ export function OpportunityWorkspacePage() {
             { key: 'produtos', label: 'Produtos', count: opp.itemCount || undefined },
             ...(econOn ? [{ key: 'viabilidade' as const, label: 'Viabilidade econômica' }] : []),
             ...(opp.saleKind === 'licitacao' ? [...(bidProjectOn ? [{ key: 'licitacao' as const, label: 'Projeto de Licitação' }] : []), { key: 'pregao' as const, label: 'Pregão' }] : []),
-            ...(origin.data?.thread ? [{ key: 'email' as const, label: 'E-mail' }] : []),
             ...(can('projetos') ? [{ key: 'projetos' as const, label: 'Projetos' }] : []),
             { key: 'tarefas', label: 'Tarefas', count: acts.data?.items.filter((x) => !x.completedAt).length || undefined },
             { key: 'anexos', label: 'Anexos', count: opp.attachmentCount || undefined },
             ...(feature('crm.chamados') ? [{ key: 'chamados' as const, label: glpiUnseen.data?.unseen ? `Chamados • ${glpiUnseen.data.unseen} novo(s)` : 'Chamados', count: glpiUnseen.data?.unseen ? undefined : glpiUnseen.data?.total || undefined }] : []),
+            // ao lado de Chamados: todos os e-mails que deram origem ou participaram da negociação
+            { key: 'email' as const, label: 'E-mail', count: emails.data ? (emails.data.threads.length + emails.data.sent.length) || undefined : undefined },
           ]} />
         </div>
         <div className="p-5" role="tabpanel">
           {centerTab === 'historico' && <Timeline opportunityId={opp.id} />}
           {centerTab === 'produtos' && <IntegratedProducts opp={opp} />}
           {centerTab === 'viabilidade' && econOn && <EconomicsTab oppId={opp.id} onProducts={() => setCenterTab('produtos')} />}
-          {centerTab === 'email' && <OriginEmail oppId={opp.id} />}
+          {centerTab === 'email' && <OpportunityEmails oppId={opp.id} />}
           {centerTab === 'licitacao' && bidProjectOn && <BidProjectsTab oppId={opp.id} />}
           {centerTab === 'pregao' && <div className="space-y-6"><BidParticipants oppId={opp.id} full /><BidItemResults oppId={opp.id} /><BidTimeline oppId={opp.id} /></div>}
           {centerTab === 'projetos' && <LinkedProjects prefill={workPrefill} />}

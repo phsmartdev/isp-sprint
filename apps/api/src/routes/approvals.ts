@@ -25,7 +25,7 @@ import { chatOf } from '../services/negotiation';
 import { loadOpportunity } from '../services/opportunities';
 import { computeEconomics, economicsContext, isStale } from '../services/economics';
 import {
-  approvalLevelOf, approvalSettingsOf, buildAnalysis, classificationHistory, financialSummary, latestProposal, loadForAnalysis, requestsOf, timelines, type Analysis, type RequestView,
+  approvalLevelOf, approvalSettingsOf, buildAnalysis, classificationHistory, escalateOverdueApprovals, financialSummary, higherLevel, latestProposal, loadForAnalysis, requestsOf, timelines, APPROVAL_ESCALATION_HOURS, type Analysis, type RequestView,
 } from '../services/approvals';
 
 const money = (c: number | null | undefined) => (c === null || c === undefined ? '—' : (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
@@ -45,6 +45,9 @@ const RequestBody = z.object({
   conditions: z.string().trim().max(2000).nullable().default(null),
   justification: z.string().trim().min(10, 'Explique a justificativa comercial (ao menos 10 caracteres)').max(2000),
   risks: z.string().trim().max(1000).nullable().default(null),
+  /** padrão: Gerência e, sem decisão em 24h, Diretoria. escolhido: quem pede escolhe Gestão (gerência) ou Diretoria. */
+  route: z.enum(['padrao', 'escolhido']).default('padrao'),
+  approver: z.enum(['gerencia', 'diretoria']).nullable().default(null),
 });
 const DecisionBody = z.object({
   decision: z.enum(DECISIONS),
@@ -106,6 +109,18 @@ async function notify(app: FastifyInstance, tenantId: string, oppId: string, req
   return report;
 }
 
+/** Escala os pedidos do fluxo padrão parados há mais de 24h e avisa a Diretoria (fila, análise e rotinas chamam). */
+export async function runApprovalEscalations(app: FastifyInstance, tenantId?: string) {
+  const done = await escalateOverdueApprovals(app.db, tenantId);
+  for (const r of done) {
+    const [o] = await app.db.select({ code: s.opportunities.code, contact: s.contacts.name }).from(s.opportunities).innerJoin(s.contacts, eq(s.contacts.id, s.opportunities.contactId)).where(eq(s.opportunities.id, r.opportunity_id)).limit(1);
+    const to = await approversFor(app.db, r.tenant_id, 'diretoria', r.requested_by);
+    await notify(app, r.tenant_id, r.opportunity_id, r.id, to, `Aprovação escalada: OP-${o?.code ?? ''} — ${o?.contact ?? ''}`,
+      `A Gerência não decidiu em ${APPROVAL_ESCALATION_HOURS}h e o pedido da OP-${o?.code ?? ''} (${o?.contact ?? ''}) subiu para a Diretoria.\nVer: ${publicLink(app.config, `/opportunities/${r.opportunity_id}/aprovacao`)}`);
+  }
+  return done.length;
+}
+
 function safeMessage(tpl: string, a: Analysis, r: Pick<RequestView, 'negotiationLabel' | 'proposedMonthlyCents' | 'justification'>, link: string, showClass: boolean) {
   const cls = showClass ? a.classification?.current?.classKey ?? null : null;
   return renderApprovalTemplate(tpl, {
@@ -131,6 +146,7 @@ export const approvalRoutes = [
     params: IdParams,
     query: AnalysisQuery,
     handler: async ({ app, auth, params, query, req }) => {
+      await runApprovalEscalations(app, auth.tenantId);
       const { opp, viaApproval } = await loadForAnalysis(app.db, auth, params.id);
       const a = await buildAnalysis(app.db, auth, opp, { proposedMonthlyCents: query.proposed, activationFeeCents: query.activation, replacesMonthlyCents: query.replaces, negotiationType: query.type }, { viaApproval });
       const [tl, chat] = await Promise.all([timelines(app.db, auth, a), chatOf(app.db, auth.tenantId, opp.id)]);
@@ -196,6 +212,12 @@ export const approvalRoutes = [
         if (pending) {
           await tx.insert(s.approvalDecisions).values({ tenantId: auth.tenantId, requestId: pending.id, opportunityId: opp.id, decision: 'substituida', decidedBy: auth.userId, comment: `Substituída pela versão ${version}.` });
         }
+        // encaminhamento: padrão vai para a Gerência (e sobe sozinho em 24h); escolhido vai para Gestão ou Diretoria.
+        // Nunca abaixo do que a política exige pelo desconto e pela margem.
+        const policy = r!.requiredLevel as ApprovalLevel;
+        const chosen = body.route === 'escolhido' ? (body.approver ?? 'gerencia') : 'gerencia';
+        await tx.insert(s.approvalRoutings).values({ tenantId: auth.tenantId, requestId: r!.id, level: higherLevel(chosen, policy), kind: body.route, actorId: auth.userId,
+          reason: body.route === 'padrao' ? `Fluxo padrão: Gerência; sem decisão em ${APPROVAL_ESCALATION_HOURS}h, Diretoria.` : `Aprovador escolhido: ${APPROVAL_LEVEL_LABELS[chosen]}${higherLevel(chosen, policy) !== chosen ? ` (a política exige ${APPROVAL_LEVEL_LABELS[policy]})` : ''}.` });
         await tx.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: opp.id, type: 'approval_requested', actorId: auth.userId, toValue: `v${version}`, reason: body.justification.slice(0, 500), payload: { requestId: r!.id, requiredLevel: r!.requiredLevel, exceptional: r!.exceptional, proposedMonthlyCents: r!.proposedMonthlyCents, discountBp: r!.discountBp }, rowVersion: opp.rowVersion });
         await tx.insert(s.negotiationMessages).values({ tenantId: auth.tenantId, opportunityId: opp.id, authorId: auth.userId, kind: 'sistema', requestId: r!.id, body: `Aprovação solicitada (v${version}): ${NEGOTIATION_TYPE_LABELS[body.negotiationType]}, ${money(body.proposedMonthlyCents)}/mês${r!.discountBp ? `, desconto de ${(r!.discountBp / 100).toLocaleString('pt-BR')}%` : ''}. Alçada: ${APPROVAL_LEVEL_LABELS[r!.requiredLevel as ApprovalLevel]}${r!.exceptional ? ' (excepcional)' : ''}.` });
         return r!;
@@ -205,10 +227,11 @@ export const approvalRoutes = [
       const link = publicLink(app.config, `/opportunities/${opp.id}/aprovacao`);
       const view = { negotiationLabel: NEGOTIATION_TYPE_LABELS[body.negotiationType], proposedMonthlyCents: body.proposedMonthlyCents, justification: body.justification };
       const text = safeMessage(st.template, a, view, link, st.notifyShowClass);
-      const approvers = await approversFor(app.db, auth.tenantId, created.requiredLevel as ApprovalLevel, auth.userId);
+      const routed = (await requestsOf(app.db, auth.tenantId, [opp.id])).find((x) => x.id === created.id)!;
+      const approvers = await approversFor(app.db, auth.tenantId, routed.requiredLevel, auth.userId);
       const notified = await notify(app, auth.tenantId, opp.id, created.id, approvers, `Aprovação: ${a.customer?.name ?? opp.contactName} — OP-${opp.code}`, text);
       reply.code(201);
-      return { id: created.id, version: created.version, requiredLevel: created.requiredLevel, exceptional: created.exceptional, notified };
+      return { id: created.id, version: created.version, requiredLevel: routed.requiredLevel, policyLevel: created.requiredLevel, route: body.route, escalationDueAt: routed.escalationDueAt, exceptional: created.exceptional, notified };
     },
   }),
 
@@ -225,7 +248,8 @@ export const approvalRoutes = [
       if (!r) throw notFound('Pedido de aprovação não encontrado.');
       const myLevel = approvalLevelOf(auth);
       if (r.requestedBy === auth.userId) throw forbidden('Quem pediu a aprovação não pode decidir o próprio pedido.');
-      if (!canDecide(myLevel, r.requiredLevel as ApprovalLevel)) throw forbidden(`Este pedido exige a alçada ${APPROVAL_LEVEL_LABELS[r.requiredLevel as ApprovalLevel]}; a sua é ${APPROVAL_LEVEL_LABELS[myLevel]}.`);
+      const routedLevel = (await requestsOf(app.db, auth.tenantId, [r.opportunityId])).find((x) => x.id === r.id)?.requiredLevel ?? (r.requiredLevel as ApprovalLevel);
+      if (!canDecide(myLevel, routedLevel)) throw forbidden(`Este pedido está com a alçada ${APPROVAL_LEVEL_LABELS[routedLevel]}; a sua é ${APPROVAL_LEVEL_LABELS[myLevel]}.`);
       if (body.decision !== 'aprovada' && body.comment.trim().length < 5) throw unprocessable('Escreva o motivo para reprovar ou pedir correção.', [{ path: 'comment', message: 'Explique o motivo' }]);
       const { opp, viaApproval } = await loadForAnalysis(app.db, auth, r.opportunityId);
       const a = await buildAnalysis(app.db, auth, opp, {}, { viaApproval });
@@ -256,6 +280,36 @@ export const approvalRoutes = [
   }),
 
   defineRoute({
+    method: 'POST',
+    url: '/approval-requests/:id/escalate',
+    summary: 'A Gestão escala o pedido para a Diretoria (sem certeza ou sem alçada suficiente); fica no histórico do pedido',
+    tag: 'Aprovações',
+    anyAuthenticated: true,
+    params: IdParams,
+    body: z.object({ reason: z.string().trim().min(5, 'Explique por que está escalando (ao menos 5 caracteres)').max(1000) }),
+    handler: async ({ app, auth, params, body, req }) => {
+      const [r] = await app.db.select().from(s.approvalRequests).where(and(eq(s.approvalRequests.id, params.id), eq(s.approvalRequests.tenantId, auth.tenantId))).limit(1);
+      if (!r) throw notFound('Pedido de aprovação não encontrado.');
+      const cur = (await requestsOf(app.db, auth.tenantId, [r.opportunityId])).find((x) => x.id === r.id);
+      if (!cur || cur.status !== 'pendente') throw unprocessable('Este pedido já foi decidido ou substituído por uma nova versão.');
+      if (cur.requiredLevel === 'diretoria') throw unprocessable('O pedido já está com a Diretoria.');
+      const myLevel = approvalLevelOf(auth);
+      if (r.requestedBy === auth.userId) throw forbidden('Quem pediu a aprovação não escala o próprio pedido.');
+      if (myLevel !== 'gerencia' && myLevel !== 'supervisor') throw forbidden('Só a Gestão (supervisão ou gerência) escala o pedido para a Diretoria.');
+      await app.db.transaction(async (tx) => {
+        await tx.insert(s.approvalRoutings).values({ tenantId: auth.tenantId, requestId: r.id, level: 'diretoria', kind: 'escalada', reason: body.reason, actorId: auth.userId });
+        await tx.insert(s.negotiationMessages).values({ tenantId: auth.tenantId, opportunityId: r.opportunityId, authorId: auth.userId, kind: 'sistema', requestId: r.id, body: `${auth.name} escalou o pedido (v${r.version}) para a Diretoria. Motivo: ${body.reason}` });
+        await tx.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: r.opportunityId, type: 'approval_escalated', actorId: auth.userId, toValue: 'diretoria', reason: body.reason.slice(0, 500), payload: { requestId: r.id } });
+      });
+      await audit(app.db, req, { action: 'approval.escalate', entityType: 'opportunity', entityId: r.opportunityId, metadata: { requestId: r.id, from: cur.requiredLevel } });
+      const [o] = await app.db.select({ code: s.opportunities.code, contact: s.contacts.name }).from(s.opportunities).innerJoin(s.contacts, eq(s.contacts.id, s.opportunities.contactId)).where(eq(s.opportunities.id, r.opportunityId)).limit(1);
+      const to = await approversFor(app.db, auth.tenantId, 'diretoria', r.requestedBy);
+      const notified = await notify(app, auth.tenantId, r.opportunityId, r.id, to, `Aprovação escalada: OP-${o?.code ?? ''} — ${o?.contact ?? ''}`,
+        `${auth.name} escalou para a Diretoria o pedido da OP-${o?.code ?? ''} (${o?.contact ?? ''}).\nMotivo: ${body.reason}\nVer: ${publicLink(app.config, `/opportunities/${r.opportunityId}/aprovacao`)}`);
+      return { ok: true, level: 'diretoria', notified };
+    },
+  }),
+  defineRoute({
     method: 'GET',
     url: '/approvals',
     summary: 'Fila de aprovações: pendentes na minha alçada e meus pedidos',
@@ -263,6 +317,7 @@ export const approvalRoutes = [
     anyAuthenticated: true,
     query: z.object({ status: z.enum(['pendentes', 'todas']).default('pendentes') }),
     handler: async ({ app, auth, query }) => {
+      await runApprovalEscalations(app, auth.tenantId);
       const myLevel = approvalLevelOf(auth);
       const rows = await app.db
         .select({ id: s.approvalRequests.id, oppId: s.approvalRequests.opportunityId, version: s.approvalRequests.version, requiredLevel: s.approvalRequests.requiredLevel, exceptional: s.approvalRequests.exceptional, proposedMonthlyCents: s.approvalRequests.proposedMonthlyCents, discountBp: s.approvalRequests.discountBp, negotiationType: s.approvalRequests.negotiationType, requestedBy: s.approvalRequests.requestedBy, createdAt: s.approvalRequests.createdAt, decision: s.approvalDecisions.decision, decidedAt: s.approvalDecisions.createdAt, code: s.opportunities.code, title: s.opportunities.title, contactName: s.contacts.name, requesterName: s.users.name, ownerId: s.opportunities.ownerId })
@@ -274,6 +329,9 @@ export const approvalRoutes = [
         .where(and(eq(s.approvalRequests.tenantId, auth.tenantId), isNull(s.opportunities.deletedAt), query.status === 'pendentes' ? isNull(s.approvalDecisions.id) : sql`true`))
         .orderBy(desc(s.approvalRequests.createdAt))
         .limit(300);
+      // alçada que decide agora (encaminhamento e escalonamento), no lugar da exigida pela política
+      const routed = new Map((await requestsOf(app.db, auth.tenantId, [...new Set(rows.map((r) => r.oppId))])).map((x) => [x.id, x]));
+      for (const r of rows) { const x = routed.get(r.id); if (x) Object.assign(r, { requiredLevel: x.requiredLevel, route: x.route.at(-1)?.label ?? null, escalationDueAt: x.escalationDueAt }); }
       const items = rows
         .filter((r) => r.requestedBy === auth.userId || r.ownerId === auth.userId || canDecide(myLevel, r.requiredLevel as ApprovalLevel) || level(auth, 'oportunidades') === 'total')
         .filter((r) => r.decision !== 'substituida')

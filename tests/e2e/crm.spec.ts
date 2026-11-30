@@ -136,11 +136,15 @@ test('Nova oportunidade: tipo de venda obrigatório; só os quatro tipos; CNPJ e
   expect(options).toEqual(['Licitação', 'Adesão à Ata', 'Consumo de Contrato', 'Venda Consultiva']);
   await expect(page.getByText('O que motivou o contato?')).toHaveCount(0);
   await expect(page.getByText('Prévia da viabilidade')).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Endereço de entrega' })).toBeVisible();
+  // endereços são opcionais na abertura: recolhidos até serem pedidos
+  await expect(page.locator('#no-ad-street')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Informar endereço de entrega' }).click();
+  await expect(page.getByRole('heading', { name: 'Endereço de entrega (opcional)' })).toBeVisible();
   await expect(page.getByLabel('Condomínio')).toHaveCount(0);
   const doc = `${Date.now()}`.slice(-14).padStart(14, '1');
   await page.getByLabel('Nome do cliente').fill('Prefeitura E2E Tipo');
   await page.getByLabel('CNPJ').fill(doc);
+  await page.getByRole('button', { name: 'Informar endereço do cliente (opcional)' }).click();
   await page.locator('#no-acc-street').fill('Praça da Matriz');
   await page.getByRole('button', { name: 'Iniciar Negociação' }).click();
   await expect(page.getByText('Escolha o tipo de venda', { exact: true }).last()).toBeVisible();
@@ -220,6 +224,7 @@ test('Sprint: venda fechada pede confirmação e não confirma contrato', async 
   // a aba começa vazia: escolhe-se o tipo de venda e depois os produtos dele
   await items.getByRole('button', { name: 'Adicionar novo tipo de venda' }).click();
   await items.getByRole('button', { name: 'Adicionar produto ou serviço' }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cadastrar item novo' }).click();
   await items.getByLabel('Produto ou serviço 1.1').fill('Link dedicado 100 Mb');
   await items.getByRole('button', { name: 'Editar valores' }).first().click();
   await items.getByLabel('Valor Link dedicado 100 Mb').fill('1.200,00');

@@ -33,6 +33,7 @@ import { runContractTaskNotices } from '../services/contractNotify';
 import { runCommFlows } from '../services/commFlow';
 import { sendContractDigests } from '../services/contractAttention';
 import { audit } from '../services/audit';
+import { runApprovalEscalations } from './approvals';
 
 const ADMIN = { module: 'configuracoes' as const, min: 'total' as const };
 
@@ -366,6 +367,7 @@ export const settingsRoutes = [
       const digests = await sendActivityDigests(app.db, app.config);
       const idle = await runIdleAutomations(app.db, app.config);
       const contracts = await runContractAlerts(app.db, app.config);
+      const approvalEscalations = await runApprovalEscalations(app).catch((e) => ({ error: (e as Error).message }));
       const contractNotices = await runContractTaskNotices(app.db, app.config).catch((e) => ({ error: (e as Error).message }));
       const commFlows = await runCommFlows(app.db, app.config).catch((e) => ({ error: (e as Error).message }));
       const contractDigests = await sendContractDigests(app.db, app.config).catch((e) => ({ error: (e as Error).message }));

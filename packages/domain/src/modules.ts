@@ -53,6 +53,9 @@ export type FeatureDef = {
 export const FEATURES = [
   { key: 'crm.oportunidades', module: 'crm', label: 'Oportunidades, propostas e aprovações' },
   { key: 'crm.contas', module: 'crm', label: 'Lista e ficha de contas', needs: ['oportunidades'] },
+  // abas da ficha da conta liberadas como opção do módulo (pedido do Paulo, 30/11/2026)
+  { key: 'crm.conta_financeiro', module: 'crm', label: 'Aba Financeiro da conta (faturas e títulos do IXC; os valores ainda pedem "ver financeiro" no perfil)', needs: ['clientes'] },
+  { key: 'crm.conta_brindes', module: 'crm', label: 'Aba Brindes da conta (brindes, apoios e patrocínios enviados)', needs: ['clientes'] },
   { key: 'crm.atividades', module: 'crm', label: 'Agenda de atividades comerciais', needs: ['oportunidades'] },
   { key: 'crm.sucesso_cliente', module: 'crm', label: 'Sucesso do Cliente (jornadas, kickoff, pesquisas)', needs: ['oportunidades'] },
   { key: 'crm.email', module: 'crm', label: 'E-mail corporativo' },
@@ -91,6 +94,10 @@ export const featureDef = (k: FeatureKey): FeatureDef => FEATURES.find((f) => f.
  * Rotas que não casam ficam só com a checagem do módulo técnico (cujo dono já desliga o que for preciso).
  */
 export const ROUTE_FEATURE_RULES: { prefix: string; exact?: boolean; methods?: string[]; feature: FeatureKey | null }[] = [
+  // abas da conta liberadas por opção do módulo
+  { prefix: '/contacts/:id/ixc/financeiro', feature: 'crm.conta_financeiro' },
+  { prefix: '/accounts/:id/brindes', feature: 'crm.conta_brindes' },
+  { prefix: '/stakeholders/:id/brindes', feature: 'crm.conta_brindes' },
   // Pessoas & Gestão
   { prefix: '/pessoas/desenvolvimento', feature: 'pessoas_cultura.desenvolvimento' },
   { prefix: '/pessoas', feature: 'pessoas_cultura.experiencia' },

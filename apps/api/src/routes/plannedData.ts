@@ -10,6 +10,7 @@ import { audit } from '../services/audit';
 import { level } from '../services/scope';
 import { glpiConfig, glpiGroups, glpiUsers } from '../services/glpi';
 import { glpiPeople, isMonitored, isWatched, runGlpiSla, runGlpiSlaAll, settingsOf, slaSettingsRow } from '../services/glpiSla';
+import { runApprovalEscalations } from './approvals';
 
 const ADMIN = { module: 'configuracoes' as const, min: 'total' as const };
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -217,7 +218,9 @@ export const plannedDataRoutes = [
       const given = Buffer.from(String(req.headers.authorization ?? ''));
       const expected = Buffer.from(`Bearer ${secret}`);
       if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw unauthorized();
-      return runGlpiSlaAll(app.db, app.config);
+      // aproveita a rotina frequente para escalar aprovações paradas há 24h (fluxo padrão)
+      const approvalEscalations = await runApprovalEscalations(app).catch(() => 0);
+      return { ...(await runGlpiSlaAll(app.db, app.config)), approvalEscalations };
     },
   }),
 ];

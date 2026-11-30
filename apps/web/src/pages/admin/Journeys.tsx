@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { ArrowDown, ArrowUp, Plus, Trash2, Workflow, Zap } from 'lucide-react';
 import { SEGMENTS, SEGMENT_LABELS, type Segment } from '@isp/domain';
 import {
-  ACTION_LABELS, ACTION_TYPES, AUTOMATION_EMAIL_VARIABLES, FIELD_TYPES, FIELD_TYPE_LABELS, TRIGGER_LABELS, TRIGGER_TYPES,
+  ACTION_LABELS, ACTION_TYPES, AUTOMATION_EMAIL_VARIABLES, AUTOMATION_RECIPIENTS, AUTOMATION_RECIPIENT_LABELS, NOTIFY_CHANNELS_AUTOMATION, FIELD_TYPES, FIELD_TYPE_LABELS, TRIGGER_LABELS, TRIGGER_TYPES,
   EXCEPTION_FIELDS, EXCEPTION_FIELD_LABELS, SALE_TYPE_KEYS, SALE_TYPE_LABELS, TICKET_ORIGINS, TICKET_ORIGIN_LABELS, type AutomationException,
   type Automation, type AutomationAction,
 } from '@isp/shared';
@@ -359,6 +359,9 @@ function defaultAction(tipo: AutomationAction['tipo'], journey: Journey, all: Jo
     case 'mover_etapa': return { tipo, etapa: journey.stages.find((s) => s.kind === 'open')?.key ?? '' };
     case 'duplicar': return { tipo, jornada: (all.find((j) => j.id !== journey.id) ?? journey).key, etapa: null, responsavel: 'mesmo' };
     case 'atribuir': return { tipo, responsavel: 'dono' };
+    case 'enviar_whatsapp': return { tipo, para: 'cliente', mensagem: 'Olá {{cliente.nome}}, aqui é {{responsavel.nome}} da {{empresa.nome}}. ' };
+    case 'enviar_pesquisa': return { tipo, pesquisa: '', para: 'contatos', canal: 'email', validadeDias: 15 };
+    case 'notificar': return { tipo, para: 'responsavel', mensagem: 'A oportunidade {{oportunidade.titulo}} ({{cliente.nome}}) entrou em {{etapa.nome}}.', canais: ['sistema'] };
   }
 }
 
@@ -387,8 +390,9 @@ function AutomationEditor({ journey, all, automation, onClose }: { journey: Jour
     onError: (e) => setError(errMsg(e)),
   });
   const openStages = journey.stages.filter((s) => s.kind === 'open');
+  const surveys = useQuery({ queryKey: ['surveys'], queryFn: () => api<{ items: { id: string; name: string; title: string; active: boolean }[] }>('/surveys'), enabled: a.acoes.some((x) => x.tipo === 'enviar_pesquisa'), staleTime: 60_000 });
   return (
-    <Modal open onClose={onClose} title={automation ? 'Editar automação' : 'Nova automação'} size="lg" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" loading={save.isPending} disabled={a.nome.trim().length < 2} onClick={() => save.mutate()}>Salvar automação</Button></>}>
+    <Modal open onClose={onClose} title={automation ? 'Editar automação' : 'Nova automação'} size="lg" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" loading={save.isPending} disabled={a.nome.trim().length < 2 || a.acoes.some((x) => (x.tipo === 'enviar_pesquisa' && !x.pesquisa) || (x.tipo === 'notificar' && !x.canais.length))} onClick={() => save.mutate()}>Salvar automação</Button></>}>
       <div className="space-y-4">
         {error && <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
         <FormField label="Nome" htmlFor="au-name" required><Input id="au-name" value={a.nome} onChange={(e) => setA({ ...a, nome: e.target.value })} placeholder="Ex.: Perdeu → Recuperação" data-autofocus /></FormField>
@@ -476,6 +480,30 @@ function AutomationEditor({ journey, all, automation, onClose }: { journey: Jour
                 );
               })()}
               {ac.tipo === 'atribuir' && <FormField label="Novo responsável" htmlFor={`au-${i}-a`}><PersonSelect id={`au-${i}-a`} value={ac.responsavel} keep="dono" onChange={(v) => updAction(i, { responsavel: v })} /></FormField>}
+              {ac.tipo === 'enviar_whatsapp' && (
+                <div className="space-y-2">
+                  <FormField label="Para" htmlFor={`au-${i}-wt`}><Select id={`au-${i}-wt`} value={ac.para} onChange={(e) => updAction(i, { para: e.target.value as typeof ac.para })}>{AUTOMATION_RECIPIENTS.map((r) => <option key={r} value={r}>{AUTOMATION_RECIPIENT_LABELS[r]}</option>)}</Select></FormField>
+                  <FormField label="Mensagem" htmlFor={`au-${i}-wm`} hint={`Variáveis: ${AUTOMATION_EMAIL_VARIABLES.map((v) => `{{${v}}}`).join(' ')}`}><Textarea id={`au-${i}-wm`} className="min-h-[100px]" value={ac.mensagem} onChange={(e) => updAction(i, { mensagem: e.target.value })} /></FormField>
+                  <p className="text-xs text-muted">Sai pela Z-API (Configurações → Integrações). Quem não tem WhatsApp no cadastro fica de fora e aparece no histórico da automação.</p>
+                </div>
+              )}
+              {ac.tipo === 'enviar_pesquisa' && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <FormField label="Pesquisa" htmlFor={`au-${i}-sv`}><Select id={`au-${i}-sv`} value={ac.pesquisa} onChange={(e) => updAction(i, { pesquisa: e.target.value })}><option value="">Escolha a pesquisa</option>{(surveys.data?.items ?? []).filter((x) => x.active || x.id === ac.pesquisa).map((x) => <option key={x.id} value={x.id}>{x.title || x.name}</option>)}</Select></FormField>
+                  <FormField label="Para" htmlFor={`au-${i}-sp`}><Select id={`au-${i}-sp`} value={ac.para} onChange={(e) => updAction(i, { para: e.target.value as typeof ac.para })}><option value="contatos">Contatos da oportunidade</option><option value="cliente">Cliente (e-mail/telefone da conta)</option></Select></FormField>
+                  <FormField label="Canal" htmlFor={`au-${i}-sc`}><Select id={`au-${i}-sc`} value={ac.canal} onChange={(e) => updAction(i, { canal: e.target.value as typeof ac.canal })}><option value="email">E-mail</option><option value="whatsapp">WhatsApp</option></Select></FormField>
+                  <FormField label="Link vale por (dias)" htmlFor={`au-${i}-sd`}><Input id={`au-${i}-sd`} type="number" min={1} max={90} value={ac.validadeDias} onChange={(e) => updAction(i, { validadeDias: Number(e.target.value || 15) })} /></FormField>
+                  <p className="text-xs text-muted sm:col-span-2">Cada pessoa recebe um link pessoal. Respostas e NPS ficam em Sucesso do Cliente → Pesquisas e na conta.</p>
+                </div>
+              )}
+              {ac.tipo === 'notificar' && (
+                <div className="space-y-2">
+                  <FormField label="Quem" htmlFor={`au-${i}-nt`}><Select id={`au-${i}-nt`} value={ac.para} onChange={(e) => updAction(i, { para: e.target.value as typeof ac.para })}>{(['responsavel', 'participantes', 'responsavel_e_participantes'] as const).map((r) => <option key={r} value={r}>{AUTOMATION_RECIPIENT_LABELS[r]}</option>)}</Select></FormField>
+                  <FormField label="Mensagem" htmlFor={`au-${i}-nm`}><Textarea id={`au-${i}-nm`} value={ac.mensagem} onChange={(e) => updAction(i, { mensagem: e.target.value })} /></FormField>
+                  <div role="group" aria-label="Canais" className="flex flex-wrap gap-4 text-sm">{NOTIFY_CHANNELS_AUTOMATION.map((c) => <label key={c} className="flex items-center gap-2"><input type="checkbox" className="accent-primary" checked={ac.canais.includes(c)} onChange={(e) => updAction(i, { canais: e.target.checked ? [...ac.canais, c] : ac.canais.filter((x) => x !== c) })} />{{ sistema: 'Aviso no sistema', email: 'E-mail', whatsapp: 'WhatsApp' }[c]}</label>)}</div>
+                  <p className="text-xs text-muted">Participantes: usuários com tarefa ou atividade nesta negociação.</p>
+                </div>
+              )}
             </div>
           ))}
           <Button size="sm" icon={<Plus className="h-4 w-4" />} disabled={a.acoes.length >= 10} onClick={() => setA((x) => ({ ...x, acoes: [...x.acoes, defaultAction('criar_tarefa', journey, all)] }))}>Adicionar ação</Button>

@@ -25,7 +25,7 @@ export function OriginEmail({ oppId }: { oppId: string }) {
   const [withSig, setWithSig] = useState(true);
   const reply = useMutation({
     mutationFn: () => api(`/opportunities/${oppId}/origin-email/reply`, { method: 'POST', body: { text, signature: withSig } }),
-    onSuccess: () => { setText(''); toast({ tone: 'success', message: 'Resposta enviada pelo e-mail de origem' }); void qc.invalidateQueries({ queryKey: ['origin-email', oppId] }); void qc.invalidateQueries({ queryKey: ['timeline', oppId] }); },
+    onSuccess: () => { setText(''); toast({ tone: 'success', message: 'Resposta enviada pelo e-mail de origem' }); void qc.invalidateQueries({ queryKey: ['origin-email', oppId] }); void qc.invalidateQueries({ queryKey: ['opp-emails', oppId] }); void qc.invalidateQueries({ queryKey: ['timeline', oppId] }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   if (q.isLoading) return <LoadingRows rows={3} />;

@@ -11,6 +11,10 @@ export type RequestView = {
   negotiationType: NegotiationType; negotiationLabel: string; listMonthlyCents: number | null; proposedMonthlyCents: number; discountBp: number; activationFeeCents: number | null;
   replacesMonthlyCents: number; termMonths: number | null; conditions: string | null; justification: string; risks: string | null; proposalAttachmentId: string | null;
   requiredLevel: ApprovalLevel; requiredLabel: string; exceptional: boolean; status: RequestStatus;
+  /** alçada exigida pela política (desconto e margem); requiredLevel é a que decide agora (encaminhamento) */
+  policyLevel?: ApprovalLevel;
+  route?: { level: ApprovalLevel; kind: 'padrao' | 'escolhido' | 'escalada' | 'escalada_automatica'; reason: string | null; at: string; by: string | null; label: string; levelLabel: string }[];
+  escalationDueAt?: string | null;
   snapshot: Record<string, unknown>;
   decision: { decision: RequestStatus; by: string | null; level: string | null; comment: string | null; at: string; materialChanges: string[]; approvedConditions: Record<string, unknown> | null } | null;
 };
