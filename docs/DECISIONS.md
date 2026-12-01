@@ -472,3 +472,15 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 
 ## ADR-080 — Reserva de negociação excluída não conta no saldo (01/12/2026)
 - O Controle de Empenhos ignora reservas de negociações excluídas (coluna Pipeline e saldo do contrato). A migração 0198 libera as reservas das negociações excluídas antes da correção do ADR-079.
+
+## ADR-081 — Resumo da conta pelos produtos do contrato; campos editáveis; incluir/excluir produtos e itens de NE (01/12/2026)
+- **Tier e valor anual (ACV):**
+  - Contrato com produtos vale pelo provisionamento dos produtos (qtd × preço), anualizado pela vigência. Sem produtos, vale pelo cadastro, como antes.
+  - Contrato vencido em renovação ou reajuste continua contando.
+  - Abaixo do ACV aparecem o total provisionado e quanto já foi consumido (medições atestadas e em aberto).
+  - O snapshot é refeito quando produto ou medição mudam, e os snapshots antigos se refazem na primeira abertura.
+- **Plano no Resumo:** é o objeto dos contratos vigentes da conta (sem contrato, o plano do ERP).
+- **Edição no próprio Resumo:** telefone, e-mail e cidade têm edição em linha. Endereços podem ser incluídos, corrigidos e retirados: `POST/PATCH/DELETE /contacts/:id/addresses`; endereço em uso numa entrega fica encerrado com data. O CNPJ/CPF já tinha edição.
+- **Excluir produto do contrato** (`DELETE /contracts/:id/lines/:lineId`): só sem medição. Sai das NEs (valor da NE refeito), das reservas, dos aditivos e dos preços de reajuste.
+- **Tirar item da NE** (`DELETE /contracts/:id/commitment-items/:itemId`): mesmas regras da exclusão da NE (atestada ou faturada bloqueia; medição em aberto refeita). O último item não sai: exclua a nota.
+- Incluir produto continua em "Incluir itens"; incluir item na NE, em "Editar" da nota.

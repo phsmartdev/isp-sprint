@@ -20,6 +20,12 @@ const scope = (auth: AuthContext) => ownerScope(auth, 'clientes', { tenantId: s.
 /** As contas são da empresa (26/11/2026): quem acessa Clientes lê todas na lista, na busca e na ficha. Alterar e excluir seguem o nível. */
 const readScope = (auth: AuthContext) => (level(auth, 'clientes') === 'nenhum' ? scope(auth) : and(eq(s.contacts.tenantId, auth.tenantId), isNull(s.contacts.deletedAt))!);
 
+const AddressBody = z.object({
+  street: z.string().trim().max(200).nullable().optional(), number: z.string().trim().max(20).nullable().optional(), complement: z.string().trim().max(100).nullable().optional(),
+  district: z.string().trim().max(100).nullable().optional(), city: z.string().trim().max(80).nullable().optional(), state: z.string().trim().max(2).nullable().optional(), postalCode: z.string().trim().max(10).nullable().optional(),
+}).refine((a) => !!(a.street || a.city), { message: 'Informe ao menos a rua ou a cidade.' });
+const cleanAddress = (a: z.infer<typeof AddressBody>) => ({ street: a.street || null, number: a.number || null, complement: a.complement || null, district: a.district || null, city: a.city || null, state: a.state ? a.state.toUpperCase() : null, postalCode: a.postalCode || null });
+
 export const contactRoutes = [
   defineRoute({
     method: 'PATCH',
@@ -263,7 +269,7 @@ export const contactRoutes = [
       const sn = await freshSnapshot(app.db, auth.tenantId, params.id).catch((e) => { req.log.error(e, 'tier da conta'); return null; });
       const strategic = sn ? {
         tier: sn.tier, acvCents: sn.groupAcvCents, ownAcvCents: sn.acvCents, groupContacts: sn.groupContacts,
-        acvParts: sn.acvParts ?? null, acvExcluded: sn.acvExcluded ?? null, classKey: sn.classKey,
+        acvParts: sn.acvParts ?? null, acvExcluded: sn.acvExcluded ?? null, classKey: sn.classKey, provisioned: sn.provisioned ?? null, objects: sn.objects ?? [],
         ipc: { total: sn.ipc.total, partial: sn.ipc.partial, pending: sn.ipc.pending.length }, computedAt: sn.computedAt,
       } : null;
       await audit(app.db, req, { action: 'customer.view', entityType: 'contact', entityId: params.id });
@@ -279,6 +285,44 @@ export const contactRoutes = [
     },
   }),
 
+  defineRoute({
+    method: 'POST', url: '/contacts/:id/addresses', summary: 'Inclui um endereço da conta (cadastro manual no Resumo)', tag: 'Clientes', module: 'clientes', params: IdParams,
+    body: AddressBody,
+    handler: async ({ app, auth, params, body, req, reply }) => {
+      const [c] = await app.db.select({ id: s.contacts.id }).from(s.contacts).where(and(eq(s.contacts.id, params.id), scope(auth))).limit(1);
+      if (!c) throw notFound('Cliente não encontrado.');
+      const [a] = await app.db.insert(s.addresses).values({ tenantId: auth.tenantId, contactId: c.id, ...cleanAddress(body) }).returning({ id: s.addresses.id });
+      await app.db.update(s.contacts).set({ updatedAt: new Date(), ...(body.city ? { city: body.city } : {}) }).where(and(eq(s.contacts.id, c.id), isNull(s.contacts.city)));
+      await audit(app.db, req, { action: 'customer.address_add', entityType: 'contact', entityId: c.id, metadata: { addressId: a!.id } });
+      reply.code(201);
+      return { id: a!.id };
+    },
+  }),
+  defineRoute({
+    method: 'PATCH', url: '/contacts/:id/addresses/:addressId', summary: 'Corrige um endereço da conta', tag: 'Clientes', module: 'clientes',
+    params: z.object({ id: z.string().uuid(), addressId: z.string().uuid() }),
+    body: AddressBody,
+    handler: async ({ app, auth, params, body, req }) => {
+      const [c] = await app.db.select({ id: s.contacts.id }).from(s.contacts).where(and(eq(s.contacts.id, params.id), scope(auth))).limit(1);
+      if (!c) throw notFound('Cliente não encontrado.');
+      const r = await app.db.update(s.addresses).set(cleanAddress(body)).where(and(eq(s.addresses.id, params.addressId), eq(s.addresses.contactId, c.id))).returning({ id: s.addresses.id });
+      if (!r.length) throw notFound('Endereço não encontrado.');
+      await audit(app.db, req, { action: 'customer.address_update', entityType: 'contact', entityId: c.id, metadata: { addressId: params.addressId } });
+      return { ok: true };
+    },
+  }),
+  defineRoute({
+    method: 'DELETE', url: '/contacts/:id/addresses/:addressId', summary: 'Tira um endereço da conta (em uso numa entrega, fica encerrado com data; sem uso, sai)', tag: 'Clientes', module: 'clientes',
+    params: z.object({ id: z.string().uuid(), addressId: z.string().uuid() }),
+    handler: async ({ app, auth, params, req }) => {
+      const [c] = await app.db.select({ id: s.contacts.id }).from(s.contacts).where(and(eq(s.contacts.id, params.id), scope(auth))).limit(1);
+      if (!c) throw notFound('Cliente não encontrado.');
+      try { await app.db.delete(s.addresses).where(and(eq(s.addresses.id, params.addressId), eq(s.addresses.contactId, c.id))); }
+      catch { await app.db.update(s.addresses).set({ validTo: new Date() }).where(and(eq(s.addresses.id, params.addressId), eq(s.addresses.contactId, c.id))); }
+      await audit(app.db, req, { action: 'customer.address_delete', entityType: 'contact', entityId: c.id, metadata: { addressId: params.addressId } });
+      return { ok: true };
+    },
+  }),
   defineRoute({
     method: 'PATCH',
     url: '/contacts/:id/document',
