@@ -279,6 +279,8 @@ export const opportunityRoutes = [
         if (cur.ownerId !== auth.userId && !atLeast(level(auth, 'oportunidades'), 'equipe')) throw forbidden('Só o responsável pela negociação ou a supervisão exclui.');
         if (cur.stage === 'ganha') throw unprocessable('Venda fechada não pode ser excluída. Reabra a negociação antes, se for o caso.');
         await tx.update(s.opportunities).set({ deletedAt: new Date(), updatedAt: new Date(), rowVersion: sql`${s.opportunities.rowVersion} + 1` }).where(eq(s.opportunities.id, cur.id));
+        // negociação excluída libera o saldo reservado nos itens do contrato (e o empenho escolhido)
+        await onContractItemsLost(tx, cur.id);
         await tx.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: cur.id, type: 'excluida', actorId: auth.userId, payload: { reason: body.reason, stage: cur.stage } });
         await audit(tx, req, { action: 'opportunity.delete', entityType: 'opportunity', entityId: cur.id, metadata: { reason: body.reason, stage: cur.stage, contact: cur.contactName } });
       });

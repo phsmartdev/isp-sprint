@@ -246,12 +246,11 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
   const lineOf = (id: string) => d.lines.find((l) => l.id === id);
   const [editing, setEditing] = useState<Commitment | null>(null);
   const [removing, setRemoving] = useState<Commitment | null>(null);
-  // exclusão só sem consumo: medição baixada na nota ou oportunidade reservando o empenho
+  // exclusão: só bloqueia consumo atestado ou faturado; oportunidades e medições em aberto são refeitas sem a nota
   const consumed = (c: Commitment) => {
     const ids = new Set(c.items.map((i) => i.id));
-    if (d.measurements.some((m) => m.items.some((x) => x.allocations.some((a) => ids.has(a.commitmentItemId))))) return 'Já tem consumo em medição: não pode ser excluída (use a anulação).';
-    if (c.items.some((i) => i.usedV4 > 0)) return 'Já tem consumo: não pode ser excluída (use a anulação).';
-    return null;
+    const m = d.measurements.find((x) => !x.superseded && (x.status === 'atestada' || x.status === 'faturada') && x.items.some((it) => it.allocations.some((a) => ids.has(a.commitmentItemId))));
+    return m ? `Tem consumo em medição ${m.status === 'faturada' ? 'faturada' : 'atestada'} (${m.title}): não pode ser excluída (use a anulação).` : null;
   };
   const del = useMutation({ mutationFn: (c: Commitment) => api(`/contracts/${contractId}/commitment-control/commitments/${c.id}`, { method: 'DELETE' }), onSuccess: () => { refresh(); setRemoving(null); toast({ tone: 'success', message: 'Empenho excluído' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   if (!d.commitments.length) return <div className="p-5"><EmptyState title="Nenhum empenho" description="Registre a NE com os itens que ela cobre. Sem empenho, as medições ficam como pendência." /></div>;
@@ -313,7 +312,7 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
     </div>
       {editing && <CommitmentModal d={d} contractId={contractId} editing={editing} onClose={() => setEditing(null)} />}
       <ConfirmDialog open={!!removing} title={`Excluir o empenho ${removing?.number ?? ''}?`} tone="danger" confirmLabel="Excluir empenho" loading={del.isPending} onConfirm={() => removing && del.mutate(removing)} onCancel={() => setRemoving(null)}>
-        A nota e os itens dela saem do contrato (o histórico registra a exclusão). Só é possível porque ela ainda não tem consumo nem oportunidade usando o empenho.
+        A nota e os itens dela saem do contrato (o histórico registra a exclusão). Oportunidades que usavam este empenho passam a baixar pela regra do contrato, e medições em aberto são refeitas sem ele (o que não tiver outro empenho fica como pendência).
       </ConfirmDialog>
       {rollover && <RolloverModal d={d} contractId={contractId} onClose={() => setRollover(false)} />}
       {move && <MoveModal contractId={contractId} item={move.item} c={move.c} line={lineOf(move.item.lineId)!} onClose={() => setMove(null)} onDone={() => { refresh(); toast({ tone: 'success', message: 'Movimentação registrada' }); setMove(null); }} />}
