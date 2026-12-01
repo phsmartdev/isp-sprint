@@ -85,12 +85,12 @@ describe('consumo de contrato na negociação', () => {
     ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: L['1'], qty: 31, commitmentItemId: second.commitmentItemId }] }), 422);
     ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: L['1'], qty: 20, commitmentItemId: second.commitmentItemId }, { lineId: L['2'], qty: 100 }] }));
     let items = ok(await carlos.get(`/opportunities/${o.id}/items`)).json().items as { description: string; qtyMilli: number; unitCents: number }[];
-    expect(items.map((i) => [i.description, i.qtyMilli, i.unitCents])).toEqual([['Item 1 · Fusão óptica (teste)', 20_000, 5000], ['Item 2 · Lançamento de cabo (teste)', 100_000, 500]]);
+    expect(items.map((i) => [i.description, i.qtyMilli, i.unitCents])).toEqual([['Fusão óptica (teste)', 20_000, 5000], ['Lançamento de cabo (teste)', 100_000, 500]]);
     expect(ok(await carlos.get(`/opportunities/${o.id}`)).json().valueCents).toBe(20 * 5000 + 100 * 500);
     // tirar um item tira também o produto; os lançados à mão ficam
     ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: L['1'], qty: 20, commitmentItemId: second.commitmentItemId }] }));
     items = ok(await carlos.get(`/opportunities/${o.id}/items`)).json().items;
-    expect(items.map((i) => i.description)).toEqual(['Item 1 · Fusão óptica (teste)']);
+    expect(items.map((i) => i.description)).toEqual(['Fusão óptica (teste)']);
     // ganha: a medição baixa na NE escolhida (a segunda), não na mais antiga
     const full = ok(await carlos.get(`/opportunities/${o.id}`)).json();
     ok(await carlos.post(`/opportunities/${o.id}/transition`, { toStage: 'ganha', confirm: true, rowVersion: full.rowVersion }));
