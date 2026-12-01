@@ -113,6 +113,8 @@ const commitmentBody = z.object({
   number: z.string().trim().min(3).max(40), issuedOn: day, fiscalYear: z.number().int().min(2000).max(2100).optional(),
   source: z.string().trim().max(120).nullable().optional(), sourceId: z.string().uuid().nullable().optional(), replacesId: z.string().uuid().nullable().optional(), notes: z.string().trim().max(500).nullable().optional(), budgetLine: z.string().trim().max(200).nullable().optional(),
   items: z.array(z.object({ lineId: z.string().uuid(), qty: z.number().positive().max(1_000_000_000), code: z.string().trim().max(40).nullable().optional(), itemNumber: z.string().trim().max(20).nullable().optional() })).min(1).max(500),
+  /** registra mesmo passando do que falta empenhar (ex.: várias NEs no ano ou NE do exercício anterior ainda com saldo); fica no histórico */
+  allowOver: z.boolean().optional(),
 });
 
 /** Nova NE com itens. RN10: o que não pode passar do contrato é a soma dos empenhos válidos (sem os suprimidos). */
@@ -124,17 +126,21 @@ async function createCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; 
   if (c.commitmentAllocation === 'rateio' && !body.sourceId) throw unprocessable('Este contrato faz rateio entre fontes: informe a fonte de receita da NE.', [{ path: 'sourceId', message: 'Obrigatório' }]);
   const src = body.sourceId ? await sourceOf(tx, c.id, body.sourceId) : null;
   const st = controlState(d, { startAt: null, endAt: null });
+  const over: string[] = [];
   for (const it of body.items) {
     const l = d.lines.find((x) => x.id === it.lineId);
     if (!l) throw unprocessable('Item que não é deste contrato.');
     const b = st.bal.find((x) => x.lineId === it.lineId)!;
-    if (q4(it.qty) > b.toCommit4) throw unprocessable(`Item ${l.itemNumber}: empenhar ${nQty(q4(it.qty))} passa do que falta empenhar (${nQty(Math.max(0, b.toCommit4))}). Suprima o saldo da NE antiga (virada de exercício) antes de reempenhar.`);
+    if (q4(it.qty) > b.toCommit4) {
+      if (!body.allowOver) throw unprocessable(`Item ${l.itemNumber}: empenhar ${nQty(q4(it.qty))} passa do que falta empenhar (${nQty(Math.max(0, b.toCommit4))}). Confirme para registrar assim mesmo ou suprima o saldo da NE antiga (virada de exercício).`, [{ path: 'allowOver', message: 'over' }]);
+      over.push(`item ${l.itemNumber} (+${nQty(q4(it.qty) - Math.max(0, b.toCommit4))})`);
+    }
   }
   const amount = body.items.reduce((a, it) => a + value4(q4(it.qty), linePriceAt(d, it.lineId, body.issuedOn.slice(0, 7))), 0);
   const fy = body.fiscalYear ?? (Number(/^(\d{4})NE/i.exec(body.number)?.[1]) || Number(body.issuedOn.slice(0, 4)));
   const [e] = await tx.insert(s.contractCommitments).values({ tenantId: auth.tenantId, contractId: c.id, number: body.number, issuedOn: body.issuedOn, fiscalYear: fy, amountCents: Math.max(1, cents(amount)), source: src?.name ?? body.source ?? null, sourceId: src?.id ?? null, replacesId: body.replacesId ?? null, notes: body.notes ?? null, budgetLine: body.budgetLine || null, createdBy: auth.userId }).returning({ id: s.contractCommitments.id });
   await tx.insert(s.contractCommitmentItems).values(body.items.map((it) => ({ tenantId: auth.tenantId, commitmentId: e!.id, lineId: it.lineId, qty4: q4(it.qty), price4: linePriceAt(d, it.lineId, body.issuedOn.slice(0, 7)), code: it.code ?? null, itemNumber: it.itemNumber ?? null })));
-  await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${body.number} (${fy}) de ${brl4(amount)} cobrindo ${body.items.length} item(ns)${src ? ` · fonte ${src.name}` : ''}.`, { commitmentId: e!.id });
+  await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${body.number} (${fy}) de ${brl4(amount)} cobrindo ${body.items.length} item(ns)${src ? ` · fonte ${src.name}` : ''}${over.length ? ` · registrado acima do que faltava empenhar: ${over.join(', ')}` : ''}.`, { commitmentId: e!.id });
   return e!.id;
 }
 
@@ -448,7 +454,7 @@ export const commitmentControlRoutes = [
         const old = mine.find((i) => i.lineId === it.lineId);
         const newQ = q4(it.qty);
         const toCommit = (st.bal.find((x) => x.lineId === it.lineId)?.toCommit4 ?? 0) + (old?.qty4 ?? 0);
-        if (newQ > toCommit) throw unprocessable(`Item ${l.itemNumber}: ${nQty(newQ)} passa do que falta empenhar (${nQty(Math.max(0, toCommit))}).`);
+        if (newQ > toCommit && !body.allowOver) throw unprocessable(`Item ${l.itemNumber}: ${nQty(newQ)} passa do que falta empenhar (${nQty(Math.max(0, toCommit))}). Confirme para salvar assim mesmo.`, [{ path: 'allowOver', message: 'over' }]);
         if (old) {
           const floor = old.qty4 - (bal.get(old.id) ?? 0) + (reserved.get(old.id) ?? 0);
           if (newQ < floor) throw unprocessable(`Item ${l.itemNumber}: a NE já tem ${nQty(floor)} consumido ou reservado; a quantidade não pode ficar abaixo disso.`);

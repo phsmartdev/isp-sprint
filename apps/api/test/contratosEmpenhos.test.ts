@@ -190,4 +190,16 @@ describe('editar e excluir NE; valores na conta', () => {
     ok(await carlos.patch(`/contacts/${contactId}`, { phone: '(79) 99999-0000' }));
     expect(ok(await carlos.get(`/contacts/${contactId}`)).json().phone).toBe('(79) 99999-0000');
   });
+
+  it('várias NEs no mesmo mês: acima do que falta empenhar só com confirmação, cada uma registrada à parte', async () => {
+    const g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    const l1 = g.lines.find((l: { id: string }) => l.id === L['1']);
+    const over = l1.balance.toCommit4 / 10_000 + 1;
+    const body = (n: string) => ({ number: `${year}NE${stamp}${n}`, issuedOn: `${year}-04-02`, items: [{ lineId: L['1']!, qty: over }] });
+    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments`, body('7')), 422);
+    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments`, { ...body('7'), allowOver: true }), 201);
+    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments`, { ...body('8'), allowOver: true }), 201);
+    const g2 = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    expect(g2.commitments.filter((c: { number: string }) => [`${year}NE${stamp}7`, `${year}NE${stamp}8`].includes(c.number))).toHaveLength(2);
+  });
 });

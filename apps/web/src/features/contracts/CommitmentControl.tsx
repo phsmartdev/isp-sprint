@@ -638,19 +638,31 @@ function CommitmentModal({ d, contractId, onClose, editing, initial, warnings }:
   const usedBefore = (key: number, lineId: string) => nes.filter((x) => x.key < key).reduce((a, x) => a + Math.round((parseNum(x.qtys[lineId]?.qty ?? '') ?? 0) * 10_000), 0) - ownQty(lineId);
   const missing = (ne: NeDraft) => [!ne.number.trim() && 'número', !ne.issuedOn && 'data de emissão', !itemsOf(ne).length && 'itens', d.settings.allocation === 'rateio' && !ne.sourceId && 'fonte de receita'].filter(Boolean) as string[];
   const problems = nes.map((ne) => ({ ne, m: missing(ne) })).filter((x) => x.m.length);
+  // itens acima do que falta empenhar (várias NEs no ano, NE antiga ainda com saldo): pede confirmação
+  const overOf = (ne: NeDraft) => itemsOf(ne).flatMap((x) => { const l = d.lines.find((y) => y.id === x.lineId); if (!l) return []; const left = Math.max(0, l.balance.toCommit4 - usedBefore(ne.key, l.id)); return Math.round(x.qty * 10_000) > left ? [{ l, left }] : []; });
+  const overAll = nes.flatMap((ne) => overOf(ne).map((o) => ({ ne, ...o })));
+  const [allowOver, setAllowOver] = useState(false);
   const total = nes.reduce((a, ne) => a + totalOf(ne), 0);
   const save = useMutation({
-    mutationFn: () => editing ? api(`/contracts/${contractId}/commitment-control/commitments/${editing.id}`, { method: 'PUT', body: payload(nes[0]!) }) : api(`/contracts/${contractId}/commitment-control/commitments/batch`, { method: 'POST', body: { commitments: nes.map((ne) => ({ number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) })) } }),
+    mutationFn: () => editing ? api(`/contracts/${contractId}/commitment-control/commitments/${editing.id}`, { method: 'PUT', body: payload(nes[0]!) }) : api(`/contracts/${contractId}/commitment-control/commitments/batch`, { method: 'POST', body: { commitments: nes.map((ne) => ({ allowOver: allowOver || undefined, number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) })) } }),
     onSuccess: () => { refresh(); toast({ tone: 'success', message: editing ? 'Empenho atualizado' : nes.length > 1 ? `${nes.length} empenhos registrados` : 'Empenho registrado' }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
-  function payload(ne: NeDraft) { return { number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) }; }
+  function payload(ne: NeDraft) { return { allowOver: allowOver || undefined, number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) }; }
   const fillAll = (ne: NeDraft) => set(ne.key, { qtys: Object.fromEntries(d.lines.map((l) => [l, Math.max(0, l.balance.toCommit4 - usedBefore(ne.key, l.id))] as const).filter(([, q]) => q > 0).map(([l, q]) => [l.id, { qty: String(q / 10_000).replace('.', ','), code: ne.qtys[l.id]?.code ?? '' }])) });
   const add = () => { const key = Math.max(...nes.map((x) => x.key)) + 1; setNes((xs) => [...xs, blank(key)]); setOpen(key); };
   return (
     <Modal open onClose={onClose} size="xl" title={editing ? `Editar empenho ${editing.number}` : nes.length > 1 ? `Registrar ${nes.length} empenhos (NE)` : 'Registrar empenho (NE)'}
-      footer={<><span className="mr-auto text-sm">{nes.length > 1 ? `${nes.length} notas · ` : ''}Valor: <b className="num">{money(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!!problems.length} title={problems.length ? `Falta: ${problems.map((p) => `${p.ne.number || `NE ${nes.indexOf(p.ne) + 1}`} (${p.m.join(', ')})`).join('; ')}` : undefined} loading={save.isPending} onClick={() => save.mutate()}>{editing ? 'Salvar alterações' : nes.length > 1 ? 'Registrar todos' : 'Registrar'}</Button></>}>
+      footer={<><span className="mr-auto text-sm">{nes.length > 1 ? `${nes.length} notas · ` : ''}Valor: <b className="num">{money(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!!problems.length || (overAll.length > 0 && !allowOver)} title={problems.length ? `Falta: ${problems.map((p) => `${p.ne.number || `NE ${nes.indexOf(p.ne) + 1}`} (${p.m.join(', ')})`).join('; ')}` : undefined} loading={save.isPending} onClick={() => save.mutate()}>{editing ? 'Salvar alterações' : nes.length > 1 ? 'Registrar todos' : 'Registrar'}</Button></>}>
       <p className="mb-3 text-sm text-muted">{editing ? 'Altere os dados e as quantidades da nota. Nenhum item fica abaixo do que já foi consumido ou reservado em oportunidade; para tirar um item, ele não pode ter consumo.' : initial?.length ? `${initial.length} nota(s) lidas do modelo. Confira e registre; dá para ajustar qualquer campo antes.` : 'Informe tudo da nota de uma vez: número, emissão, fonte, dotação, observação e os itens que ela cobre. O contrato aceita várias notas de empenho; use “Adicionar outra NE” para lançar mais de uma agora.'}</p>
+      {overAll.length > 0 && (
+        <div className="mb-3"><Notice tone="warning">
+          <p className="font-semibold">Passa do que falta empenhar no contrato:</p>
+          <ul className="list-disc pl-5">{overAll.slice(0, 6).map((o) => <li key={`${o.ne.key}-${o.l.id}`}>{o.ne.number || 'Nota'} · item {o.l.itemNumber}: falta empenhar {qty(o.left)} {o.l.unit}</li>)}</ul>
+          <p className="mt-1">Acontece com várias NEs no mesmo ano ou mês, ou quando a NE do exercício anterior ainda tem saldo. Se for isso, confirme e cada NE fica registrada à parte (o histórico anota o excesso).</p>
+          <label className="mt-2 flex items-center gap-2 font-semibold"><input type="checkbox" className="accent-primary" checked={allowOver} onChange={(e) => setAllowOver(e.target.checked)} />Registrar assim mesmo</label>
+        </Notice></div>
+      )}
       {!!warnings?.length && <div className="mb-3"><Notice tone="warning"><p className="font-semibold">Linhas do arquivo que ficaram de fora:</p><ul className="list-disc pl-5">{warnings.slice(0, 8).map((w) => <li key={w}>{w}</li>)}</ul>{warnings.length > 8 && <p>e mais {warnings.length - 8}.</p>}</Notice></div>}
       <div className="space-y-3">
         {nes.map((ne, i) => {
