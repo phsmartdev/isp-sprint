@@ -115,3 +115,37 @@ describe('filtro avançado do funil', () => {
     expect(pipe.stages.reduce((a: number, s: { count: number }) => a + s.count, 0)).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('editar e excluir NE; valores na conta', () => {
+  it('edita a NE sem descer abaixo do consumido; exclui só sem consumo nem oportunidade', async () => {
+    const g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    const [ne1, ne2] = g.commitments as { id: string; number: string; issuedOn: string; items: { lineId: string; qty4: number }[] }[];
+    // NE2 teve 20 baixados pela oportunidade ganha: não desce de 20 e não pode ser excluída
+    ok(await carlos.put(`/contracts/${cid}/commitment-control/commitments/${ne2!.id}`, { number: ne2!.number, issuedOn: ne2!.issuedOn, items: [{ lineId: L['1'], qty: 19 }] }), 422);
+    ok(await carlos.put(`/contracts/${cid}/commitment-control/commitments/${ne2!.id}`, { number: ne2!.number, issuedOn: ne2!.issuedOn, budgetLine: 'nova dotação', items: [{ lineId: L['1'], qty: 25 }] }));
+    const del2 = await carlos.del(`/contracts/${cid}/commitment-control/commitments/${ne2!.id}`);
+    expect(del2.statusCode).toBe(422);
+    expect(del2.json().detail).toMatch(/oportunidade|consumo/);
+    // NE1: renomeia, muda a quantidade e tira um item; depois exclui
+    const renamed = `${year}NE${stamp}9`;
+    ok(await carlos.put(`/contracts/${cid}/commitment-control/commitments/${ne1!.id}`, { number: renamed, issuedOn: ne1!.issuedOn, notes: 'corrigida', items: [{ lineId: L['1'], qty: 45 }] }));
+    const g2 = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    const e1 = g2.commitments.find((c: { id: string }) => c.id === ne1!.id);
+    expect([e1.number, e1.notes, e1.items.length, e1.items[0].qty4]).toEqual([renamed, 'corrigida', 1, 450_000]);
+    expect(g2.commitments.find((c: { id: string }) => c.id === ne2!.id).budgetLine).toBe('nova dotação');
+    ok(await carlos.del(`/contracts/${cid}/commitment-control/commitments/${ne1!.id}`));
+    const g3 = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    expect(g3.commitments.map((c: { id: string }) => c.id)).toEqual([ne2!.id]);
+  });
+
+  it('aba Contratos da conta: global, recorrente/venda/consumo, empenhado e consumido por item', async () => {
+    const r = ok(await carlos.get(`/contacts/${contactId}/contract-values`)).json();
+    const c = r.items.find((x: { id: string }) => x.id === cid);
+    // itens por demanda: 100 × 50 + 1000 × 5 = 10.000
+    expect([c.globalCents, c.consumoCents, c.recorrenteCents, c.vendaCents]).toEqual([1_000_000, 1_000_000, 0, 0]);
+    expect(c.committedCents).toBe(25 * 5000);
+    expect(c.consumedCents).toBe(20 * 5000);
+    const l1 = c.lines.find((l: { lineId: string }) => l.lineId === L['1']);
+    expect(l1.commitments).toEqual([{ number: `${year}NE${stamp}2`, qty4: 250_000, balance4: 50_000 }]);
+  });
+});

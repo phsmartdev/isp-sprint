@@ -7,12 +7,12 @@ import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { AlertTriangle, CalendarClock, CheckCircle2, Download, FileSpreadsheet, Info, Plus, Receipt, RotateCcw, Send, ShieldCheck } from 'lucide-react';
-import { LINE_CLASSES, LINE_CLASS_LABELS, MEASUREMENT_KINDS, MEASUREMENT_KIND_LABELS, REVISION_REASONS, REVISION_REASON_LABELS, fillSheetPrices, parseCommitmentSheet, type LineClass, type MeasurementKind, type SheetMeasurement, type SheetRow } from '@isp/domain';
+import { AlertTriangle, CalendarClock, CheckCircle2, Download, FileSpreadsheet, Info, Pencil, Plus, Receipt, RotateCcw, Send, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { fromQ4 as fromQ4n, LINE_CLASSES, LINE_CLASS_LABELS, MEASUREMENT_KINDS, MEASUREMENT_KIND_LABELS, REVISION_REASONS, REVISION_REASON_LABELS, fillSheetPrices, parseCommitmentSheet, type LineClass, type MeasurementKind, type SheetMeasurement, type SheetRow } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtDate } from '../../lib/format';
 import { Button, Chip, EmptyState, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
-import { Drawer, Modal, useToast } from '../../components/ui/overlay';
+import { ConfirmDialog, Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from './shared';
 import { downloadCsv, money, monthLabel, parseNum, pctOf, price, qty, useRefresh, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
 import { AdjustmentsTab, LineMoveModal, ProjectionsTab, RetroInvoiceModal, RolloverLinkNotice, RolloverModal } from './CommitmentPlanning';
@@ -25,6 +25,9 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
   const [view, setView] = useState<'qtd' | 'valor'>('qtd');
   const [modal, setModal] = useState<null | 'import' | 'medicao' | 'empenho' | 'itens'>(null);
   const [line, setLine] = useState<Line | null>(null);
+  const [neDrafts, setNeDrafts] = useState<{ drafts: NeDraft[]; warnings: string[] } | null>(null);
+  const neFile = useRef<HTMLInputElement>(null);
+  const toast = useToast();
   if (q.isLoading || !q.data) return <div className="card p-5"><LoadingRows /></div>;
   const d = q.data;
   const t = d.totals;
@@ -41,6 +44,14 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
             <div className="flex flex-wrap gap-2">
               <Button size="sm" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => setModal('import')}>Importar planilha</Button>
               {!empty && <Button size="sm" icon={<Receipt className="h-4 w-4" />} onClick={() => setModal('empenho')}>Registrar empenho</Button>}
+              {!empty && <Button size="sm" icon={<Download className="h-4 w-4" />} title="Planilha com os itens do contrato: preencha uma linha por item de cada NE" onClick={() => downloadNeTemplate(d)}>Modelo de NE</Button>}
+              {!empty && <Button size="sm" icon={<Upload className="h-4 w-4" />} title="Lê o modelo preenchido (.csv ou .xlsx) e abre as NEs para conferir e registrar" onClick={() => neFile.current?.click()}>Importar NEs</Button>}
+              <input ref={neFile} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" aria-label="Arquivo do modelo de NE" onChange={async (e) => {
+                const f = e.target.files?.[0]; e.target.value = '';
+                if (!f) return;
+                try { setNeDrafts(await readNeTemplate(f, d)); }
+                catch (err) { toast({ tone: 'error', message: err instanceof Error ? err.message : 'Não foi possível ler o arquivo.' }); }
+              }} />
               {!empty && <Button size="sm" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setModal('medicao')}>Nova medição</Button>}
             </div>
           )}
@@ -116,6 +127,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
       {modal === 'import' && <ImportModal contractId={contractId} onClose={() => setModal(null)} />}
       {modal === 'itens' && <LinesModal contractId={contractId} onClose={() => setModal(null)} />}
       {modal === 'empenho' && <CommitmentModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
+      {neDrafts && <CommitmentModal d={d} contractId={contractId} initial={neDrafts.drafts} warnings={neDrafts.warnings} onClose={() => setNeDrafts(null)} />}
       {modal === 'medicao' && <MeasurementModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
     </div>
   );
@@ -232,6 +244,16 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
   const [rollover, setRollover] = useState(false);
   const setSource = useMutation({ mutationFn: (x: { c: Commitment; sourceId: string }) => api(`/contracts/${contractId}/commitment-control/commitments/${x.c.id}`, { method: 'PATCH', body: { sourceId: x.sourceId || null } }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Fonte da NE salva' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const lineOf = (id: string) => d.lines.find((l) => l.id === id);
+  const [editing, setEditing] = useState<Commitment | null>(null);
+  const [removing, setRemoving] = useState<Commitment | null>(null);
+  // exclusão só sem consumo: medição baixada na nota ou oportunidade reservando o empenho
+  const consumed = (c: Commitment) => {
+    const ids = new Set(c.items.map((i) => i.id));
+    if (d.measurements.some((m) => m.items.some((x) => x.allocations.some((a) => ids.has(a.commitmentItemId))))) return 'Já tem consumo em medição: não pode ser excluída (use a anulação).';
+    if (c.items.some((i) => i.usedV4 > 0)) return 'Já tem consumo: não pode ser excluída (use a anulação).';
+    return null;
+  };
+  const del = useMutation({ mutationFn: (c: Commitment) => api(`/contracts/${contractId}/commitment-control/commitments/${c.id}`, { method: 'DELETE' }), onSuccess: () => { refresh(); setRemoving(null); toast({ tone: 'success', message: 'Empenho excluído' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   if (!d.commitments.length) return <div className="p-5"><EmptyState title="Nenhum empenho" description="Registre a NE com os itens que ela cobre. Sem empenho, as medições ficam como pendência." /></div>;
   const year = Number(d.today.slice(0, 4)), month = Number(d.today.slice(5, 7));
   const leftover = d.commitments.filter((c) => !c.cancelledAt && c.balanceV4 > 0 && (c.fiscalYear < year || (c.fiscalYear === year && month >= 10)));
@@ -256,7 +278,15 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
               {!!c.reempenhadaEm.length && <p className="text-xs text-primary">Saldo suprimido ({money(c.suppressedV4)}) reempenhado em {c.reempenhadaEm.map((x) => x.number).join(', ')}</p>}
               {!c.reempenhadaEm.length && c.suppressedV4 > 0 && <p className="text-xs text-[#C2610C]">{money(c.suppressedV4)} suprimidos, sem NE nova vinculada</p>}
             </div>
-            {c.cancelledAt ? <Chip tone="red">Anulado</Chip> : c.suppressedV4 > 0 && c.balanceV4 <= 0 ? <Chip>Encerrada na virada</Chip> : c.fiscalYear < Number(d.today.slice(0, 4)) ? <Chip tone="yellow">Exercício anterior</Chip> : <Chip tone="green">Ativo</Chip>}
+            <div className="flex flex-col items-end gap-1.5">
+              {c.cancelledAt ? <Chip tone="red">Anulado</Chip> : c.suppressedV4 > 0 && c.balanceV4 <= 0 ? <Chip>Encerrada na virada</Chip> : c.fiscalYear < Number(d.today.slice(0, 4)) ? <Chip tone="yellow">Exercício anterior</Chip> : <Chip tone="green">Ativo</Chip>}
+              {d.canManage && !c.cancelledAt && (
+                <span className="flex gap-1">
+                  <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => setEditing(c)}>Editar</Button>
+                  <Button size="sm" variant="ghost" icon={<Trash2 className="h-3.5 w-3.5" />} disabled={!!consumed(c)} title={consumed(c) ?? undefined} onClick={() => setRemoving(c)}>Excluir</Button>
+                </span>
+              )}
+            </div>
           </div>
           <div className="mt-2 flex items-baseline justify-between text-sm"><span className="text-muted">Valor da nota</span><span className="num font-semibold">{money(c.valueV4)}</span></div>
           <div className="flex items-baseline justify-between text-sm"><span className="text-muted">Saldo em R$</span><span className={clsx('num font-bold', c.balanceV4 < 0 ? 'text-danger' : c.balanceV4 === 0 ? 'text-muted' : 'text-ink')}>{money(c.balanceV4)}</span></div>
@@ -281,6 +311,10 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
         </article>
       ))}
     </div>
+      {editing && <CommitmentModal d={d} contractId={contractId} editing={editing} onClose={() => setEditing(null)} />}
+      <ConfirmDialog open={!!removing} title={`Excluir o empenho ${removing?.number ?? ''}?`} tone="danger" confirmLabel="Excluir empenho" loading={del.isPending} onConfirm={() => removing && del.mutate(removing)} onCancel={() => setRemoving(null)}>
+        A nota e os itens dela saem do contrato (o histórico registra a exclusão). Só é possível porque ela ainda não tem consumo nem oportunidade usando o empenho.
+      </ConfirmDialog>
       {rollover && <RolloverModal d={d} contractId={contractId} onClose={() => setRollover(false)} />}
       {move && <MoveModal contractId={contractId} item={move.item} c={move.c} line={lineOf(move.item.lineId)!} onClose={() => setMove(null)} onDone={() => { refresh(); toast({ tone: 'success', message: 'Movimentação registrada' }); setMove(null); }} />}
     </div>
@@ -512,35 +546,98 @@ function LinesModal({ contractId, onClose }: { contractId: string; onClose: () =
   );
 }
 
+const NE_COLS = ['Nº da NE', 'Data de emissão (dd/mm/aaaa)', 'Fonte de receita', 'Dotação orçamentária', 'Observação', 'Item', 'Especificação', 'Unidade', 'Falta empenhar', 'Qtde na NE', 'Código na NE'] as const;
+
+/** Modelo de NE: uma linha por item do contrato; para várias NEs, repita os itens com outro número. */
+function downloadNeTemplate(d: Data) {
+  const rows: (string | number | null)[][] = [[...NE_COLS]];
+  for (const l of d.lines) rows.push(['', '', '', '', '', l.itemNumber, l.description, l.unit, Math.max(0, l.balance.toCommit4) / 10_000, '', '']);
+  downloadCsv(`modelo-NE-${d.contract.number ?? d.contract.code}.csv`.replace(/[\\/]/g, '-'), rows);
+}
+
+/** Lê o modelo preenchido (.csv do Excel com ; ou .xlsx): agrupa as linhas pelo número da NE. */
+async function readNeTemplate(f: File, d: Data): Promise<{ drafts: NeDraft[]; warnings: string[] }> {
+  let rows: unknown[][];
+  if (/\.xlsx$/i.test(f.name)) { const { default: readXlsxFile } = await import('read-excel-file'); rows = (await readXlsxFile(f)) as unknown[][]; }
+  else {
+    const text = (await f.text()).replace(/^\uFEFF/, '');
+    const sep = (text.split(/\r?\n/)[0] ?? '').includes(';') ? ';' : ',';
+    rows = text.split(/\r?\n/).filter((x) => x.trim()).map((line) => { const out: string[] = []; let cur = '', q = false; for (let i = 0; i < line.length; i++) { const ch = line[i]!; if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; });
+  }
+  const norm = (v: unknown) => String(v ?? '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const hi = rows.findIndex((r) => r.some((c) => norm(c).startsWith('n') && norm(c).includes('ne')) && r.some((c) => norm(c).startsWith('qtde')));
+  if (hi < 0) throw new Error('Não achei o cabeçalho do modelo (colunas "Nº da NE" e "Qtde na NE"). Use o botão Modelo de NE.');
+  const head = rows[hi]!.map(norm);
+  const col = (start: string) => head.findIndex((h) => h.startsWith(start));
+  const c = { number: col('n'), issued: col('data'), source: col('fonte'), budget: col('dotac'), notes: col('observ'), item: head.findIndex((h) => h === 'item'), qty: col('qtde'), code: col('codigo') };
+  const cell = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
+  const toIso = (v: unknown) => {
+    if (v instanceof Date) return v.toISOString().slice(0, 10);
+    const t = String(v ?? '').trim();
+    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
+    return m ? `${m[3]}-${m[2]!.padStart(2, '0')}-${m[1]!.padStart(2, '0')}` : /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : '';
+  };
+  const warnings: string[] = [];
+  const byNe = new Map<string, NeDraft>();
+  for (const [n, r] of rows.slice(hi + 1).entries()) {
+    const num = String(cell(r, c.number) ?? '').trim().toUpperCase();
+    const qtyRaw = cell(r, c.qty);
+    const qn = typeof qtyRaw === 'number' ? qtyRaw : parseNum(String(qtyRaw ?? ''));
+    if (!num && !qn) continue;
+    if (!num) { warnings.push(`Linha ${hi + n + 2}: quantidade sem número da NE (ignorada).`); continue; }
+    if (!qn || qn <= 0) continue;
+    const itemNo = String(cell(r, c.item) ?? '').trim();
+    const line = d.lines.find((l) => String(l.itemNumber ?? '').trim() === itemNo);
+    if (!line) { warnings.push(`Linha ${hi + n + 2}: item "${itemNo}" não existe no contrato.`); continue; }
+    let ne = byNe.get(num);
+    if (!ne) {
+      const srcName = String(cell(r, c.source) ?? '').trim();
+      const src = d.sources.find((x) => norm(x.name) === norm(srcName));
+      ne = { key: byNe.size + 1, number: num, issuedOn: toIso(cell(r, c.issued)) || d.today, source: d.sources.length ? '' : srcName, sourceId: src?.id ?? '', budgetLine: String(cell(r, c.budget) ?? '').trim(), notes: String(cell(r, c.notes) ?? '').trim(), qtys: {} };
+      if (srcName && d.sources.length && !src) warnings.push(`${num}: fonte "${srcName}" não cadastrada no contrato.`);
+      byNe.set(num, ne);
+    }
+    ne.qtys[line.id] = { qty: String(qn).replace('.', ','), code: String(cell(r, c.code) ?? '').trim() };
+  }
+  if (!byNe.size) throw new Error('Nenhuma NE preenchida no arquivo: informe o número da NE e a quantidade nos itens.');
+  if (byNe.size > 20) throw new Error('No máximo 20 NEs por importação.');
+  return { drafts: [...byNe.values()], warnings };
+}
+
 type NeDraft = { key: number; number: string; issuedOn: string; source: string; sourceId: string; budgetLine: string; notes: string; qtys: Record<string, { qty: string; code: string }> };
 
 /** Lançamento de empenho: uma ou várias NEs de uma vez, cada uma com todos os dados (número, emissão, fonte, dotação, observação e itens). */
-function CommitmentModal({ d, contractId, onClose }: { d: Data; contractId: string; onClose: () => void }) {
+function CommitmentModal({ d, contractId, onClose, editing, initial, warnings }: { d: Data; contractId: string; onClose: () => void; /** NE a editar (um só formulário, salva por PUT) */ editing?: Commitment; /** NEs vindas do modelo importado, para conferir antes de registrar */ initial?: NeDraft[]; warnings?: string[] }) {
   const toast = useToast();
   const refresh = useRefresh(contractId);
   const blank = (key: number): NeDraft => ({ key, number: '', issuedOn: d.today, source: '', sourceId: '', budgetLine: '', notes: '', qtys: {} });
-  const [nes, setNes] = useState<NeDraft[]>([blank(1)]);
+  const fromNe = (c: Commitment): NeDraft => ({ key: 1, number: c.number, issuedOn: c.issuedOn, source: c.sourceId ? '' : c.source ?? '', sourceId: c.sourceId ?? '', budgetLine: c.budgetLine ?? '', notes: c.notes ?? '', qtys: Object.fromEntries(c.items.map((i) => [i.lineId, { qty: String(fromQ4n(i.qty4)).replace('.', ','), code: i.code ?? '' }])) });
+  const [nes, setNes] = useState<NeDraft[]>(editing ? [fromNe(editing)] : initial?.length ? initial : [blank(1)]);
+  // na edição, o que falta empenhar inclui o que a própria NE já tem
+  const ownQty = (lineId: string) => (editing?.items.find((i) => i.lineId === lineId)?.qty4 ?? 0);
   const [open, setOpen] = useState(1);
   const set = (key: number, p: Partial<NeDraft>) => setNes((xs) => xs.map((x) => (x.key === key ? { ...x, ...p } : x)));
   const itemsOf = (ne: NeDraft) => Object.entries(ne.qtys).map(([lineId, x]) => ({ lineId, qty: parseNum(x.qty), code: x.code || null })).filter((x): x is { lineId: string; qty: number; code: string | null } => !!x.qty && x.qty > 0);
   const totalOf = (ne: NeDraft) => itemsOf(ne).reduce((a, x) => a + Math.round(x.qty * (d.lines.find((l) => l.id === x.lineId)?.price4 ?? 0)), 0);
   const fyOf = (ne: NeDraft) => Number(/^(\d{4})NE/i.exec(ne.number.trim())?.[1]) || Number(ne.issuedOn.slice(0, 4)) || null;
   // o que falta empenhar já descontando as NEs anteriores deste lançamento
-  const usedBefore = (key: number, lineId: string) => nes.filter((x) => x.key < key).reduce((a, x) => a + Math.round((parseNum(x.qtys[lineId]?.qty ?? '') ?? 0) * 10_000), 0);
+  const usedBefore = (key: number, lineId: string) => nes.filter((x) => x.key < key).reduce((a, x) => a + Math.round((parseNum(x.qtys[lineId]?.qty ?? '') ?? 0) * 10_000), 0) - ownQty(lineId);
   const missing = (ne: NeDraft) => [!ne.number.trim() && 'número', !ne.issuedOn && 'data de emissão', !itemsOf(ne).length && 'itens', d.settings.allocation === 'rateio' && !ne.sourceId && 'fonte de receita'].filter(Boolean) as string[];
   const problems = nes.map((ne) => ({ ne, m: missing(ne) })).filter((x) => x.m.length);
   const total = nes.reduce((a, ne) => a + totalOf(ne), 0);
   const save = useMutation({
-    mutationFn: () => api(`/contracts/${contractId}/commitment-control/commitments/batch`, { method: 'POST', body: { commitments: nes.map((ne) => ({ number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) })) } }),
-    onSuccess: () => { refresh(); toast({ tone: 'success', message: nes.length > 1 ? `${nes.length} empenhos registrados` : 'Empenho registrado' }); onClose(); },
+    mutationFn: () => editing ? api(`/contracts/${contractId}/commitment-control/commitments/${editing.id}`, { method: 'PUT', body: payload(nes[0]!) }) : api(`/contracts/${contractId}/commitment-control/commitments/batch`, { method: 'POST', body: { commitments: nes.map((ne) => ({ number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) })) } }),
+    onSuccess: () => { refresh(); toast({ tone: 'success', message: editing ? 'Empenho atualizado' : nes.length > 1 ? `${nes.length} empenhos registrados` : 'Empenho registrado' }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
+  function payload(ne: NeDraft) { return { number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) }; }
   const fillAll = (ne: NeDraft) => set(ne.key, { qtys: Object.fromEntries(d.lines.map((l) => [l, Math.max(0, l.balance.toCommit4 - usedBefore(ne.key, l.id))] as const).filter(([, q]) => q > 0).map(([l, q]) => [l.id, { qty: String(q / 10_000).replace('.', ','), code: ne.qtys[l.id]?.code ?? '' }])) });
   const add = () => { const key = Math.max(...nes.map((x) => x.key)) + 1; setNes((xs) => [...xs, blank(key)]); setOpen(key); };
   return (
-    <Modal open onClose={onClose} size="xl" title={nes.length > 1 ? `Registrar ${nes.length} empenhos (NE)` : 'Registrar empenho (NE)'}
-      footer={<><span className="mr-auto text-sm">{nes.length > 1 ? `${nes.length} notas · ` : ''}Valor: <b className="num">{money(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!!problems.length} title={problems.length ? `Falta: ${problems.map((p) => `${p.ne.number || `NE ${nes.indexOf(p.ne) + 1}`} (${p.m.join(', ')})`).join('; ')}` : undefined} loading={save.isPending} onClick={() => save.mutate()}>{nes.length > 1 ? 'Registrar todos' : 'Registrar'}</Button></>}>
-      <p className="mb-3 text-sm text-muted">Informe tudo da nota de uma vez: número, emissão, fonte, dotação, observação e os itens que ela cobre. O contrato aceita várias notas de empenho; use “Adicionar outra NE” para lançar mais de uma agora.</p>
+    <Modal open onClose={onClose} size="xl" title={editing ? `Editar empenho ${editing.number}` : nes.length > 1 ? `Registrar ${nes.length} empenhos (NE)` : 'Registrar empenho (NE)'}
+      footer={<><span className="mr-auto text-sm">{nes.length > 1 ? `${nes.length} notas · ` : ''}Valor: <b className="num">{money(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!!problems.length} title={problems.length ? `Falta: ${problems.map((p) => `${p.ne.number || `NE ${nes.indexOf(p.ne) + 1}`} (${p.m.join(', ')})`).join('; ')}` : undefined} loading={save.isPending} onClick={() => save.mutate()}>{editing ? 'Salvar alterações' : nes.length > 1 ? 'Registrar todos' : 'Registrar'}</Button></>}>
+      <p className="mb-3 text-sm text-muted">{editing ? 'Altere os dados e as quantidades da nota. Nenhum item fica abaixo do que já foi consumido ou reservado em oportunidade; para tirar um item, ele não pode ter consumo.' : initial?.length ? `${initial.length} nota(s) lidas do modelo. Confira e registre; dá para ajustar qualquer campo antes.` : 'Informe tudo da nota de uma vez: número, emissão, fonte, dotação, observação e os itens que ela cobre. O contrato aceita várias notas de empenho; use “Adicionar outra NE” para lançar mais de uma agora.'}</p>
+      {!!warnings?.length && <div className="mb-3"><Notice tone="warning"><p className="font-semibold">Linhas do arquivo que ficaram de fora:</p><ul className="list-disc pl-5">{warnings.slice(0, 8).map((w) => <li key={w}>{w}</li>)}</ul>{warnings.length > 8 && <p>e mais {warnings.length - 8}.</p>}</Notice></div>}
       <div className="space-y-3">
         {nes.map((ne, i) => {
           const isOpen = open === ne.key;
@@ -552,7 +649,7 @@ function CommitmentModal({ d, contractId, onClose }: { d: Data; contractId: stri
                   <span className="font-bold text-ink">{ne.number.trim().toUpperCase() || `Nota ${i + 1}`}</span>
                   <span className="ml-2 text-xs text-muted">{fyOf(ne) ? `exercício ${fyOf(ne)} · ` : ''}{itemsOf(ne).length} item(ns) · <span className="num">{money(totalOf(ne))}</span>{m.length ? <span className="text-[#C2610C]"> · falta {m.join(', ')}</span> : ''}</span>
                 </button>
-                {nes.length > 1 && <Button size="sm" variant="ghost" aria-label={`Tirar ${ne.number || `nota ${i + 1}`}`} onClick={() => setNes((xs) => xs.filter((x) => x.key !== ne.key))}>Tirar</Button>}
+                {nes.length > 1 && !editing && <Button size="sm" variant="ghost" aria-label={`Tirar ${ne.number || `nota ${i + 1}`}`} onClick={() => setNes((xs) => xs.filter((x) => x.key !== ne.key))}>Tirar</Button>}
               </header>
               {isOpen && (
                 <div className="p-3">
@@ -586,7 +683,7 @@ function CommitmentModal({ d, contractId, onClose }: { d: Data; contractId: stri
           );
         })}
       </div>
-      <Button className="mt-3" icon={<Plus className="h-4 w-4" />} disabled={nes.length >= 20} onClick={add}>Adicionar outra NE</Button>
+      {!editing && <Button className="mt-3" icon={<Plus className="h-4 w-4" />} disabled={nes.length >= 20} onClick={add}>Adicionar outra NE</Button>}
     </Modal>
   );
 }
