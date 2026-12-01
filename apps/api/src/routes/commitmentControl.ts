@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, LINE_CLASSES, itemsTotals, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
+import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -153,7 +153,53 @@ async function planAdjustment(db: DbOrTx, contractId: string, body: z.infer<type
   return { d, factor8, table, retro };
 }
 
+const CLASS_BUCKET: Record<string, 'recorrente' | 'venda' | 'consumo'> = { recorrente: 'recorrente', fornecimento: 'venda', demanda: 'consumo' };
+
 export const commitmentControlRoutes = [
+  defineRoute({
+    method: 'GET', url: '/contacts/:id/contract-values', summary: 'Aba Contratos da conta: por contrato, valor global, recorrente, venda, consumo, empenhado e consumido, com o detalhe por item empenhado', tag: 'Contratos', module: 'contratos', params: IdParams,
+    handler: async ({ app, auth, params }) => {
+      const rows = await app.db.select({ id: s.contracts.id, code: s.contracts.code, stage: s.contracts.stage, billingType: s.contracts.billingType, number: s.contractVersions.number, object: s.contractVersions.object, startAt: s.contractVersions.startAt, endAt: s.contractVersions.endAt, totalCents: s.contractVersions.totalCents, monthlyCents: s.contractVersions.monthlyCents })
+        .from(s.contracts).innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion)))
+        .where(and(contractScope(auth), eq(s.contracts.contactId, params.id))).orderBy(desc(s.contractVersions.startAt));
+      const many = await controlDataMany(app.db, rows.map((r) => r.id));
+      const today = todayIso();
+      const items = rows.map((r) => {
+        const d = many.get(r.id);
+        const lines = d?.raw.lines ?? [];
+        const st = d && lines.length ? controlState(d, { startAt: r.startAt, endAt: r.endAt }) : null;
+        const ci = d ? commitmentItemBalances(d.items, d.measurements, d.mItems) : new Map<string, number>();
+        const perLine = lines.map((l) => {
+          const b = st?.bal.find((x) => x.lineId === l.id);
+          const price4 = linePriceAt(d!, l.id, today.slice(0, 7));
+          const nes = d!.items.filter((i) => i.lineId === l.id).flatMap((i) => {
+            const ne = d!.commitments.find((c) => c.id === i.commitmentId);
+            return ne && !ne.cancelled ? [{ number: ne.number, qty4: i.qty4 + i.adjust4, balance4: Math.max(0, ci.get(i.id) ?? 0) }] : [];
+          });
+          return {
+            lineId: l.id, itemNumber: l.itemNumber, description: l.description, unit: l.unit, bucket: CLASS_BUCKET[l.classification] ?? 'consumo',
+            contracted4: l.qty4, contractedCents: cents(value4(l.qty4, price4)),
+            committed4: b?.committed4 ?? 0, committedCents: cents(value4(b?.committed4 ?? 0, price4)),
+            // consumido = medido (atestado) + em medição aberta (inclui a venda ganha que ainda não foi atestada)
+            consumed4: (b?.executed4 ?? 0) + (b?.pending4 ?? 0), consumedCents: cents(value4((b?.executed4 ?? 0) + (b?.pending4 ?? 0), price4)),
+            commitments: nes,
+          };
+        });
+        const sum = (f: (x: (typeof perLine)[number]) => number, bucket?: string) => perLine.filter((x) => !bucket || x.bucket === bucket).reduce((a, x) => a + f(x), 0);
+        const noLines = !perLine.length;
+        return {
+          id: r.id, code: r.code, number: r.number, object: r.object, stage: r.stage, startAt: r.startAt, endAt: r.endAt,
+          globalCents: noLines ? r.totalCents ?? 0 : sum((x) => x.contractedCents),
+          recorrenteCents: noLines ? (r.monthlyCents > 0 ? r.totalCents ?? 0 : 0) : sum((x) => x.contractedCents, 'recorrente'),
+          vendaCents: noLines ? (r.monthlyCents > 0 ? 0 : r.totalCents ?? 0) : sum((x) => x.contractedCents, 'venda'),
+          consumoCents: noLines ? 0 : sum((x) => x.contractedCents, 'consumo'),
+          committedCents: sum((x) => x.committedCents), consumedCents: sum((x) => x.consumedCents),
+          lines: perLine,
+        };
+      });
+      return { items };
+    },
+  }),
   defineRoute({
     method: 'GET', url: '/contracts/commitment-portfolio', summary: 'Carteira do Controle de Empenhos (PF09.5): contratos públicos ou por medição com os quatro saldos, pendências, alertas e projeção', tag: 'Contratos', module: 'contratos',
     handler: async ({ app, auth }) => {
@@ -300,6 +346,90 @@ export const commitmentControlRoutes = [
       }
       reply.code(201);
       return { ids };
+    }),
+  }),
+  defineRoute({
+    method: 'PUT', url: '/contracts/:id/commitment-control/commitments/:cid', summary: 'Edita uma NE (número, emissão, fonte, dotação, observação e itens); nenhum item fica abaixo do que já foi consumido ou reservado', tag: 'Contratos', module: 'contratos',
+    params: z.object({ id: z.string().uuid(), cid: z.string().uuid() }),
+    body: commitmentBody,
+    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const [ne] = await tx.select().from(s.contractCommitments).where(and(eq(s.contractCommitments.id, params.cid), eq(s.contractCommitments.contractId, c.id))).limit(1);
+      if (!ne) throw notFound('Empenho não encontrado.');
+      if (ne.cancelledAt) throw unprocessable('NE anulada não pode ser editada.');
+      const number = body.number.toUpperCase();
+      const [dup] = await tx.select({ id: s.contractCommitments.id }).from(s.contractCommitments).where(and(eq(s.contractCommitments.contractId, c.id), eq(s.contractCommitments.number, number), sql`${s.contractCommitments.id} <> ${ne.id}`)).limit(1);
+      if (dup) throw unprocessable('Já existe outra NE com este número no contrato.', [{ path: 'number', message: 'Duplicado' }]);
+      if (new Set(body.items.map((i) => i.lineId)).size !== body.items.length) throw unprocessable('O mesmo item aparece duas vezes na nota.');
+      if (c.commitmentAllocation === 'rateio' && !body.sourceId) throw unprocessable('Este contrato faz rateio entre fontes: informe a fonte de receita da NE.', [{ path: 'sourceId', message: 'Obrigatório' }]);
+      const src = body.sourceId ? await sourceOf(tx, c.id, body.sourceId) : null;
+      const d = await controlData(tx, c.id);
+      const st = controlState(d, { startAt: null, endAt: null });
+      const mine = d.items.filter((i) => i.commitmentId === ne.id);
+      const bal = commitmentItemBalances(d.items, d.measurements, d.mItems);
+      const reserved = new Map<string, number>();
+      for (const r of await tx.select({ ci: s.contractOpportunityLines.commitmentItemId, qty4: s.contractOpportunityLines.qty4 }).from(s.contractOpportunityLines).where(and(eq(s.contractOpportunityLines.contractId, c.id), eq(s.contractOpportunityLines.status, 'reservada'))))
+        if (r.ci) reserved.set(r.ci, (reserved.get(r.ci) ?? 0) + r.qty4);
+      const label = (lineId: string) => d.lines.find((l) => l.id === lineId)?.itemNumber ?? '';
+      // itens tirados da nota: só se nada foi baixado, reservado ou movimentado neles
+      for (const old of mine.filter((i) => !body.items.some((x) => x.lineId === i.lineId))) {
+        const used = old.qty4 + old.adjust4 - (bal.get(old.id) ?? 0);
+        if (used > 0 || (reserved.get(old.id) ?? 0) > 0 || old.moves?.length) throw unprocessable(`Item ${label(old.lineId)}: já tem consumo, reserva ou movimentação nesta NE e não pode sair dela.`);
+      }
+      for (const it of body.items) {
+        const l = d.lines.find((x) => x.id === it.lineId);
+        if (!l) throw unprocessable('Item que não é deste contrato.');
+        const old = mine.find((i) => i.lineId === it.lineId);
+        const newQ = q4(it.qty);
+        const toCommit = (st.bal.find((x) => x.lineId === it.lineId)?.toCommit4 ?? 0) + (old?.qty4 ?? 0);
+        if (newQ > toCommit) throw unprocessable(`Item ${l.itemNumber}: ${nQty(newQ)} passa do que falta empenhar (${nQty(Math.max(0, toCommit))}).`);
+        if (old) {
+          const floor = old.qty4 - (bal.get(old.id) ?? 0) + (reserved.get(old.id) ?? 0);
+          if (newQ < floor) throw unprocessable(`Item ${l.itemNumber}: a NE já tem ${nQty(floor)} consumido ou reservado; a quantidade não pode ficar abaixo disso.`);
+        }
+      }
+      const issued = body.issuedOn.slice(0, 7);
+      for (const old of mine.filter((i) => !body.items.some((x) => x.lineId === i.lineId))) {
+        await tx.delete(s.contractCommitmentMoves).where(eq(s.contractCommitmentMoves.commitmentItemId, old.id));
+        await tx.delete(s.contractCommitmentItems).where(eq(s.contractCommitmentItems.id, old.id));
+      }
+      let amount = 0;
+      for (const it of body.items) {
+        const old = mine.find((i) => i.lineId === it.lineId);
+        const price4 = old?.price4 ?? linePriceAt(d, it.lineId, issued);
+        amount += value4(q4(it.qty), price4);
+        if (old) await tx.update(s.contractCommitmentItems).set({ qty4: q4(it.qty), code: it.code ?? null, itemNumber: it.itemNumber ?? old.itemNumber ?? null }).where(eq(s.contractCommitmentItems.id, old.id));
+        else await tx.insert(s.contractCommitmentItems).values({ tenantId: auth.tenantId, commitmentId: ne.id, lineId: it.lineId, qty4: q4(it.qty), price4, code: it.code ?? null, itemNumber: it.itemNumber ?? null });
+      }
+      const fy = body.fiscalYear ?? (Number(/^(\d{4})NE/i.exec(number)?.[1]) || Number(body.issuedOn.slice(0, 4)));
+      await tx.update(s.contractCommitments).set({ number, issuedOn: body.issuedOn, fiscalYear: fy, amountCents: Math.max(1, cents(amount)), source: src?.name ?? body.source ?? null, sourceId: src?.id ?? null, notes: body.notes ?? null, budgetLine: body.budgetLine || null }).where(eq(s.contractCommitments.id, ne.id));
+      await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${number} editado: ${body.items.length} item(ns), ${brl4(amount)}${ne.number !== number ? ` (antes ${ne.number})` : ''}.`, { commitmentId: ne.id });
+      await audit(tx, req, { action: 'contract.commitment_edit', entityType: 'contract', entityId: c.id, metadata: { commitmentId: ne.id, before: { number: ne.number, issuedOn: ne.issuedOn, amountCents: ne.amountCents }, after: { number, issuedOn: body.issuedOn, items: body.items.length } } });
+      return { ok: true };
+    }),
+  }),
+  defineRoute({
+    method: 'DELETE', url: '/contracts/:id/commitment-control/commitments/:cid', summary: 'Exclui uma NE lançada por engano: só sem consumo (medição) nem oportunidade que a use', tag: 'Contratos', module: 'contratos',
+    params: z.object({ id: z.string().uuid(), cid: z.string().uuid() }),
+    handler: async ({ app, auth, params, req }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const [ne] = await tx.select().from(s.contractCommitments).where(and(eq(s.contractCommitments.id, params.cid), eq(s.contractCommitments.contractId, c.id))).limit(1);
+      if (!ne) throw notFound('Empenho não encontrado.');
+      const d = await controlData(tx, c.id);
+      const ids = d.items.filter((i) => i.commitmentId === ne.id).map((i) => i.id);
+      const usedInMeasure = d.mItems.some((x) => x.allocations.some((a) => ids.includes(a.commitmentItemId)));
+      const opps = ids.length ? await tx.select({ code: s.opportunities.code }).from(s.contractOpportunityLines).innerJoin(s.opportunities, eq(s.opportunities.id, s.contractOpportunityLines.opportunityId)).where(inArray(s.contractOpportunityLines.commitmentItemId, ids)) : [];
+      if (opps.length) throw unprocessable(`A NE ${ne.number} é usada na oportunidade ${[...new Set(opps.map((o) => o.code))].join(', ')} e não pode ser excluída.`);
+      if (usedInMeasure) throw unprocessable(`A NE ${ne.number} já tem consumo em medição e não pode ser excluída. Use a anulação.`);
+      await tx.update(s.contractCommitments).set({ replacesId: null }).where(eq(s.contractCommitments.replacesId, ne.id));
+      if (ids.length) {
+        await tx.delete(s.contractCommitmentMoves).where(inArray(s.contractCommitmentMoves.commitmentItemId, ids));
+        await tx.delete(s.contractCommitmentItems).where(inArray(s.contractCommitmentItems.id, ids));
+      }
+      await tx.delete(s.contractCommitments).where(eq(s.contractCommitments.id, ne.id));
+      await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${ne.number} excluído (lançado por engano, sem consumo).`);
+      await audit(tx, req, { action: 'contract.commitment_delete', entityType: 'contract', entityId: c.id, metadata: { commitmentId: ne.id, number: ne.number, amountCents: ne.amountCents } });
+      return { ok: true };
     }),
   }),
   defineRoute({
