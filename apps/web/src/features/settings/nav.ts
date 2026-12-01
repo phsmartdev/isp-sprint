@@ -44,6 +44,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
   ] },
   { key: 'integracoes', label: 'Integrações e dados', desc: 'Sistemas conectados e a base de dados.', items: [
     { to: '/settings/integrations', label: 'Integrações', desc: 'IXC, GLPI, WhatsApp e outros sistemas.', admin: true, keywords: 'ixc glpi api' },
+    { to: '/settings/ia', label: 'Acesso por IA (MCP)', desc: 'Libera ChatGPT e Claude para consultar a ferramenta em nome de cada usuário; conexões e revogação.', admin: true, keywords: 'ia mcp chatgpt claude oauth inteligência artificial conector' },
     { to: '/settings/webservice', label: 'Webservice (API)', desc: 'Usuários de integração e tokens para outros sistemas usarem a API.', admin: true, keywords: 'api token webservice integração desenvolvedor' },
     { to: '/settings/gmail', label: 'E-mail corporativo (Gmail)', desc: 'Conta Google para enviar e receber pelo sistema.', admin: true, keywords: 'google' },
     { to: '/settings/data', label: 'Base de dados', desc: 'Importação, exportação e limpeza de dados.', admin: true, keywords: 'importar exportar' },

@@ -89,6 +89,11 @@ export function registerRoutes(app: FastifyInstance, prefix: string, defs: Route
           auth.requestMethod = def.method;
           // token de webservice nunca administra a empresa (usuários, permissões, tokens), seja qual for o perfil
           if (auth.sessionId.startsWith('api:') && def.module === 'configuracoes') throw forbidden('Configurações não ficam disponíveis pela API de integração.');
+          // IA (MCP): nunca administra; com liberação só de leitura, nada que grave
+          if (auth.sessionId.startsWith('mcp:')) {
+            if (def.module === 'configuracoes' || /^\/(auth|me\/password|mcp\/consent|admin)/.test(def.url)) throw forbidden('Não disponível para a IA.');
+            if (auth.sessionId.startsWith('mcp:leitura:') && def.method !== 'GET') throw forbidden('A liberação desta IA é só de leitura. Peça ao administrador a liberação de escrita.');
+          }
           assertModuleOpen(auth, def.module, feature);
           if (def.module) requireLevel(auth, def.module, def.min ?? 'proprio');
           if (def.method === 'DELETE' && (/^\/[a-z-]+\/:id$/.test(def.url) || def.url === '/contracts/:id/documents/:docId') && !auth.actions.arquivar) throw forbidden('Seu perfil não pode arquivar nem excluir registros.');

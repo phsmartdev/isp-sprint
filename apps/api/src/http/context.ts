@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import {
@@ -94,7 +95,49 @@ async function resolveApiToken(app: FastifyInstance, req: FastifyRequest): Promi
   return auth;
 }
 
+/** Prefixo do token de acesso das IAs (MCP). */
+export const MCP_ACCESS_PREFIX = 'mcp_at_';
+/** Segredo do processo: só as chamadas internas do servidor MCP usam o token da IA nas rotas da API. */
+export const MCP_INTERNAL_KEY = randomBytes(24).toString('hex');
+
+/**
+ * IA conectada por MCP: o token vale como o usuário que autorizou, com o perfil dele, sem administração.
+ * A liberação do administrador é conferida a cada chamada (revogar, vencer ou tirar o cliente corta na hora).
+ * sessionId = "mcp:<leitura|escrita>:<id da conexão>".
+ */
+export async function resolveMcpAccess(db: DB, token: string, ip?: string | null): Promise<(AuthContext & { mcpTokenId: string; mcpScope: string }) | null> {
+  if (!token.startsWith(MCP_ACCESS_PREFIX) || token.length > 120) return null;
+  const now = new Date();
+  const [row] = await db
+    .select({
+      tokenId: s.mcpTokens.id, lastUsedAt: s.mcpTokens.lastUsedAt, clientKind: s.mcpTokens.clientKind,
+      grantScope: s.mcpGrants.scope, grantClients: s.mcpGrants.clients,
+      userId: s.users.id, tenantId: s.users.tenantId, name: s.users.name, email: s.users.email, jobTitle: s.users.jobTitle, sectors: s.users.sectors,
+      sectorViewer: s.users.sectorViewer, sectorRole: s.users.sectorRole, active: s.users.active, service: s.users.service, ipBypass: s.users.ipBypass,
+      timezone: s.tenants.timezone, tenantName: s.tenants.name,
+    })
+    .from(s.mcpTokens)
+    .innerJoin(s.mcpGrants, eq(s.mcpGrants.id, s.mcpTokens.grantId))
+    .innerJoin(s.users, eq(s.users.id, s.mcpTokens.userId))
+    .innerJoin(s.tenants, eq(s.tenants.id, s.users.tenantId))
+    .where(and(eq(s.mcpTokens.accessHash, hashToken(token)), isNull(s.mcpTokens.revokedAt), gt(s.mcpTokens.accessExpiresAt, now), isNull(s.mcpGrants.revokedAt), sql`(${s.mcpGrants.expiresAt} is null or ${s.mcpGrants.expiresAt} > ${now})`))
+    .limit(1);
+  if (!row || !row.active || row.service || !row.grantClients.includes(row.clientKind)) return null;
+  if (!row.lastUsedAt || now.getTime() - row.lastUsedAt.getTime() > 60_000) {
+    await db.update(s.mcpTokens).set({ lastUsedAt: now, lastUsedIp: ip ?? null }).where(eq(s.mcpTokens.id, row.tokenId));
+  }
+  const auth = await buildAuth(db, { ...row, sessionId: `mcp:${row.grantScope}:${row.tokenId}` });
+  // IA nunca administra a empresa
+  auth.access.configuracoes = 'nenhum';
+  return Object.assign(auth, { mcpTokenId: row.tokenId, mcpScope: row.grantScope });
+}
+
 export async function resolveSession(app: FastifyInstance, req: FastifyRequest): Promise<AuthContext | null> {
+  // chamada interna do servidor MCP (app.inject) com o token da IA
+  if (req.headers['x-mcp-internal'] === MCP_INTERNAL_KEY) {
+    const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim();
+    return resolveMcpAccess(app.db, token, null);
+  }
   const raw = req.cookies[SESSION_COOKIE];
   if (!raw) return resolveApiToken(app, req);
   const unsigned = req.unsignCookie(raw);
