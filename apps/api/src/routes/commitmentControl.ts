@@ -409,25 +409,38 @@ export const commitmentControlRoutes = [
     }),
   }),
   defineRoute({
-    method: 'DELETE', url: '/contracts/:id/commitment-control/commitments/:cid', summary: 'Exclui uma NE lançada por engano: só sem consumo (medição) nem oportunidade que a use', tag: 'Contratos', module: 'contratos',
+    method: 'DELETE', url: '/contracts/:id/commitment-control/commitments/:cid', summary: 'Exclui uma NE: oportunidades que a usavam passam à regra do contrato e medições em aberto são refeitas; recusa se houver consumo atestado ou faturado', tag: 'Contratos', module: 'contratos',
     params: z.object({ id: z.string().uuid(), cid: z.string().uuid() }),
     handler: async ({ app, auth, params, req }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
       const [ne] = await tx.select().from(s.contractCommitments).where(and(eq(s.contractCommitments.id, params.cid), eq(s.contractCommitments.contractId, c.id))).limit(1);
       if (!ne) throw notFound('Empenho não encontrado.');
       const d = await controlData(tx, c.id);
-      const ids = d.items.filter((i) => i.commitmentId === ne.id).map((i) => i.id);
-      const usedInMeasure = d.mItems.some((x) => x.allocations.some((a) => ids.includes(a.commitmentItemId)));
-      const opps = ids.length ? await tx.select({ code: s.opportunities.code }).from(s.contractOpportunityLines).innerJoin(s.opportunities, eq(s.opportunities.id, s.contractOpportunityLines.opportunityId)).where(inArray(s.contractOpportunityLines.commitmentItemId, ids)) : [];
-      if (opps.length) throw unprocessable(`A NE ${ne.number} é usada na oportunidade ${[...new Set(opps.map((o) => o.code))].join(', ')} e não pode ser excluída.`);
-      if (usedInMeasure) throw unprocessable(`A NE ${ne.number} já tem consumo em medição e não pode ser excluída. Use a anulação.`);
+      const ids = new Set(d.items.filter((i) => i.commitmentId === ne.id).map((i) => i.id));
+      const touched = d.raw.measurements.filter((m) => d.raw.mItems.some((x) => x.measurementId === m.id && x.allocations.some((a) => ids.has(a.commitmentItemId))));
+      // consumo já atestado ou faturado pelo órgão não perde a nota; medição em aberto (inclusive de venda ganha) é refeita sem ela
+      const closed = touched.filter((m) => !m.superseded && (m.status === 'atestada' || m.status === 'faturada'));
+      if (closed.length) throw unprocessable(`A NE ${ne.number} tem consumo em medição ${closed[0]!.status === 'faturada' ? 'faturada' : 'atestada'} (${closed.map((m) => m.title || m.competence).join(', ')}) e não pode ser excluída. Use a anulação.`);
+      const opps = ids.size ? await tx.select({ code: s.opportunities.code }).from(s.contractOpportunityLines).innerJoin(s.opportunities, eq(s.opportunities.id, s.contractOpportunityLines.opportunityId)).where(inArray(s.contractOpportunityLines.commitmentItemId, [...ids])) : [];
+      // oportunidades que escolheram esta NE passam a baixar pela regra do contrato
+      if (ids.size) await tx.update(s.contractOpportunityLines).set({ commitmentItemId: null, updatedAt: new Date() }).where(inArray(s.contractOpportunityLines.commitmentItemId, [...ids]));
       await tx.update(s.contractCommitments).set({ replacesId: null }).where(eq(s.contractCommitments.replacesId, ne.id));
-      if (ids.length) {
-        await tx.delete(s.contractCommitmentMoves).where(inArray(s.contractCommitmentMoves.commitmentItemId, ids));
-        await tx.delete(s.contractCommitmentItems).where(inArray(s.contractCommitmentItems.id, ids));
+      if (ids.size) {
+        await tx.delete(s.contractCommitmentMoves).where(inArray(s.contractCommitmentMoves.commitmentItemId, [...ids]));
+        await tx.delete(s.contractCommitmentItems).where(inArray(s.contractCommitmentItems.id, [...ids]));
       }
       await tx.delete(s.contractCommitments).where(eq(s.contractCommitments.id, ne.id));
-      await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${ne.number} excluído (lançado por engano, sem consumo).`);
+      if (touched.length) {
+        const d2 = await controlData(tx, c.id);
+        for (const m of touched) {
+          const its = d2.raw.mItems.filter((x) => x.measurementId === m.id);
+          if (m.superseded || m.status === 'cancelada') {
+            for (const x of its) await tx.update(s.contractMeasurementItems).set({ allocations: x.allocations.filter((a) => !ids.has(a.commitmentItemId)) }).where(eq(s.contractMeasurementItems.id, x.id));
+          } else await saveMeasurementItems(tx, auth.tenantId, m.id, d2, m.competence, its.map((x) => ({ lineId: x.lineId, qty4: x.qty4 })), { commitmentBlock: false, commitmentAllocation: c.commitmentAllocation }, m.id);
+        }
+      }
+      if (opps.length || touched.length) await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Ao excluir o empenho ${ne.number}: ${[opps.length ? `oportunidade(s) ${[...new Set(opps.map((o) => o.code))].join(', ')} passam a usar a regra do contrato` : '', touched.length ? `${touched.length} medição(ões) em aberto refeitas sem a nota` : ''].filter(Boolean).join('; ')}.`);
+      await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${ne.number} excluído.`);
       await audit(tx, req, { action: 'contract.commitment_delete', entityType: 'contract', entityId: c.id, metadata: { commitmentId: ne.id, number: ne.number, amountCents: ne.amountCents } });
       return { ok: true };
     }),

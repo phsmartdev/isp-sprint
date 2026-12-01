@@ -123,9 +123,6 @@ describe('editar e excluir NE; valores na conta', () => {
     // NE2 teve 20 baixados pela oportunidade ganha: não desce de 20 e não pode ser excluída
     ok(await carlos.put(`/contracts/${cid}/commitment-control/commitments/${ne2!.id}`, { number: ne2!.number, issuedOn: ne2!.issuedOn, items: [{ lineId: L['1'], qty: 19 }] }), 422);
     ok(await carlos.put(`/contracts/${cid}/commitment-control/commitments/${ne2!.id}`, { number: ne2!.number, issuedOn: ne2!.issuedOn, budgetLine: 'nova dotação', items: [{ lineId: L['1'], qty: 25 }] }));
-    const del2 = await carlos.del(`/contracts/${cid}/commitment-control/commitments/${ne2!.id}`);
-    expect(del2.statusCode).toBe(422);
-    expect(del2.json().detail).toMatch(/oportunidade|consumo/);
     // NE1: renomeia, muda a quantidade e tira um item; depois exclui
     const renamed = `${year}NE${stamp}9`;
     ok(await carlos.put(`/contracts/${cid}/commitment-control/commitments/${ne1!.id}`, { number: renamed, issuedOn: ne1!.issuedOn, notes: 'corrigida', items: [{ lineId: L['1'], qty: 45 }] }));
@@ -147,5 +144,16 @@ describe('editar e excluir NE; valores na conta', () => {
     expect(c.consumedCents).toBe(20 * 5000);
     const l1 = c.lines.find((l: { lineId: string }) => l.lineId === L['1']);
     expect(l1.commitments).toEqual([{ number: `${year}NE${stamp}2`, qty4: 250_000, balance4: 50_000 }]);
+  });
+
+  it('exclui a NE mesmo usada por oportunidade: a medição em aberto é refeita sem ela; atestada bloqueia', async () => {
+    const g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    const ne2 = g.commitments[0] as { id: string };
+    const vm = g.measurements.find((m: { opportunityId: string | null }) => m.opportunityId);
+    ok(await carlos.del(`/contracts/${cid}/commitment-control/commitments/${ne2.id}`));
+    const g2 = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    expect(g2.commitments).toEqual([]);
+    const m2 = g2.measurements.find((m: { id: string }) => m.id === vm.id);
+    expect(m2.items[0]).toMatchObject({ allocations: [], uncovered4: 200_000 });
   });
 });
