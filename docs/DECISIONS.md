@@ -495,7 +495,7 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
   - Contas, contratos da conta, oportunidades, contratos com Controle de Empenhos, funil de CS e minhas tarefas.
   - `criar_tarefa`, só com escrita.
   - As ferramentas chamam a própria API por dentro (`app.inject`), então valem o perfil, a matriz de acesso, os módulos, a máscara financeira e a auditoria do usuário.
-- **OAuth 2.1 próprio** (descoberta RFC 8414 e RFC 9728 em `/.well-known/*`; rewrite na Vercel):
+- **OAuth 2.1 próprio**, com emissor em `/api/oauth`. A descoberta fica em `/api/oauth/.well-known/openid-configuration` e `oauth-authorization-server`, e o recurso em `/api/oauth/protected-resource`, apontado no `WWW-Authenticate` do MCP. A Vercel não encaminha `/.well-known` da raiz para a função; as rotas da raiz continuam registradas para ambientes que encaminham:
   - Registro dinâmico (RFC 7591) só para retornos do Claude (claude.ai/claude.com), do ChatGPT (chatgpt.com/chat.openai.com) ou de loopback (cliente no computador).
   - Cliente público com PKCE S256 obrigatório.
   - Código de uso único em 10 minutos, marcado como usado antes da emissão.

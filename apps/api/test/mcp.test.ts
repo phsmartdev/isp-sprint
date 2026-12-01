@@ -30,9 +30,10 @@ describe('acesso por IA (MCP)', () => {
   let tokens: { access_token: string; refresh_token: string };
 
   it('descoberta e registro: só endereços do Claude, ChatGPT ou localhost', async () => {
-    const meta = await ctx.app.inject({ method: 'GET', url: '/.well-known/oauth-authorization-server' });
+    const meta = await ctx.app.inject({ method: 'GET', url: '/api/oauth/.well-known/openid-configuration' });
+    expect(meta.json().issuer).toMatch(/\/api\/oauth$/);
     expect(meta.json()).toMatchObject({ code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'] });
-    expect((await ctx.app.inject({ method: 'GET', url: '/.well-known/oauth-protected-resource/api/mcp' })).json().resource).toMatch(/\/api\/mcp$/);
+    expect((await ctx.app.inject({ method: 'GET', url: '/api/oauth/protected-resource' })).json()).toMatchObject({ resource: expect.stringMatching(/\/api\/mcp$/), authorization_servers: [expect.stringMatching(/\/api\/oauth$/)] });
     expect((await register('https://evil.example.com/cb')).statusCode).toBe(400);
     expect((await register('https://chatgpt.com/connector_platform_oauth_redirect')).statusCode).toBe(201);
     const r = await register();
@@ -41,7 +42,7 @@ describe('acesso por IA (MCP)', () => {
     // sem token: 401 com o endereço da descoberta
     const u = await ctx.app.inject({ method: 'POST', url: '/api/mcp', payload: { jsonrpc: '2.0', id: 1, method: 'tools/list' } });
     expect(u.statusCode).toBe(401);
-    expect(u.headers['www-authenticate']).toContain('resource_metadata=');
+    expect(u.headers['www-authenticate']).toContain('/api/oauth/protected-resource');
   });
 
   it('sem liberação do administrador a pessoa não autoriza', async () => {
