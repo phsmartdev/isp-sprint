@@ -3,7 +3,7 @@
  * versão), pendências, alertas, importação da planilha e o consumo pelas oportunidades da pipeline (como na ata).
  */
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, LINE_CLASSES, itemsTotals, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
@@ -789,13 +789,22 @@ async function syncContractProducts(tx: DbOrTx, auth: AuthContext, o: { id: stri
     const d = await controlData(tx, contractId);
     const [ver] = await tx.select({ number: s.contractVersions.number }).from(s.contracts).innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion))).where(eq(s.contracts.id, contractId)).limit(1);
     const competence = todayIso().slice(0, 7);
+    // documento fiscal vem do cadastro do produto (último usado com o mesmo nome); sem ele, o padrão da filial pelo tipo
+    const [ob] = await tx.select({ branchId: s.opportunities.branchId }).from(s.opportunities).where(eq(s.opportunities.id, o.id)).limit(1);
+    const bdocs = ob?.branchId ? await tx.select({ id: s.fiscalDocTypes.id, kind: s.fiscalDocTypes.fiscalKind }).from(s.fiscalDocTypes).where(and(eq(s.fiscalDocTypes.tenantId, auth.tenantId), eq(s.fiscalDocTypes.branchId, ob.branchId), eq(s.fiscalDocTypes.active, true))).orderBy(asc(s.fiscalDocTypes.code)) : [];
+    const docFor = async (description: string, kind: 'venda' | 'servico' | 'recorrencia') => {
+      const [prev] = await tx.select({ id: s.opportunityItems.fiscalDocTypeId }).from(s.opportunityItems)
+        .where(and(eq(s.opportunityItems.tenantId, auth.tenantId), sql`lower(${s.opportunityItems.description}) = lower(${description})`, sql`${s.opportunityItems.fiscalDocTypeId} is not null`))
+        .orderBy(desc(s.opportunityItems.createdAt)).limit(1);
+      return prev?.id ?? bdocs.find((d) => d.kind === (kind === 'venda' ? 'venda' : 'servico'))?.id ?? null;
+    };
     for (const [k, l] of lines.entries()) {
       const x = d.raw.lines.find((y) => y.id === l.lineId);
       if (!x) continue;
       const qtyMilli = Math.max(1, Math.round(l.qty * 1000));
       const price4 = linePriceAt(d, x.id, competence);
       added.push({
-        tenantId: auth.tenantId, opportunityId: o.id, position: kept.length + k, description: `${x.itemNumber ? `Item ${x.itemNumber} · ` : ''}${x.description}`.slice(0, 300), unit: UNIT_OF(x.unit), qtyMilli,
+        tenantId: auth.tenantId, opportunityId: o.id, position: kept.length + k, description: x.description.slice(0, 300), fiscalDocTypeId: await docFor(x.description, DEAL_OF[x.classification] ?? 'servico'), unit: UNIT_OF(x.unit), qtyMilli,
         unitCents: Math.round(price4 / 100), priceDefined: true, notes: `Consumo do contrato ${ver?.number ?? ''} (${x.unit})`.slice(0, 1000), dealKind: DEAL_OF[x.classification] ?? 'servico', createdBy: auth.userId,
       });
     }

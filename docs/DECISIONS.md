@@ -454,3 +454,8 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
   - Consumo de contrato: fica só a opção de itens do contrato (a de saldo em R$ some, salvo vínculo antigo). Cada item escolhe o empenho (NE) de onde sai; a reserva guarda `commitment_item_id` e, ao ganhar, a medição baixa primeiro nessa NE (o resto segue FIFO/rateio). Ao salvar, os itens entram nos Produtos da negociação (quantidade e preço do contrato); os que vieram do contrato são trocados a cada salvamento (`custom._produtos_do_contrato`) e os lançados à mão ficam. O valor da negociação passa a ser a soma dos produtos.
   - Celular: itens de grade podem encolher, números grandes diminuem e quebram em vez de estourar, e a página não rola para os lados.
 - **Consequência:** migração 0196 (regime, `budget_line`, `commitment_item_id`, natureza das contas). Testes novos em `contratosEmpenhos.test.ts`. O teste de contrato público deixou de esperar a recusa por falta de órgão (agora vem da conta).
+
+## ADR-077 — Produtos da negociação: sem "Item N", sem documento fiscal na linha, com preço do item (01/12/2026)
+- Itens do consumo de contrato entram em Produtos só com o nome do item (sem o "Item N ·"). A migração 0197 limpa os que já tinham entrado.
+- A coluna Documento fiscal saiu dos Produtos da negociação; o documento é do cadastro do produto. Na linha nova, vem do produto escolhido no catálogo ou do último uso do mesmo produto; sem isso, a API aplica o padrão da filial pelo tipo (o web manda o campo vazio como "não informado", não mais como "sem documento").
+- A linha do produto mostra o preço unitário (edição continua em "Editar valores").
