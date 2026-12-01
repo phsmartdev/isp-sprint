@@ -1387,6 +1387,13 @@
       "when": 1796129632719,
       "tag": "0197_produtos_consumo_sem_item",
       "breakpoints": true
+    },
+    {
+      "idx": 198,
+      "version": "7",
+      "when": 1796137273959,
+      "tag": "0198_liberar_reservas_excluidas",
+      "breakpoints": true
     }
   ]
 }
