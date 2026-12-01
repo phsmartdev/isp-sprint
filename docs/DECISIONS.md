@@ -484,3 +484,7 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 - **Excluir produto do contrato** (`DELETE /contracts/:id/lines/:lineId`): só sem medição. Sai das NEs (valor da NE refeito), das reservas, dos aditivos e dos preços de reajuste.
 - **Tirar item da NE** (`DELETE /contracts/:id/commitment-items/:itemId`): mesmas regras da exclusão da NE (atestada ou faturada bloqueia; medição em aberto refeita). O último item não sai: exclua a nota.
 - Incluir produto continua em "Incluir itens"; incluir item na NE, em "Editar" da nota.
+
+## ADR-082 — Várias NEs no ano/mês: registrar acima do que falta empenhar com confirmação (01/12/2026)
+- A NE (criação, lote e edição) que passa do que falta empenhar no item não é mais recusada de vez. O formulário lista os itens em excesso e pede "Registrar assim mesmo" (`allowOver`). Sem a confirmação, a API continua recusando.
+- Cada NE fica registrada à parte, e o histórico do contrato anota o excesso por item. Atende várias NEs no mesmo exercício e mês, e NE do exercício anterior ainda com saldo sem virada.
