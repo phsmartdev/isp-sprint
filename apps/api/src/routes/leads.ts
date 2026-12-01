@@ -2,7 +2,7 @@ import { and, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzl
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { BulkAssign, LeadCreate, LeadListQuery, LeadUpdate } from '@isp/shared';
-import { leadSla, leadTemperature } from '@isp/domain';
+import { leadSla, leadTemperature, natureOf } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { conflict, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -169,7 +169,7 @@ export const leadRoutes = [
         await assertTenantRefs(tx, auth, { sourceId: body.sourceId, campaignId: body.campaignId });
         const [contact] = await tx
           .insert(s.contacts)
-          .values({ tenantId: auth.tenantId, name: body.name, phone: body.phone, email: body.email, segment: body.segment, city: body.city, ownerId, createdBy: auth.userId })
+          .values({ tenantId: auth.tenantId, name: body.name, phone: body.phone, email: body.email, segment: body.segment, nature: natureOf(body), city: body.city, ownerId, createdBy: auth.userId })
           .returning({ id: s.contacts.id });
         const [lead] = await tx
           .insert(s.leads)
@@ -224,6 +224,7 @@ export const leadRoutes = [
         if (body.phone !== undefined) contactPatch.phone = body.phone;
         if (body.email !== undefined) contactPatch.email = body.email;
         if (body.segment !== undefined) contactPatch.segment = body.segment;
+        if (body.nature) contactPatch.nature = body.nature;
         if (body.city !== undefined) contactPatch.city = body.city;
         if (body.ownerId) contactPatch.ownerId = body.ownerId;
         if (Object.keys(contactPatch).length) {

@@ -173,6 +173,8 @@ export type Opportunity = {
   contactPhone: string | null;
   contactEmail: string | null;
   contactSegment: Segment;
+  /** natureza da conta (pública/privada): a oportunidade segue a conta */
+  contactNature?: 'publica' | 'privada' | null;
   contactCity: string | null;
   contactProvisional: boolean;
   ownerId: string;

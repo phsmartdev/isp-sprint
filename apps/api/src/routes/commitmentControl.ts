@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, LINE_CLASSES, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
+import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, LINE_CLASSES, itemsTotals, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -13,8 +13,8 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { addEvent, contractScope, loadContract } from '../services/contracts';
-import { loadOpportunity } from '../services/opportunities';
-import { allocateItems, availableFor, canManageCommitments, controlCurve, controlData, controlDataMany, controlState, linePriceAt, settingsOf, sharesAt, todayIso, type ControlData } from '../services/commitmentControl';
+import { bumpVersion, loadOpportunity } from '../services/opportunities';
+import { allocateItems, availableFor, commitmentOptionsFor, canManageCommitments, controlCurve, controlData, controlDataMany, controlState, linePriceAt, settingsOf, sharesAt, todayIso, type ControlData } from '../services/commitmentControl';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Competência no formato AAAA-MM');
@@ -47,7 +47,7 @@ type Rule = { commitmentBlock: boolean; commitmentAllocation: string };
 const allocationOf = (c: Pick<Rule, 'commitmentAllocation'>) => (c.commitmentAllocation === 'rateio' ? 'rateio' : 'fifo') as 'fifo' | 'rateio';
 
 /** Grava os itens da medição com o preço vigente na competência (RN08) e a baixa pela ordem do contrato (RN09). */
-async function saveMeasurementItems(db: DbOrTx, tenantId: string, measurementId: string, d: ControlData, competence: string, items: { lineId: string; qty4: number }[], rule: Rule, except?: string) {
+async function saveMeasurementItems(db: DbOrTx, tenantId: string, measurementId: string, d: ControlData, competence: string, items: { lineId: string; qty4: number; commitmentItemId?: string | null }[], rule: Rule, except?: string) {
   const alloc = allocateItems(d, competence, items, except, allocationOf(rule));
   const uncovered = alloc.filter((a) => a.uncovered4 > 0);
   if (rule.commitmentBlock && uncovered.length) throw unprocessable(`Este contrato bloqueia medição sem empenho: ${uncovered.map((u) => `item ${d.lines.find((l) => l.id === u.lineId)?.itemNumber} (${nQty(u.uncovered4)} sem cobertura)`).join(', ')}.`);
@@ -111,7 +111,7 @@ async function sourceOf(db: DbOrTx, contractId: string, id: string) {
 
 const commitmentBody = z.object({
   number: z.string().trim().min(3).max(40), issuedOn: day, fiscalYear: z.number().int().min(2000).max(2100).optional(),
-  source: z.string().trim().max(120).nullable().optional(), sourceId: z.string().uuid().nullable().optional(), replacesId: z.string().uuid().nullable().optional(), notes: z.string().trim().max(500).nullable().optional(),
+  source: z.string().trim().max(120).nullable().optional(), sourceId: z.string().uuid().nullable().optional(), replacesId: z.string().uuid().nullable().optional(), notes: z.string().trim().max(500).nullable().optional(), budgetLine: z.string().trim().max(200).nullable().optional(),
   items: z.array(z.object({ lineId: z.string().uuid(), qty: z.number().positive().max(1_000_000_000), code: z.string().trim().max(40).nullable().optional(), itemNumber: z.string().trim().max(20).nullable().optional() })).min(1).max(500),
 });
 
@@ -132,7 +132,7 @@ async function createCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; 
   }
   const amount = body.items.reduce((a, it) => a + value4(q4(it.qty), linePriceAt(d, it.lineId, body.issuedOn.slice(0, 7))), 0);
   const fy = body.fiscalYear ?? (Number(/^(\d{4})NE/i.exec(body.number)?.[1]) || Number(body.issuedOn.slice(0, 4)));
-  const [e] = await tx.insert(s.contractCommitments).values({ tenantId: auth.tenantId, contractId: c.id, number: body.number, issuedOn: body.issuedOn, fiscalYear: fy, amountCents: Math.max(1, cents(amount)), source: src?.name ?? body.source ?? null, sourceId: src?.id ?? null, replacesId: body.replacesId ?? null, notes: body.notes ?? null, createdBy: auth.userId }).returning({ id: s.contractCommitments.id });
+  const [e] = await tx.insert(s.contractCommitments).values({ tenantId: auth.tenantId, contractId: c.id, number: body.number, issuedOn: body.issuedOn, fiscalYear: fy, amountCents: Math.max(1, cents(amount)), source: src?.name ?? body.source ?? null, sourceId: src?.id ?? null, replacesId: body.replacesId ?? null, notes: body.notes ?? null, budgetLine: body.budgetLine || null, createdBy: auth.userId }).returning({ id: s.contractCommitments.id });
   await tx.insert(s.contractCommitmentItems).values(body.items.map((it) => ({ tenantId: auth.tenantId, commitmentId: e!.id, lineId: it.lineId, qty4: q4(it.qty), price4: linePriceAt(d, it.lineId, body.issuedOn.slice(0, 7)), code: it.code ?? null, itemNumber: it.itemNumber ?? null })));
   await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${body.number} (${fy}) de ${brl4(amount)} cobrindo ${body.items.length} item(ns)${src ? ` · fonte ${src.name}` : ''}.`, { commitmentId: e!.id });
   return e!.id;
@@ -282,6 +282,24 @@ export const commitmentControlRoutes = [
       await audit(tx, req, { action: 'contract.commitment', entityType: 'contract', entityId: c.id, metadata: { number: body.number, items: body.items.length } });
       reply.code(201);
       return { id };
+    }),
+  }),
+  defineRoute({
+    method: 'POST', url: '/contracts/:id/commitment-control/commitments/batch', summary: 'Registra várias notas de empenho de uma vez (cada uma com dados completos e itens); tudo ou nada', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.object({ commitments: z.array(commitmentBody).min(1).max(20) }),
+    handler: async ({ app, auth, params, body, req, reply }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const nums = body.commitments.map((x) => x.number.toUpperCase());
+      if (new Set(nums).size !== nums.length) throw unprocessable('A mesma nota de empenho aparece duas vezes no lançamento.');
+      const ids: string[] = [];
+      // em sequência: cada NE já conta o que as anteriores do lote empenharam
+      for (const [i, ne] of body.commitments.entries()) {
+        try { ids.push(await createCommitment(tx, auth, c, ne)); }
+        catch (e) { if (e instanceof Error && body.commitments.length > 1) e.message = `${ne.number}: ${e.message}`; throw e; }
+        await audit(tx, req, { action: 'contract.commitment', entityType: 'contract', entityId: c.id, metadata: { number: ne.number, items: ne.items.length, batch: i + 1 } });
+      }
+      reply.code(201);
+      return { ids };
     }),
   }),
   defineRoute({
@@ -702,14 +720,14 @@ export const commitmentControlRoutes = [
       const out = [];
       for (const ct of ctrs) {
         const d = await controlData(app.db, ct.id);
-        out.push({ ...ct, lines: d.raw.lines.map((l) => ({ id: l.id, itemNumber: l.itemNumber, description: l.description, unit: l.unit, price4: l.price4, available4: availableFor(d, l.id, { exceptOpportunity: o.id }) })) });
+        out.push({ ...ct, lines: d.raw.lines.map((l) => ({ id: l.id, itemNumber: l.itemNumber, description: l.description, unit: l.unit, price4: l.price4, available4: availableFor(d, l.id, { exceptOpportunity: o.id }), commitments: commitmentOptionsFor(d, l.id) })) });
       }
       return { contracts: out, reserved: mine, locked: o.stage === 'ganha' || o.stage === 'perdida' };
     },
   }),
   defineRoute({
     method: 'PUT', url: '/opportunities/:id/contract-items', summary: 'Reserva itens do contrato para a oportunidade (compromete o saldo); vazio libera. Na venda ganha viram medição', tag: 'Oportunidades', module: 'oportunidades', params: IdParams,
-    body: z.object({ contractId: z.string().uuid().nullable(), lines: z.array(z.object({ lineId: z.string().uuid(), qty: z.number().positive().max(1_000_000_000) })).max(500) }),
+    body: z.object({ contractId: z.string().uuid().nullable(), lines: z.array(z.object({ lineId: z.string().uuid(), qty: z.number().positive().max(1_000_000_000), commitmentItemId: z.string().uuid().nullable().optional() })).max(500), syncProducts: z.boolean().default(true) }),
     handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
       const o = await loadOpportunity(tx, auth, params.id);
       if (o.stage === 'ganha' || o.stage === 'perdida') throw unprocessable('Oportunidade encerrada: reabra para mudar os itens do contrato.');
@@ -718,11 +736,19 @@ export const commitmentControlRoutes = [
         const [ct] = await tx.select({ id: s.contracts.id, contactId: s.contracts.contactId }).from(s.contracts).where(and(eq(s.contracts.id, body.contractId), eq(s.contracts.tenantId, auth.tenantId))).limit(1);
         if (!ct || ct.contactId !== o.contactId) throw unprocessable('Escolha um contrato deste cliente.');
         const d = await controlData(tx, ct.id);
-        const items = body.lines.map((l) => ({ lineId: l.lineId, qty4: q4(l.qty) }));
+        const items = body.lines.map((l) => ({ lineId: l.lineId, qty4: q4(l.qty), commitmentItemId: l.commitmentItemId ?? null }));
         checkContractBalance(d, items, { exceptOpportunity: o.id });
         for (const it of items) {
-          await tx.insert(s.contractOpportunityLines).values({ tenantId: auth.tenantId, contractId: ct.id, opportunityId: o.id, lineId: it.lineId, qty4: it.qty4, status: 'reservada' })
-            .onConflictDoUpdate({ target: [s.contractOpportunityLines.opportunityId, s.contractOpportunityLines.lineId], set: { contractId: ct.id, qty4: it.qty4, status: 'reservada', measurementId: null, updatedAt: new Date() } });
+          if (it.commitmentItemId) {
+            const ci = d.items.find((x) => x.id === it.commitmentItemId);
+            const l = d.raw.lines.find((x) => x.id === it.lineId);
+            if (!ci || ci.lineId !== it.lineId) throw unprocessable(`Item ${l?.itemNumber ?? ''}: o empenho escolhido não cobre este item.`);
+            const opt = commitmentOptionsFor(d, it.lineId).find((x) => x.commitmentItemId === it.commitmentItemId);
+            if (!opt) throw unprocessable(`Item ${l?.itemNumber ?? ''}: o empenho escolhido foi anulado.`);
+            if (opt.balance4 < it.qty4) throw unprocessable(`Item ${l?.itemNumber ?? ''}: o empenho ${opt.number} tem saldo de ${nQty(opt.balance4)}; a negociação pede ${nQty(it.qty4)}.`);
+          }
+          await tx.insert(s.contractOpportunityLines).values({ tenantId: auth.tenantId, contractId: ct.id, opportunityId: o.id, lineId: it.lineId, commitmentItemId: it.commitmentItemId, qty4: it.qty4, status: 'reservada' })
+            .onConflictDoUpdate({ target: [s.contractOpportunityLines.opportunityId, s.contractOpportunityLines.lineId], set: { contractId: ct.id, commitmentItemId: it.commitmentItemId, qty4: it.qty4, status: 'reservada', measurementId: null, updatedAt: new Date() } });
         }
         await addEvent(tx, auth.tenantId, ct.id, auth.userId, 'empenho', `OP-${o.code} reservou ${items.length} item(ns) do contrato.`, { opportunityId: o.id });
       }
@@ -733,12 +759,55 @@ export const commitmentControlRoutes = [
         objeto = body.lines.map((l) => { const x = d.raw.lines.find((y) => y.id === l.lineId); return x ? `${x.itemNumber ? `${x.itemNumber} · ` : ''}${x.description} — ${l.qty.toLocaleString('pt-BR')} ${x.unit}` : null; }).filter(Boolean).join('\n').slice(0, 5000) || null;
       }
       await tx.update(s.opportunities).set({ custom: sql`coalesce(${s.opportunities.custom}, '{}'::jsonb) || ${JSON.stringify({ objeto_item: objeto })}::jsonb` }).where(eq(s.opportunities.id, o.id));
+      // os itens consumidos entram nos produtos da negociação (pedido do Paulo, 30/11): os que vieram do contrato são trocados a cada salvamento
+      if (body.syncProducts) await syncContractProducts(tx, auth, o, body.contractId && body.lines.length ? body.contractId : null, body.lines);
       await tx.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: o.id, type: 'contrato_itens', actorId: auth.userId, payload: { contractId: body.contractId, lines: body.lines.length } });
       await audit(tx, req, { action: 'opportunity.contract_items', entityType: 'opportunity', entityId: o.id, metadata: body });
       return { ok: true };
     }),
   }),
 ];
+
+const SYNC_KEY = '_produtos_do_contrato';
+const UNIT_OF = (u: string) => { const x = u.trim().toLowerCase(); return x === 'km' ? 'km' : x === 'h' || x.startsWith('hora') ? 'h' : 'un'; };
+const DEAL_OF: Record<string, 'venda' | 'servico' | 'recorrencia'> = { fornecimento: 'venda', recorrente: 'recorrencia', demanda: 'servico' };
+
+/**
+ * Produtos da negociação a partir dos itens do contrato consumidos: tira os que vieram do contrato no salvamento
+ * anterior (guardados em custom._produtos_do_contrato) e inclui os escolhidos agora, com quantidade e preço do contrato.
+ * Os produtos lançados à mão ficam. O valor da negociação passa a ser a soma dos produtos.
+ */
+async function syncContractProducts(tx: DbOrTx, auth: AuthContext, o: { id: string; custom: unknown }, contractId: string | null, lines: { lineId: string; qty: number }[]) {
+  const prev = ((o.custom as Record<string, unknown> | null)?.[SYNC_KEY] as string[] | undefined) ?? [];
+  const before = await tx.select().from(s.opportunityItems).where(and(eq(s.opportunityItems.tenantId, auth.tenantId), eq(s.opportunityItems.opportunityId, o.id)));
+  const prevSet = new Set(prev.map((x) => x.trim().toLowerCase()));
+  const drop = before.filter((i) => prevSet.has(i.description.trim().toLowerCase()));
+  if (drop.length) await tx.delete(s.opportunityItems).where(inArray(s.opportunityItems.id, drop.map((i) => i.id)));
+  const kept = before.filter((i) => !drop.includes(i));
+  const added: (typeof s.opportunityItems.$inferInsert)[] = [];
+  if (contractId) {
+    const d = await controlData(tx, contractId);
+    const [ver] = await tx.select({ number: s.contractVersions.number }).from(s.contracts).innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion))).where(eq(s.contracts.id, contractId)).limit(1);
+    const competence = todayIso().slice(0, 7);
+    for (const [k, l] of lines.entries()) {
+      const x = d.raw.lines.find((y) => y.id === l.lineId);
+      if (!x) continue;
+      const qtyMilli = Math.max(1, Math.round(l.qty * 1000));
+      const price4 = linePriceAt(d, x.id, competence);
+      added.push({
+        tenantId: auth.tenantId, opportunityId: o.id, position: kept.length + k, description: `${x.itemNumber ? `Item ${x.itemNumber} · ` : ''}${x.description}`.slice(0, 300), unit: UNIT_OF(x.unit), qtyMilli,
+        unitCents: Math.round(price4 / 100), priceDefined: true, notes: `Consumo do contrato ${ver?.number ?? ''} (${x.unit})`.slice(0, 1000), dealKind: DEAL_OF[x.classification] ?? 'servico', createdBy: auth.userId,
+      });
+    }
+    if (added.length) await tx.insert(s.opportunityItems).values(added);
+  }
+  const all = [...kept, ...added.map((a) => ({ ...a, discountCents: 0, surchargeCents: 0, bidUnitCents: null, priceDefined: true }))];
+  const valueCents = all.length ? itemsTotals(all.map((i) => ({ qtyMilli: i.qtyMilli, unitCents: i.unitCents, discountCents: i.discountCents ?? 0, surchargeCents: i.surchargeCents ?? 0, bidUnitCents: i.bidUnitCents ?? null, priceDefined: i.priceDefined ?? true, dealKind: i.dealKind ?? 'recorrencia', unit: i.unit ?? 'un', description: i.description, notes: i.notes ?? null }))).total : null;
+  await tx.update(s.opportunities).set({
+    ...(all.length ? { valueCents } : {}), updatedAt: new Date(), rowVersion: bumpVersion(),
+    custom: sql`coalesce(${s.opportunities.custom}, '{}'::jsonb) || ${JSON.stringify({ [SYNC_KEY]: added.map((a) => a.description) })}::jsonb`,
+  }).where(eq(s.opportunities.id, o.id));
+}
 
 /** Venda ganha: os itens reservados viram uma medição em elaboração (baixa FIFO nos empenhos). */
 export async function onContractItemsWon(tx: DbOrTx, auth: AuthContext, opp: { id: string; code: number; title: string }) {
@@ -753,7 +822,7 @@ export async function onContractItemsWon(tx: DbOrTx, auth: AuthContext, opp: { i
     const d = await controlData(tx, contractId);
     const competence = todayIso().slice(0, 7);
     const [m] = await tx.insert(s.contractMeasurements).values({ tenantId: auth.tenantId, contractId, groupId: randomUUID(), competence, kind: 'avulsa', title: `Venda OP-${opp.code} · ${opp.title}`.slice(0, 160), opportunityId: opp.id, createdBy: auth.userId }).returning();
-    await saveMeasurementItems(tx, auth.tenantId, m!.id, d, competence, ls.map((l) => ({ lineId: l.lineId, qty4: l.qty4 })), { commitmentBlock: false, commitmentAllocation: c?.commitmentAllocation ?? 'fifo' });
+    await saveMeasurementItems(tx, auth.tenantId, m!.id, d, competence, ls.map((l) => ({ lineId: l.lineId, qty4: l.qty4, commitmentItemId: l.commitmentItemId })), { commitmentBlock: false, commitmentAllocation: c?.commitmentAllocation ?? 'fifo' });
     await tx.update(s.contractOpportunityLines).set({ measurementId: m!.id }).where(inArray(s.contractOpportunityLines.id, ls.map((l) => l.id)));
     await addEvent(tx, auth.tenantId, contractId, auth.userId, 'medicao', `Venda OP-${opp.code} fechada: medição "${m!.title}" criada em elaboração com ${ls.length} item(ns).`, { measurementId: m!.id, opportunityId: opp.id });
   }

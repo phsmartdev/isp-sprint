@@ -41,7 +41,8 @@ function purposesOf(b: z.infer<typeof AmendmentBody>): Purposes {
   return { [b.kind]: true } as Purposes;
 }
 const canManage = (auth: Parameters<typeof isAdmin>[0]) => isAdmin(auth) || level(auth, 'contratos') === 'total' || hasSector(auth, ['administracao', 'inteligencia_comercial', 'juridico', 'diretoria']);
-const publicRegime = (c: { kind: string; legalRegime: string }) => c.kind === 'publico' && (c.legalRegime === 'lei_14133' || c.legalRegime === 'lei_8666');
+// limite de 25% (50% em reforma): Lei 14.133 art. 125, Lei 8.666 art. 65 §1º e Lei 13.303 art. 81 §1º
+const publicRegime = (c: { kind: string; legalRegime: string }) => c.kind === 'publico' && ['lei_14133', 'lei_8666', 'lei_13303'].includes(c.legalRegime);
 
 async function summary(db: Parameters<typeof currentVersion>[0], c: { id: string; kind: string; legalRegime: string }) {
   const [first] = await db.select().from(s.contractVersions).where(eq(s.contractVersions.contractId, c.id)).orderBy(asc(s.contractVersions.version)).limit(1);

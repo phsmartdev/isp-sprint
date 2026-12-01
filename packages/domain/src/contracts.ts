@@ -32,19 +32,26 @@ export const SECTOR_LABELS: Record<Sector, string> = {
 
 export const CONTRACT_KINDS = ['privado', 'publico'] as const;
 export type ContractKind = (typeof CONTRACT_KINDS)[number];
-export const LEGAL_REGIMES = ['privado', 'lei_8666', 'lei_14133', 'outro'] as const;
+export const LEGAL_REGIMES = ['privado', 'lei_8666', 'lei_14133', 'lei_13303', 'outro'] as const;
 export type LegalRegime = (typeof LEGAL_REGIMES)[number];
 export const LEGAL_REGIME_LABELS: Record<LegalRegime, string> = {
   privado: 'Direito privado (Código Civil)',
   lei_8666: 'Lei 8.666/1993',
   lei_14133: 'Lei 14.133/2021',
+  lei_13303: 'Lei 13.303/2016 (estatais)',
   outro: 'Outro regime',
 };
 /**
  * Prazo total de referência para serviços contínuos, só como SUGESTÃO para o campo "limite legal":
- * Lei 8.666 art. 57, II (até 60 meses) e Lei 14.133 art. 107 (até 10 anos). Quem valida é o responsável.
+ * Lei 8.666 art. 57, II (até 60 meses), Lei 14.133 art. 107 (até 10 anos) e Lei 13.303 art. 71 (até 5 anos). Quem valida é o responsável.
  */
-export const LEGAL_REFERENCE_MONTHS: Partial<Record<LegalRegime, number>> = { lei_8666: 60, lei_14133: 120 };
+export const LEGAL_REFERENCE_MONTHS: Partial<Record<LegalRegime, number>> = { lei_8666: 60, lei_14133: 120, lei_13303: 60 };
+
+/** Natureza da conta: a informada; sem ela, governamental = pública e o resto privada. */
+export const CONTACT_NATURES = ['publica', 'privada'] as const;
+export type AccountNatureKind = (typeof CONTACT_NATURES)[number];
+export const CONTACT_NATURE_LABELS: Record<AccountNatureKind, string> = { publica: 'Pública', privada: 'Privada' };
+export const natureOf = (a: { nature?: string | null; segment?: string | null }): AccountNatureKind => (a.nature === 'publica' || a.nature === 'privada' ? a.nature : a.segment === 'governamental' ? 'publica' : 'privada');
 
 export const DOC_TYPES = ['CONTRATO', 'ADITIVO', 'OFICIO', 'PROPOSTA', 'GARANTIA', 'APOSTILAMENTO', 'NOTA DE EMPENHO', 'TERMO DE ENCERRAMENTO', 'PARECER JURIDICO', 'COMUNICADO', 'OUTRO'] as const;
 export type DocType = (typeof DOC_TYPES)[number];
@@ -737,8 +744,23 @@ export function contractValuesFromItems(items: readonly { qty: number; unitCents
 
 
 // ------------------------------------------------------------------ relatório mensal do contrato
-/** Relatório mensal exigido pelo contrato: setor que envia, quem valida, dia do mês do envio e antecedência do alerta. */
-export type ReportTerms = { required: boolean; sector: string | null; validatorId: string | null; dueDay: number | null; alertDaysBefore: number | null };
+/**
+ * Relatório mensal exigido pelo contrato: quais relatórios (técnico e/ou de medição, marcados à parte), setor que envia,
+ * quem valida, dia do mês do envio e antecedência do alerta. Contratos antigos (sem as marcações) = relatório técnico.
+ */
+export type ReportTerms = { required: boolean; technical?: boolean; measurement?: boolean; sector: string | null; validatorId: string | null; dueDay: number | null; alertDaysBefore: number | null };
+
+/** Relatórios exigidos: técnico e/ou de medição (antigo `required` sem marcação = técnico). */
+export function reportKinds(t: ReportTerms | null | undefined): { technical: boolean; measurement: boolean } {
+  if (!t?.required) return { technical: false, measurement: false };
+  if (t.technical === undefined && t.measurement === undefined) return { technical: true, measurement: false };
+  return { technical: !!t.technical, measurement: !!t.measurement };
+}
+/** "relatório técnico", "relatório de medição" ou "relatórios técnico e de medição". */
+export function reportKindsLabel(t: ReportTerms | null | undefined): string {
+  const k = reportKinds(t);
+  return k.technical && k.measurement ? 'relatórios técnico e de medição' : k.measurement ? 'relatório de medição' : 'relatório técnico';
+}
 
 /** Prazo de envio deste mês (dia limitado ao fim do mês); se já passou, o do mês seguinte. */
 export function nextReportDue(dueDay: number, today: string): string {
@@ -772,7 +794,7 @@ export type ReportChannel = (typeof REPORT_CHANNELS)[number];
 export const REPORT_CHANNEL_LABELS: Record<ReportChannel, string> = { email: 'E-mail', whatsapp: 'WhatsApp', glpi: 'Chamado no GLPI' };
 export const REPORT_VARIABLES = [
   ['destinatario', 'Nome de quem recebe'], ['cliente', 'Nome do cliente'], ['contrato', 'Número do contrato'], ['codigo', 'Código CT'], ['objeto', 'Objeto do contrato'],
-  ['setor', 'Setor responsável pelo envio'], ['validador', 'Quem valida'], ['dia_envio', 'Dia do envio mensal'], ['proximo_envio', 'Próximo prazo de envio'], ['dias_para_envio', 'Dias até o prazo'], ['empresa', 'Nome da empresa'],
+  ['relatorios', 'Relatórios exigidos (técnico e/ou de medição)'], ['setor', 'Setor responsável pelo envio'], ['validador', 'Quem valida'], ['dia_envio', 'Dia do envio mensal'], ['proximo_envio', 'Próximo prazo de envio'], ['dias_para_envio', 'Dias até o prazo'], ['empresa', 'Nome da empresa'],
 ] as const;
 export type ReportMessage = { channels: ReportChannel[]; subject: string; body: string; whatsapp: string; glpi: { entityId: number | null; groupId: number | null; categoryId: number | null } };
 export type ReportMessages = Partial<Record<ReportMessageKind, ReportMessage>>;

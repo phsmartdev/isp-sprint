@@ -108,7 +108,7 @@ export async function writeLedger(tx: DbOrTx, auth: AuthContext, arpId: string, 
 /** Contato do órgão (para a oportunidade), criado na primeira vez e guardado no órgão. */
 export async function agencyContact(tx: DbOrTx, auth: AuthContext, agency: typeof s.arpAgencies.$inferSelect) {
   if (agency.contactId) return agency.contactId;
-  const [c] = await tx.insert(s.contacts).values({ tenantId: auth.tenantId, name: agency.name, document: agency.document, segment: 'governamental', ownerId: null, isProvisional: false, createdBy: auth.userId }).returning({ id: s.contacts.id });
+  const [c] = await tx.insert(s.contacts).values({ tenantId: auth.tenantId, name: agency.name, document: agency.document, segment: 'governamental', nature: 'publica', ownerId: null, isProvisional: false, createdBy: auth.userId }).returning({ id: s.contacts.id });
   await tx.update(s.arpAgencies).set({ contactId: c!.id }).where(eq(s.arpAgencies.id, agency.id));
   return c!.id;
 }

@@ -167,7 +167,7 @@ export async function applyImport(tx: DbOrTx, tenantId: string, userId: string, 
       await tx.insert(s.addresses).values({ tenantId, contactId: existing.contactId, customerId: existing.id, ...r.address });
       updated++;
     } else {
-      const [c] = await tx.insert(s.contacts).values({ tenantId, ...contactValues, custom: r.custom, createdBy: userId, sourceSystem: 'importacao', externalId: r.externalId }).returning({ id: s.contacts.id });
+      const [c] = await tx.insert(s.contacts).values({ tenantId, ...contactValues, nature: r.segment === 'governamental' ? 'publica' : 'privada', custom: r.custom, createdBy: userId, sourceSystem: 'importacao', externalId: r.externalId }).returning({ id: s.contacts.id });
       const [cu] = await tx.insert(s.customers).values({ tenantId, contactId: c!.id, ...customerValues, sourceSystem: 'importacao', externalId: r.externalId }).returning({ id: s.customers.id });
       await tx.insert(s.addresses).values({ tenantId, contactId: c!.id, customerId: cu!.id, ...r.address });
       created++;

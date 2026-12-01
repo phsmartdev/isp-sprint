@@ -1,0 +1,117 @@
+/**
+ * Ajustes de 30/11 (Contratos e Comercial): Lei 13.303 no regime, várias NEs num lançamento completo, natureza da conta
+ * (pública/privada) levada à oportunidade e ao contrato, relatórios técnico e de medição separados, filtro avançado do funil
+ * e consumo de contrato pelo empenho e item, com os itens entrando nos produtos da negociação.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
+import { login, makeApp, type Client } from './helpers';
+
+let ctx: Awaited<ReturnType<typeof makeApp>>;
+let carlos: Client;
+const ok = <T extends { statusCode: number; body: string }>(r: T, code = 200) => { expect(r.statusCode, r.body).toBe(code); return r; };
+const year = new Date().getFullYear();
+const stamp = Date.now().toString().slice(-6);
+let cid = '', contactId = '';
+const L: Record<string, string> = {};
+
+beforeAll(async () => {
+  ctx = await makeApp();
+  carlos = await login(ctx.app, 'carlos@yepnet.test');
+});
+afterAll(async () => ctx.close());
+
+describe('conta pública ou privada', () => {
+  it('o cadastro grava a natureza; sem ela, governamental vira pública', async () => {
+    const pub = ok(await carlos.post('/contacts', { name: `Prefeitura Teste ${stamp}`, segment: 'empresarial', nature: 'publica' }), 201).json();
+    expect(pub.nature).toBe('publica');
+    const gov = ok(await carlos.post('/contacts', { name: `Autarquia Teste ${stamp}`, segment: 'governamental' }), 201).json();
+    expect(gov.nature).toBe('publica');
+    const priv = ok(await carlos.post('/contacts', { name: `Empresa Teste ${stamp}`, segment: 'empresarial' }), 201).json();
+    expect(priv.nature).toBe('privada');
+    contactId = pub.id;
+  });
+
+  it('contrato público sem órgão informado: o órgão contratante é a conta; regime 13.303 aceito', async () => {
+    const c = ok(await carlos.post('/contracts', { contactId, billingType: 'medicao', kind: 'publico', legalRegime: 'lei_13303', commercialOwnerId: carlos.me.user.id, initialBalanceCents: 1_000_000,
+      version: { number: `CT-${stamp}/${year}`, object: 'Rede óptica (teste)', signedAt: `${year}-01-10`, startAt: `${year}-01-10`, termMonths: 12, monthlyCents: 0, totalCents: 1_000_000, items: [], serviceType: 'outro',
+        reportTerms: { required: false, technical: false, measurement: true, sector: 'financeiro', validatorId: carlos.me.user.id, dueDay: 5, alertDaysBefore: 2 } } }), 201).json();
+    cid = c.id;
+    const d = ok(await carlos.get(`/contracts/${cid}`)).json();
+    expect(d.legalRegime).toBe('lei_13303');
+    expect(d.current.publicTerms.agency).toBe(`Prefeitura Teste ${stamp}`);
+    // relatório de medição marcado sozinho: exigido, só medição
+    expect(d.current.reportTerms).toMatchObject({ required: true, technical: false, measurement: true });
+  });
+});
+
+describe('notas de empenho', () => {
+  it('lança várias NEs de uma vez, com dotação e observação; repetida no lote é recusada', async () => {
+    const ln = ok(await carlos.post(`/contracts/${cid}/lines`, { items: [
+      { itemNumber: '1', description: 'Fusão óptica (teste)', unit: 'UN', classification: 'demanda', qty: 100, price: 50 },
+      { itemNumber: '2', description: 'Lançamento de cabo (teste)', unit: 'M', classification: 'demanda', qty: 1000, price: 5 },
+    ] }), 201).json();
+    [L['1'], L['2']] = ln.ids;
+    const ne = (n: string) => `${year}NE${stamp}${n}`;
+    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments/batch`, { commitments: [
+      { number: ne('1'), issuedOn: `${year}-01-15`, items: [{ lineId: L['1']!, qty: 10 }] },
+      { number: ne('1'), issuedOn: `${year}-01-15`, items: [{ lineId: L['2']!, qty: 10 }] },
+    ] }), 422);
+    // o lote todo respeita o que falta empenhar (as NEs anteriores do lote contam)
+    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments/batch`, { commitments: [
+      { number: ne('1'), issuedOn: `${year}-01-15`, items: [{ lineId: L['1']!, qty: 60 }] },
+      { number: ne('2'), issuedOn: `${year}-01-16`, items: [{ lineId: L['1']!, qty: 60 }] },
+    ] }), 422);
+    const r = ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments/batch`, { commitments: [
+      { number: ne('1'), issuedOn: `${year}-01-15`, budgetLine: '12.361.0001 3.3.90.39', notes: 'Estimativo', items: [{ lineId: L['1']!, qty: 40, code: 'A-1' }, { lineId: L['2']!, qty: 500 }] },
+      { number: ne('2'), issuedOn: `${year}-02-01`, budgetLine: '12.361.0001 3.3.90.40', items: [{ lineId: L['1']!, qty: 30 }] },
+    ] }), 201).json();
+    expect(r.ids).toHaveLength(2);
+    const g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    expect(g.commitments.map((c: { number: string; budgetLine: string }) => [c.number, c.budgetLine])).toEqual([[ne('1'), '12.361.0001 3.3.90.39'], [ne('2'), '12.361.0001 3.3.90.40']]);
+    expect(g.commitments[0].notes).toBe('Estimativo');
+    expect(g.lines.find((l: { id: string }) => l.id === L['1']).balance.committed4).toBe(700_000);
+  });
+});
+
+describe('consumo de contrato na negociação', () => {
+  it('escolhe empenho e item; os itens entram nos produtos; ao ganhar, baixa na NE escolhida', async () => {
+    const o = ok(await carlos.post('/opportunities', { contactId, saleKind: 'consumo_contrato', customerSuccess: false, title: `Consumo ${stamp}` }), 201).json();
+    const opts = ok(await carlos.get(`/opportunities/${o.id}/contract-items`)).json();
+    const line = opts.contracts.find((x: { id: string }) => x.id === cid).lines.find((l: { id: string }) => l.id === L['1']);
+    expect(line.commitments.map((c: { number: string }) => c.number)).toEqual([`${year}NE${stamp}1`, `${year}NE${stamp}2`]);
+    const second = line.commitments[1];
+    // pedir mais do que a NE escolhida tem
+    ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: L['1'], qty: 31, commitmentItemId: second.commitmentItemId }] }), 422);
+    ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: L['1'], qty: 20, commitmentItemId: second.commitmentItemId }, { lineId: L['2'], qty: 100 }] }));
+    let items = ok(await carlos.get(`/opportunities/${o.id}/items`)).json().items as { description: string; qtyMilli: number; unitCents: number }[];
+    expect(items.map((i) => [i.description, i.qtyMilli, i.unitCents])).toEqual([['Item 1 · Fusão óptica (teste)', 20_000, 5000], ['Item 2 · Lançamento de cabo (teste)', 100_000, 500]]);
+    expect(ok(await carlos.get(`/opportunities/${o.id}`)).json().valueCents).toBe(20 * 5000 + 100 * 500);
+    // tirar um item tira também o produto; os lançados à mão ficam
+    ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: L['1'], qty: 20, commitmentItemId: second.commitmentItemId }] }));
+    items = ok(await carlos.get(`/opportunities/${o.id}/items`)).json().items;
+    expect(items.map((i) => i.description)).toEqual(['Item 1 · Fusão óptica (teste)']);
+    // ganha: a medição baixa na NE escolhida (a segunda), não na mais antiga
+    const full = ok(await carlos.get(`/opportunities/${o.id}`)).json();
+    ok(await carlos.post(`/opportunities/${o.id}/transition`, { toStage: 'ganha', confirm: true, rowVersion: full.rowVersion }));
+    const g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    const vm = g.measurements.find((x: { opportunityId: string | null }) => x.opportunityId === o.id);
+    expect(vm.items[0].allocations).toEqual([{ commitmentItemId: second.commitmentItemId, qty4: 200_000 }]);
+  });
+});
+
+describe('filtro avançado do funil', () => {
+  it('filtra por conta, solicitante, nome do deal e produto', async () => {
+    const q = async (p: Record<string, string>) => (ok(await carlos.get(`/opportunities?status=todas&pageSize=100&${new URLSearchParams(p)}`)).json().items as { title: string }[]).map((x) => x.title);
+    expect(await q({ contactId })).toContain(`Consumo ${stamp}`);
+    expect(await q({ title: `consumo ${stamp}` })).toEqual([`Consumo ${stamp}`]);
+    expect(await q({ product: 'Fusão óptica (teste)', contactId })).toEqual([`Consumo ${stamp}`]);
+    expect(await q({ createdBy: carlos.me.user.id, contactId })).toContain(`Consumo ${stamp}`);
+    const [other] = (await ctx.db.execute(sql`select id from users where email = 'lucas@yepnet.test'`)).rows as { id: string }[];
+    expect(await q({ createdBy: other!.id, contactId })).toEqual([]);
+    expect(await q({ dateField: 'fechamento', from: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date()), contactId })).toContain(`Consumo ${stamp}`);
+    const [op] = (await ctx.db.execute(sql`select pipeline_id from opportunities where contact_id = ${contactId} limit 1`)).rows as { pipeline_id: string }[];
+    const pipe = ok(await carlos.get(`/pipeline?status=todas&pipelineId=${op!.pipeline_id}&product=${encodeURIComponent('Fusão óptica (teste)')}&contactId=${contactId}`)).json();
+    expect(pipe.stages.reduce((a: number, s: { count: number }) => a + s.count, 0)).toBeGreaterThanOrEqual(1);
+  });
+});

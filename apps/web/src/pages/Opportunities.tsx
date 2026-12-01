@@ -163,11 +163,38 @@ function Column({ stage, children, onAdd, index, compact }: { stage: PipelineSta
   );
 }
 
+const DATE_FIELDS = [['criacao', 'Criação', 'Criadas'], ['fechamento', 'Fechamento (ganha ou perdida)', 'Fechadas'], ['movimentacao', 'Última mudança de etapa', 'Movidas'], ['proxima_acao', 'Próxima ação', 'Próxima ação']] as const;
+
+/** Conta do filtro avançado: busca por nome, telefone ou código. */
+function AccountFilter({ value, onChange }: { value: { id: string; name: string } | null; onChange: (a: { id: string; name: string } | null) => void }) {
+  const [q, setQ] = useState('');
+  const dq = useDebounced(q.trim(), 250);
+  const hits = useQuery({ queryKey: ['contacts', dq], enabled: !value && dq.length >= 2, queryFn: () => api<{ items: { id: string; name: string }[] }>(`/contacts${qs({ q: dq })}`) });
+  return (
+    <FormField label="Conta" htmlFor="af-account">
+      {value ? (
+        <div className="flex h-10 items-center justify-between gap-2 border border-primary bg-primary-soft px-2 text-sm"><span className="truncate font-semibold text-ink">{value.name || 'Conta escolhida'}</span><button type="button" className="shrink-0 text-xs font-semibold text-primary hover:underline" onClick={() => onChange(null)}>Trocar</button></div>
+      ) : (
+        <div className="relative">
+          <Input id="af-account" value={q} placeholder="Buscar conta…" onChange={(e) => setQ(e.target.value)} autoComplete="off" />
+          {dq.length >= 2 && (
+            <ul className="absolute z-10 mt-1 max-h-52 w-full overflow-y-auto border border-line bg-surface shadow-overlay">
+              {hits.isLoading && <li className="px-3 py-2 text-sm text-muted">Buscando…</li>}
+              {hits.data?.items.length === 0 && <li className="px-3 py-2 text-sm text-muted">Nenhuma conta</li>}
+              {hits.data?.items.map((c) => <li key={c.id}><button type="button" className="w-full px-3 py-2 text-left text-sm hover:bg-surface-2" onClick={() => { onChange({ id: c.id, name: c.name }); setQ(''); }}>{c.name}</button></li>)}
+            </ul>
+          )}
+        </div>
+      )}
+    </FormField>
+  );
+}
+
 export function OpportunitiesPage() {
   const { can } = useAuth();
   const lookups = useLookups();
   const nav = useNavigate();
-  const [f, setF] = useUrlState({ q: '', ownerId: '', sourceId: '', planId: '', pipelineId: '', from: '', to: '', view: 'kanban', status: 'abertas', stage: '', page: '1', size: '10' });
+  const [f, setF] = useUrlState({ q: '', ownerId: '', sourceId: '', planId: '', pipelineId: '', from: '', to: '', view: 'kanban', status: 'abertas', stage: '', page: '1', size: '10', contactId: '', contactName: '', createdBy: '', title: '', product: '', dateField: '' });
   const [advanced, setAdvanced] = useState(false);
   const advRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -185,8 +212,8 @@ export function OpportunitiesPage() {
   // Kanban ajustado à tela (todas as etapas visíveis): padrão ligado, escolha lembrada neste navegador
   const [fit, setFit] = useState(() => { try { return localStorage.getItem('isp:kanban-fit') !== '0'; } catch { return true; } });
   const setFitPersist = (v: boolean) => { setFit(v); try { localStorage.setItem('isp:kanban-fit', v ? '1' : '0'); } catch { /* sem armazenamento */ } };
-  const filters = { q: f.q, ownerId: f.ownerId, sourceId: f.sourceId, planId: f.planId, pipelineId: f.pipelineId, from: f.from, to: f.to };
-  const advancedCount = [f.ownerId, f.sourceId, f.planId].filter(Boolean).length;
+  const filters = { q: f.q, ownerId: f.ownerId, sourceId: f.sourceId, planId: f.planId, pipelineId: f.pipelineId, from: f.from, to: f.to, contactId: f.contactId, createdBy: f.createdBy, title: f.title, product: f.product, dateField: f.dateField };
+  const advancedCount = [f.ownerId, f.sourceId, f.planId, f.contactId, f.createdBy, f.title, f.product, f.dateField && (f.from || f.to) ? f.dateField : ''].filter(Boolean).length;
   // Kanban não tem a situação "encerradas" (ganhas + perdidas em colunas próprias): vira "todas"
   const kanbanStatus = f.status === 'encerradas' ? 'todas' : f.status;
   const summary = useQuery({ queryKey: ['opportunities', 'summary'], queryFn: () => api<{ kpis: Kpi[] }>('/opportunities/summary') });
@@ -281,35 +308,52 @@ export function OpportunitiesPage() {
           <Search className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-muted" aria-hidden />
           <Input id="op-q" className="h-12 pl-10" placeholder="Buscar oportunidades..." value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <DateRange label="Criadas" emptyLabel="Todo o período" from={f.from} to={f.to} onChange={(r) => setF(r)} />
+        <DateRange label={DATE_FIELDS.find(([k]) => k === (f.dateField || 'criacao'))![2]} emptyLabel="Todo o período" from={f.from} to={f.to} onChange={(r) => setF(r)} />
         <div className="relative ml-auto" ref={advRef}>
           <Button size="lg" aria-expanded={advanced} icon={<SlidersHorizontal className="h-5 w-5" />} onClick={() => setAdvanced((v) => !v)}>Filtro avançado{advancedCount ? ` (${advancedCount})` : ''}</Button>
           {advanced && (
-            <div role="dialog" aria-label="Filtro avançado" className="absolute right-0 z-30 mt-2 w-[320px] space-y-3 border border-line bg-surface p-4 shadow-overlay">
-              {can('oportunidades', 'equipe') && (
-                <FormField label="Responsável" htmlFor="af-owner">
-                  <Select id="af-owner" value={f.ownerId} onChange={(e) => setF({ ownerId: e.target.value })}>
-                    <option value="">Todos os responsáveis</option>
-                    <option value="me">Minhas</option>
+            <div role="dialog" aria-label="Filtro avançado" className="absolute right-0 z-30 mt-2 max-h-[80vh] w-[min(92vw,560px)] overflow-y-auto border border-line bg-surface p-4 shadow-overlay">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <AccountFilter value={f.contactId ? { id: f.contactId, name: f.contactName } : null} onChange={(a) => setF({ contactId: a?.id ?? '', contactName: a?.name ?? '', page: '1' })} />
+                <FormField label="Nome do deal" htmlFor="af-title"><Input id="af-title" value={f.title} placeholder="Contém…" onChange={(e) => setF({ title: e.target.value, page: '1' })} /></FormField>
+                <FormField label="Solicitante" htmlFor="af-req" hint="Quem abriu a oportunidade">
+                  <Select id="af-req" value={f.createdBy} onChange={(e) => setF({ createdBy: e.target.value, page: '1' })}>
+                    <option value="">Todos</option>
                     {lookups.data?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                   </Select>
                 </FormField>
-              )}
-              <FormField label="Origem" htmlFor="af-source">
-                <Select id="af-source" value={f.sourceId} onChange={(e) => setF({ sourceId: e.target.value })}>
-                  <option value="">Todas as origens</option>
-                  {lookups.data?.sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </Select>
-              </FormField>
-              <FormField label="Plano" htmlFor="af-plan">
-                <Select id="af-plan" value={f.planId} onChange={(e) => setF({ planId: e.target.value })}>
-                  <option value="">Todos os planos</option>
-                  {lookups.data?.plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </Select>
-              </FormField>
-              <div className="flex justify-between gap-2 pt-1">
-                <Button size="sm" variant="ghost" onClick={() => { setSearch(''); setF({ q: '', ownerId: '', sourceId: '', planId: '', from: '', to: '', status: 'abertas' }); }}>Limpar todos os filtros</Button>
-                <Button size="sm" variant="primary" onClick={() => setAdvanced(false)}>Fechar</Button>
+                {can('oportunidades', 'equipe') && (
+                  <FormField label="Responsável" htmlFor="af-owner">
+                    <Select id="af-owner" value={f.ownerId} onChange={(e) => setF({ ownerId: e.target.value, page: '1' })}>
+                      <option value="">Todos os responsáveis</option>
+                      <option value="me">Minhas</option>
+                      {lookups.data?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                    </Select>
+                  </FormField>
+                )}
+                <FormField label="Produto" htmlFor="af-product" hint="Produto ou serviço lançado na negociação"><Input id="af-product" value={f.product} placeholder="Ex.: link dedicado" onChange={(e) => setF({ product: e.target.value, page: '1' })} /></FormField>
+                <FormField label="Plano" htmlFor="af-plan">
+                  <Select id="af-plan" value={f.planId} onChange={(e) => setF({ planId: e.target.value, page: '1' })}>
+                    <option value="">Todos os planos</option>
+                    {lookups.data?.plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </Select>
+                </FormField>
+                <FormField label="Origem" htmlFor="af-source">
+                  <Select id="af-source" value={f.sourceId} onChange={(e) => setF({ sourceId: e.target.value, page: '1' })}>
+                    <option value="">Todas as origens</option>
+                    {lookups.data?.sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </Select>
+                </FormField>
+                <FormField label="Data" htmlFor="af-date" hint="Qual data o período filtra">
+                  <Select id="af-date" value={f.dateField || 'criacao'} onChange={(e) => setF({ dateField: e.target.value === 'criacao' ? '' : e.target.value, page: '1' })}>
+                    {DATE_FIELDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                  </Select>
+                </FormField>
+                <div className="sm:col-span-2"><DateRange label="Período" emptyLabel="Todo o período" from={f.from} to={f.to} onChange={(r) => setF({ ...r, page: '1' })} /></div>
+              </div>
+              <div className="mt-3 flex justify-between gap-2 border-t border-line pt-3">
+                <Button size="sm" variant="ghost" onClick={() => { setSearch(''); setF({ q: '', ownerId: '', sourceId: '', planId: '', from: '', to: '', status: 'abertas', contactId: '', contactName: '', createdBy: '', title: '', product: '', dateField: '' }); }}>Limpar todos os filtros</Button>
+                <Button size="sm" variant="primary" onClick={() => setAdvanced(false)}>Ver resultado</Button>
               </div>
             </div>
           )}

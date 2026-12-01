@@ -167,10 +167,32 @@ export function linePriceAt(d: ControlData, lineId: string, competence: string) 
  * FIFO por padrão; rateio pelas fontes quando o contrato confirmou essa ordem e há proporção vigente.
  * Devolve as alocações por item e o descoberto (pendência aguardando empenho).
  */
-export function allocateItems(d: ControlData, competence: string, items: { lineId: string; qty4: number }[], except?: string, allocation: 'fifo' | 'rateio' = 'fifo') {
+export function allocateItems(d: ControlData, competence: string, items: { lineId: string; qty4: number; commitmentItemId?: string | null }[], except?: string, allocation: 'fifo' | 'rateio' = 'fifo') {
   const balances = commitmentItemBalances(d.items, d.measurements, d.mItems, except);
   const shares = allocation === 'rateio' ? sharesAt(d, competence) : [];
-  return items.map((x) => { const r = allocateRateio(x.lineId, x.qty4, competence, { commitments: d.commitments, items: d.items, balances, shares }); return { ...x, allocations: r.allocations, uncovered4: r.uncovered4 }; });
+  return items.map(({ commitmentItemId, ...x }) => {
+    // empenho escolhido na negociação: baixa primeiro nele (até o saldo); o que sobrar segue a regra do contrato
+    const pre: { commitmentItemId: string; qty4: number }[] = [];
+    let left = x.qty4;
+    const ci = commitmentItemId ? d.items.find((i) => i.id === commitmentItemId && i.lineId === x.lineId) : undefined;
+    const ne = ci ? d.commitments.find((c) => c.id === ci.commitmentId && !c.cancelled) : undefined;
+    if (ci && ne) {
+      const take = Math.min(Math.max(0, balances.get(ci.id) ?? 0), left);
+      if (take > 0) { pre.push({ commitmentItemId: ci.id, qty4: take }); balances.set(ci.id, (balances.get(ci.id) ?? 0) - take); left -= take; }
+    }
+    const r = left > 0 ? allocateRateio(x.lineId, left, competence, { commitments: d.commitments, items: d.items, balances, shares }) : { allocations: [], uncovered4: 0 };
+    return { ...x, allocations: [...pre, ...r.allocations], uncovered4: r.uncovered4 };
+  });
+}
+
+/** Empenhos com saldo de um item do contrato (para escolher na negociação de consumo). */
+export function commitmentOptionsFor(d: ControlData, lineId: string) {
+  const balances = commitmentItemBalances(d.items, d.measurements, d.mItems);
+  return d.items.filter((i) => i.lineId === lineId).flatMap((i) => {
+    const c = d.commitments.find((x) => x.id === i.commitmentId);
+    if (!c || c.cancelled) return [];
+    return [{ commitmentItemId: i.id, commitmentId: c.id, number: c.number, fiscalYear: c.fiscalYear, issuedOn: c.issuedOn, balance4: Math.max(0, balances.get(i.id) ?? 0) }];
+  }).sort((a, b) => a.issuedOn.localeCompare(b.issuedOn) || a.number.localeCompare(b.number));
 }
 
 /** Saldo do item contratual disponível para uma medição/reserva (RN04), sem contar a própria medição/oportunidade. */

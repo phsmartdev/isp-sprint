@@ -219,7 +219,7 @@ async function writeTarget(c: Ctx, tx: DbOrTx, ent: TargetEntity, action: 'criar
       const base = { name: v.name as string, document: v.document as string | null, phone: v.phone as string | null, email: v.email as string | null, segment: v.segment as string, nature: v.nature as string | null, city: v.city as string | null, ownerId: refs.owner ?? null };
       const custom = customOf(v);
       if (action === 'criar') {
-        const [r] = await tx.insert(s.contacts).values({ tenantId: T, ...base, segment: base.segment ?? 'empresarial', custom, createdBy: c.actorId, sourceSystem: c.run.source, externalId: sourceId }).returning({ id: s.contacts.id });
+        const [r] = await tx.insert(s.contacts).values({ tenantId: T, ...base, segment: base.segment ?? 'empresarial', nature: base.nature ?? (base.segment === 'governamental' ? 'publica' : 'privada'), custom, createdBy: c.actorId, sourceSystem: c.run.source, externalId: sourceId }).returning({ id: s.contacts.id });
         return r!.id;
       }
       const patch = pick({ ...base, ...(mapped.includes('owner') ? { ownerId: refs.owner ?? null } : {}) }, keep, [...mapped.filter((k) => k !== 'owner' && !k.startsWith('custom.')), ...(mapped.includes('owner') ? ['ownerId'] : [])]);

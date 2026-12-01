@@ -20,7 +20,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Plus, Trash2, Building2, CalendarPlus, FileSignature, FileText, CheckCircle2, Handshake, ListChecks, Mail, MapPin, PauseCircle, Phone, PlayCircle, RotateCcw, Scale, Send, UserRound, XCircle } from 'lucide-react';
 import {
-  LOSS_REASON_LABELS, OPPORTUNITY_REASONS, REASON_LABELS, SEGMENTS, SEGMENT_LABELS, toCents,
+  natureOf, LOSS_REASON_LABELS, OPPORTUNITY_REASONS, REASON_LABELS, SEGMENTS, SEGMENT_LABELS, toCents,
   type CustomerLifecycle, type LossReason, type OpportunityReason, type SaleType, type Segment,
 } from '@isp/domain';
 import { api, ApiError, qs } from '../lib/api';
@@ -43,6 +43,7 @@ import { OppActionDialog, type OppAction } from '../features/OppActionDialog';
 import { AddressFields, CustomFieldsEditor, emptyAddress, type AddressValue, type CustomValues, type KitValue } from '../features/DealFields';
 import { MeasurementBox } from '../features/MeasurementBox';
 import { ContractItemsBox } from '../features/ContractItemsBox';
+import { NatureField, type Nature } from '../features/accounts/NatureField';
 import { Attachments } from '../features/Attachments';
 import { GlpiTickets } from '../features/GlpiTickets';
 import { EmailComposer } from '../features/EmailComposer';
@@ -78,6 +79,7 @@ export function NewOpportunityPage() {
   const [email, setEmail] = useState('');
   const [segment, setSegment] = useState<Segment>('empresarial');
   const [document_, setDocument] = useState('');
+  const [nature, setNature] = useState<Nature | ''>('');
   const [accAddress, setAccAddress] = useState<AddressValue>(emptyAddress);
   const [showAcc, setShowAcc] = useState(false);
   const [showDelivery, setShowDelivery] = useState(false);
@@ -117,7 +119,7 @@ export function NewOpportunityPage() {
       api<Opportunity>('/opportunities', {
         method: 'POST',
         body: {
-          ...(mode === 'existente' ? { contactId: contact?.id, customerSuccess: isBase ? cs === 'sim' : undefined } : { newContact: { name, phone: phone || null, email: email || null, segment: saleKind === 'venda_consultiva' ? segment : 'governamental', city: accAddress.installCity || address.installCity || null, document: document_.trim() || null, address: { postalCode: accAddress.installCep || null, street: accAddress.installStreet || null, number: accAddress.installNumber || null, district: accAddress.installDistrict || null, city: accAddress.installCity || null, state: null } } }),
+          ...(mode === 'existente' ? { contactId: contact?.id, customerSuccess: isBase ? cs === 'sim' : undefined } : { newContact: { name, phone: phone || null, email: email || null, nature: nature || null, segment: saleKind === 'venda_consultiva' ? (nature === 'publica' ? 'governamental' : segment) : 'governamental', city: accAddress.installCity || address.installCity || null, document: document_.trim() || null, address: { postalCode: accAddress.installCep || null, street: accAddress.installStreet || null, number: accAddress.installNumber || null, district: accAddress.installDistrict || null, city: accAddress.installCity || null, state: null } } }),
           title: title.trim() || null,
           leadId: params.get('leadId') || null,
           sourceId: sourceId || null,
@@ -157,6 +159,7 @@ export function NewOpportunityPage() {
     if (!saleKind) errs.saleKind = 'Escolha o tipo de venda';
     if ((lookups.data?.branches ?? []).length && !branchId) errs.branchId = 'Escolha a filial da venda';
     if (mode === 'novo' && name.trim().length < 2) errs['newContact.name'] = 'Informe o nome da conta (ao menos 2 letras)';
+    if (mode === 'novo' && !nature) errs['newContact.nature'] = 'Escolha se o cliente é público ou privado';
     if (mode === 'existente' && !contact) errs.contactId = 'Selecione um cliente da lista';
     if (mode === 'existente' && isBase && !cs) errs.customerSuccess = 'Responda se aciona Sucesso do Cliente';
     for (const f of kindFields) if (f.required && (custom[f.key] === undefined || custom[f.key] === null || custom[f.key] === '')) errs[`custom.${f.key}`] = 'Obrigatório';
@@ -183,7 +186,7 @@ export function NewOpportunityPage() {
                 <Input id="no-title" maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Ex.: Link dedicado 200 Mb — Prefeitura" />
               </FormField>
               <FormField label="Tipo de venda" htmlFor="no-pipe" required error={errors.saleKind} hint={saleKind ? SALE_TYPE_HINTS[saleKind] : undefined}>
-                <Select id="no-pipe" value={saleKind} invalid={!!errors.saleKind} onChange={(e) => { setSaleKind(e.target.value as SaleTypeKey | ''); setCustom({}); }}>
+                <Select id="no-pipe" value={saleKind} invalid={!!errors.saleKind} onChange={(e) => { const k = e.target.value as SaleTypeKey | ''; setSaleKind(k); setCustom({}); if ((k === 'licitacao' || k === 'adesao_ata') && !nature) setNature('publica'); }}>
                   <option value="">Escolha o tipo de venda</option>
                   {SALE_TYPE_KEYS.map((k) => <option key={k} value={k}>{SALE_TYPE_LABELS[k]}</option>)}
                 </Select>
@@ -247,6 +250,7 @@ export function NewOpportunityPage() {
                   <FormField label="E-mail" htmlFor="no-email" error={errors['newContact.email']}>
                     <Input id="no-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
                   </FormField>
+                  <div className="sm:col-span-2"><NatureField id="no-nature" value={nature} error={errors['newContact.nature']} onChange={(v) => { setNature(v); setErrors(({ 'newContact.nature': _n, ...r }) => r); }} /></div>
                 </div>
                 {/* endereço é opcional na abertura (pedido do Paulo, 30/11): fica recolhido até ser pedido */}
                 {showAcc || Object.keys(errors).some((k) => k.startsWith('newContact.address')) ? (
@@ -792,7 +796,7 @@ export function OpportunityWorkspacePage() {
         </div>
       </section>
       <OpportunityContacts oppId={opp.id} editable={editable} />
-      <AccountPanel opp={opp} openMore={search.get('aba') === 'pessoas'} extra={opp.saleKind === 'consumo_contrato' || opp.measurementContractId ? <><MeasurementBox opp={opp} />{opp.saleKind !== 'consumo_contrato' && <ContractItemsBox opp={opp} />}</> : undefined} />
+      <AccountPanel opp={opp} openMore={search.get('aba') === 'pessoas'} extra={opp.saleKind === 'consumo_contrato' ? (opp.measurementContractId ? <MeasurementBox opp={opp} /> : undefined) : opp.measurementContractId ? <><MeasurementBox opp={opp} /><ContractItemsBox opp={opp} /></> : undefined} />
     </div>
   );
 
@@ -880,6 +884,7 @@ export function OpportunityWorkspacePage() {
           <h1 className="line-clamp-2 break-words text-xl font-extrabold text-ink" title={opp.title || opp.contactName}>{opp.title || opp.contactName}</h1>
           <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
             <span className="inline-flex items-center gap-1.5 font-semibold text-text"><Building2 className="h-4 w-4 text-primary" aria-hidden /><span>{opp.contactName}</span></span>
+            {(() => { const n = natureOf({ nature: opp.contactNature, segment: opp.contactSegment }); return <span className={clsx('rounded-full px-2 py-0.5 text-xs font-semibold', n === 'publica' ? 'bg-primary-soft text-primary' : 'bg-surface-2 text-text')} title="Natureza da conta: a oportunidade e o contrato seguem a conta">{n === 'publica' ? 'Cliente público' : 'Cliente privado'}</span>; })()}
             {opp.condominiumName && <span>· {opp.condominiumName}{opp.installBlock ? ` · Bl. ${opp.installBlock}` : ''}{opp.installUnit ? ` · Ap. ${opp.installUnit}` : ''}</span>}
             <SaveStatus state={a.status} onRetry={() => void a.save()} />
           </p>

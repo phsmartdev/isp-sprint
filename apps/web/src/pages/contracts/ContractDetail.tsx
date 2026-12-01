@@ -206,7 +206,7 @@ export function ContractDetailPage() {
                 <Info label="Responsável administrativo">{c.adminOwnerName ?? <span className="text-muted">Em aberto</span>}</Info>
                 {c.kind === 'publico' && <Info label="Órgão / processo">{v.publicTerms?.agency ?? '—'}{v.publicTerms?.processNumber ? ` · ${v.publicTerms.processNumber}` : ''}{v.publicTerms?.modality ? <span className="block text-sm text-muted">{v.publicTerms.modality}{v.publicTerms.commitmentNote ? ` · empenho ${v.publicTerms.commitmentNote}` : ''}</span> : null}</Info>}
                 {c.kind === 'publico' && <Info label="Limite total de vigência">{c.legalLimitAt ? fmtDate(c.legalLimitAt) : 'Não informado'}</Info>}
-                <Info label="Relatório mensal"><ReportTermsText t={v.reportTerms} /></Info>
+                <Info label="Relatórios"><ReportTermsText t={v.reportTerms} /></Info>
                 <Info label="Garantia">{v.guarantee ? `${v.guarantee.type}${v.guarantee.amountCents ? ` · ${fmtBRL(v.guarantee.amountCents)}` : ''}${v.guarantee.expiresAt ? ` · vence ${fmtDate(v.guarantee.expiresAt)}` : ''}` : 'Sem garantia'}</Info>
                 <Info label="Oportunidade de origem">{c.opportunity ? <Link className="link" to={`/opportunities/${c.opportunity.id}`}>OP-{c.opportunity.code}{c.opportunity.handoffStage === 'sucesso_cliente' ? ' · Sucesso do Cliente' : ''}</Link> : '—'}</Info>
                 <Info label="Validado">{c.validatedAt ? `${fmtDateTime(c.validatedAt)} · ${c.validatedByName ?? ''}` : 'Ainda não'}</Info>

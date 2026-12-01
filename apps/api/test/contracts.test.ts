@@ -208,7 +208,8 @@ describe('contrato público: ofício, não renovação e encerramento com valida
     const pre = (await lucas.get(`/contracts/prefill?opportunityId=${w.o.id}`)).json();
     expect(pre.suggestion.kind).toBe('publico');
     id = ok(await carlos.post('/contracts', { opportunityId: w.o.id, kind: 'publico', legalRegime: 'lei_14133', commercialOwnerId: lucas.me.user.id, version: { number: '045/2025', object: 'Internet para escolas', items: [{ planId: null, description: 'Link 500 Mbps', qty: 2, unitCents: 80_000 }], monthlyCents: 160_000, signedAt: addDays(today, -300), startAt: addDays(today, -290), endAt: addDays(today, 40), activationAt: addDays(today, -280), billingStartAt: addDays(today, -280) } }), 201).json().id;
-    expect((await carlos.post(`/contracts/${id}/validate`)).json().detail).toContain('órgão');
+    // cliente público sem órgão informado: o órgão contratante vem da conta (pedido de 30/11)
+    expect(ok(await carlos.get(`/contracts/${id}`)).json().current.publicTerms.agency).toBe('Prefeitura Fictícia de Teste');
     ok(await carlos.put(`/contracts/${id}`, { version: { publicTerms: { agency: 'Secretaria Municipal de Educação (fictícia)', processNumber: 'PROC-123', modality: 'Pregão', commitmentNote: null, budgetLine: null, extensionMaxMonths: 120 } } }));
     ok(await carlos.post(`/contracts/${id}/validate`));
     ok(await carlos.post(`/contracts/${id}/stage`, { stage: 'vigente' }));
