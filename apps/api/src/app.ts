@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { mcpRoutes, registerMcp } from './routes/mcp';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -166,6 +167,11 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
   app.removeContentTypeParser('text/plain');
   app.addContentTypeParser('text/plain', { parseAs: 'string' }, (req, body, done) => { (req as { rawBody: string | null }).rawBody = String(body); done(null, String(body)); });
   // o GLPI envia o webhook sem Content-Type: só o endereço dele aceita outros tipos (corpo como texto)
+  // OAuth das IAs (token, revogação): formulário urlencoded, só nesses endereços
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (req, body, done) => {
+    if (!req.url.startsWith('/api/oauth/')) { const e = new Error('Tipo de conteúdo não aceito') as Error & { statusCode: number }; e.statusCode = 415; done(e); return; }
+    done(null, Object.fromEntries(new URLSearchParams(String(body))));
+  });
   app.addContentTypeParser('*', { parseAs: 'string' }, (req, body, done) => {
     if (!req.url.startsWith('/api/v1/hooks/glpi/')) { const e = new Error('Tipo de conteúdo não aceito') as Error & { statusCode: number }; e.statusCode = 415; done(e); return; }
     (req as { rawBody: string | null }).rawBody = String(body);
@@ -184,6 +190,8 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     reply.header('x-request-id', req.id);
     reply.header('cache-control', 'no-store');
     if (!req.url.startsWith('/api/')) return;
+    // OAuth e MCP das IAs: sem cookie (Bearer ou cliente público com PKCE); não passam pela proteção CSRF do navegador
+    if (req.url.startsWith('/api/oauth/') || req.url === '/api/mcp' || req.url.startsWith('/api/mcp?')) return;
     // CSRF: navegador sempre envia Origin em requisições que alteram estado; se vier, precisa ser permitido.
     if (MUTATING.has(req.method) && !req.url.startsWith('/api/v1/hooks/')) {
       const origin = req.headers.origin;
@@ -204,13 +212,15 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
 
   app.addHook('preHandler', async (req, reply) => {
     if (!req.url.startsWith('/api/')) return;
+    if (req.url.startsWith('/api/oauth/') || req.url === '/api/mcp' || req.url.startsWith('/api/mcp?')) return;
     req.auth = await resolveSession(app, req);
     // token de webservice: sem login/logout nem troca de senha (não há sessão nem senha conhecida)
     if (req.auth?.sessionId.startsWith('api:') && /^\/api\/v1\/(auth\/|me\/password)/.test(req.url)) {
       return sendProblem(reply, req, { status: 403, title: 'Não disponível pela API', detail: 'O usuário de webservice usa só o token; login, logout e senha não se aplicam.' });
     }
     // acesso por IP liberado: sessão aberta fora da rede autorizada não usa o sistema (sair continua permitido)
-    if (req.auth && !req.url.startsWith('/api/v1/auth/logout')) {
+    // IA (MCP): chega dos servidores da OpenAI/Anthropic; o acesso é a liberação do administrador, não o IP
+    if (req.auth && !req.auth.sessionId.startsWith('mcp:') && !req.url.startsWith('/api/v1/auth/logout')) {
       const policy = await ipPolicyOf(db, req.auth.tenantId);
       if (!ipAllowed(clientIp(req), policy, req.auth.ipBypass)) {
         return sendProblem(reply, req, { status: 403, type: 'urn:isp:ip-bloqueado', title: 'Acesso fora da rede autorizada', detail: `A empresa só libera o acesso a partir dos endereços autorizados. Seu IP: ${clientIp(req) ?? 'desconhecido'}. Fale com a gerência.` });
@@ -234,6 +244,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     }
   });
 
+  registerMcp(app);
   registerRoutes(app, API_PREFIX, [
     ...authRoutes,
     ...metaRoutes,
@@ -356,6 +367,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...dataAdminRoutes,
     ...proposalRoutes,
     ...adminRoutes,
+    ...mcpRoutes,
   ]);
   app.get(`${API_PREFIX}/openapi.json`, async () => buildOpenApi(routeRegistry));
 

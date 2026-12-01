@@ -127,6 +127,8 @@ const AdminContractResponsibilities = lazy(() => import('./pages/admin/ContractR
 const AdminApprovalSettings = lazy(() => import('./pages/admin/ApprovalSettings').then((m) => ({ default: m.AdminApprovalSettings })));
 const AdminOverview = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminOverview })));
 const AdminUsers = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminUsers })));
+const AdminAiAccess = lazy(() => import('./pages/admin/AiAccess').then((m) => ({ default: m.AdminAiAccess })));
+const McpAuthorizePage = lazy(() => import('./pages/McpAuthorize').then((m) => ({ default: m.McpAuthorizePage })));
 const AdminWebservice = lazy(() => import('./pages/admin/Webservice').then((m) => ({ default: m.AdminWebservice })));
 const AcademyTrackPage = lazy(() => import('./pages/playbooks/academy/Learn').then((m) => ({ default: m.AcademyTrackPage })));
 const AcademyLessonPage = lazy(() => import('./pages/playbooks/academy/Learn').then((m) => ({ default: m.AcademyLessonPage })));
@@ -184,6 +186,7 @@ export function App() {
       <Route path="/a/:token" element={<Suspense fallback={null}><PublicPresentation /></Suspense>} />
       <Route path="/kickoff/:id/pdf" element={<Gate module="clientes"><KickoffPrintPage /></Gate>} />
       <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
+      <Route path="/mcp/autorizar" element={<RequireAuth><McpAuthorizePage /></RequireAuth>} />
       <Route path="/playbooks/apresentacao-institucional" element={<RequireAuth><Suspense fallback={null}><InstitutionalPresentation /></Suspense></RequireAuth>} />
       <Route path="/tour" element={<RequireAuth><Suspense fallback={null}><TourPage /></Suspense></RequireAuth>} />
       <Route path="/painel/indicadores" element={<RequireAuth><Gate module="inteligencia"><KpiBoardPage /></Gate></RequireAuth>} />
@@ -329,6 +332,7 @@ export function App() {
           <Route path="quadros" element={<BoardsSettingsPage />} />
           <Route path="integrations" element={<AdminIntegrations />} />
           <Route path="webservice" element={<AdminWebservice />} />
+          <Route path="ia" element={<AdminAiAccess />} />
           <Route path="notifications" element={<Navigate to="/settings/modelos?aba=emails" replace />} />
           <Route path="security" element={<AdminSecurity />} />
           <Route path="branding" element={<AdminBranding />} />

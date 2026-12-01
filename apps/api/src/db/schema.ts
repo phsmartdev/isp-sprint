@@ -8304,3 +8304,81 @@ export const glpiSlaSettings = pgTable('glpi_sla_settings', {
   updatedBy: uuid('updated_by').references(() => users.id),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------- Acesso por IA (MCP): ChatGPT, Claude e outros clientes MCP entram com OAuth em nome do usuário
+/** Liberação do administrador: só quem tem liberação ativa autoriza uma IA. Revogar corta todas as conexões do usuário. */
+export const mcpGrants = pgTable('mcp_grants', {
+  id: id(),
+  tenantId: tenantId(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  /** leitura: só consulta; escrita: também cria tarefas e registra atividades */
+  scope: text('scope').notNull().default('leitura'),
+  /** clientes permitidos: claude, chatgpt, outros (Claude Code/desktop e afins pelo localhost) */
+  clients: text('clients').array().notNull(),
+  expiresAt: ts('expires_at'),
+  note: text('note'),
+  grantedBy: uuid('granted_by').references(() => users.id),
+  createdAt: createdAt(),
+  revokedAt: ts('revoked_at'),
+  revokedBy: uuid('revoked_by').references(() => users.id),
+}, (t) => ({
+  usr: index('mcp_grants_user_idx').on(t.userId),
+  scopeCk: check('mcp_grants_scope_ck', sql`${t.scope} in ('leitura', 'escrita')`),
+}));
+
+/** Clientes OAuth registrados dinamicamente (RFC 7591) pelo ChatGPT/Claude: públicos, sem segredo, PKCE obrigatório. */
+export const mcpClients = pgTable('mcp_clients', {
+  id: id(),
+  clientId: text('client_id').notNull(),
+  name: text('name').notNull(),
+  kind: text('kind').notNull(),
+  redirectUris: text('redirect_uris').array().notNull(),
+  createdAt: createdAt(),
+  lastUsedAt: ts('last_used_at'),
+}, (t) => ({ cid: uniqueIndex('mcp_clients_client_id_idx').on(t.clientId) }));
+
+/** Pedido de autorização (tela de consentimento) e o código emitido: uso único, 10 minutos. */
+export const mcpAuthRequests = pgTable('mcp_auth_requests', {
+  id: id(),
+  clientId: text('client_id').notNull(),
+  redirectUri: text('redirect_uri').notNull(),
+  codeChallenge: text('code_challenge').notNull(),
+  state: text('state'),
+  resource: text('resource'),
+  tenantId: uuid('tenant_id').references(() => tenants.id),
+  userId: uuid('user_id').references(() => users.id),
+  grantId: uuid('grant_id').references(() => mcpGrants.id),
+  scope: text('scope'),
+  codeHash: text('code_hash'),
+  createdAt: createdAt(),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+}, (t) => ({ code: uniqueIndex('mcp_auth_requests_code_idx').on(t.codeHash) }));
+
+/** Conexão de uma IA: token de acesso (1 h) e de renovação (30 dias, girado a cada uso). Guardamos só os hashes. */
+export const mcpTokens = pgTable('mcp_tokens', {
+  id: id(),
+  tenantId: tenantId(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  grantId: uuid('grant_id').notNull().references(() => mcpGrants.id),
+  clientId: text('client_id').notNull(),
+  clientKind: text('client_kind').notNull(),
+  /** família de renovação: refresh reutilizado derruba a família inteira */
+  familyId: uuid('family_id').notNull(),
+  scope: text('scope').notNull(),
+  accessHash: text('access_hash').notNull(),
+  refreshHash: text('refresh_hash').notNull(),
+  accessExpiresAt: ts('access_expires_at').notNull(),
+  refreshExpiresAt: ts('refresh_expires_at').notNull(),
+  createdAt: createdAt(),
+  rotatedAt: ts('rotated_at'),
+  lastUsedAt: ts('last_used_at'),
+  lastUsedIp: text('last_used_ip'),
+  revokedAt: ts('revoked_at'),
+  revokedBy: uuid('revoked_by').references(() => users.id),
+}, (t) => ({
+  acc: uniqueIndex('mcp_tokens_access_idx').on(t.accessHash),
+  ref: uniqueIndex('mcp_tokens_refresh_idx').on(t.refreshHash),
+  usr: index('mcp_tokens_user_idx').on(t.userId),
+  fam: index('mcp_tokens_family_idx').on(t.familyId),
+}));

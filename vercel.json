@@ -19,6 +19,10 @@
       "destination": "/api/server"
     },
     {
+      "source": "/.well-known/:path*",
+      "destination": "/api/server"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

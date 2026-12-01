@@ -488,3 +488,28 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 ## ADR-082 — Várias NEs no ano/mês: registrar acima do que falta empenhar com confirmação (01/12/2026)
 - A NE (criação, lote e edição) que passa do que falta empenhar no item não é mais recusada de vez. O formulário lista os itens em excesso e pede "Registrar assim mesmo" (`allowOver`). Sem a confirmação, a API continua recusando.
 - Cada NE fica registrada à parte, e o histórico do contrato anota o excesso por item. Atende várias NEs no mesmo exercício e mês, e NE do exercício anterior ainda com saldo sem virada.
+
+## ADR-083 — Acesso por IA (MCP): ChatGPT e Claude autenticados por OAuth, atrelados ao usuário e liberados pelo administrador (01/12/2026)
+- **Servidor MCP** em `/api/mcp` (Streamable HTTP, JSON-RPC, sem sessão). Ferramentas:
+  - `search` e `fetch` (formato pedido pelo ChatGPT).
+  - Contas, contratos da conta, oportunidades, contratos com Controle de Empenhos, funil de CS e minhas tarefas.
+  - `criar_tarefa`, só com escrita.
+  - As ferramentas chamam a própria API por dentro (`app.inject`), então valem o perfil, a matriz de acesso, os módulos, a máscara financeira e a auditoria do usuário.
+- **OAuth 2.1 próprio** (descoberta RFC 8414 e RFC 9728 em `/.well-known/*`; rewrite na Vercel):
+  - Registro dinâmico (RFC 7591) só para retornos do Claude (claude.ai/claude.com), do ChatGPT (chatgpt.com/chat.openai.com) ou de loopback (cliente no computador).
+  - Cliente público com PKCE S256 obrigatório.
+  - Código de uso único em 10 minutos, marcado como usado antes da emissão.
+  - Acesso de 1 h; renovação de 30 dias girada a cada uso. Renovação reutilizada derruba a família inteira.
+  - Só hashes no banco (`mcp_tokens`). Revogação em `/api/oauth/revoke`.
+- **Liberação do administrador** (`mcp_grants`, Configurações → Acesso por IA): por usuário, leitura ou escrita, quais IAs (Claude, ChatGPT, outros) e validade.
+  - Sem liberação ativa, a tela de consentimento recusa.
+  - A liberação é conferida a cada chamada: retirar, vencer ou tirar a IA corta na hora.
+  - O administrador vê e encerra cada conexão.
+  - Usuário de webservice não recebe liberação.
+- **Consentimento** em `/mcp/autorizar`: a própria pessoa, logada (sessão normal, nunca por token), vê quem pede, o que a IA fará e para onde volta o código.
+- **Isolamento:**
+  - O token da IA não abre a API direto; só o servidor MCP o usa, com uma chave interna do processo.
+  - A IA nunca acessa Configurações, admin, login/senha nem a própria tela de consentimento.
+  - Com leitura, nenhuma rota que grava.
+  - A política de IP liberado não se aplica às chamadas da IA, que vêm dos servidores da OpenAI/Anthropic; o controle é a liberação do administrador.
+- Migração 0199. Testes em `mcp.test.ts`.
