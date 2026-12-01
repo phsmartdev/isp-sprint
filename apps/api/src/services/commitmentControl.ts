@@ -2,7 +2,7 @@
  * Controle de Empenhos: carrega o histórico do contrato (itens, NEs, itens de empenho, medições e reservas da pipeline)
  * e calcula os saldos pelo domínio (packages/domain/src/commitments.ts). Nada aqui guarda saldo: tudo é recalculado.
  */
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import {
   allocateRateio, commitmentAlerts, commitmentCurve, commitmentItemBalances, commitmentItemValues, commitmentProjection, contractTotals, lineBalances, priceAt,
   type CCommitment, type CCommitmentItem, type CLine, type CMeasurement, type CMeasurementItem, type CPrice, type CReservation, type CShare, type CommitmentMoveKind, type LineClass, type MeasurementKind, type MeasurementStatus,
@@ -34,7 +34,7 @@ export async function controlDataMany(db: DbOrTx, contractIds: string[]) {
     db.select().from(s.contractMeasurements).where(inArray(s.contractMeasurements.contractId, ids)).orderBy(asc(s.contractMeasurements.competence), asc(s.contractMeasurements.createdAt)),
     db.select({ r: s.contractOpportunityLines, code: s.opportunities.code, title: s.opportunities.title, stage: s.opportunities.stage }).from(s.contractOpportunityLines)
       .innerJoin(s.opportunities, eq(s.opportunities.id, s.contractOpportunityLines.opportunityId))
-      .where(and(inArray(s.contractOpportunityLines.contractId, ids), eq(s.contractOpportunityLines.status, 'reservada'))),
+      .where(and(inArray(s.contractOpportunityLines.contractId, ids), eq(s.contractOpportunityLines.status, 'reservada'), isNull(s.opportunities.deletedAt))),
     db.select().from(s.contractLineMoves).where(inArray(s.contractLineMoves.contractId, ids)).orderBy(asc(s.contractLineMoves.effectiveOn)),
     db.select().from(s.contractRevenueSources).where(inArray(s.contractRevenueSources.contractId, ids)).orderBy(asc(s.contractRevenueSources.createdAt)),
     db.select().from(s.contractSourceShares).where(inArray(s.contractSourceShares.contractId, ids)).orderBy(desc(s.contractSourceShares.version)),

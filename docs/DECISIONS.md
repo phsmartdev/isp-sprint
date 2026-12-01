@@ -469,3 +469,6 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 ## ADR-079 — Excluir NE mesmo com oportunidade; negociação excluída libera a reserva (01/12/2026)
 - A exclusão da NE não é mais bloqueada por oportunidade. As reservas que escolheram a nota perdem a escolha e passam a baixar pela regra do contrato (FIFO/rateio). As medições em aberto (elaboração/enviada, inclusive a de venda ganha) são refeitas sem a nota: o que não tiver outro empenho vira pendência. As canceladas ou substituídas só perdem a referência. Continua recusada se houver consumo em medição atestada ou faturada (nesse caso, use a anulação).
 - Excluir a negociação agora libera o saldo reservado nos itens do contrato, como já acontecia na perda.
+
+## ADR-080 — Reserva de negociação excluída não conta no saldo (01/12/2026)
+- O Controle de Empenhos ignora reservas de negociações excluídas (coluna Pipeline e saldo do contrato). A migração 0198 libera as reservas das negociações excluídas antes da correção do ADR-079.
