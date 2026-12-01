@@ -43,6 +43,7 @@ export function redirectKind(uri: string): ClientKind | null {
 }
 
 const originOf = (req: FastifyRequest) => `${req.protocol}://${req.host}`;
+const issuerOf = (req: FastifyRequest) => `${originOf(req)}/api/oauth`;
 const newSecret = (prefix: string) => `${prefix}${randomBytes(32).toString('base64url')}`;
 const s256 = (v: string) => createHash('sha256').update(v).digest('base64url');
 
@@ -164,19 +165,20 @@ function asContent(data: unknown) {
 // ------------------------------------------------------------------------------------------- rotas fora do /api/v1
 
 export function registerMcp(app: FastifyInstance) {
+  // emissor em /api/oauth: a Vercel só encaminha /api para a função; a descoberta fica em <emissor>/.well-known/… (MCP 2025-06-18)
   const asMeta = (req: FastifyRequest) => {
     const o = originOf(req);
     return {
-      issuer: o, authorization_endpoint: `${o}/api/oauth/authorize`, token_endpoint: `${o}/api/oauth/token`, registration_endpoint: `${o}/api/oauth/register`, revocation_endpoint: `${o}/api/oauth/revoke`,
+      issuer: issuerOf(req), authorization_endpoint: `${o}/api/oauth/authorize`, token_endpoint: `${o}/api/oauth/token`, registration_endpoint: `${o}/api/oauth/register`, revocation_endpoint: `${o}/api/oauth/revoke`,
       response_types_supported: ['code'], grant_types_supported: ['authorization_code', 'refresh_token'], code_challenge_methods_supported: ['S256'],
       token_endpoint_auth_methods_supported: ['none'], revocation_endpoint_auth_methods_supported: ['none'], scopes_supported: ['revops'],
       service_documentation: `${o}/settings/ia`,
     };
   };
-  const prMeta = (req: FastifyRequest) => { const o = originOf(req); return { resource: `${o}/api/mcp`, authorization_servers: [o], bearer_methods_supported: ['header'], scopes_supported: ['revops'], resource_name: 'RevOps' }; };
-  for (const p of ['/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server/api/mcp', '/.well-known/openid-configuration', '/.well-known/openid-configuration/api/mcp'])
+  const prMeta = (req: FastifyRequest) => { const o = originOf(req); return { resource: `${o}/api/mcp`, authorization_servers: [issuerOf(req)], bearer_methods_supported: ['header'], scopes_supported: ['revops'], resource_name: 'RevOps' }; };
+  for (const p of ['/api/oauth/.well-known/openid-configuration', '/api/oauth/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server/api/oauth', '/.well-known/openid-configuration/api/oauth', '/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'])
     app.get(p, async (req) => asMeta(req));
-  for (const p of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/api/mcp'])
+  for (const p of ['/api/oauth/protected-resource', '/api/mcp/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/api/mcp', '/.well-known/oauth-protected-resource'])
     app.get(p, async (req) => prMeta(req));
 
   const limited = { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } };
@@ -262,7 +264,7 @@ export function registerMcp(app: FastifyInstance) {
 
   // ---------------------------------------------------------------- servidor MCP (Streamable HTTP, sem sessão; respostas JSON)
   const challenge = (req: FastifyRequest, reply: FastifyReply, detail: string) =>
-    reply.code(401).header('www-authenticate', `Bearer resource_metadata="${originOf(req)}/.well-known/oauth-protected-resource/api/mcp", error="invalid_token", error_description="${detail}"`).send({ error: 'invalid_token', error_description: detail });
+    reply.code(401).header('www-authenticate', `Bearer resource_metadata="${originOf(req)}/api/oauth/protected-resource", error="invalid_token", error_description="${detail}"`).send({ error: 'invalid_token', error_description: detail });
 
   app.get('/api/mcp', async (req, reply) => {
     const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim();
@@ -377,7 +379,7 @@ export const mcpRoutes = [
       await tx.update(s.mcpAuthRequests).set({ codeHash: hashToken(code), tenantId: auth.tenantId, userId: auth.userId, grantId: g.id, scope: g.scope, expiresAt: new Date(Date.now() + CODE_TTL) }).where(eq(s.mcpAuthRequests.id, r.id));
       await audit(tx, req, { action: 'mcp.authorize', entityType: 'user', entityId: auth.userId, metadata: { client: cl.name, kind: cl.kind, scope: g.scope } });
       u.searchParams.set('code', code);
-      u.searchParams.set('iss', originOf(req));
+      u.searchParams.set('iss', issuerOf(req));
       return { redirectTo: u.toString() };
     }),
   }),
