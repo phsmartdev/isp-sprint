@@ -191,13 +191,26 @@ function LinesTable({ d, view, onOpen }: { d: Data; view: 'qtd' | 'valor'; onOpe
 
 function LineDrawer({ d, line, contractId, onClose }: { d: Data; line: Line; contractId: string; onClose: () => void }) {
   const [amend, setAmend] = useState(false);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const toast = useToast();
+  const refresh = useRefresh(contractId);
+  const measured = d.measurements.some((m) => m.items.some((x) => x.lineId === line.id));
+  const del = useMutation({ mutationFn: () => api(`/contracts/${contractId}/lines/${line.id}`, { method: 'DELETE' }), onSuccess: () => { refresh(); toast({ tone: 'success', message: `Produto ${line.itemNumber ?? ''} excluído do contrato` }); onClose(); }, onError: (e) => { setConfirmDel(false); toast({ tone: 'error', message: errMsg(e) }); } });
   const ms = d.measurements.filter((m) => m.items.some((x) => x.lineId === line.id)).sort((a, b) => b.competence.localeCompare(a.competence) || b.version - a.version);
   const cis = d.commitments.flatMap((c) => c.items.filter((i) => i.lineId === line.id).map((i) => ({ c, i })));
   return (
     <Drawer open onClose={onClose} title={`Item ${line.itemNumber}`} width="lg">
       <p className="text-sm text-text">{line.description}</p>
       <p className="mt-1 text-xs text-muted">{LINE_CLASS_LABELS[line.classification]} · {qty(line.qty4)} {line.unit} × {price(line.price4)} = {money(line.valueV4)}{line.monthlyQty4 ? ` · mensal ${qty(line.monthlyQty4)}` : ''}</p>
-      {d.canManage && <Button size="sm" variant="ghost" className="mt-2" onClick={() => setAmend(true)}>Aditivo de quantidade</Button>}
+      {d.canManage && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setAmend(true)}>Aditivo de quantidade</Button>
+          <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} disabled={measured} title={measured ? 'Já tem medição: use a supressão por aditivo' : undefined} onClick={() => setConfirmDel(true)}>Excluir produto do contrato</Button>
+        </div>
+      )}
+      <ConfirmDialog open={confirmDel} title={`Excluir o produto ${line.itemNumber ?? ''} do contrato?`} tone="danger" confirmLabel="Excluir produto" loading={del.isPending} onConfirm={() => del.mutate()} onCancel={() => setConfirmDel(false)}>
+        {line.description}. Sai também das notas de empenho que o cobrem e das oportunidades que reservavam saldo dele. Produto com medição não pode ser excluído.
+      </ConfirmDialog>
       {(!!line.moves.length || !!line.priceHistory.length) && (
         <>
           <h3 className="mt-4 text-sm font-bold text-ink">Contrato original, aditivos e reajustes</h3>
@@ -252,6 +265,7 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
     const m = d.measurements.find((x) => !x.superseded && (x.status === 'atestada' || x.status === 'faturada') && x.items.some((it) => it.allocations.some((a) => ids.has(a.commitmentItemId))));
     return m ? `Tem consumo em medição ${m.status === 'faturada' ? 'faturada' : 'atestada'} (${m.title}): não pode ser excluída (use a anulação).` : null;
   };
+  const delItem = useMutation({ mutationFn: (itemId: string) => api(`/contracts/${contractId}/commitment-items/${itemId}`, { method: 'DELETE' }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Item tirado da NE' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const del = useMutation({ mutationFn: (c: Commitment) => api(`/contracts/${contractId}/commitment-control/commitments/${c.id}`, { method: 'DELETE' }), onSuccess: () => { refresh(); setRemoving(null); toast({ tone: 'success', message: 'Empenho excluído' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   if (!d.commitments.length) return <div className="p-5"><EmptyState title="Nenhum empenho" description="Registre a NE com os itens que ela cobre. Sem empenho, as medições ficam como pendência." /></div>;
   const year = Number(d.today.slice(0, 4)), month = Number(d.today.slice(5, 7));
@@ -302,6 +316,7 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
               <li key={i.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
                 <span className="min-w-0 flex-1 truncate">Item {lineOf(i.lineId)?.itemNumber}{i.code ? ` · ${i.code}` : ''} · {lineOf(i.lineId)?.description}</span>
                 <span className="num">{qty(i.qty4 + i.adjust4)} · saldo <b>{qty(i.balance4)}</b> · <span className={clsx(i.balanceV4 < 0 && 'font-semibold text-danger')}>{money(i.balanceV4)}</span></span>
+                {d.canManage && !c.cancelledAt && c.items.length > 1 && <button type="button" className="text-muted hover:text-danger" aria-label={`Tirar o item ${lineOf(i.lineId)?.itemNumber ?? ''} da ${c.number}`} title="Tirar o item da NE" disabled={delItem.isPending} onClick={() => delItem.mutate(i.id)}><Trash2 className="h-3.5 w-3.5" /></button>}
                 {d.canManage && !c.cancelledAt && <button type="button" className="font-semibold text-primary hover:underline" onClick={() => setMove({ item: i, c })}>Reforçar / anular</button>}
                 {!!i.moves.length && <ul className="w-full pl-2 text-2xs text-muted">{i.moves.map((m) => <li key={m.id}>{fmtDate(m.occurredOn)} · {m.kindLabel} de {m.kind === 'reforco_valor' ? money(m.value4 ?? 0) : `${qty(m.qty4)}${m.value4 != null ? ` (${money(m.value4)})` : ''}`} — {m.reason}</li>)}</ul>}
               </li>

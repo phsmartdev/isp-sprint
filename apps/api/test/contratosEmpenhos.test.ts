@@ -156,4 +156,38 @@ describe('editar e excluir NE; valores na conta', () => {
     const m2 = g2.measurements.find((m: { id: string }) => m.id === vm.id);
     expect(m2.items[0]).toMatchObject({ allocations: [], uncovered4: 200_000 });
   });
+
+  it('produtos do contrato e itens da NE: incluir e excluir', async () => {
+    ok(await carlos.del(`/contracts/${cid}/lines/${L['1']}`), 422); // tem medição (venda ganha)
+    ok(await carlos.del(`/contracts/${cid}/lines/${L['2']}`));
+    const [l3] = ok(await carlos.post(`/contracts/${cid}/lines`, { items: [{ itemNumber: '3', description: 'Emenda (teste)', unit: 'UN', classification: 'demanda', qty: 10, price: 20 }] }), 201).json().ids;
+    const ne = `${year}NE${stamp}5`;
+    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments/batch`, { commitments: [{ number: ne, issuedOn: `${year}-03-01`, items: [{ lineId: L['1']!, qty: 5 }, { lineId: l3, qty: 4 }] }] }), 201);
+    let g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    let n = g.commitments.find((c: { number: string }) => c.number === ne);
+    const it3 = n.items.find((i: { lineId: string }) => i.lineId === l3);
+    ok(await carlos.del(`/contracts/${cid}/commitment-items/${it3.id}`));
+    g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    n = g.commitments.find((c: { number: string }) => c.number === ne);
+    expect(n.items.map((i: { lineId: string }) => i.lineId)).toEqual([L['1']]);
+    ok(await carlos.del(`/contracts/${cid}/commitment-items/${n.items[0].id}`), 422); // único item: exclui a NE
+    expect(g.lines.map((l: { id: string }) => l.id).sort()).toEqual([L['1'], l3].sort());
+  });
+
+  it('resumo da conta: valor anual pelos produtos do contrato, consumido, plano = objeto; endereços manuais', async () => {
+    const d = ok(await carlos.get(`/contacts/${contactId}`)).json();
+    // produtos: 100 × 50 + 10 × 20 = 5.200; consumido 20 × 50 = 1.000 (vigência de 12 meses → anual = total)
+    expect(d.strategic.provisioned).toEqual({ totalCents: 520_000, consumedCents: 100_000 });
+    expect(d.strategic.objects).toEqual(['Rede óptica (teste)']);
+    expect(d.strategic.acvCents).toBeGreaterThanOrEqual(500_000);
+    const a = ok(await carlos.post(`/contacts/${contactId}/addresses`, { street: 'Rua Teste', number: '10', city: 'Aracaju', state: 'se' }), 201).json();
+    ok(await carlos.patch(`/contacts/${contactId}/addresses/${a.id}`, { street: 'Rua Teste', number: '12', city: 'Aracaju', state: 'SE' }));
+    let addrs = ok(await carlos.get(`/contacts/${contactId}`)).json().addresses as { id: string; number: string; state: string }[];
+    expect(addrs.find((x) => x.id === a.id)).toMatchObject({ number: '12', state: 'SE' });
+    ok(await carlos.del(`/contacts/${contactId}/addresses/${a.id}`));
+    addrs = ok(await carlos.get(`/contacts/${contactId}`)).json().addresses;
+    expect(addrs.find((x) => x.id === a.id)).toBeUndefined();
+    ok(await carlos.patch(`/contacts/${contactId}`, { phone: '(79) 99999-0000' }));
+    expect(ok(await carlos.get(`/contacts/${contactId}`)).json().phone).toBe('(79) 99999-0000');
+  });
 });

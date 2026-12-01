@@ -25,6 +25,7 @@ import { AccountContracts } from '../features/contracts/AccountContracts';
 import { IxcFinance, IxcOrders } from '../features/ixc/IxcPanels';
 import { EntitySupport } from '../features/support/EntitySupport';
 import { AccountEditButtons } from '../features/accounts/AccountEdit';
+import { AccountAddresses, InlineAccountField } from '../features/accounts/SummaryFields';
 
 type Detail = {
   id: string;
@@ -59,6 +60,7 @@ type Detail = {
     tier: Tier | null; acvCents: number | null; ownAcvCents: number | null; groupContacts: number;
     acvParts: { recorrente: number; medicao: number; frequente: number; semContrato: number } | null;
     acvExcluded: { count: number; cents: number } | null; classKey: string | null;
+    provisioned?: { totalCents: number; consumedCents: number } | null; objects?: string[];
     ipc: { total: number | null; partial: number; pending: number }; computedAt: string;
   };
 };
@@ -106,6 +108,7 @@ function StrategicSummary({ st }: { st: NonNullable<Detail['strategic']> }) {
         <div>
           <dt className="text-sm text-muted">Valor anual consolidado (ACV)</dt>
           <dd className="num font-semibold text-ink">{fmtBRL(st.acvCents)}<span className="font-normal text-muted">/ano</span></dd>
+          {st.provisioned && <dd className="text-xs text-muted">Produtos provisionados nos contratos: <span className="num font-semibold text-text">{fmtBRL(st.provisioned.totalCents)}</span> · consumido <span className="num font-semibold text-text">{fmtBRL(st.provisioned.consumedCents)}</span> ({st.provisioned.totalCents ? Math.round((st.provisioned.consumedCents / st.provisioned.totalCents) * 100) : 0}%)</dd>}
           {st.groupContacts > 1 && <dd className="text-xs text-muted">Grupo econômico: {st.groupContacts} contas somadas</dd>}
         </div>
         <div>
@@ -119,7 +122,7 @@ function StrategicSummary({ st }: { st: NonNullable<Detail['strategic']> }) {
           {st.ipc.total === null && st.ipc.pending > 0 && <dd className="text-xs text-muted">{st.ipc.pending} critério(s) a avaliar no Sucesso do Cliente</dd>}
         </div>
       </dl>
-      <p className="mt-3 text-xs text-muted">Small até R$ 120 mil/ano · Middle de R$ 120 mil a R$ 500 mil · Large acima de R$ 500 mil. Calculado em {fmtDateTime(st.computedAt)}.</p>
+      <p className="mt-3 text-xs text-muted">Tier pelo valor anual dos produtos lançados nos contratos (anualizado pela vigência; contrato sem produtos vale pelo cadastro). Small até R$ 120 mil/ano · Middle de R$ 120 mil a R$ 500 mil · Large acima de R$ 500 mil. Calculado em {fmtDateTime(st.computedAt)}.</p>
     </section>
   );
 }
@@ -223,27 +226,16 @@ export function CustomerDetailPage() {
           {tab === 'resumo' && (
             <dl className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
               <DocumentField c={c} />
-              <div><dt className="text-sm text-muted">Telefone</dt><dd className="num flex items-center gap-2 text-ink"><Phone className="h-4 w-4 text-success" aria-hidden />{c.phone ?? '—'}</dd></div>
-              <div><dt className="text-sm text-muted">E-mail</dt><dd className="flex items-center gap-2 break-all text-ink"><Mail className="h-4 w-4 text-primary" aria-hidden />{c.email ?? '—'}</dd></div>
-              <div><dt className="text-sm text-muted">Cidade</dt><dd className="flex items-center gap-2 text-ink"><MapPin className="h-4 w-4 text-purple" aria-hidden />{c.city ?? '—'}</dd></div>
-              <div><dt className="text-sm text-muted">Plano</dt><dd className="text-ink">{c.planName ? `${c.planName}${c.planLine ? ` · ${c.planLine}` : ''}` : '—'}{c.planPriceCents !== null && <span className="num text-sm text-muted"> · {fmtBRL(c.planPriceCents)}/mês</span>}</dd></div>
+              <InlineAccountField contactId={c.id} field="phone" label="Telefone" type="tel" value={c.phone} editable={can('clientes')} icon={<Phone className="h-4 w-4 text-success" aria-hidden />} />
+              <InlineAccountField contactId={c.id} field="email" label="E-mail" type="email" value={c.email} editable={can('clientes')} icon={<Mail className="h-4 w-4 text-primary" aria-hidden />} />
+              <InlineAccountField contactId={c.id} field="city" label="Cidade" value={c.city} editable={can('clientes')} icon={<MapPin className="h-4 w-4 text-purple" aria-hidden />} />
+              <div><dt className="text-sm text-muted">{c.strategic?.objects?.length ? 'Plano (objeto do contrato)' : 'Plano'}</dt>{c.strategic?.objects?.length ? <dd className="text-ink">{c.strategic.objects.map((o) => <span key={o} className="block">{o}</span>)}</dd> : <dd className="text-ink">{c.planName ? `${c.planName}${c.planLine ? ` · ${c.planLine}` : ''}` : '—'}{c.planPriceCents !== null && <span className="num text-sm text-muted"> · {fmtBRL(c.planPriceCents)}/mês</span>}</dd>}</div>
               <div><dt className="text-sm text-muted">Início do contrato</dt><dd className="num text-ink">{fmtDate(c.contractStart)}{fict && c.contractStart && <span className="text-xs text-muted"> (fictício)</span>}</dd></div>
               <div><dt className="text-sm text-muted">Próximo vencimento</dt><dd className="num text-ink">{fmtDate(c.nextDueOn)}</dd></div>
               <div><dt className="text-sm text-muted">Responsável</dt><dd className="flex items-center gap-2 text-ink">{c.ownerName ? <><Avatar name={c.ownerName} userId={c.ownerId} size={22} />{c.ownerName}</> : 'Sem responsável'}</dd></div>
               <div><dt className="text-sm text-muted">Cadastro no CRM</dt><dd className="num text-ink">{fmtDate(c.createdAt)}</dd></div>
               <div><dt className="text-sm text-muted">Fonte do cadastro</dt><dd className="text-ink">{fict ? 'Dados fictícios de demonstração' : c.sourceSystem ?? 'CRM'}{c.freshness && <span className="text-sm text-muted"> · sincronizado {fmtDateTime(c.freshness.ingestedAt)}</span>}</dd></div>
-              <div className="sm:col-span-2 lg:col-span-3">
-                <dt className="text-sm text-muted">Endereços</dt>
-                <dd className="text-ink">
-                  {c.addresses.length === 0 ? '—' : (
-                    <ul className="space-y-1">
-                      {c.addresses.map((a) => (
-                        <li key={a.id}>{[a.street, a.number, a.district, a.city, a.state].filter(Boolean).join(', ')} <span className="text-sm text-muted">· desde {fmtDate(a.validFrom)}{a.validTo ? ` até ${fmtDate(a.validTo)}` : ' (atual)'}</span></li>
-                      ))}
-                    </ul>
-                  )}
-                </dd>
-              </div>
+              <AccountAddresses contactId={c.id} addresses={c.addresses} editable={can('clientes')} />
             </dl>
           )}
           {tab === 'sucesso' && <Account360 contactId={c.id} />}

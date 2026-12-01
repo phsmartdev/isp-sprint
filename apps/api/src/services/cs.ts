@@ -63,6 +63,10 @@ export type Snapshot = {
   acvCents: number; groupAcvCents: number; groupContacts: number; tier: Tier | null;
   /** composição do valor anual consolidado (base do Tier) e o consumo de medição que ficou de fora */
   acvParts?: { recorrente: number; medicao: number; frequente: number; semContrato: number }; acvExcluded?: { count: number; cents: number };
+  /** produtos provisionados nos contratos vigentes da conta e quanto já foi consumido (medições) */
+  provisioned?: { totalCents: number; consumedCents: number } | null;
+  /** objeto dos contratos vigentes (o "plano" da conta B2B/B2G) */
+  objects?: string[];
   contracts: { id: string; number: string; billingType: string; kind: string; stage: string; acvCents: number; startAt: string | null; endAt: string | null; consumption: null | { credited: number; consumed: number; share: number | null; elapsedShare: number | null; exhaustAt: string | null; lastConsumptionAt: string | null } }[];
   relationshipMonths: number | null;
   classKey: string | null;
@@ -142,8 +146,22 @@ export async function recomputeAccounts(db: DbOrTx, tenantId: string, only?: str
            exists (select 1 from contract_ledger l where l.opportunity_id = o.id and l.kind = 'consumo') consumes
       from opportunities o join pipelines p on p.id = o.pipeline_id
      where o.tenant_id = ${tenantId} and o.deleted_at is null and o.stage = 'ganha' and p.key <> 'sucesso_cliente'`);
-  const acvOfContract = (x: (typeof allContracts)[number]) => contractAcv({ monthlyCents: x.v.monthlyCents, totalCents: x.v.totalCents, startAt: x.v.startAt, endAt: x.v.endAt });
-  const activeOf = (cid: string) => allContracts.filter((x) => x.c.contactId === cid && x.c.stage !== 'encerramento' && (!x.v.endAt || x.v.endAt >= today));
+  // produtos lançados no contrato (qtd × preço) e o que já foi consumido nas medições (atestadas e em aberto)
+  const lineRows = await db.execute<{ contract_id: string; total: string; consumed: string }>(sql`
+    select l.contract_id,
+           coalesce(sum(round(l.qty4::numeric * l.price4 / 1000000)), 0)::bigint total,
+           coalesce((select sum(round(mi.qty4::numeric * mi.price4 / 1000000)) from contract_measurement_items mi join contract_measurements m on m.id = mi.measurement_id
+                      where m.contract_id = l.contract_id and m.status <> 'cancelada' and not m.superseded), 0)::bigint consumed
+      from contract_lines l where l.tenant_id = ${tenantId} group by l.contract_id`);
+  const linesOf = new Map(lineRows.rows.map((r) => [r.contract_id, { total: Number(r.total), consumed: Number(r.consumed) }]));
+  // contrato com produtos vale pelo provisionamento dos produtos (anualizado pela vigência); sem produtos, pelo cadastro
+  const acvOfContract = (x: (typeof allContracts)[number]) => {
+    const ln = linesOf.get(x.c.id);
+    return ln && ln.total > 0 ? contractAcv({ monthlyCents: null, totalCents: ln.total, startAt: x.v.startAt, endAt: x.v.endAt }) : contractAcv({ monthlyCents: x.v.monthlyCents, totalCents: x.v.totalCents, startAt: x.v.startAt, endAt: x.v.endAt });
+  };
+  // vigente ou em renovação/reajuste (vencido aguardando aditivo continua sendo a carteira da conta)
+  const live = (x: (typeof allContracts)[number]) => x.c.stage !== 'encerramento' && (!x.v.endAt || x.v.endAt >= today || x.c.stage === 'renovacao' || x.c.stage === 'reajuste');
+  const activeOf = (cid: string) => allContracts.filter((x) => x.c.contactId === cid && live(x));
   let n = 0;
   for (const cid of ids) {
     const contact = contactById.get(cid);
@@ -152,7 +170,7 @@ export async function recomputeAccounts(db: DbOrTx, tenantId: string, only?: str
     const root = rootOf(contact.document);
     const group = new Set([cid, ...links.filter((l) => l.contactId === cid || l.otherContactId === cid).flatMap((l) => [l.contactId, l.otherContactId]), ...(root ? contacts.filter((c) => rootOf(c.document) === root).map((c) => c.id) : [])]);
     const own = activeOf(cid);
-    const groupContracts = new Map(allContracts.filter((x) => group.has(x.c.contactId) && x.c.stage !== 'encerramento' && (!x.v.endAt || x.v.endAt >= today)).map((x) => [x.c.id, x]));
+    const groupContracts = new Map(allContracts.filter((x) => group.has(x.c.contactId) && live(x)).map((x) => [x.c.id, x]));
     // valor anual consolidado: contratos vigentes (recorrente ×12, medição, frequente) + ganhas sem contrato; consumo de medição não soma
     const toC = (x: (typeof allContracts)[number]) => ({ id: x.c.id, opportunityId: x.c.opportunityId, billingType: x.c.billingType, acvCents: acvOfContract(x) });
     const toO = (o: (typeof won.rows)[number]) => ({ id: o.id, valueCents: o.value_cents === null ? null : Number(o.value_cents), monthly: !o.items && !!o.plan_id, saleKind: o.sale_kind, consumesContract: o.consumes });
@@ -240,7 +258,7 @@ export async function recomputeAccounts(db: DbOrTx, tenantId: string, only?: str
     const csmId = a?.csmId ?? own.find((x) => x.c.csmId)?.c.csmId ?? null;
     const snap: Snapshot = {
       computedAt: new Date().toISOString(), ruleVersion: version,
-      acvCents: acv, groupAcvCents: groupAcv, acvParts: groupCalc.parts, acvExcluded: groupCalc.excluded, groupContacts: group.size, tier, contracts: contractsView, relationshipMonths: months, classKey: classOf.get(cid) ?? null,
+      acvCents: acv, groupAcvCents: groupAcv, provisioned: (() => { const ls = own.map((x) => linesOf.get(x.c.id)).filter((x): x is { total: number; consumed: number } => !!x && x.total > 0); return ls.length ? { totalCents: ls.reduce((a, x) => a + x.total, 0), consumedCents: ls.reduce((a, x) => a + x.consumed, 0) } : null; })(), objects: own.map((x) => x.v.object).filter(Boolean) as string[], acvParts: groupCalc.parts, acvExcluded: groupCalc.excluded, groupContacts: group.size, tier, contracts: contractsView, relationshipMonths: months, classKey: classOf.get(cid) ?? null,
       ipc: ipcView,
       satisfaction: { last: satLast, previous: satPrev, lastAt: sv[0]?.respondedAt ?? null, kind: sv[0]?.kind ?? null },
       financial: { available: false, reason: 'Aguardando integração de faturas do IXC/ERP' },
@@ -280,8 +298,12 @@ export async function freshSnapshot(db: DbOrTx, tenantId: string, contactId: str
   const [{ at } = { at: null }] = await db.execute<{ at: string | Date | null }>(sql`
     select greatest(
       (select max(updated_at) from opportunities where tenant_id = ${tenantId} and contact_id = ${contactId}),
-      (select max(updated_at) from contracts where tenant_id = ${tenantId} and contact_id = ${contactId})
+      (select max(updated_at) from contracts where tenant_id = ${tenantId} and contact_id = ${contactId}),
+      (select max(l.updated_at) from contract_lines l join contracts c on c.id = l.contract_id where c.tenant_id = ${tenantId} and c.contact_id = ${contactId}),
+      (select max(m.updated_at) from contract_measurements m join contracts c on c.id = m.contract_id where c.tenant_id = ${tenantId} and c.contact_id = ${contactId})
     ) as at`).then((r) => r.rows);
+  // snapshot de antes do valor pelos produtos do contrato (01/12) é refeito
+  if (current && current.objects === undefined) return snapshotOf(db, tenantId, contactId, true);
   if (current && (!at || new Date(at).getTime() <= new Date(current.computedAt).getTime())) return current;
   // prospect sem venda ganha nem contrato não vira conta do Sucesso do Cliente só por ter a ficha aberta
   if (!current) {
