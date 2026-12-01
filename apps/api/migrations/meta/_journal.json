@@ -1373,6 +1373,13 @@
       "when": 1796067920217,
       "tag": "0195_cs_funil_contas",
       "breakpoints": true
+    },
+    {
+      "idx": 196,
+      "version": "7",
+      "when": 1796088050408,
+      "tag": "0196_contratos_empenhos_natureza",
+      "breakpoints": true
     }
   ]
 }

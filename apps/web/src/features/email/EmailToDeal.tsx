@@ -3,6 +3,7 @@
  * no funil Corporativo. O e-mail vira anexo (.eml) e a resposta pela negociação sai por esta mesma conversa.
  */
 import { useState } from 'react';
+import { NatureField, type Nature } from '../accounts/NatureField';
 import { useNavigate } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { Briefcase } from 'lucide-react';
@@ -30,6 +31,7 @@ export function EmailToDeal({ d }: { d: Thread }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [doc, setDoc] = useState('');
+  const [nature, setNature] = useState<Nature | ''>('');
   const [kind, setKind] = useState<SaleTypeKey | ''>('');
   const [branch, setBranch] = useState('');
   const [title, setTitle] = useState('');
@@ -37,7 +39,7 @@ export function EmailToDeal({ d }: { d: Thread }) {
   const start = () => {
     setMode(accounts.length ? 'existente' : 'nova'); setContactId(accounts[0]?.id ?? '');
     const domain = first?.from.split('@')[1] ?? '';
-    setName(first?.fromName?.trim() || domain.split('.')[0] || ''); setEmail(first?.from ?? ''); setDoc('');
+    setName(first?.fromName?.trim() || domain.split('.')[0] || ''); setEmail(first?.from ?? ''); setDoc(''); setNature('');
     setKind(''); setBranch(lk?.branches[0]?.id ?? ''); setTitle(d.subject || ''); setErr(null); setOpen(true);
   };
   const corp = lk?.pipelines.find((p) => p.key === 'empresarial');
@@ -46,7 +48,7 @@ export function EmailToDeal({ d }: { d: Thread }) {
       method: 'POST',
       body: { opportunity: {
         pipelineId: corp!.id, saleKind: kind, branchId: branch || null, title: title.trim() || null,
-        ...(mode === 'existente' ? { contactId } : { newContact: { name: name.trim(), email: email.trim() || null, document: doc.trim() || null, segment: kind === 'venda_consultiva' ? 'empresarial' : 'governamental' } }),
+        ...(mode === 'existente' ? { contactId } : { newContact: { name: name.trim(), email: email.trim() || null, document: doc.trim() || null, nature: nature || null, segment: kind === 'venda_consultiva' && nature !== 'publica' ? 'empresarial' : 'governamental' } }),
       } },
     }),
     onSuccess: (r) => { toast({ tone: 'success', message: 'Negociação criada a partir do e-mail' }); setOpen(false); nav(`/opportunities/${r.id}`); },
@@ -58,6 +60,7 @@ export function EmailToDeal({ d }: { d: Thread }) {
     if (!branch) return setErr('Escolha a filial da venda.');
     if (mode === 'existente' && !contactId) return setErr('Escolha a conta.');
     if (mode === 'nova' && name.trim().length < 2) return setErr('Informe o nome do cliente.');
+    if (mode === 'nova' && !nature) return setErr('Escolha se o cliente é público ou privado.');
     setErr(null);
     create.mutate();
   };
@@ -80,6 +83,7 @@ export function EmailToDeal({ d }: { d: Thread }) {
               <FormField label="Nome do cliente" htmlFor="etd-name"><Input id="etd-name" value={name} onChange={(e) => setName(e.target.value)} /></FormField>
               <FormField label="E-mail" htmlFor="etd-email"><Input id="etd-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></FormField>
               <FormField label="CNPJ" htmlFor="etd-doc" hint="Se o CNPJ já tiver conta, use Conta existente"><Input id="etd-doc" value={doc} placeholder="00.000.000/0000-00" onChange={(e) => setDoc(e.target.value)} /></FormField>
+              <div className="sm:col-span-2"><NatureField id="etd-nature" value={nature} onChange={setNature} /></div>
             </div>
           )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

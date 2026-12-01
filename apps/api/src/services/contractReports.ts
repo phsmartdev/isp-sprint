@@ -7,7 +7,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { and, desc, eq, like } from 'drizzle-orm';
 import {
-  REPORT_CHANNELS, REPORT_MESSAGE_KINDS, REPORT_MESSAGE_LABELS, SECTOR_LABELS, sectorLabel, daysBetween, nextReportDue, renderComm,
+  REPORT_CHANNELS, REPORT_MESSAGE_KINDS, REPORT_MESSAGE_LABELS, SECTOR_LABELS, sectorLabel, daysBetween, nextReportDue, renderComm, reportKindsLabel,
   type ReportChannel, type ReportMessage, type ReportMessageKind, type ReportMessages, type ReportTerms,
 } from '@isp/domain';
 import type { Config } from '../config';
@@ -43,8 +43,8 @@ export async function reportMessagesOf(db: DbOrTx, tenantId: string): Promise<Re
   return normalizeReportMessages((r?.settings as { reportMessages?: unknown } | undefined)?.reportMessages);
 }
 
-/** Chave da configuração do relatório: mudar setor, validador ou dia gera um novo aviso de inclusão na rotina. */
-export const reportTermsKey = (t: ReportTerms) => createHash('sha1').update(`${t.sector}|${t.validatorId}|${t.dueDay}`).digest('hex').slice(0, 12);
+/** Chave da configuração do relatório: mudar setor, validador, dia ou os relatórios exigidos gera um novo aviso de inclusão na rotina. */
+export const reportTermsKey = (t: ReportTerms) => createHash('sha1').update(`${t.sector}|${t.validatorId}|${t.dueDay}${t.technical !== undefined || t.measurement !== undefined ? `|${reportKindsLabel(t)}` : ''}`).digest('hex').slice(0, 12);
 
 type Person = { id: string; name: string; email: string; phone: string | null };
 
@@ -67,9 +67,11 @@ export async function sendReportMessage(db: DbOrTx, config: Config, c: ContractR
     const due = t.dueDay ? nextReportDue(t.dueDay, today) : null;
     const base = {
       cliente: ct?.name ?? null, contrato: v.number, codigo: `CT-${c.code}`, objeto: v.object, setor: sectorLabel(t.sector), validador: validator?.name ?? null,
+      relatorios: reportKindsLabel(t),
       dia_envio: t.dueDay ? `dia ${t.dueDay}` : null, proximo_envio: fmtD(due), dias_para_envio: due ? String(daysBetween(today, due)) : null, empresa: await tenantName(db, c.tenantId),
     };
-    const title = `Relatório mensal · ${REPORT_MESSAGE_LABELS[kind]}`;
+    const kindsLabel = reportKindsLabel(t);
+    const title = `${kindsLabel.charAt(0).toUpperCase()}${kindsLabel.slice(1)} · ${REPORT_MESSAGE_LABELS[kind]}`;
     const zapi = msg.channels.includes('whatsapp') ? await zapiCfg(db, c.tenantId) : null;
     let sent = 0;
     const record = async (channel: ReportChannel, p: { id: string | null; name: string }, to: string | null, run: (token: string) => Promise<{ status: string; error: string | null; to?: string }>) => {
@@ -113,7 +115,7 @@ export async function sendReportMessage(db: DbOrTx, config: Config, c: ContractR
         return { status: 'enviado', error: r.groupWarning ? `Chamado aberto, grupo não atribuído: ${r.groupWarning}` : null, to: `#${r.id}` };
       });
     }
-    await addEvent(db, c.tenantId, c.id, null, 'relatorio', `Relatório mensal: ${REPORT_MESSAGE_LABELS[kind].toLowerCase()} enviado (${sent} envio(s)) ao setor ${base.setor}${validator ? ` e a ${validator.name}` : ''}.`, { kind, cycle, sent });
+    await addEvent(db, c.tenantId, c.id, null, 'relatorio', `${title}: ${REPORT_MESSAGE_LABELS[kind].toLowerCase()} enviado (${sent} envio(s)) ao setor ${base.setor}${validator ? ` e a ${validator.name}` : ''}.`, { kind, cycle, sent });
     return { sent };
   } catch (e) {
     console.error('relatório mensal: envio falhou', e);

@@ -49,6 +49,8 @@ export const ContactCreate = z.object({
   ownerId: uuid.optional().nullable(),
   /** CNPJ (ou CPF) da conta nova; se já existir na empresa, a criação é recusada para não duplicar. */
   document: optText(20),
+  /** natureza da conta (pública ou privada): define se oportunidades e contratos da conta são públicos. Sem ela, governamental = pública. */
+  nature: z.enum(['publica', 'privada']).optional().nullable(),
   /** Endereço da conta (fiscal), informado junto com a conta nova. */
   address: z.object({ postalCode: optText(10), street: optText(200), number: optText(20), district: optText(100), city: optText(100), state: optText(2) }).optional().nullable(),
 });
@@ -72,6 +74,8 @@ export const LeadCreate = z.object({
   phone,
   email,
   segment: z.enum(SEGMENTS).default('residencial'),
+  /** natureza da conta do lead (pública ou privada); sem ela, governamental = pública */
+  nature: z.enum(['publica', 'privada']).optional().nullable(),
   city: optText(80),
   channel: optText(40),
   lastInteractionNote: optText(120),
@@ -106,9 +110,15 @@ export const OpportunityListQuery = PageQuery.extend({
   ownerId: z.union([uuid, z.literal('me')]).optional(),
   sourceId: uuid.optional(),
   planId: uuid.optional(),
-  /** período de criação (AAAA-MM-DD, fuso de São Paulo) */
+  /** período (AAAA-MM-DD, fuso de São Paulo) da data escolhida em `dateField` (padrão: criação) */
   from: z.string().date().optional(),
   to: z.string().date().optional(),
+  /** filtro avançado: conta, solicitante (quem abriu a oportunidade), nome do deal e produto */
+  contactId: uuid.optional(),
+  createdBy: uuid.optional(),
+  title: trimmed(100).optional(),
+  product: trimmed(100).optional(),
+  dateField: z.enum(['criacao', 'fechamento', 'movimentacao', 'proxima_acao']).optional(),
   /** situação: em aberto, venda fechada (ganhas), perdidas, encerradas (ganhas + perdidas) ou todas */
   status: z.enum(['abertas', 'pausadas', 'ganhas', 'perdidas', 'encerradas', 'todas']).default('abertas'),
   sort: z.enum(OPPORTUNITY_SORTS).default('updated_at'),

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { NatureField, type Nature } from '../features/accounts/NatureField';
 import { useNavigate } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
@@ -26,21 +27,22 @@ function NewCustomer({ onDone }: { onDone: (id: string) => void }) {
   const lookups = useLookups();
   const qc = useQueryClient();
   const toast = useToast();
-  const [form, setForm] = useState({ name: '', phone: '', email: '', segment: 'residencial' as Segment, city: '', ownerId: me?.user.id ?? '' });
+  const [form, setForm] = useState({ name: '', phone: '', email: '', segment: 'residencial' as Segment, city: '', ownerId: me?.user.id ?? '', nature: '' as Nature | '' });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const m = useMutation({
-    mutationFn: () => api<{ id: string }>('/contacts', { method: 'POST', body: { ...form, phone: form.phone || null, email: form.email || null, city: form.city || null } }),
+    mutationFn: () => api<{ id: string }>('/contacts', { method: 'POST', body: { ...form, nature: form.nature || null, phone: form.phone || null, email: form.email || null, city: form.city || null } }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['customers'] }); toast({ tone: 'success', message: 'Cliente cadastrado' }); onDone(r.id); },
     onError: (e) => { if (e instanceof ApiError) setErrors(e.fieldErrors()); toast({ tone: 'error', message: (e as Error).message }); },
   });
   const set = (k: keyof typeof form, v: string) => setForm((f) => ({ ...f, [k]: v }));
   return (
-    <form id="new-customer" className="space-y-3" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (!m.isPending) m.mutate(); }}>
+    <form id="new-customer" className="space-y-3" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); if (m.isPending) return; if (!form.nature) { setErrors({ nature: 'Escolha se o cliente é público ou privado' }); return; } m.mutate(); }}>
       <FormField label="Nome ou razão social" htmlFor="nc-name" required error={errors.name}><Input id="nc-name" value={form.name} onChange={(e) => set('name', e.target.value)} data-autofocus /></FormField>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <FormField label="Telefone / WhatsApp" htmlFor="nc-phone" error={errors.phone}><Input id="nc-phone" value={form.phone} onChange={(e) => set('phone', e.target.value)} /></FormField>
         <FormField label="E-mail" htmlFor="nc-email" error={errors.email}><Input id="nc-email" type="email" value={form.email} onChange={(e) => set('email', e.target.value)} /></FormField>
-        <FormField label="Segmento" htmlFor="nc-seg"><Select id="nc-seg" value={form.segment} onChange={(e) => set('segment', e.target.value)}>{SEGMENTS.map((s) => <option key={s} value={s}>{SEGMENT_LABELS[s]}</option>)}</Select></FormField>
+        <div className="sm:col-span-2"><NatureField id="nc-nature" value={form.nature} error={errors.nature} onChange={(v) => { setForm((f) => ({ ...f, nature: v })); setErrors(({ nature: _n, ...r }) => r); }} /></div>
+        <FormField label="Segmento" htmlFor="nc-seg"><Select id="nc-seg" value={form.segment} onChange={(e) => { const seg = e.target.value as Segment; setForm((f) => ({ ...f, segment: seg, nature: seg === 'governamental' ? 'publica' : f.nature })); }}>{SEGMENTS.map((s) => <option key={s} value={s}>{SEGMENT_LABELS[s]}</option>)}</Select></FormField>
         <FormField label="Cidade" htmlFor="nc-city"><Input id="nc-city" value={form.city} onChange={(e) => set('city', e.target.value)} /></FormField>
         {can('clientes', 'equipe') && <FormField label="Responsável" htmlFor="nc-owner"><Select id="nc-owner" value={form.ownerId} onChange={(e) => set('ownerId', e.target.value)}>{lookups.data?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>}
       </div>

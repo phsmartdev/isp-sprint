@@ -4,7 +4,7 @@ import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sq
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
-  BILLING_TYPES, BILLING_TYPE_LABELS, CONTRACT_KINDS, CONTRACT_STAGES, CONTRACT_STAGE_LABELS, CONTRACT_TABS, DASHBOARD_SECTIONS, DEFAULT_CONTRACT_SETTINGS, LEGAL_REGIMES, ALERT_LABELS, PROFILE_KEYS,
+  natureOf, BILLING_TYPES, BILLING_TYPE_LABELS, CONTRACT_KINDS, CONTRACT_STAGES, CONTRACT_STAGE_LABELS, CONTRACT_TABS, DASHBOARD_SECTIONS, DEFAULT_CONTRACT_SETTINGS, LEGAL_REGIMES, ALERT_LABELS, PROFILE_KEYS,
   SEGMENT_LABELS, addDays, annualValueCents, backlogCents, concentration, daysBetween, revenueAtRisk, endFromTerm, ledgerTotals, nextAnniversary, recurringBilledInPeriod, HEALTH_STATES, adjustmentsDue, contractHealth, contractPerformance, expiringPlan, healthSummary, pareto, renewalState, type AlertKind, type Segment,
   SECTOR_KEY, CONTRACT_ITEM_KINDS, itemKindOf, contractItemFromOpportunity, contractValuesFromItems, reportTermsIssues, type ReportTerms,
   CONTRACT_COMM_TYPES, NOTICE_CHANNELS, dashboardFor, normalizeContractComm,
@@ -54,7 +54,7 @@ const VersionFields = z.object({
   items: z.array(Item).max(50).default([]),
   guarantee: Guarantee.optional(),
   publicTerms: PublicTerms.optional(),
-  reportTerms: z.object({ required: z.boolean(), sector: z.string().regex(SECTOR_KEY).nullable().default(null), validatorId: uuid.nullable().default(null), dueDay: z.number().int().min(1).max(31).nullable().default(null), alertDaysBefore: z.number().int().min(0).max(60).nullable().default(null) }).nullable().optional(),
+  reportTerms: z.object({ required: z.boolean(), technical: z.boolean().optional(), measurement: z.boolean().optional(), sector: z.string().regex(SECTOR_KEY).nullable().default(null), validatorId: uuid.nullable().default(null), dueDay: z.number().int().min(1).max(31).nullable().default(null), alertDaysBefore: z.number().int().min(0).max(60).nullable().default(null) }).nullable().optional(),
   adjustmentIndex: optText(60), adjustmentBaseDate: optDay, adjustmentRule: optText(1000),
   specialConditions: optText(4000),
   deliveryAddresses: z.object({
@@ -123,9 +123,12 @@ function normalizeVersion<T extends Partial<z.infer<typeof VersionFields>>>(v: T
   if (out.startAt && out.endAt && out.endAt < out.startAt) throw unprocessable('O término da vigência é anterior ao início.', [{ path: 'version.endAt', message: 'Término antes do início' }]);
   if (out.items?.length && out.monthlyCents === undefined) out.monthlyCents = contractValuesFromItems(out.items, null).monthlyCents;
   if (out.reportTerms) {
-    const errs = reportTermsIssues(out.reportTerms);
+    // técnico e medição são marcados à parte; exigido = ao menos um dos dois
+    const t = out.reportTerms = { ...out.reportTerms };
+    if (t.technical !== undefined || t.measurement !== undefined) t.required = !!(t.technical || t.measurement);
+    const errs = reportTermsIssues(t);
     if (errs.length) throw unprocessable(errs[0]!.message, errs.map((e) => ({ ...e, path: `version.${e.path}` })));
-    if (!out.reportTerms.required) out.reportTerms = { required: false, sector: null, validatorId: null, dueDay: null, alertDaysBefore: null };
+    if (!t.required) out.reportTerms = { required: false, technical: false, measurement: false, sector: null, validatorId: null, dueDay: null, alertDaysBefore: null };
   }
   return out;
 }
@@ -199,7 +202,7 @@ export const contractRoutes = [
     query: z.object({ opportunityId: uuid }),
     handler: async ({ app, auth, query }) => {
       const [o] = await app.db
-        .select({ id: s.opportunities.id, code: s.opportunities.code, stage: s.opportunities.stage, title: s.opportunities.title, contactId: s.opportunities.contactId, customerId: s.opportunities.customerId, ownerId: s.opportunities.ownerId, planId: s.opportunities.planId, valueCents: s.opportunities.valueCents, wonAt: s.opportunities.wonAt, notes: s.opportunities.notes, contactName: s.contacts.name, document: s.contacts.document, segment: s.contacts.segment, email: s.contacts.email, phone: s.contacts.phone })
+        .select({ id: s.opportunities.id, code: s.opportunities.code, stage: s.opportunities.stage, title: s.opportunities.title, contactId: s.opportunities.contactId, customerId: s.opportunities.customerId, ownerId: s.opportunities.ownerId, planId: s.opportunities.planId, valueCents: s.opportunities.valueCents, wonAt: s.opportunities.wonAt, notes: s.opportunities.notes, contactName: s.contacts.name, document: s.contacts.document, segment: s.contacts.segment, nature: s.contacts.nature, saleKind: s.opportunities.saleKind, email: s.contacts.email, phone: s.contacts.phone })
         .from(s.opportunities).innerJoin(s.contacts, eq(s.contacts.id, s.opportunities.contactId))
         .where(and(eq(s.opportunities.id, query.opportunityId), eq(s.opportunities.tenantId, auth.tenantId), canManage(auth) ? undefined : oppVisibility(auth))).limit(1);
       if (!o) throw notFound('Oportunidade não encontrada.');
@@ -216,7 +219,8 @@ export const contractRoutes = [
       const sug = await contractSuggestionFromOpportunity(app.db, auth.tenantId, full!, { name: o.contactName }, people, oppRows);
       const [addr] = await app.db.select({ street: s.addresses.street, number: s.addresses.number, district: s.addresses.district, city: s.addresses.city, state: s.addresses.state, postalCode: s.addresses.postalCode }).from(s.addresses).where(eq(s.addresses.contactId, o.contactId)).limit(1);
       const [docs] = await app.db.select({ n: sql<number>`count(*)::int` }).from(s.opportunityAttachments).where(and(eq(s.opportunityAttachments.opportunityId, o.id), isNull(s.opportunityAttachments.deletedAt), sql`${s.opportunityAttachments.kind} <> 'email'`));
-      const publico = o.segment === 'governamental';
+      // natureza da conta decide (cliente público = contrato público, órgão contratante preenchido); licitação e ata também são públicas
+      const publico = natureOf(o) === 'publica' || o.saleKind === 'licitacao' || o.saleKind === 'adesao_ata';
       // mais da negociação e da conta: filial, responsáveis do último contrato do cliente, relatório de medição da conta
       const [oppMore] = await app.db.select({ branchId: s.opportunities.branchId, arpId: s.opportunities.arpId }).from(s.opportunities).where(eq(s.opportunities.id, o.id));
       const [lastContract] = await app.db.select({ id: s.contracts.id, csmId: s.contracts.csmId, operationalOwnerId: s.contracts.operationalOwnerId, adminOwnerId: s.contracts.adminOwnerId, currentVersion: s.contracts.currentVersion })
@@ -237,7 +241,7 @@ export const contractRoutes = [
       if (serviceType) extra.push('Tipo de serviço (telecom)');
       return {
         opportunity: { id: o.id, code: o.code, stage: o.stage, title: o.title, wonAt: o.wonAt, contactId: o.contactId, customerId: o.customerId },
-        client: { name: o.contactName, document: o.document, segment: o.segment, email: o.email, phone: o.phone, address: addr ?? null },
+        client: { name: o.contactName, document: o.document, segment: o.segment, nature: natureOf(o), email: o.email, phone: o.phone, address: addr ?? null },
         /** o que vem da negociação e o que passa ao cadastrar (contatos e anexos) */
         imported: [...(items.length ? [`${items.length} produto(s)/serviço(s)`] : []), ...sug.imported, ...extra],
         carries: { people: people.length, documents: docs?.n ?? 0 },
@@ -302,8 +306,11 @@ export const contractRoutes = [
         oppOwnerId = o.ownerId;
       }
       if (!contactId) throw unprocessable('Informe a oportunidade ou o cliente.', [{ path: 'contactId', message: 'Obrigatório' }]);
-      const [contact] = await app.db.select({ id: s.contacts.id }).from(s.contacts).where(and(eq(s.contacts.id, contactId), eq(s.contacts.tenantId, auth.tenantId))).limit(1);
+      const [contact] = await app.db.select({ id: s.contacts.id, name: s.contacts.name }).from(s.contacts).where(and(eq(s.contacts.id, contactId), eq(s.contacts.tenantId, auth.tenantId))).limit(1);
       if (!contact) throw unprocessable('Cliente inválido.');
+      // contrato público sem órgão informado: o órgão contratante é a própria conta
+      if (body.kind === 'publico') body.version.publicTerms = { agency: null, processNumber: null, modality: null, commitmentNote: null, budgetLine: null, extensionMaxMonths: null, ...(body.version.publicTerms ?? {}) };
+      if (body.kind === 'publico' && !body.version.publicTerms?.agency?.trim()) body.version.publicTerms = { ...body.version.publicTerms!, agency: contact.name };
       if (!customerId) customerId = (await app.db.select({ id: s.customers.id }).from(s.customers).where(eq(s.customers.contactId, contactId)).limit(1))[0]?.id ?? null;
       if (level(auth, 'contratos') === 'proprio' && body.commercialOwnerId !== auth.userId && !canManage(auth)) throw forbidden('No nível Próprio, o responsável comercial é você.');
       await assertUsers(app.db, auth, [body.commercialOwnerId, body.operationalOwnerId, body.csmId, body.adminOwnerId]);

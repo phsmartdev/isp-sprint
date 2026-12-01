@@ -1,7 +1,7 @@
 /** Relatório mensal na ficha do contrato: o que foi combinado e o que já foi enviado (inclusão na rotina e lembretes). */
 import { useSectors } from '../../lib/hooks';
 import { useQuery } from '@tanstack/react-query';
-import { REPORT_CHANNEL_LABELS, REPORT_MESSAGE_LABELS, sectorLabel, nextReportDue, type ReportChannel, type ReportMessageKind, type ReportTerms } from '@isp/domain';
+import { REPORT_CHANNEL_LABELS, REPORT_MESSAGE_LABELS, sectorLabel, nextReportDue, reportKindsLabel, type ReportChannel, type ReportMessageKind, type ReportTerms } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtDate, fmtDateTime } from '../../lib/format';
 import { useLookups } from '../../lib/hooks';
@@ -10,11 +10,12 @@ import { Chip, LoadingRows } from '../../components/ui/primitives';
 export function ReportTermsText({ t }: { t: ReportTerms | null | undefined }) {
   const sectorList = useSectors().items;
   const lookups = useLookups();
-  if (!t?.required) return <>Não exige</>;
+  if (!t?.required) return <>Não exige relatório técnico nem de medição</>;
   const who = lookups.data?.users.find((u) => u.id === t.validatorId)?.name;
   const today = new Date().toISOString().slice(0, 10);
   return (
     <>
+      <span className="block font-semibold text-ink">{(() => { const l = reportKindsLabel(t); return l.charAt(0).toUpperCase() + l.slice(1); })()}</span>
       Setor {t.sector ? sectorLabel(t.sector, sectorList) : '—'} · até o dia {t.dueDay ?? '—'}
       <span className="block text-sm text-muted">Valida: {who ?? '—'} · {t.alertDaysBefore != null ? `alerta ${t.alertDaysBefore} dia(s) antes` : 'sem alerta antes'}{t.dueDay ? ` · próximo ${fmtDate(nextReportDue(t.dueDay, today))}` : ''}</span>
     </>

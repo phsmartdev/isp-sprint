@@ -37,15 +37,24 @@ const SORTS = {
   stage: s.opportunities.stage,
 } as const;
 
+/** Filtro avançado: conta, solicitante (quem abriu), nome do deal, produto e qual data o período filtra. */
+const ADVANCED = {
+  contactId: z.string().uuid().optional(),
+  createdBy: z.string().uuid().optional(),
+  title: z.string().trim().max(100).optional(),
+  product: z.string().trim().max(100).optional(),
+  dateField: z.enum(['criacao', 'fechamento', 'movimentacao', 'proxima_acao']).optional(),
+};
 const FilterQuery = z.object({
   q: z.string().trim().max(100).optional(),
   ownerId: z.union([z.string().uuid(), z.literal('me')]).optional(),
   sourceId: z.string().uuid().optional(),
   planId: z.string().uuid().optional(),
   pipelineId: z.string().uuid().optional(),
-  /** período de criação da oportunidade (dia no fuso de São Paulo) */
+  /** período (dia no fuso de São Paulo) da data escolhida em `dateField` (padrão: criação) */
   from: z.string().date().optional(),
   to: z.string().date().optional(),
+  ...ADVANCED,
   /** Kanban: colunas em aberto (padrão), de venda fechada, de perdidas ou todas */
   status: z.enum(['abertas', 'pausadas', 'ganhas', 'perdidas', 'todas']).default('abertas'),
 });
@@ -53,7 +62,8 @@ const FilterQuery = z.object({
 const OPEN = sql`${s.opportunities.stage} not in ('ganha','perdida')`;
 const PAUSED = sql`${s.opportunities.pausedAt} is not null and (${s.opportunities.pausedUntil} is null or ${s.opportunities.pausedUntil} >= current_date)`;
 
-function filters(auth: AuthContext, f: { q?: string; ownerId?: string; sourceId?: string; planId?: string; pipelineId?: string; from?: string; to?: string }) {
+type AdvancedFilter = { contactId?: string; createdBy?: string; title?: string; product?: string; dateField?: 'criacao' | 'fechamento' | 'movimentacao' | 'proxima_acao' };
+function filters(auth: AuthContext, f: { q?: string; ownerId?: string; sourceId?: string; planId?: string; pipelineId?: string; from?: string; to?: string } & AdvancedFilter) {
   const where: SQL[] = [oppVisibility(auth)];
   if (f.q) {
     const term = `%${f.q.replace(/[%_\\]/g, '\\$&')}%`;
@@ -64,7 +74,13 @@ function filters(auth: AuthContext, f: { q?: string; ownerId?: string; sourceId?
   if (f.sourceId) where.push(eq(s.opportunities.sourceId, f.sourceId));
   if (f.planId) where.push(eq(s.opportunities.planId, f.planId));
   if (f.pipelineId) where.push(eq(s.opportunities.pipelineId, f.pipelineId));
-  const day = sql`(${s.opportunities.createdAt} at time zone 'America/Sao_Paulo')::date`;
+  const esc = (t: string) => `%${t.replace(/[%_\\]/g, '\\$&')}%`;
+  if (f.contactId) where.push(eq(s.opportunities.contactId, f.contactId));
+  if (f.createdBy) where.push(eq(s.opportunities.createdBy, f.createdBy));
+  if (f.title) where.push(ilike(s.opportunities.title, esc(f.title)));
+  if (f.product) where.push(sql`exists (select 1 from opportunity_items oi where oi.opportunity_id = ${s.opportunities.id} and oi.description ilike ${esc(f.product)})`);
+  const col = f.dateField === 'fechamento' ? sql`coalesce(${s.opportunities.wonAt}, ${s.opportunities.lostAt})` : f.dateField === 'movimentacao' ? sql`${s.opportunities.stageChangedAt}` : f.dateField === 'proxima_acao' ? sql`${s.opportunities.nextActionAt}` : sql`${s.opportunities.createdAt}`;
+  const day = sql`(${col} at time zone 'America/Sao_Paulo')::date`;
   if (f.from) where.push(sql`${day} >= ${f.from}::date`);
   if (f.to) where.push(sql`${day} <= ${f.to}::date`);
   return where;

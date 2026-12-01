@@ -4,7 +4,7 @@
  * Nada é encerrado sozinho: o sistema avisa, abre o processo e cria tarefas; pessoas validam.
  */
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { ALERT_LABELS, addDays, daysBetween, dueAlerts, fillSubject, type AlertKind, type ContractCommConfig, type ContractStage, type DueAlert } from '@isp/domain';
+import { ALERT_LABELS, addDays, daysBetween, dueAlerts, fillSubject, reportKindsLabel, type AlertKind, type ContractCommConfig, type ContractStage, type DueAlert } from '@isp/domain';
 import { publicLink } from './alerts';
 import { zapiCfg } from './contractNotify';
 import { sendZapiText, waPhone } from './whatsapp';
@@ -198,7 +198,7 @@ async function act(db: DbOrTx, config: Config, c: ContractRow, a: DueAlert, cfg:
     case 'relatorio_mensal': {
       const t = sum.v.reportTerms;
       const people = t?.sector ? await sectorOwners(db, c.tenantId, [t.sector], [c.commercialOwnerId]) : [];
-      await taskFor(people, `Enviar relatório mensal: contrato ${sum.v.number} – ${client}`, `Prazo de envio ${when}. Depois do envio, quem valida confere o relatório.\n\n${sum.text}`, a.dueAt, 'alta');
+      await taskFor(people, `Enviar ${reportKindsLabel(t)}: contrato ${sum.v.number} – ${client}`, `Prazo de envio ${when}. Depois do envio, quem valida confere o relatório.\n\n${sum.text}`, a.dueAt, 'alta');
       if (!ch.has('email') && !ch.has('whatsapp')) { detail = `Relatório mensal com prazo ${when}. Lembrete desligado na parametrização da comunicação.`; break; }
       const r = await sendReportMessage(db, config, c, 'lembrete', a.cycleKey, today);
       detail = `Relatório mensal com prazo ${when}.${'skipped' in r && r.skipped === 'sem_modelo' ? ' Modelo de lembrete não configurado: só a tarefa foi criada.' : ` ${r.sent} aviso(s) enviado(s).`}`;

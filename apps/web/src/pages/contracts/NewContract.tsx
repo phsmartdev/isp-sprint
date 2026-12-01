@@ -9,15 +9,16 @@ import { useAuth } from '../../auth/AuthProvider';
 import { Breadcrumb, Button, EmptyState, ErrorState, Input, LoadingRows, Notice } from '../../components/ui/primitives';
 import { ContractForm, formFrom, payloadOf, type FormState } from '../../features/contracts/ContractForm';
 import { errMsg, type Version } from '../../features/contracts/shared';
+import { natureOf } from '@isp/domain';
 
 type Prefill = {
   opportunity: { id: string; code: number; title: string; stage: string; contactId: string };
-  client: { name: string; document: string | null; segment: string; email: string | null; phone: string | null; address: { street: string | null; number: string | null; district: string | null; city: string | null; state: string | null; postalCode: string | null } | null };
+  client: { name: string; document: string | null; segment: string; nature?: 'publica' | 'privada'; email: string | null; phone: string | null; address: { street: string | null; number: string | null; district: string | null; city: string | null; state: string | null; postalCode: string | null } | null };
   imported?: string[]; carries?: { people: number; documents: number };
   existingContractId: string | null; won: boolean;
-  suggestion: { kind: 'publico' | 'privado'; legalRegime: 'privado' | 'lei_14133'; commercialOwnerId: string; branchId?: string | null; csmId?: string | null; operationalOwnerId?: string | null; adminOwnerId?: string | null; version: Partial<Version> };
+  suggestion: { kind: 'publico' | 'privado'; legalRegime: 'privado' | 'lei_14133' | 'lei_13303'; commercialOwnerId: string; branchId?: string | null; csmId?: string | null; operationalOwnerId?: string | null; adminOwnerId?: string | null; version: Partial<Version> };
 };
-type Contact = { id: string; name: string; phone: string | null; email: string | null; segment: string };
+type Contact = { id: string; name: string; phone: string | null; email: string | null; segment: string; nature?: 'publica' | 'privada' | null };
 
 export function NewContractPage() {
   const nav = useNavigate();
@@ -75,13 +76,13 @@ export function NewContractPage() {
             <>
               <div className="relative max-w-md"><label htmlFor="nc-q" className="sr-only">Buscar cliente</label><Search className="pointer-events-none absolute left-3 top-3 h-5 w-5 text-muted" aria-hidden /><Input id="nc-q" className="h-12 pl-10" placeholder="Nome, telefone ou e-mail do cliente" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
               {found.data && (found.data.items.length ? (
-                <ul className="mt-2 max-w-md divide-y divide-line rounded-md border border-line">{found.data.items.map((c) => <li key={c.id}><button className="w-full px-3 py-2 text-left hover:bg-surface-2" onClick={() => { setContact(c); if (c.segment === 'governamental') setF((x) => ({ ...x, kind: 'publico', legalRegime: 'lei_14133' })); }}><span className="font-semibold text-ink">{c.name}</span><span className="block text-xs text-muted">{[c.phone, c.email].filter(Boolean).join(' · ')}</span></button></li>)}</ul>
+                <ul className="mt-2 max-w-md divide-y divide-line rounded-md border border-line">{found.data.items.map((c) => <li key={c.id}><button className="w-full px-3 py-2 text-left hover:bg-surface-2" onClick={() => { setContact(c); setF((x) => (natureOf(c) === 'publica' ? { ...x, kind: 'publico', legalRegime: x.legalRegime === 'privado' ? 'lei_14133' : x.legalRegime, agency: x.agency.trim() ? x.agency : c.name } : { ...x, kind: 'privado', legalRegime: 'privado' })); }}><span className="font-semibold text-ink">{c.name}</span><span className="block text-xs text-muted">{[c.phone, c.email].filter(Boolean).join(' · ')}</span></button></li>)}</ul>
               ) : <div className="mt-2 max-w-md"><EmptyState title="Nenhum cliente encontrado" description="Cadastre o cliente em Clientes ou parta da oportunidade fechada." /></div>)}
             </>
           )}
         </section>
       )}
-      <ContractForm value={f} contactId={p?.opportunity.contactId ?? contact?.id ?? null} onChange={(x) => setF((cur) => ({ ...cur, ...x }))} />
+      <ContractForm value={f} contactId={p?.opportunity.contactId ?? contact?.id ?? null} accountName={p?.client.name ?? contact?.name ?? null} accountNature={p ? p.client.nature ?? null : contact ? natureOf(contact) : null} onChange={(x) => setF((cur) => ({ ...cur, ...x }))} />
       <div className="sticky bottom-0 mt-4 flex items-center justify-end gap-2 border-t border-line bg-bg/95 py-3 backdrop-blur">
         {error && <p role="alert" className="mr-auto max-w-xl text-sm font-semibold text-danger">{error}</p>}
         <Button onClick={() => nav(-1)}>Cancelar</Button>

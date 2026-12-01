@@ -2,7 +2,7 @@ import { and, desc, eq, ilike, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { ContactCreate, CustomerListQuery } from '@isp/shared';
-import { onlyDigits, SEGMENTS } from '@isp/domain';
+import { natureOf, onlyDigits, SEGMENTS } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { notFound, unprocessable, forbidden } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -95,7 +95,7 @@ export const contactRoutes = [
     query: z.object({ q: z.string().trim().min(2).max(100) }),
     handler: async ({ app, auth, query }) => {
       const rows = await app.db
-        .select({ id: s.contacts.id, name: s.contacts.name, phone: s.contacts.phone, email: s.contacts.email, segment: s.contacts.segment, customerId: s.customers.id, lifecycle: s.customers.lifecycle, externalId: s.customers.externalId })
+        .select({ id: s.contacts.id, name: s.contacts.name, phone: s.contacts.phone, email: s.contacts.email, segment: s.contacts.segment, nature: s.contacts.nature, customerId: s.customers.id, lifecycle: s.customers.lifecycle, externalId: s.customers.externalId })
         .from(s.contacts)
         .leftJoin(s.customers, eq(s.customers.contactId, s.contacts.id))
         .where(and(readScope(auth), or(ilike(s.contacts.name, like(query.q)), ilike(s.contacts.phone, like(query.q)), ilike(s.contacts.email, like(query.q)), eq(s.customers.externalId, query.q))))
@@ -117,11 +117,11 @@ export const contactRoutes = [
       await assertAssignableUser(app.db, auth, 'clientes', ownerId);
       const [c] = await app.db
         .insert(s.contacts)
-        .values({ tenantId: auth.tenantId, name: body.name, phone: body.phone, email: body.email, segment: body.segment, city: body.city, ownerId, createdBy: auth.userId })
+        .values({ tenantId: auth.tenantId, name: body.name, phone: body.phone, email: body.email, segment: body.segment, city: body.city, nature: natureOf(body), ownerId, createdBy: auth.userId })
         .returning();
       await audit(app.db, req, { action: 'contact.create', entityType: 'contact', entityId: c!.id });
       reply.code(201);
-      return { id: c!.id, name: c!.name, phone: c!.phone, email: c!.email, segment: c!.segment };
+      return { id: c!.id, name: c!.name, phone: c!.phone, email: c!.email, segment: c!.segment, nature: c!.nature };
     },
   }),
 

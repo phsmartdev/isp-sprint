@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { NatureField, type Nature } from '../features/accounts/NatureField';
 import { useNavigate } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
@@ -47,6 +48,7 @@ function LeadForm({ lead, onDone }: { lead?: Lead; onDone: () => void }) {
     nextAction: lead?.nextAction ?? '',
     nextActionAt: isoToLocalInput(lead?.nextActionAt),
     notes: lead?.notes ?? '',
+    nature: '' as Nature | '',
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = (k: keyof typeof form, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
@@ -57,6 +59,7 @@ function LeadForm({ lead, onDone }: { lead?: Lead; onDone: () => void }) {
       const body: Record<string, unknown> = {
         name: form.name, phone: form.phone || null, email: form.email || null, segment: form.segment, city: form.city || null, channel: form.channel || null,
         sourceId: form.sourceId || null, campaignId: form.campaignId || null, interests: form.interests, nextAction: form.nextAction || null, nextActionAt: localInputToIso(form.nextActionAt), notes: form.notes || null,
+        ...(form.nature ? { nature: form.nature } : {}),
       };
       if (canAssign || !lead) body.ownerId = form.ownerId || null;
       if (lead) {
@@ -82,7 +85,7 @@ function LeadForm({ lead, onDone }: { lead?: Lead; onDone: () => void }) {
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['leads'] }); nav(`/opportunities/${r.opportunityId}`); },
     onError: (e) => toast({ tone: 'error', message: (e as Error).message }),
   });
-  const submit = (e: FormEvent) => { e.preventDefault(); if (save.isPending) return; setErrors({}); save.mutate({}); };
+  const submit = (e: FormEvent) => { e.preventDefault(); if (save.isPending) return; if (!lead && !form.nature) { setErrors({ nature: 'Escolha se o cliente é público ou privado' }); return; } setErrors({}); save.mutate({}); };
 
   return (
     <form id="lead-form" onSubmit={submit} className="space-y-4" noValidate>
@@ -92,7 +95,8 @@ function LeadForm({ lead, onDone }: { lead?: Lead; onDone: () => void }) {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <FormField label="Telefone / WhatsApp" htmlFor="lf-phone" error={errors.phone}><Input id="lf-phone" inputMode="tel" value={form.phone} onChange={(e) => set('phone', e.target.value)} /></FormField>
         <FormField label="E-mail" htmlFor="lf-email" error={errors.email}><Input id="lf-email" type="email" value={form.email} onChange={(e) => set('email', e.target.value)} /></FormField>
-        <FormField label="Segmento" htmlFor="lf-seg"><Select id="lf-seg" value={form.segment} onChange={(e) => set('segment', e.target.value)}>{SEGMENTS.map((s) => <option key={s} value={s}>{SEGMENT_LABELS[s]}</option>)}</Select></FormField>
+        {!lead && <div className="sm:col-span-2"><NatureField id="lf-nature" value={form.nature} error={errors.nature} onChange={(v) => set('nature', v)} /></div>}
+        <FormField label="Segmento" htmlFor="lf-seg"><Select id="lf-seg" value={form.segment} onChange={(e) => { set('segment', e.target.value); if (e.target.value === 'governamental') set('nature', 'publica'); }}>{SEGMENTS.map((s) => <option key={s} value={s}>{SEGMENT_LABELS[s]}</option>)}</Select></FormField>
         <FormField label="Cidade" htmlFor="lf-city"><Input id="lf-city" value={form.city} onChange={(e) => set('city', e.target.value)} placeholder="Ex.: Aracaju" /></FormField>
         <FormField label="Canal" htmlFor="lf-channel"><Select id="lf-channel" value={form.channel} onChange={(e) => set('channel', e.target.value)}><option value="">Não informado</option>{CHANNELS.map((c) => <option key={c}>{c}</option>)}</Select></FormField>
         <FormField label="Origem" htmlFor="lf-source"><Select id="lf-source" value={form.sourceId} onChange={(e) => set('sourceId', e.target.value)}><option value="">Não informada</option>{lookups.data?.sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></FormField>

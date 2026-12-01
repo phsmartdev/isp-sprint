@@ -8,7 +8,7 @@ import { AlertTriangle, ClipboardPaste, Download, FileSpreadsheet, Plus, Trash2 
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { Modal } from '../../components/ui/overlay';
-import { BILLING_TYPES, BILLING_TYPE_HINTS, BILLING_TYPE_LABELS, type BillingType, LEGAL_REFERENCE_MONTHS, LEGAL_REGIME_LABELS, LEGAL_REGIMES, addMonths, addDays, contractValuesFromItems, parseContractItemsTable, type ContractItemDraft, CONTRACT_ITEM_KINDS, CONTRACT_ITEM_KIND_LABELS, itemKindOf, type ContractItemKind, endFromTerm, toCents, SECTORS, SECTOR_LABELS, type LegalRegime, type ReportTerms, type Sector } from '@isp/domain';
+import { BILLING_TYPES, BILLING_TYPE_HINTS, BILLING_TYPE_LABELS, type BillingType, LEGAL_REFERENCE_MONTHS, LEGAL_REGIME_LABELS, LEGAL_REGIMES, addMonths, addDays, contractValuesFromItems, parseContractItemsTable, type ContractItemDraft, CONTRACT_ITEM_KINDS, CONTRACT_ITEM_KIND_LABELS, itemKindOf, type ContractItemKind, endFromTerm, toCents, SECTORS, SECTOR_LABELS, type LegalRegime, type ReportTerms, type Sector, reportKinds } from '@isp/domain';
 import { useLookups } from '../../lib/hooks';
 import { fmtBRL, fmtDate } from '../../lib/format';
 import { Button, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
@@ -19,7 +19,7 @@ export type FormState = {
   kind: 'privado' | 'publico'; billingType: BillingType; initialBalance: string; legalRegime: LegalRegime; commercialOwnerId: string; operationalOwnerId: string; csmId: string; adminOwnerId: string; legalLimitAt: string; nextAction: string; nextActionAt: string; branchId: string; renewalClause: string;
   number: string; object: string; signedAt: string; startAt: string; termMonths: string; endAt: string; activationAt: string; billingStartAt: string; renewalAt: string;
   items: ItemRow[]; monthly: string; total: string; monthlyAuto: boolean; totalAuto: boolean; billingDay: string; billingTerms: string;
-  hasReport: boolean; rSector: string; rValidator: string; rDueDay: string; rAlertDays: string;
+  hasReport: boolean; rTechnical: boolean; rMeasurement: boolean; rSector: string; rValidator: string; rDueDay: string; rAlertDays: string;
   hasGuarantee: boolean; gType: string; gAmount: string; gInsurer: string; gPolicy: string; gExpires: string; gRenewal: string;
   agency: string; processNumber: string; modality: string; commitmentNote: string; budgetLine: string; extensionMax: string;
   adjustmentIndex: string; adjustmentBaseDate: string; adjustmentRule: string; specialConditions: string; reason: string;
@@ -37,7 +37,7 @@ export function formFrom(h: Partial<{ kind: 'privado' | 'publico'; billingType: 
     monthly: dec(v.monthlyCents ?? null), total: dec(v.totalCents ?? null),
     // automático quando vazio ou igual ao cálculo pelos itens; valor diferente informado à mão continua manual
     ...(() => { const c = contractValuesFromItems(v.items ?? [], v.termMonths ?? null); return { monthlyAuto: v.monthlyCents == null || v.monthlyCents === c.monthlyCents, totalAuto: v.totalCents == null || v.totalCents === c.totalCents }; })(), billingDay: v.billingDay ? String(v.billingDay) : '', billingTerms: v.billingTerms ?? '',
-    hasReport: !!v.reportTerms?.required, rSector: v.reportTerms?.sector ?? '', rValidator: v.reportTerms?.validatorId ?? '', rDueDay: v.reportTerms?.dueDay ? String(v.reportTerms.dueDay) : '', rAlertDays: v.reportTerms?.alertDaysBefore != null ? String(v.reportTerms.alertDaysBefore) : '',
+    hasReport: !!v.reportTerms?.required, ...(() => { const k = reportKinds(v.reportTerms); return { rTechnical: k.technical, rMeasurement: k.measurement }; })(), rSector: v.reportTerms?.sector ?? '', rValidator: v.reportTerms?.validatorId ?? '', rDueDay: v.reportTerms?.dueDay ? String(v.reportTerms.dueDay) : '', rAlertDays: v.reportTerms?.alertDaysBefore != null ? String(v.reportTerms.alertDaysBefore) : '',
     hasGuarantee: !!g, gType: g?.type ?? '', gAmount: dec(g?.amountCents ?? null), gInsurer: g?.insurer ?? '', gPolicy: g?.policy ?? '', gExpires: g?.expiresAt ?? '', gRenewal: g?.renewalAt ?? '',
     agency: p?.agency ?? '', processNumber: p?.processNumber ?? '', modality: p?.modality ?? '', commitmentNote: p?.commitmentNote ?? '', budgetLine: p?.budgetLine ?? '', extensionMax: p?.extensionMaxMonths ? String(p.extensionMaxMonths) : '',
     adjustmentIndex: v.adjustmentIndex ?? '', adjustmentBaseDate: v.adjustmentBaseDate ?? '', adjustmentRule: v.adjustmentRule ?? '', specialConditions: v.specialConditions ?? '', reason: '',
@@ -64,10 +64,11 @@ export function payloadOf(f: FormState, opts: { allowNoService?: boolean } = {})
   if (!f.totalAuto && f.total.trim() && totalCents === null) throw new Error('Valor global inválido.');
   const guarantee: Guarantee | null = f.hasGuarantee ? { type: f.gType.trim() || 'Seguro-garantia', amountCents: f.gAmount.trim() ? toCents(f.gAmount) : null, insurer: nul(f.gInsurer), policy: nul(f.gPolicy), expiresAt: nul(f.gExpires), renewalAt: nul(f.gRenewal) } : null;
   const publicTerms: PublicTerms | null = f.kind === 'publico' ? { agency: nul(f.agency), processNumber: nul(f.processNumber), modality: nul(f.modality), commitmentNote: nul(f.commitmentNote), budgetLine: nul(f.budgetLine), extensionMaxMonths: f.extensionMax ? Number(f.extensionMax) : null } : null;
-  if (f.hasReport && (!f.rSector || !f.rValidator || !f.rDueDay)) throw new Error('Relatório mensal: informe o setor responsável pelo envio, quem valida e o dia do envio.');
-  const reportTerms: ReportTerms = f.hasReport
-    ? { required: true, sector: f.rSector as Sector, validatorId: f.rValidator, dueDay: Number(f.rDueDay), alertDaysBefore: f.rAlertDays.trim() === '' ? null : Number(f.rAlertDays) }
-    : { required: false, sector: null, validatorId: null, dueDay: null, alertDaysBefore: null };
+  const needsReport = f.rTechnical || f.rMeasurement;
+  if (needsReport && (!f.rSector || !f.rValidator || !f.rDueDay)) throw new Error('Relatórios: informe o setor responsável pelo envio, quem valida e o dia do envio.');
+  const reportTerms: ReportTerms = needsReport
+    ? { required: true, technical: f.rTechnical, measurement: f.rMeasurement, sector: f.rSector as Sector, validatorId: f.rValidator, dueDay: Number(f.rDueDay), alertDaysBefore: f.rAlertDays.trim() === '' ? null : Number(f.rAlertDays) }
+    : { required: false, technical: false, measurement: false, sector: null, validatorId: null, dueDay: null, alertDaysBefore: null };
   const dErr = deliveryErrors(f.delivery);
   if (dErr.length) throw new Error(`Endereços de entrega: ${dErr.slice(0, 3).join(' ')}`);
   if (!f.serviceType && !opts.allowNoService) throw new Error('Escolha o serviço do contrato.');
@@ -177,7 +178,7 @@ function Fieldset({ title, children, hint, disabled }: { title: string; children
   );
 }
 
-export function ContractForm({ value, onChange, editing, validated, contactId }: { value: FormState; onChange: (patch: Partial<FormState>) => void; editing?: boolean; validated?: boolean; contactId?: string | null }) {
+export function ContractForm({ value, onChange, editing, validated, contactId, accountName, accountNature }: { value: FormState; onChange: (patch: Partial<FormState>) => void; editing?: boolean; validated?: boolean; contactId?: string | null; /** conta do contrato: órgão contratante automático e natureza */ accountName?: string | null; accountNature?: 'publica' | 'privada' | null }) {
   const sectorList = useSectors().items;
   const lookups = useLookups();
   const f = value;
@@ -213,8 +214,8 @@ export function ContractForm({ value, onChange, editing, validated, contactId }:
         <FormField label="Tipo de contrato" htmlFor="cf-btype" hint={BILLING_TYPE_HINTS[f.billingType]}>
           <Select id="cf-btype" value={f.billingType} onChange={(e) => onChange({ billingType: e.target.value as BillingType })}>{BILLING_TYPES.map((t) => <option key={t} value={t}>{BILLING_TYPE_LABELS[t]}</option>)}</Select>
         </FormField>
-        <FormField label="Público ou privado" htmlFor="cf-kind">
-          <Select id="cf-kind" value={f.kind} onChange={(e) => onChange({ kind: e.target.value as FormState['kind'], legalRegime: e.target.value === 'privado' ? 'privado' : f.legalRegime === 'privado' ? 'lei_14133' : f.legalRegime })}>
+        <FormField label="Público ou privado" htmlFor="cf-kind" hint={accountNature ? `Definido pela conta (${accountNature === 'publica' ? 'pública' : 'privada'}).` : undefined}>
+          <Select id="cf-kind" value={f.kind} onChange={(e) => onChange({ kind: e.target.value as FormState['kind'], legalRegime: e.target.value === 'privado' ? 'privado' : f.legalRegime === 'privado' ? 'lei_14133' : f.legalRegime, ...(e.target.value === 'publico' && !f.agency.trim() && accountName ? { agency: accountName } : {}) })}>
             <option value="privado">Privado</option><option value="publico">Público</option>
           </Select>
         </FormField>
@@ -334,9 +335,16 @@ export function ContractForm({ value, onChange, editing, validated, contactId }:
       </fieldset>
 
       <fieldset className="rounded-md border border-line p-4">
-        <legend className="px-1 text-md font-bold text-ink">Envio de relatório</legend>
-        <label className="mb-3 flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={f.hasReport} onChange={(e) => onChange({ hasReport: e.target.checked })} />Necessário relatório mensal?</label>
-        {f.hasReport ? (
+        <legend className="px-1 text-md font-bold text-ink">Envio de relatórios</legend>
+        <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {([['rTechnical', 'Necessário relatório técnico?', 'Relatório técnico mensal do serviço (disponibilidade, chamados, desempenho).'], ['rMeasurement', 'Necessário relatório de medição?', 'Relatório de medição mensal (quantidades executadas para atesto e faturamento).']] as const).map(([k, label, hint]) => (
+            <label key={k} className={`flex cursor-pointer items-start gap-2 border px-3 py-2 text-sm ${f[k] ? 'border-primary bg-primary-soft' : 'border-line'}`}>
+              <input type="checkbox" className="mt-0.5 accent-primary" checked={f[k]} onChange={(e) => onChange({ [k]: e.target.checked, hasReport: e.target.checked || (k === 'rTechnical' ? f.rMeasurement : f.rTechnical) })} />
+              <span><span className="block font-semibold text-ink">{label}</span><span className="block text-xs text-muted">{hint}</span></span>
+            </label>
+          ))}
+        </div>
+        {f.rTechnical || f.rMeasurement ? (
           <>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <FormField label="Setor responsável pelo envio" htmlFor="cf-rsector" required>
@@ -352,19 +360,16 @@ export function ContractForm({ value, onChange, editing, validated, contactId }:
                 <Input id="cf-ralert" inputMode="numeric" placeholder="em aberto" value={f.rAlertDays} onChange={(e) => onChange({ rAlertDays: e.target.value.replace(/\D/g, '').slice(0, 2) })} />
               </FormField>
             </div>
-            <p className="mt-2 text-xs text-muted">Ao salvar, o setor e quem valida recebem o aviso de que o relatório entrou na rotina; depois, o lembrete chega antes de cada prazo. As mensagens (e-mail, WhatsApp e GLPI) são os modelos de Configurações → Comunicação de contratos → Relatório mensal.</p>
+            <p className="mt-2 text-xs text-muted">Ao salvar, o setor e quem valida recebem o aviso de que {f.rTechnical && f.rMeasurement ? 'os relatórios técnico e de medição entraram' : f.rMeasurement ? 'o relatório de medição entrou' : 'o relatório técnico entrou'} na rotina; depois, o lembrete chega antes de cada prazo. As mensagens (e-mail, WhatsApp e GLPI) são os modelos de Configurações → Comunicação de contratos → Relatório mensal.</p>
           </>
-        ) : <p className="text-xs text-muted">Sem relatório mensal: o contrato segue para salvar.</p>}
+        ) : <p className="text-xs text-muted">Sem relatório técnico nem de medição: o contrato segue para salvar.</p>}
       </fieldset>
 
       {f.kind === 'publico' && (
-        <Fieldset title="Contrato público">
-          <FormField label="Órgão contratante" htmlFor="cf-agency" required><Input id="cf-agency" value={f.agency} onChange={(e) => onChange({ agency: e.target.value })} /></FormField>
+        <Fieldset title="Contrato público" hint="Notas de empenho e dotação orçamentária são lançadas no Controle de Empenhos do contrato, uma ou várias por contrato.">
+          <FormField label="Órgão contratante" htmlFor="cf-agency" required hint={accountName && f.agency === accountName ? 'Preenchido com a conta (cliente público).' : undefined}><Input id="cf-agency" value={f.agency} onChange={(e) => onChange({ agency: e.target.value })} /></FormField>
           <FormField label="Processo administrativo" htmlFor="cf-proc"><Input id="cf-proc" value={f.processNumber} onChange={(e) => onChange({ processNumber: e.target.value })} /></FormField>
           <FormField label="Modalidade" htmlFor="cf-mod"><Input id="cf-mod" value={f.modality} onChange={(e) => onChange({ modality: e.target.value })} placeholder="Pregão eletrônico, dispensa..." /></FormField>
-          <FormField label="Nota de empenho" htmlFor="cf-emp"><Input id="cf-emp" value={f.commitmentNote} onChange={(e) => onChange({ commitmentNote: e.target.value })} /></FormField>
-          <FormField label="Dotação orçamentária" htmlFor="cf-dot"><Input id="cf-dot" value={f.budgetLine} onChange={(e) => onChange({ budgetLine: e.target.value })} /></FormField>
-          <FormField label="Prorrogação máxima prevista (meses)" htmlFor="cf-ext"><Input id="cf-ext" inputMode="numeric" value={f.extensionMax} onChange={(e) => onChange({ extensionMax: e.target.value.replace(/\D/g, '') })} /></FormField>
         </Fieldset>
       )}
 

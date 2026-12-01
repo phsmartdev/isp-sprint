@@ -251,6 +251,7 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
             <div>
               <p className="font-bold text-ink">{c.number}</p>
               <p className="text-xs text-muted">Exercício {c.fiscalYear} · emitido em {fmtDate(c.issuedOn)}{c.sourceName ? ` · ${c.sourceName}` : ''}</p>
+              {(c.budgetLine || c.notes) && <p className="text-xs text-text">{c.budgetLine ? `Dotação ${c.budgetLine}` : ''}{c.budgetLine && c.notes ? ' · ' : ''}{c.notes ?? ''}</p>}
               {!!c.substitui.length && <p className="text-xs text-primary">Reempenho de {c.substitui.map((x) => x.number).join(', ')}</p>}
               {!!c.reempenhadaEm.length && <p className="text-xs text-primary">Saldo suprimido ({money(c.suppressedV4)}) reempenhado em {c.reempenhadaEm.map((x) => x.number).join(', ')}</p>}
               {!c.reempenhadaEm.length && c.suppressedV4 > 0 && <p className="text-xs text-[#C2610C]">{money(c.suppressedV4)} suprimidos, sem NE nova vinculada</p>}
@@ -511,39 +512,81 @@ function LinesModal({ contractId, onClose }: { contractId: string; onClose: () =
   );
 }
 
+type NeDraft = { key: number; number: string; issuedOn: string; source: string; sourceId: string; budgetLine: string; notes: string; qtys: Record<string, { qty: string; code: string }> };
+
+/** Lançamento de empenho: uma ou várias NEs de uma vez, cada uma com todos os dados (número, emissão, fonte, dotação, observação e itens). */
 function CommitmentModal({ d, contractId, onClose }: { d: Data; contractId: string; onClose: () => void }) {
   const toast = useToast();
   const refresh = useRefresh(contractId);
-  const [v, setV] = useState({ number: '', issuedOn: d.today, source: '', sourceId: '' });
-  const [qtys, setQtys] = useState<Record<string, { qty: string; code: string }>>({});
-  const items = Object.entries(qtys).map(([lineId, x]) => ({ lineId, qty: parseNum(x.qty), code: x.code || null })).filter((x): x is { lineId: string; qty: number; code: string | null } => !!x.qty && x.qty > 0);
-  const total = items.reduce((a, x) => a + Math.round(x.qty * (d.lines.find((l) => l.id === x.lineId)?.price4 ?? 0)), 0);
-  const save = useMutation({ mutationFn: () => api(`/contracts/${contractId}/commitment-control/commitments`, { method: 'POST', body: { number: v.number.trim().toUpperCase(), issuedOn: v.issuedOn, ...(d.sources.length ? { sourceId: v.sourceId || null } : { source: v.source || null }), items } }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Empenho registrado' }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
-  const fillAll = () => setQtys(Object.fromEntries(d.lines.filter((l) => l.balance.toCommit4 > 0).map((l) => [l.id, { qty: String(l.balance.toCommit4 / 10_000).replace('.', ','), code: qtys[l.id]?.code ?? '' }])));
+  const blank = (key: number): NeDraft => ({ key, number: '', issuedOn: d.today, source: '', sourceId: '', budgetLine: '', notes: '', qtys: {} });
+  const [nes, setNes] = useState<NeDraft[]>([blank(1)]);
+  const [open, setOpen] = useState(1);
+  const set = (key: number, p: Partial<NeDraft>) => setNes((xs) => xs.map((x) => (x.key === key ? { ...x, ...p } : x)));
+  const itemsOf = (ne: NeDraft) => Object.entries(ne.qtys).map(([lineId, x]) => ({ lineId, qty: parseNum(x.qty), code: x.code || null })).filter((x): x is { lineId: string; qty: number; code: string | null } => !!x.qty && x.qty > 0);
+  const totalOf = (ne: NeDraft) => itemsOf(ne).reduce((a, x) => a + Math.round(x.qty * (d.lines.find((l) => l.id === x.lineId)?.price4 ?? 0)), 0);
+  const fyOf = (ne: NeDraft) => Number(/^(\d{4})NE/i.exec(ne.number.trim())?.[1]) || Number(ne.issuedOn.slice(0, 4)) || null;
+  // o que falta empenhar já descontando as NEs anteriores deste lançamento
+  const usedBefore = (key: number, lineId: string) => nes.filter((x) => x.key < key).reduce((a, x) => a + Math.round((parseNum(x.qtys[lineId]?.qty ?? '') ?? 0) * 10_000), 0);
+  const missing = (ne: NeDraft) => [!ne.number.trim() && 'número', !ne.issuedOn && 'data de emissão', !itemsOf(ne).length && 'itens', d.settings.allocation === 'rateio' && !ne.sourceId && 'fonte de receita'].filter(Boolean) as string[];
+  const problems = nes.map((ne) => ({ ne, m: missing(ne) })).filter((x) => x.m.length);
+  const total = nes.reduce((a, ne) => a + totalOf(ne), 0);
+  const save = useMutation({
+    mutationFn: () => api(`/contracts/${contractId}/commitment-control/commitments/batch`, { method: 'POST', body: { commitments: nes.map((ne) => ({ number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) })) } }),
+    onSuccess: () => { refresh(); toast({ tone: 'success', message: nes.length > 1 ? `${nes.length} empenhos registrados` : 'Empenho registrado' }); onClose(); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  const fillAll = (ne: NeDraft) => set(ne.key, { qtys: Object.fromEntries(d.lines.map((l) => [l, Math.max(0, l.balance.toCommit4 - usedBefore(ne.key, l.id))] as const).filter(([, q]) => q > 0).map(([l, q]) => [l.id, { qty: String(q / 10_000).replace('.', ','), code: ne.qtys[l.id]?.code ?? '' }])) });
+  const add = () => { const key = Math.max(...nes.map((x) => x.key)) + 1; setNes((xs) => [...xs, blank(key)]); setOpen(key); };
   return (
-    <Modal open onClose={onClose} size="xl" title="Registrar empenho (NE)" footer={<><span className="mr-auto text-sm">Valor da NE: <b className="num">{money(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!v.number.trim() || !items.length || (d.settings.allocation === 'rateio' && !v.sourceId)} loading={save.isPending} onClick={() => save.mutate()}>Registrar</Button></>}>
-      <div className="mb-3 grid gap-3 sm:grid-cols-3">
-        <FormField label="Nº da NE" htmlFor="ne-n" hint="Ex.: 2026NE002244 (o ano vira o exercício)"><Input id="ne-n" value={v.number} onChange={(e) => setV({ ...v, number: e.target.value })} /></FormField>
-        <FormField label="Data de emissão" htmlFor="ne-d"><Input id="ne-d" type="date" value={v.issuedOn} onChange={(e) => setV({ ...v, issuedOn: e.target.value })} /></FormField>
-        {d.sources.length ? (
-          <FormField label={d.settings.allocation === 'rateio' ? 'Fonte de receita (obrigatória no rateio)' : 'Fonte de receita'} htmlFor="ne-s"><Select id="ne-s" value={v.sourceId} onChange={(e) => setV({ ...v, sourceId: e.target.value })}><option value="">—</option>{d.sources.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></FormField>
-        ) : <FormField label="Fonte de receita (opcional)" htmlFor="ne-s" hint="Opcional: de onde sai o recurso do empenho"><Input id="ne-s" value={v.source} onChange={(e) => setV({ ...v, source: e.target.value })} placeholder="Ex.: Educação estadual" /></FormField>}
+    <Modal open onClose={onClose} size="xl" title={nes.length > 1 ? `Registrar ${nes.length} empenhos (NE)` : 'Registrar empenho (NE)'}
+      footer={<><span className="mr-auto text-sm">{nes.length > 1 ? `${nes.length} notas · ` : ''}Valor: <b className="num">{money(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!!problems.length} title={problems.length ? `Falta: ${problems.map((p) => `${p.ne.number || `NE ${nes.indexOf(p.ne) + 1}`} (${p.m.join(', ')})`).join('; ')}` : undefined} loading={save.isPending} onClick={() => save.mutate()}>{nes.length > 1 ? 'Registrar todos' : 'Registrar'}</Button></>}>
+      <p className="mb-3 text-sm text-muted">Informe tudo da nota de uma vez: número, emissão, fonte, dotação, observação e os itens que ela cobre. O contrato aceita várias notas de empenho; use “Adicionar outra NE” para lançar mais de uma agora.</p>
+      <div className="space-y-3">
+        {nes.map((ne, i) => {
+          const isOpen = open === ne.key;
+          const m = missing(ne);
+          return (
+            <section key={ne.key} className={clsx('border', isOpen ? 'border-primary' : 'border-line')}>
+              <header className="flex flex-wrap items-center justify-between gap-2 bg-surface-2 px-3 py-2">
+                <button type="button" className="min-w-0 flex-1 text-left" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? 0 : ne.key)}>
+                  <span className="font-bold text-ink">{ne.number.trim().toUpperCase() || `Nota ${i + 1}`}</span>
+                  <span className="ml-2 text-xs text-muted">{fyOf(ne) ? `exercício ${fyOf(ne)} · ` : ''}{itemsOf(ne).length} item(ns) · <span className="num">{money(totalOf(ne))}</span>{m.length ? <span className="text-[#C2610C]"> · falta {m.join(', ')}</span> : ''}</span>
+                </button>
+                {nes.length > 1 && <Button size="sm" variant="ghost" aria-label={`Tirar ${ne.number || `nota ${i + 1}`}`} onClick={() => setNes((xs) => xs.filter((x) => x.key !== ne.key))}>Tirar</Button>}
+              </header>
+              {isOpen && (
+                <div className="p-3">
+                  <div className="mb-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <FormField label="Nº da NE" htmlFor={`ne-n-${ne.key}`} required hint="Ex.: 2026NE002244 (o ano vira o exercício)"><Input id={`ne-n-${ne.key}`} value={ne.number} onChange={(e) => set(ne.key, { number: e.target.value })} /></FormField>
+                    <FormField label="Data de emissão" htmlFor={`ne-d-${ne.key}`} required><Input id={`ne-d-${ne.key}`} type="date" value={ne.issuedOn} onChange={(e) => set(ne.key, { issuedOn: e.target.value })} /></FormField>
+                    {d.sources.length ? (
+                      <FormField label={d.settings.allocation === 'rateio' ? 'Fonte de receita (obrigatória no rateio)' : 'Fonte de receita'} htmlFor={`ne-s-${ne.key}`}><Select id={`ne-s-${ne.key}`} value={ne.sourceId} onChange={(e) => set(ne.key, { sourceId: e.target.value })}><option value="">—</option>{d.sources.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></FormField>
+                    ) : <FormField label="Fonte de receita" htmlFor={`ne-s-${ne.key}`} hint="De onde sai o recurso do empenho"><Input id={`ne-s-${ne.key}`} value={ne.source} onChange={(e) => set(ne.key, { source: e.target.value })} placeholder="Ex.: Educação estadual" /></FormField>}
+                    <FormField label="Dotação orçamentária" htmlFor={`ne-b-${ne.key}`}><Input id={`ne-b-${ne.key}`} value={ne.budgetLine} onChange={(e) => set(ne.key, { budgetLine: e.target.value })} placeholder="Ex.: 12.361.0001.2001 3.3.90.39" /></FormField>
+                    <FormField label="Observação" htmlFor={`ne-o-${ne.key}`} className="sm:col-span-2"><Input id={`ne-o-${ne.key}`} maxLength={500} value={ne.notes} onChange={(e) => set(ne.key, { notes: e.target.value })} placeholder="Ex.: empenho estimativo do 1º semestre" /></FormField>
+                  </div>
+                  <div className="mb-2 flex flex-wrap items-center gap-2"><Button size="sm" variant="ghost" onClick={() => fillAll(ne)}>Preencher com o que falta empenhar</Button><span className="text-xs text-muted">Informe a quantidade coberta e o código do item na nota.</span></div>
+                  <div className="max-h-[40vh] overflow-auto border border-line">
+                    <table className="w-full min-w-[560px] text-sm">
+                      <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="px-2 py-1.5">Item</th><th className="px-2 py-1.5">Especificação</th><th className="px-2 py-1.5 text-right">Falta empenhar</th><th className="w-28 px-2 py-1.5">Qtde na NE</th><th className="w-32 px-2 py-1.5">Código na NE</th></tr></thead>
+                      <tbody>{d.lines.map((l) => (
+                        <tr key={l.id} className="border-t border-line">
+                          <td className="px-2 py-1.5 font-semibold">{l.itemNumber}</td>
+                          <td className="max-w-[340px] px-2 py-1.5"><span className="line-clamp-1" title={l.description}>{l.description}</span></td>
+                          <td className="num px-2 py-1.5 text-right">{qty(Math.max(0, l.balance.toCommit4 - usedBefore(ne.key, l.id)))} {l.unit}</td>
+                          <td className="px-2 py-1.5"><Input aria-label={`Qtde NE item ${l.itemNumber}`} inputMode="decimal" className="num h-8 text-right" value={ne.qtys[l.id]?.qty ?? ''} onChange={(e) => set(ne.key, { qtys: { ...ne.qtys, [l.id]: { qty: e.target.value, code: ne.qtys[l.id]?.code ?? '' } } })} /></td>
+                          <td className="px-2 py-1.5"><Input aria-label={`Código NE item ${l.itemNumber}`} className="h-8" value={ne.qtys[l.id]?.code ?? ''} onChange={(e) => set(ne.key, { qtys: { ...ne.qtys, [l.id]: { qty: ne.qtys[l.id]?.qty ?? '', code: e.target.value } } })} placeholder="460233-1" /></td>
+                        </tr>
+                      ))}</tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </section>
+          );
+        })}
       </div>
-      <div className="mb-2 flex items-center gap-2"><Button size="sm" variant="ghost" onClick={fillAll}>Preencher com o que falta empenhar</Button><span className="text-xs text-muted">Informe a quantidade coberta e o código do item na nota.</span></div>
-      <div className="max-h-[50vh] overflow-auto border border-line">
-        <table className="w-full text-sm">
-          <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="px-2 py-1.5">Item</th><th className="px-2 py-1.5">Especificação</th><th className="px-2 py-1.5 text-right">Falta empenhar</th><th className="w-28 px-2 py-1.5">Qtde na NE</th><th className="w-32 px-2 py-1.5">Código na NE</th></tr></thead>
-          <tbody>{d.lines.map((l) => (
-            <tr key={l.id} className="border-t border-line">
-              <td className="px-2 py-1.5 font-semibold">{l.itemNumber}</td>
-              <td className="max-w-[340px] px-2 py-1.5"><span className="line-clamp-1" title={l.description}>{l.description}</span></td>
-              <td className="num px-2 py-1.5 text-right">{qty(l.balance.toCommit4)} {l.unit}</td>
-              <td className="px-2 py-1.5"><Input aria-label={`Qtde NE item ${l.itemNumber}`} inputMode="decimal" className="num h-8 text-right" value={qtys[l.id]?.qty ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: { qty: e.target.value, code: qtys[l.id]?.code ?? '' } })} /></td>
-              <td className="px-2 py-1.5"><Input aria-label={`Código NE item ${l.itemNumber}`} className="h-8" value={qtys[l.id]?.code ?? ''} onChange={(e) => setQtys({ ...qtys, [l.id]: { qty: qtys[l.id]?.qty ?? '', code: e.target.value } })} placeholder="460233-1" /></td>
-            </tr>
-          ))}</tbody>
-        </table>
-      </div>
+      <Button className="mt-3" icon={<Plus className="h-4 w-4" />} disabled={nes.length >= 20} onClick={add}>Adicionar outra NE</Button>
     </Modal>
   );
 }

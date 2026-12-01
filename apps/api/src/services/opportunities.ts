@@ -2,7 +2,7 @@ import { syncBidProject } from './bidProjects';
 import type { FastifyRequest } from 'fastify';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import type { OpportunityReason } from '@isp/domain';
+import { natureOf, type OpportunityReason } from '@isp/domain';
 import type { ContactCreate, DeliveryAddressInput, OpportunityDetails } from '@isp/shared';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
@@ -72,6 +72,7 @@ export async function createOpportunity(tx: DbOrTx, auth: AuthContext, req: Fast
         phone: input.newContact.phone,
         email: input.newContact.email,
         segment: input.newContact.segment,
+        nature: natureOf(input.newContact),
         city: input.newContact.city ?? input.newContact.address?.city ?? null,
         document: input.newContact.document ?? null,
         ownerId,
@@ -248,6 +249,7 @@ export const opportunitySelect = {
   contactPhone: s.contacts.phone,
   contactEmail: s.contacts.email,
   contactSegment: s.contacts.segment,
+  contactNature: s.contacts.nature,
   contactCity: s.contacts.city,
   contactProvisional: s.contacts.isProvisional,
   ownerId: s.opportunities.ownerId,

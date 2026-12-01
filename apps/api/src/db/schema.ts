@@ -1631,7 +1631,7 @@ export const contracts = pgTable(
     stageCk: check('contracts_stage_ck', inList('stage', ['cadastro_validacao', 'implantacao', 'vigente', 'renovacao', 'reajuste', 'encerramento', 'arquivado'])),
     kindCk: check('contracts_kind_ck', inList('kind', ['privado', 'publico'])),
     billingCk: check('contracts_billing_ck', inList('billing_type', ['recorrente', 'frequente', 'medicao'])),
-    regimeCk: check('contracts_regime_ck', inList('legal_regime', ['privado', 'lei_8666', 'lei_14133', 'outro'])),
+    regimeCk: check('contracts_regime_ck', inList('legal_regime', ['privado', 'lei_8666', 'lei_14133', 'lei_13303', 'outro'])),
     codeUq: uniqueIndex('contracts_code_uq').on(t.code),
     oppUq: uniqueIndex('contracts_opp_uq').on(t.opportunityId),
     tenantStageIdx: index('contracts_tenant_stage_idx').on(t.tenantId, t.stage),
@@ -2138,6 +2138,8 @@ export const contractCommitments = pgTable('contract_commitments', {
   /** fonte de receita do cliente que custeia a NE (texto livre da fase 1; a fonte cadastrada fica em sourceId) */
   source: text('source'),
   sourceId: uuid('source_id').references(() => contractRevenueSources.id),
+  /** dotação orçamentária informada na nota (antes ficava no cadastro do contrato) */
+  budgetLine: text('budget_line'),
   /** NE que esta substitui (virada de exercício: NE antiga → NE nova) */
   replacesId: uuid('replaces_id'),
   cancelledAt: ts('cancelled_at'),
@@ -2340,6 +2342,8 @@ export const contractOpportunityLines = pgTable('contract_opportunity_lines', {
   contractId: uuid('contract_id').notNull().references(() => contracts.id),
   opportunityId: uuid('opportunity_id').notNull().references(() => opportunities.id),
   lineId: uuid('line_id').notNull().references(() => contractLines.id),
+  /** empenho (item da NE) escolhido na negociação; sem ele a baixa segue a regra do contrato (FIFO ou rateio) */
+  commitmentItemId: uuid('commitment_item_id'),
   qty4: bigint('qty4', { mode: 'number' }).notNull(),
   status: text('status').notNull().default('reservada'),
   measurementId: uuid('measurement_id'),
