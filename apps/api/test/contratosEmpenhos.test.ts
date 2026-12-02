@@ -288,3 +288,23 @@ describe('relação de itens por NE (ADR-086)', () => {
     expect(g3.lines.find((l: { id: string }) => l.id === onu).price4).toBe(3_986_800);
   });
 });
+
+describe('seleção de itens para excluir (ADR-088)', () => {
+  it('tira produtos do contrato (nova versão) e os itens do controle sem medição; exclui itens do controle em lote', async () => {
+    const acc = ok(await carlos.post('/contacts', { name: `Órgão Seleção ${stamp}`, segment: 'governamental' }), 201).json();
+    const items = ['A', 'B', 'C'].map((x) => ({ planId: null, description: `Produto ${x} (seleção)`, qty: 2, unitCents: 10_000, kind: 'consumo' }));
+    const c = ok(await carlos.post('/contracts', { contactId: acc.id, billingType: 'medicao', kind: 'publico', legalRegime: 'lei_14133', commercialOwnerId: carlos.me.user.id, initialBalanceCents: 60_000,
+      version: { number: `CT-SEL-${stamp}`, object: 'Seleção (teste)', signedAt: `${year}-01-10`, startAt: `${year}-01-10`, endAt: `${year + 1}-01-09`, termMonths: 12, monthlyCents: 0, totalCents: 60_000, items, serviceType: 'outro' } }), 201).json();
+    let g = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json();
+    expect(g.lines).toHaveLength(3);
+    const r = ok(await carlos.post(`/contracts/${c.id}/products/remove`, { indexes: [0, 2], withLines: true })).json();
+    expect(r).toMatchObject({ removed: 2, deletedLines: 2, keptLines: [] });
+    const det = ok(await carlos.get(`/contracts/${c.id}`)).json();
+    expect(det.current.items.map((x: { description: string }) => x.description)).toEqual(['Produto B (seleção)']);
+    g = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json();
+    expect(g.lines.map((l: { description: string }) => l.description)).toEqual(['Produto B (seleção)']);
+    expect(g.unsyncedProducts).toBe(0);
+    ok(await carlos.post(`/contracts/${c.id}/lines/bulk-delete`, { ids: [g.lines[0].id] }));
+    expect(ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json().lines).toHaveLength(0);
+  });
+});

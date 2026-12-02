@@ -5,14 +5,14 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, coversYear, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
+import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, contractValuesFromItems, coversYear, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
-import { addEvent, contractScope, loadContract, productsToLines } from '../services/contracts';
+import { addEvent, contractScope, currentVersion, loadContract, newVersion, normDesc, productsToLines, type VersionPatch } from '../services/contracts';
 import { bumpVersion, loadOpportunity } from '../services/opportunities';
 import { allocateItems, availableFor, commitmentOptionsFor, canManageCommitments, controlCurve, controlData, controlDataMany, controlState, linePriceAt, settingsOf, sharesAt, toCommitIn, todayIso, type ControlData } from '../services/commitmentControl';
 
@@ -117,6 +117,28 @@ const commitmentBody = z.object({
   /** obsoleto (ADR-084): o limite agora é o saldo total do contrato no exercício; aceito e ignorado */
   allowOver: z.boolean().optional(),
 });
+
+/** Exclui um item do Controle de Empenhos (ver a rota DELETE): só sem medição. */
+async function deleteLine(tx: DbOrTx, auth: AuthContext, c: { id: string }, lineId: string, req: Parameters<typeof audit>[1]) {
+  const [l] = await tx.select().from(s.contractLines).where(and(eq(s.contractLines.id, lineId), eq(s.contractLines.contractId, c.id))).limit(1);
+  if (!l) throw notFound('Item não encontrado.');
+  const [used] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.contractMeasurementItems).where(eq(s.contractMeasurementItems.lineId, l.id));
+  if ((used?.n ?? 0) > 0) throw unprocessable(`O item ${l.itemNumber ?? ''} já tem medição e não pode ser excluído (o histórico de consumo depende dele). Use a supressão por aditivo.`);
+  const cis = await tx.select({ id: s.contractCommitmentItems.id, commitmentId: s.contractCommitmentItems.commitmentId }).from(s.contractCommitmentItems).where(eq(s.contractCommitmentItems.lineId, l.id));
+  if (cis.length) {
+    await tx.delete(s.contractCommitmentMoves).where(inArray(s.contractCommitmentMoves.commitmentItemId, cis.map((x) => x.id)));
+    await tx.delete(s.contractCommitmentItems).where(inArray(s.contractCommitmentItems.id, cis.map((x) => x.id)));
+    await recomputeCommitmentAmounts(tx, [...new Set(cis.map((x) => x.commitmentId))]);
+  }
+  await tx.delete(s.contractOpportunityLines).where(eq(s.contractOpportunityLines.lineId, l.id));
+  await tx.delete(s.contractLineMoves).where(eq(s.contractLineMoves.lineId, l.id));
+  await tx.delete(s.contractLinePrices).where(eq(s.contractLinePrices.lineId, l.id));
+  await tx.delete(s.contractLines).where(eq(s.contractLines.id, l.id));
+  await tx.update(s.contracts).set({ updatedAt: new Date() }).where(eq(s.contracts.id, c.id));
+  await addEvent(tx, auth.tenantId, c.id, auth.userId, 'item', `Produto ${l.itemNumber ? `${l.itemNumber} · ` : ''}${l.description} excluído do contrato${cis.length ? ` (saiu de ${cis.length} NE)` : ''}.`);
+  await audit(tx, req, { action: 'contract.line_delete', entityType: 'contract', entityId: c.id, metadata: { lineId: l.id, itemNumber: l.itemNumber, qty4: l.qty4, price4: l.price4 } });
+  return l;
+}
 
 /** Consumo anterior registrado pela importação da relação de itens: sai junto quando a NE é excluída. */
 const IMPORT_CONSUMPTION_NOTE = 'Quantidade empenhada menos o saldo informado na relação de itens importada.';
@@ -395,24 +417,45 @@ export const commitmentControlRoutes = [
     params: z.object({ id: z.string().uuid(), lineId: z.string().uuid() }),
     handler: async ({ app, auth, params, req }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
-      const [l] = await tx.select().from(s.contractLines).where(and(eq(s.contractLines.id, params.lineId), eq(s.contractLines.contractId, c.id))).limit(1);
-      if (!l) throw notFound('Item não encontrado.');
-      const [used] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.contractMeasurementItems).where(eq(s.contractMeasurementItems.lineId, l.id));
-      if ((used?.n ?? 0) > 0) throw unprocessable(`O item ${l.itemNumber ?? ''} já tem medição e não pode ser excluído (o histórico de consumo depende dele). Use a supressão por aditivo.`);
-      const cis = await tx.select({ id: s.contractCommitmentItems.id, commitmentId: s.contractCommitmentItems.commitmentId }).from(s.contractCommitmentItems).where(eq(s.contractCommitmentItems.lineId, l.id));
-      if (cis.length) {
-        await tx.delete(s.contractCommitmentMoves).where(inArray(s.contractCommitmentMoves.commitmentItemId, cis.map((x) => x.id)));
-        await tx.delete(s.contractCommitmentItems).where(inArray(s.contractCommitmentItems.id, cis.map((x) => x.id)));
-        await recomputeCommitmentAmounts(tx, [...new Set(cis.map((x) => x.commitmentId))]);
-      }
-      await tx.delete(s.contractOpportunityLines).where(eq(s.contractOpportunityLines.lineId, l.id));
-      await tx.delete(s.contractLineMoves).where(eq(s.contractLineMoves.lineId, l.id));
-      await tx.delete(s.contractLinePrices).where(eq(s.contractLinePrices.lineId, l.id));
-      await tx.delete(s.contractLines).where(eq(s.contractLines.id, l.id));
-      await tx.update(s.contracts).set({ updatedAt: new Date() }).where(eq(s.contracts.id, c.id));
-      await addEvent(tx, auth.tenantId, c.id, auth.userId, 'item', `Produto ${l.itemNumber ? `${l.itemNumber} · ` : ''}${l.description} excluído do contrato${cis.length ? ` (saiu de ${cis.length} NE)` : ''}.`);
-      await audit(tx, req, { action: 'contract.line_delete', entityType: 'contract', entityId: c.id, metadata: { lineId: l.id, itemNumber: l.itemNumber, qty4: l.qty4, price4: l.price4 } });
+      await deleteLine(tx, auth, c, params.lineId, req);
       return { ok: true };
+    }),
+  }),
+  defineRoute({
+    method: 'POST', url: '/contracts/:id/lines/bulk-delete', summary: 'Exclui vários itens do Controle de Empenhos de uma vez (tudo ou nada; item com medição recusa)', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }),
+    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      for (const id of new Set(body.ids)) await deleteLine(tx, auth, c, id, req);
+      return { deleted: new Set(body.ids).size };
+    }),
+  }),
+  defineRoute({
+    method: 'POST', url: '/contracts/:id/products/remove', summary: 'Tira produtos e serviços do contrato (nova versão do cadastro); opcionalmente exclui também os itens correspondentes do Controle de Empenhos que ainda não têm medição', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.object({ indexes: z.array(z.number().int().min(0)).min(1).max(500), withLines: z.boolean().default(true), reason: z.string().trim().max(300).optional() }),
+    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const cur = await currentVersion(tx, c);
+      const items = (cur.items ?? []) as s.ContractItem[];
+      const drop = new Set(body.indexes.filter((i) => i < items.length));
+      if (!drop.size) throw unprocessable('Nenhum produto selecionado.');
+      const removed = items.filter((_, i) => drop.has(i));
+      const keep = items.filter((_, i) => !drop.has(i));
+      await newVersion(tx, c, auth.userId, { items: keep, monthlyCents: contractValuesFromItems(keep, null).monthlyCents } as VersionPatch, 'edicao', body.reason || `Exclusão de ${removed.length} produto(s): ${removed.map((x) => x.description).join('; ').slice(0, 250)}`);
+      const deletedLines: string[] = [], kept: string[] = [];
+      if (body.withLines) {
+        const keys = new Set(removed.map((x) => normDesc(x.description)));
+        const still = new Set(keep.map((x) => normDesc(x.description)));
+        const lines = await tx.select({ id: s.contractLines.id, description: s.contractLines.description, itemNumber: s.contractLines.itemNumber }).from(s.contractLines).where(eq(s.contractLines.contractId, c.id));
+        for (const l of lines.filter((x) => keys.has(normDesc(x.description)) && !still.has(normDesc(x.description)))) {
+          const [used] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.contractMeasurementItems).where(eq(s.contractMeasurementItems.lineId, l.id));
+          if ((used?.n ?? 0) > 0) { kept.push(`${l.itemNumber} · ${l.description}`); continue; }
+          await deleteLine(tx, auth, c, l.id, req);
+          deletedLines.push(l.id);
+        }
+      }
+      await audit(tx, req, { action: 'contract.products_remove', entityType: 'contract', entityId: c.id, metadata: { removed: removed.map((x) => x.description), deletedLines: deletedLines.length, kept } });
+      return { removed: removed.length, deletedLines: deletedLines.length, keptLines: kept };
     }),
   }),
   defineRoute({
