@@ -13,6 +13,7 @@ import { api } from '../../lib/api';
 import { fmtDate } from '../../lib/format';
 import { Button, Chip, EmptyState, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { ConfirmDialog, Drawer, Modal, useToast } from '../../components/ui/overlay';
+import { downloadNeRelationTemplate, readNeRelation, RelationImportModal, type RelRow } from './NeRelationImport';
 import { errMsg } from './shared';
 import { downloadCsv, leftToCommit, money, monthLabel, parseNum, pctOf, price, qty, useRefresh, validUntil, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
 import { AdjustmentsTab, LineMoveModal, ProjectionsTab, RetroInvoiceModal, RolloverLinkNotice, RolloverModal } from './CommitmentPlanning';
@@ -25,7 +26,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
   const [view, setView] = useState<'qtd' | 'valor'>('qtd');
   const [modal, setModal] = useState<null | 'import' | 'medicao' | 'empenho' | 'itens'>(null);
   const [line, setLine] = useState<Line | null>(null);
-  const [neDrafts, setNeDrafts] = useState<{ drafts: NeDraft[]; warnings: string[] } | null>(null);
+  const [relation, setRelation] = useState<RelRow[] | null>(null);
   const neFile = useRef<HTMLInputElement>(null);
   const toast = useToast();
   if (q.isLoading || !q.data) return <div className="card p-5"><LoadingRows /></div>;
@@ -45,12 +46,12 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
             <div className="flex flex-wrap gap-2">
               <Button size="sm" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => setModal('import')}>Importar planilha</Button>
               {!empty && <Button size="sm" icon={<Receipt className="h-4 w-4" />} onClick={() => setModal('empenho')}>Registrar empenho</Button>}
-              {!empty && <Button size="sm" icon={<Download className="h-4 w-4" />} title="Planilha com os itens do contrato: preencha uma linha por item de cada NE" onClick={() => downloadNeTemplate(d)}>Modelo de NE</Button>}
-              {!empty && <Button size="sm" icon={<Upload className="h-4 w-4" />} title="Lê o modelo preenchido (.csv ou .xlsx) e abre as NEs para conferir e registrar" onClick={() => neFile.current?.click()}>Importar NEs</Button>}
+              {!empty && <Button size="sm" icon={<Download className="h-4 w-4" />} title="Relação de itens por NE (nº do empenho, código, item do órgão e da ARP, especificação, und, valor, qtd e saldo)" onClick={() => downloadNeRelationTemplate(d)}>Modelo de NE</Button>}
+              {!empty && <Button size="sm" icon={<Upload className="h-4 w-4" />} title="Lê a relação de itens por NE (.xlsx ou .csv): casa com os itens do contrato, mostra o que ficou fora e lança as NEs" onClick={() => neFile.current?.click()}>Importar NEs</Button>}
               <input ref={neFile} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" aria-label="Arquivo do modelo de NE" onChange={async (e) => {
                 const f = e.target.files?.[0]; e.target.value = '';
                 if (!f) return;
-                try { setNeDrafts(await readNeTemplate(f, d)); }
+                try { setRelation(await readNeRelation(f)); }
                 catch (err) { toast({ tone: 'error', message: err instanceof Error ? err.message : 'Não foi possível ler o arquivo.' }); }
               }} />
               {!empty && <Button size="sm" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setModal('medicao')}>Nova medição</Button>}
@@ -128,7 +129,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
       {modal === 'import' && <ImportModal contractId={contractId} onClose={() => setModal(null)} />}
       {modal === 'itens' && <LinesModal contractId={contractId} onClose={() => setModal(null)} />}
       {modal === 'empenho' && <CommitmentModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
-      {neDrafts && <CommitmentModal d={d} contractId={contractId} initial={neDrafts.drafts} warnings={neDrafts.warnings} onClose={() => setNeDrafts(null)} />}
+      {relation && <RelationImportModal d={d} contractId={contractId} rows={relation} onClose={() => setRelation(null)} />}
       {modal === 'medicao' && <MeasurementModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
     </div>
   );
@@ -601,64 +602,6 @@ function LinesModal({ contractId, onClose }: { contractId: string; onClose: () =
       <Button size="sm" variant="ghost" className="mt-2" icon={<Plus className="h-4 w-4" />} onClick={() => setRows([...rows, blank])}>Outro item</Button>
     </Modal>
   );
-}
-
-const NE_COLS = ['Nº da NE', 'Data de emissão (dd/mm/aaaa)', 'Fonte de receita', 'Dotação orçamentária', 'Observação', 'Item', 'Especificação', 'Unidade', 'Falta empenhar', 'Qtde na NE', 'Código na NE'] as const;
-
-/** Modelo de NE: uma linha por item do contrato; para várias NEs, repita os itens com outro número. */
-function downloadNeTemplate(d: Data) {
-  const rows: (string | number | null)[][] = [[...NE_COLS]];
-  for (const l of d.lines) rows.push(['', '', '', '', '', l.itemNumber, l.description, l.unit, Math.max(0, leftToCommit(d, l.id, Number(d.today.slice(0, 4)))) / 10_000, '', '']);
-  downloadCsv(`modelo-NE-${d.contract.number ?? d.contract.code}.csv`.replace(/[\\/]/g, '-'), rows);
-}
-
-/** Lê o modelo preenchido (.csv do Excel com ; ou .xlsx): agrupa as linhas pelo número da NE. */
-async function readNeTemplate(f: File, d: Data): Promise<{ drafts: NeDraft[]; warnings: string[] }> {
-  let rows: unknown[][];
-  if (/\.xlsx$/i.test(f.name)) { const { default: readXlsxFile } = await import('read-excel-file'); rows = (await readXlsxFile(f)) as unknown[][]; }
-  else {
-    const text = (await f.text()).replace(/^\uFEFF/, '');
-    const sep = (text.split(/\r?\n/)[0] ?? '').includes(';') ? ';' : ',';
-    rows = text.split(/\r?\n/).filter((x) => x.trim()).map((line) => { const out: string[] = []; let cur = '', q = false; for (let i = 0; i < line.length; i++) { const ch = line[i]!; if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; });
-  }
-  const norm = (v: unknown) => String(v ?? '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const hi = rows.findIndex((r) => r.some((c) => norm(c).startsWith('n') && norm(c).includes('ne')) && r.some((c) => norm(c).startsWith('qtde')));
-  if (hi < 0) throw new Error('Não achei o cabeçalho do modelo (colunas "Nº da NE" e "Qtde na NE"). Use o botão Modelo de NE.');
-  const head = rows[hi]!.map(norm);
-  const col = (start: string) => head.findIndex((h) => h.startsWith(start));
-  const c = { number: col('n'), issued: col('data'), source: col('fonte'), budget: col('dotac'), notes: col('observ'), item: head.findIndex((h) => h === 'item'), qty: col('qtde'), code: col('codigo') };
-  const cell = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
-  const toIso = (v: unknown) => {
-    if (v instanceof Date) return v.toISOString().slice(0, 10);
-    const t = String(v ?? '').trim();
-    const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(t);
-    return m ? `${m[3]}-${m[2]!.padStart(2, '0')}-${m[1]!.padStart(2, '0')}` : /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : '';
-  };
-  const warnings: string[] = [];
-  const byNe = new Map<string, NeDraft>();
-  for (const [n, r] of rows.slice(hi + 1).entries()) {
-    const num = String(cell(r, c.number) ?? '').trim().toUpperCase();
-    const qtyRaw = cell(r, c.qty);
-    const qn = typeof qtyRaw === 'number' ? qtyRaw : parseNum(String(qtyRaw ?? ''));
-    if (!num && !qn) continue;
-    if (!num) { warnings.push(`Linha ${hi + n + 2}: quantidade sem número da NE (ignorada).`); continue; }
-    if (!qn || qn <= 0) continue;
-    const itemNo = String(cell(r, c.item) ?? '').trim();
-    const line = d.lines.find((l) => String(l.itemNumber ?? '').trim() === itemNo);
-    if (!line) { warnings.push(`Linha ${hi + n + 2}: item "${itemNo}" não existe no contrato.`); continue; }
-    let ne = byNe.get(num);
-    if (!ne) {
-      const srcName = String(cell(r, c.source) ?? '').trim();
-      const src = d.sources.find((x) => norm(x.name) === norm(srcName));
-      ne = { key: byNe.size + 1, number: num, issuedOn: toIso(cell(r, c.issued)) || d.today, fiscalYear: '', source: d.sources.length ? '' : srcName, sourceId: src?.id ?? '', budgetLine: String(cell(r, c.budget) ?? '').trim(), notes: String(cell(r, c.notes) ?? '').trim(), qtys: {} };
-      if (srcName && d.sources.length && !src) warnings.push(`${num}: fonte "${srcName}" não cadastrada no contrato.`);
-      byNe.set(num, ne);
-    }
-    ne.qtys[line.id] = { qty: String(qn).replace('.', ','), code: String(cell(r, c.code) ?? '').trim() };
-  }
-  if (!byNe.size) throw new Error('Nenhuma NE preenchida no arquivo: informe o número da NE e a quantidade nos itens.');
-  if (byNe.size > 20) throw new Error('No máximo 20 NEs por importação.');
-  return { drafts: [...byNe.values()], warnings };
 }
 
 type NeDraft = { key: number; number: string; issuedOn: string; fiscalYear: string; source: string; sourceId: string; budgetLine: string; notes: string; qtys: Record<string, { qty: string; code: string }> };

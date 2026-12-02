@@ -353,8 +353,9 @@ export function saleTypeFields(): CustomField[] {
     f('tipo_lancamento', 'Tipo de lançamento', L, 'lista', ['Licitação publicada', 'Análise de TR', 'Pedido de cotação', 'Apoio ao TR']),
     // modo de disputa (Lei 14.133) e lances do cadastro (decisão de 05/11/2026)
     { ...f('tipo_disputa', 'Tipo de disputa', L, 'lista', [...BID_DISPUTE_MODES]), obrigatorio: true },
-    { ...f('lance_inicial', 'Lance inicial', L, 'moeda'), obrigatorio: true },
-    { ...f('lance_minimo', 'Lance mínimo', L, 'moeda'), obrigatorio: true },
+    // lances: opcionais desde 02/12/2026 (ADR-086)
+    f('lance_inicial', 'Lance inicial', L, 'moeda'),
+    f('lance_minimo', 'Lance mínimo', L, 'moeda'),
     // modalidade do pregão logo abaixo do tipo de disputa; classificação interna, separada do "tipo de disputa" que o comercial vê (Lei 14.133: modalidades e contratação direta)
     f('modalidade_interna', 'Modalidade (classificação interna)', L, 'lista', ['Pregão', 'Concorrência', 'Concurso', 'Leilão', 'Diálogo competitivo', 'Dispensa', 'Inexigibilidade']),
     f('objeto', 'Objeto', ['licitacao', 'adesao_ata'], 'texto_longo'),

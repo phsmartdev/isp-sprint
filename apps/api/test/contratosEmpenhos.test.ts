@@ -248,3 +248,32 @@ describe('produtos do contrato no Controle de Empenhos; ACV pelo empenhado (ADR-
     expect(g.lines).toHaveLength(2);
   });
 });
+
+describe('relação de itens por NE (ADR-086)', () => {
+  it('produto novo entra nos itens, NE casada pelo item, consumo = qtd − saldo na NE certa', async () => {
+    const acc = ok(await carlos.post('/contacts', { name: `Órgão Relação ${stamp}`, segment: 'governamental' }), 201).json();
+    const c = ok(await carlos.post('/contracts', { contactId: acc.id, billingType: 'medicao', kind: 'publico', legalRegime: 'lei_14133', commercialOwnerId: carlos.me.user.id, initialBalanceCents: 10_000_000,
+      version: { number: `CT-REL-${stamp}`, object: 'Rede (teste)', signedAt: `${year}-01-10`, startAt: `${year}-01-10`, endAt: `${year + 1}-01-09`, termMonths: 12, monthlyCents: 0, totalCents: 10_000_000, items: [], serviceType: 'outro' } }), 201).json();
+    const [onu] = ok(await carlos.post(`/contracts/${c.id}/lines`, { items: [{ itemNumber: '6', arpItemNumber: '15', description: 'Instalação e Configuração de ONU', unit: 'EVENTO', classification: 'demanda', qty: 49, price: 398.68 }] }), 201).json().ids;
+    const n = (x: string) => `${year}NE${stamp}${x}`;
+    const body = {
+      newLines: [{ key: 'k1', itemNumber: '7', arpItemNumber: '17', description: 'Projeto executivo por metro', unit: 'METRO', classification: 'demanda', qty: 20000, price: 8.13 }],
+      commitments: [
+        { number: n('42'), issuedOn: `${year}-03-01`, items: [{ lineId: onu, qty: 25, code: '460267-6', saldo: 3 }] },
+        { number: n('43'), issuedOn: `${year}-03-01`, items: [{ lineId: onu, qty: 24, code: '460267-6', saldo: 6 }, { newLineKey: 'k1', qty: 10000, code: '460270-6', saldo: 10000 }] },
+      ],
+      consumption: true,
+    };
+    // item novo com número que já existe é recusado (relacione em vez de incluir)
+    ok(await carlos.post(`/contracts/${c.id}/commitment-control/commitments/import-relation`, { ...body, newLines: [{ ...body.newLines[0], itemNumber: '6', arpItemNumber: '15' }] }), 422);
+    const r = ok(await carlos.post(`/contracts/${c.id}/commitment-control/commitments/import-relation`, body), 201).json();
+    expect(r).toMatchObject({ commitments: 2, newLines: 1, createdMeasurements: 1 });
+    const g = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json();
+    const bal = (num: string) => g.commitments.find((x: { number: string }) => x.number === num).items.map((i: { balance4: number }) => i.balance4);
+    expect(bal(n('42'))).toEqual([30_000]);
+    expect(bal(n('43')).sort((a: number, b: number) => a - b)).toEqual([60_000, 100_000_000]);
+    expect(g.lines.find((l: { itemNumber: string }) => l.itemNumber === '7')).toMatchObject({ arpItemNumber: '17', qty4: 200_000_000 });
+    // a mesma NE de novo: recusada (já lançada)
+    ok(await carlos.post(`/contracts/${c.id}/commitment-control/commitments/import-relation`, { commitments: [body.commitments[0]] }), 422);
+  });
+});

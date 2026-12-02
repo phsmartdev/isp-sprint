@@ -88,18 +88,22 @@ describe('Participantes da licitação', () => {
 });
 
 describe('cadastro da licitação', () => {
-  it('pede tipo de disputa (Aberta, Fechada, Fechada-Aberta, Aberta-Fechada), lance inicial e lance mínimo', async () => {
+  it('pede tipo de disputa (Aberta, Fechada, Fechada-Aberta, Aberta-Fechada); lance inicial e lance mínimo opcionais (ADR-086)', async () => {
     const lk = ok(await lucas.get('/meta/lookups')).json();
     const p = lk.pipelines.find((x: { key: string }) => x.key === 'empresarial');
     const field = (k: string) => p.fields.find((f: { key: string }) => f.key === k);
     expect(field('tipo_disputa')).toMatchObject({ required: true, options: ['Aberta', 'Fechada', 'Fechada-Aberta', 'Aberta-Fechada'] });
-    expect(field('lance_inicial')).toMatchObject({ required: true, type: 'moeda' });
-    expect(field('lance_minimo')).toMatchObject({ required: true, type: 'moeda' });
+    expect(field('lance_inicial')).toMatchObject({ required: false, type: 'moeda' });
+    expect(field('lance_minimo')).toMatchObject({ required: false, type: 'moeda' });
     const base = { newContact: { name: `Órgão Disputa ${Date.now().toString(36)}`, segment: 'governamental' }, pipelineId: p.id, saleKind: 'licitacao', branchId: lk.branches[0].id };
     const r = await lucas.post('/opportunities', base);
     expect(r.statusCode).toBe(422);
-    expect(r.json().errors.map((e: { path: string }) => e.path)).toEqual(expect.arrayContaining(['custom.tipo_disputa', 'custom.lance_inicial', 'custom.lance_minimo']));
+    const paths = r.json().errors.map((e: { path: string }) => e.path);
+    expect(paths).toContain('custom.tipo_disputa');
+    expect(paths).not.toContain('custom.lance_inicial');
+    expect(paths).not.toContain('custom.lance_minimo');
     expect((await lucas.post('/opportunities', { ...base, custom: { tipo_disputa: 'Dispensa', lance_inicial: 1000, lance_minimo: 800 } })).statusCode).toBe(422);
     ok(await lucas.post('/opportunities', { ...base, custom: { tipo_disputa: 'Fechada-Aberta', lance_inicial: 1000, lance_minimo: 800 } }), 201);
+    ok(await lucas.post('/opportunities', { ...base, newContact: { name: `Órgão Sem Lance ${Date.now().toString(36)}`, segment: 'governamental' }, custom: { tipo_disputa: 'Aberta' } }), 201);
   });
 });
