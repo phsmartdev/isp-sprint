@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, contractValuesFromItems, coversYear, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
+import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, CONTRACT_ITEM_KINDS, contractValuesFromItems, coversYear, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -438,6 +438,18 @@ export const commitmentControlRoutes = [
       const c = await manageable(tx, auth, params.id);
       const out = await deleteLines(tx, auth, c, body.ids, req);
       return { deleted: out.length };
+    }),
+  }),
+  defineRoute({
+    method: 'POST', url: '/contracts/:id/products/add', summary: 'Inclui produtos e serviços no contrato (nova versão do cadastro); nos contratos com Controle de Empenhos, viram itens do controle (os que ainda não existem)', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.object({ items: z.array(z.object({ description: z.string().trim().min(2).max(500), kind: z.enum(CONTRACT_ITEM_KINDS), qty: z.number().positive().max(1_000_000_000), unitCents: z.number().int().min(0).max(100_000_000_000) })).min(1).max(500), reason: z.string().trim().max(300).optional() }),
+    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const cur = await currentVersion(tx, c);
+      const items = [...((cur.items ?? []) as s.ContractItem[]), ...body.items.map((x) => ({ planId: null, description: x.description, qty: x.qty, unitCents: x.unitCents, kind: x.kind }))];
+      await newVersion(tx, c, auth.userId, { items, monthlyCents: contractValuesFromItems(items, null).monthlyCents } as VersionPatch, 'edicao', body.reason || `Inclusão de ${body.items.length} produto(s): ${body.items.map((x) => x.description).join('; ').slice(0, 250)}`);
+      await audit(tx, req, { action: 'contract.products_add', entityType: 'contract', entityId: c.id, metadata: { added: body.items.length } });
+      return { added: body.items.length };
     }),
   }),
   defineRoute({

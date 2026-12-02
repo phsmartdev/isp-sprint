@@ -5,14 +5,14 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CONTRACT_ITEM_KIND_LABELS, itemKindOf } from '@isp/domain';
+import { CONTRACT_ITEM_KINDS, CONTRACT_ITEM_KIND_LABELS, itemKindOf, type ContractItemKind } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtBRL } from '../../lib/format';
-import { Button } from '../../components/ui/primitives';
-import { ConfirmDialog, useToast } from '../../components/ui/overlay';
-import { Trash2 } from 'lucide-react';
+import { Button, Input, Select } from '../../components/ui/primitives';
+import { ConfirmDialog, Modal, useToast } from '../../components/ui/overlay';
+import { Plus, Trash2 } from 'lucide-react';
 import { errMsg } from './shared';
-import { normDesc, qty, useRefresh, validUntil, type Data } from './commitmentShared';
+import { normDesc, parseNum, qty, useRefresh, validUntil, type Data } from './commitmentShared';
 
 type Item = { description: string; qty: number; unitCents: number; kind?: string | null; recurring?: boolean };
 
@@ -26,6 +26,7 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
   const canEdit = withCommitments ? !!d?.canManage : true;
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [ask, setAsk] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [withLines, setWithLines] = useState(true);
   const toggle = (i: number) => setSel((x) => { const n = new Set(x); if (n.has(i)) n.delete(i); else n.add(i); return n; });
   const remove = useMutation({
@@ -48,7 +49,7 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-bold text-ink">Produtos e serviços</h2>
+        <span className="flex items-center gap-3"><h2 className="font-bold text-ink">Produtos e serviços</h2>{canEdit && <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Inserir itens</Button>}</span>
         {hasNe && <p className="text-sm text-muted">Empenhado em {year} (base do faturamento anual): <b className="num text-ink">{fmtBRL(committedCents)}</b> de {fmtBRL(totalCents)}</p>}
       </div>
       {!!d?.unsyncedProducts && d.canManage && (
@@ -68,7 +69,8 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
         <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5 text-xs">{[...sel].sort((a, b) => a - b).map((i) => <li key={i}>{items[i]?.description}</li>)}</ul>
         {withCommitments && <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5" checked={withLines} onChange={(e) => setWithLines(e.target.checked)} /><span>Excluir também do Controle de Empenhos (itens sem medição saem com as quantidades nas NEs)</span></label>}
       </ConfirmDialog>
-      {!items.length ? <p className="text-sm text-muted">Nenhum item.</p> : (
+      {adding && <AddProductsModal contractId={contractId} items={items} d={d} onClose={() => setAdding(false)} />}
+      {!items.length ? <p className="text-sm text-muted">Nenhum item.{canEdit ? ' Use “Inserir itens” para incluir os produtos do contrato.' : ''}</p> : (
         <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm">
           <thead className="bg-surface-2 text-xs text-muted"><tr>
             {canEdit && <th className="w-8 px-3 py-2"><input type="checkbox" aria-label="Selecionar todos os produtos" checked={items.length > 0 && sel.size === items.length} onChange={(e) => setSel(e.target.checked ? new Set(items.map((_, i) => i)) : new Set())} /></th>}
@@ -93,5 +95,54 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
       )}
       {hasNe && onOpenControl && <button type="button" className="mt-2 text-xs font-semibold text-primary hover:underline" onClick={onOpenControl}>Lançar ou reforçar empenho no Controle de Empenhos</button>}
     </div>
+  );
+}
+
+type Draft = { description: string; kind: ContractItemKind; qty: string; unit: string };
+const KIND_OF_CLASS = { recorrente: 'recorrente', fornecimento: 'venda', demanda: 'consumo' } as const;
+
+/** Inserir produtos e serviços no contrato: à mão ou trazendo os itens que já estão no Controle de Empenhos. Gera nova versão. */
+function AddProductsModal({ contractId, items, d, onClose }: { contractId: string; items: Item[]; d: Data | undefined; onClose: () => void }) {
+  const toast = useToast();
+  const refresh = useRefresh(contractId);
+  const blank = (): Draft => ({ description: '', kind: 'consumo', qty: '1', unit: '' });
+  const [rows, setRows] = useState<Draft[]>([blank()]);
+  const have = new Set([...items.map((i) => normDesc(i.description)), ...rows.map((r) => normDesc(r.description))]);
+  const fromControl = (d?.lines ?? []).filter((l) => !have.has(normDesc(l.description)));
+  const bring = () => setRows((xs) => [...xs.filter((r) => r.description.trim()), ...fromControl.map((l) => ({ description: l.description, kind: KIND_OF_CLASS[l.classification] as ContractItemKind, qty: String((l.classification === 'recorrente' && l.monthlyQty4 ? l.monthlyQty4 : l.balance.contracted4) / 10_000).replace('.', ','), unit: String(l.price4 / 10_000).replace('.', ',') }))]);
+  const set = (i: number, p: Partial<Draft>) => setRows((xs) => xs.map((x, k) => (k === i ? { ...x, ...p } : x)));
+  const valid = rows.filter((r) => r.description.trim().length >= 2);
+  const bad = valid.filter((r) => !(parseNum(r.qty) ?? 0) || parseNum(r.unit) == null);
+  const total = valid.reduce((a, r) => a + Math.round((parseNum(r.qty) ?? 0) * (parseNum(r.unit) ?? 0) * 100), 0);
+  const save = useMutation({
+    mutationFn: () => api<{ added: number }>(`/contracts/${contractId}/products/add`, { method: 'POST', body: { items: valid.map((r) => ({ description: r.description.trim(), kind: r.kind, qty: parseNum(r.qty)!, unitCents: Math.round(parseNum(r.unit)! * 100) })) } }),
+    onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.added} produto(s) incluído(s) no contrato` }); onClose(); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  return (
+    <Modal open onClose={onClose} size="xl" title="Inserir itens do contrato"
+      footer={<><span className="mr-auto text-sm">{valid.length} item(ns) · <b className="num">{fmtBRL(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!valid.length || bad.length > 0} loading={save.isPending} onClick={() => save.mutate()}>Inserir {valid.length || ''} item(ns)</Button></>}>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <p className="mr-auto text-sm text-muted">Gera uma nova versão do contrato com estes produtos. {d ? 'No Controle de Empenhos, os que ainda não existem viram itens para empenhar.' : ''}</p>
+        {fromControl.length > 0 && <Button size="sm" onClick={bring}>Trazer {fromControl.length} item(ns) do Controle de Empenhos</Button>}
+      </div>
+      <div className="max-h-[55vh] overflow-auto border border-line">
+        <table className="w-full min-w-[760px] text-sm">
+          <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="px-2 py-1.5">Especificação</th><th className="w-40 px-2 py-1.5">Tipo</th><th className="w-28 px-2 py-1.5 text-right">Qtd</th><th className="w-36 px-2 py-1.5 text-right">Unitário (R$)</th><th className="w-32 px-2 py-1.5 text-right">Total</th><th className="w-10" /></tr></thead>
+          <tbody>{rows.map((r, i) => (
+            <tr key={i} className="border-t border-line">
+              <td className="px-2 py-1"><Input aria-label={`Especificação ${i + 1}`} className="h-8" value={r.description} onChange={(e) => set(i, { description: e.target.value })} placeholder="Ex.: Instalação e Configuração de ONU" /></td>
+              <td className="px-2 py-1"><Select aria-label={`Tipo ${i + 1}`} className="h-8" value={r.kind} onChange={(e) => set(i, { kind: e.target.value as ContractItemKind })}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select></td>
+              <td className="px-2 py-1"><Input aria-label={`Qtd ${i + 1}`} inputMode="decimal" className="num h-8 text-right" value={r.qty} onChange={(e) => set(i, { qty: e.target.value })} title={r.kind === 'recorrente' ? 'Quantidade mensal' : undefined} /></td>
+              <td className="px-2 py-1"><Input aria-label={`Unitário ${i + 1}`} inputMode="decimal" className="num h-8 text-right" value={r.unit} onChange={(e) => set(i, { unit: e.target.value })} placeholder="0,00" /></td>
+              <td className="num px-2 py-1 text-right">{fmtBRL(Math.round((parseNum(r.qty) ?? 0) * (parseNum(r.unit) ?? 0) * 100))}</td>
+              <td className="px-1 py-1"><button type="button" className="p-1 text-muted hover:text-danger" aria-label={`Tirar linha ${i + 1}`} onClick={() => setRows((xs) => (xs.length > 1 ? xs.filter((_, k) => k !== i) : [blank()]))}><Trash2 className="h-4 w-4" /></button></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <Button className="mt-2" size="sm" variant="ghost" icon={<Plus className="h-4 w-4" />} onClick={() => setRows((xs) => [...xs, blank()])}>Adicionar linha</Button>
+      <p className="mt-2 text-xs text-muted">Recorrente: informe a quantidade mensal e o valor mensal. Venda e consumo: a quantidade contratada e o valor unitário.</p>
+    </Modal>
   );
 }
