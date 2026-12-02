@@ -1,0 +1,1 @@
+ALTER TABLE "contract_commitments" ADD COLUMN "document_id" uuid;

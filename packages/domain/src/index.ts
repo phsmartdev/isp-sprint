@@ -56,6 +56,7 @@ export * from './financeModel';
 export * from './fiscalEnvelope';
 export * from './accountRelations';
 export * from './commitments';
+export * from './commitmentReport';
 export * from './commitmentPlanning';
 export * from './playbook';
 export * from './contractErp';

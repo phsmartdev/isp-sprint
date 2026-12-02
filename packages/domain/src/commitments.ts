@@ -68,7 +68,7 @@ export type CMeasurement = { id: string; competence: string; status: Measurement
 export type CReservation = { lineId: string; qty4: number; opportunityId: string };
 
 /** Medição que conta no saldo: não cancelada e não substituída por uma revisão. */
-const counts = (m: CMeasurement) => isLive(m.status) && !m.superseded;
+export const counts = (m: CMeasurement) => isLive(m.status) && !m.superseded;
 
 export type LineBalance = {
   lineId: string;

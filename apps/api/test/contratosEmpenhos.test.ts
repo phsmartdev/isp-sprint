@@ -314,3 +314,46 @@ describe('seleção de itens para excluir (ADR-088)', () => {
     expect(g4.lines.map((l: { description: string; qty4: number; price4: number }) => [l.description, l.qty4, l.price4]).sort()).toEqual([['Produto B (seleção)', 20_000, 1_000_000], ['Produto D (seleção)', 30_000, 2_500_000]]);
   });
 });
+
+describe('relatório mensal de medição por empenho (ADR-092)', () => {
+  it('quadro por NE com saldo, Excel, NE original e envio por e-mail', async () => {
+    const { setTransportFactory } = await import('../src/services/email');
+    const { readXlsx } = await import('../src/services/xlsx');
+    const sent: { to: string; subject: string; html?: string; attachments?: { filename: string }[] }[] = [];
+    setTransportFactory(() => ({ sendMail: async (m: (typeof sent)[number]) => { sent.push(m); return { messageId: `m${sent.length}` }; } }) as never);
+    const acc = ok(await carlos.post('/contacts', { name: `SEED - SECRETARIA RELATÓRIO ${stamp}`, segment: 'governamental' }), 201).json();
+    const c = ok(await carlos.post('/contracts', { contactId: acc.id, billingType: 'medicao', kind: 'publico', legalRegime: 'lei_14133', commercialOwnerId: carlos.me.user.id, initialBalanceCents: 10_000_000,
+      version: { number: `CT-MED-${stamp}`, object: 'Manutenção (teste)', signedAt: `${year}-01-10`, startAt: `${year}-01-10`, endAt: `${year + 1}-01-09`, termMonths: 12, monthlyCents: 0, totalCents: 10_000_000, items: [], serviceType: 'outro' } }), 201).json();
+    const ids = ok(await carlos.post(`/contracts/${c.id}/lines`, { items: [
+      { itemNumber: '30', description: 'Manutenção ONU', unit: 'UNIDADE', classification: 'demanda', qty: 100, price: 344.07 },
+      { itemNumber: '40', description: 'Switch', unit: 'UNIDADE', classification: 'fornecimento', qty: 10, price: 1000 },
+    ] }), 201).json().ids;
+    const n = `${year}NE${stamp}84`;
+    // NE com 10 e 2; "consumo anterior" (qtd − saldo) cai no mês corrente
+    ok(await carlos.post(`/contracts/${c.id}/commitment-control/commitments/import-relation`, { commitments: [{ number: n, issuedOn: `${year}-02-01`, items: [{ lineId: ids[0], qty: 10, code: '460319-2', itemNumber: '30', saldo: 6 }, { lineId: ids[1], qty: 2, code: '460400-1', saldo: 1 }] }] }), 201);
+    const comp = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }).slice(0, 7);
+    const r = ok(await carlos.get(`/contracts/${c.id}/commitment-control/monthly-report?competence=${comp}`)).json();
+    expect(r.agency).toBe('SEED');
+    expect(r.report.groups).toHaveLength(1);
+    expect(r.report.groups[0].rows.map((x: { code: string; qty4: number; saldo4: number; valueCents: number }) => [x.code, x.qty4, x.saldo4, x.valueCents])).toEqual([['460319-2', 40_000, 60_000, 137_628], ['460400-1', 10_000, 10_000, 100_000]]);
+    expect(r.report.totals).toMatchObject({ monthCents: 237_628, capex: { monthCents: 100_000 }, opex: { monthCents: 137_628 } });
+    const x = await carlos.get(`/contracts/${c.id}/commitment-control/monthly-report/xlsx?competence=${comp}`);
+    expect(x.statusCode).toBe(200);
+    const sheet = readXlsx(x.rawPayload)[0]!;
+    expect(sheet.rows[0]![0]).toBe('RELAÇÃO DE ITENS');
+    expect(sheet.rows[1]![2]).toBe('ITEM da SEED');
+    expect(sheet.rows[2]!.slice(0, 2)).toEqual([n, '460319-2']);
+    // NE original anexada vai no e-mail
+    const pdf = `data:application/pdf;base64,${Buffer.from('%PDF-1.4 teste').toString('base64')}`;
+    const doc = ok(await carlos.post(`/contracts/${c.id}/documents`, { category: 'NOTA DE EMPENHO', docDate: `${year}-02-01`, summary: n, mime: 'application/pdf', data: pdf }), 201).json();
+    const ne = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json().commitments[0];
+    ok(await carlos.put(`/contracts/${c.id}/commitment-control/commitments/${ne.id}/document`, { documentId: doc.id }));
+    ok(await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: true }));
+    const s = ok(await carlos.post(`/contracts/${c.id}/commitment-control/monthly-report/send`, { competence: comp, to: ['financeiro@yepnet.test'] })).json();
+    expect(s).toMatchObject({ status: 'enviado', attachments: 2, missingNes: [] });
+    const m = sent.at(-1)!;
+    expect(m.attachments!.map((a) => a.filename)).toEqual([expect.stringMatching(/^Medicao .*\.xlsx$/), `${n}.pdf`]);
+    expect(m.html).toContain('VALOR OPEX');
+    await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: false });
+  });
+});

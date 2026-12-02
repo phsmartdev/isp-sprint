@@ -3,7 +3,7 @@
  * versão), pendências, alertas, importação da planilha e o consumo pelas oportunidades da pipeline (como na ata).
  */
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, CONTRACT_ITEM_KINDS, contractValuesFromItems, coversYear, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
@@ -12,8 +12,10 @@ import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
-import { addEvent, contractScope, currentVersion, loadContract, newVersion, normDesc, productsToLines, type VersionPatch } from '../services/contracts';
+import { addEvent, contractScope, currentVersion, usersBySector, loadContract, newVersion, normDesc, productsToLines, type VersionPatch } from '../services/contracts';
 import { bumpVersion, loadOpportunity } from '../services/opportunities';
+import { agencyShort, brl, monthName, monthlyCommitmentReport, reportHtml, reportXlsx } from '../services/measurementReport';
+import { sendAlert } from '../services/email';
 import { allocateItems, availableFor, commitmentOptionsFor, canManageCommitments, controlCurve, controlData, controlDataMany, controlState, linePriceAt, settingsOf, sharesAt, toCommitIn, todayIso, type ControlData } from '../services/commitmentControl';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -147,6 +149,30 @@ async function deleteLines(tx: DbOrTx, auth: AuthContext, c: { id: string }, ids
   await addEvent(tx, auth.tenantId, c.id, auth.userId, 'item', `${desc}${cis.length ? ` (saíram de ${new Set(cis.map((x) => x.commitmentId)).size} NE)` : ''}.`);
   await audit(tx, req, { action: 'contract.line_delete', entityType: 'contract', entityId: c.id, metadata: { lines: ls.map((l) => ({ id: l.id, itemNumber: l.itemNumber, qty4: l.qty4, price4: l.price4 })) } });
   return ls;
+}
+
+/** Dados do relatório mensal + o que o e-mail e a planilha precisam (cliente, sigla do órgão, NEs com a nota original). */
+async function reportOf(db: DbOrTx, auth: AuthContext, contractId: string, competence: string, all: boolean) {
+  const c = await loadContract(db, auth, contractId);
+  const d = await controlData(db, c.id);
+  const report = monthlyCommitmentReport(d, competence, { allItems: all });
+  const [ct] = await db.select({ name: s.contacts.name }).from(s.contacts).where(eq(s.contacts.id, c.contactId)).limit(1);
+  const [v] = await db.select({ number: s.contractVersions.number, object: s.contractVersions.object }).from(s.contractVersions).where(and(eq(s.contractVersions.contractId, c.id), eq(s.contractVersions.version, c.currentVersion))).limit(1);
+  const ids = report.groups.map((g) => g.commitmentId).filter((x): x is string => !!x);
+  const nes = ids.length ? await db.select({ id: s.contractCommitments.id, number: s.contractCommitments.number, documentId: s.contractCommitments.documentId }).from(s.contractCommitments).where(inArray(s.contractCommitments.id, ids)) : [];
+  const client = ct?.name ?? '';
+  const agency = agencyShort(client);
+  const month = `${monthName(competence)}/${competence.slice(0, 4)}`;
+  const number = v?.number ?? `CT-${c.code}`;
+  return {
+    report,
+    meta: {
+      client, agency, contract: { number, object: v?.object ?? '' }, nes: nes.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)),
+      fileName: `Medicao ${competence} - ${agency} - ${number}.xlsx`.replace(/[\\/:*?"<>|]/g, '-'),
+      subject: `Relatório de medição ${month} — ${agency} · Contrato ${number}`,
+      message: `Olá,\n\nSegue o relatório de medição de ${month} do contrato ${number} (${client}), com o consumo por nota de empenho e o saldo de cada item ao fim do mês. As notas de empenho originais seguem em anexo.`,
+    },
+  };
 }
 
 /** Consumo anterior registrado pela importação da relação de itens: sai junto quando a NE é excluída. */
@@ -539,6 +565,72 @@ export const commitmentControlRoutes = [
       reply.code(201);
       return { ids };
     }),
+  }),
+  defineRoute({
+    method: 'PUT', url: '/contracts/:id/commitment-control/commitments/:cid/document', summary: 'Liga (ou desliga) a nota de empenho original — um documento do contrato — à NE; ela vai anexa no relatório mensal de medição', tag: 'Contratos', module: 'contratos',
+    params: z.object({ id: z.string().uuid(), cid: z.string().uuid() }),
+    body: z.object({ documentId: z.string().uuid().nullable() }),
+    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const [ne] = await tx.select({ id: s.contractCommitments.id, number: s.contractCommitments.number }).from(s.contractCommitments).where(and(eq(s.contractCommitments.id, params.cid), eq(s.contractCommitments.contractId, c.id))).limit(1);
+      if (!ne) throw notFound('Empenho não encontrado.');
+      if (body.documentId) {
+        const [doc] = await tx.select({ id: s.contractDocuments.id }).from(s.contractDocuments).where(and(eq(s.contractDocuments.id, body.documentId), eq(s.contractDocuments.contractId, c.id), isNull(s.contractDocuments.deletedAt))).limit(1);
+        if (!doc) throw unprocessable('Documento não encontrado neste contrato.');
+      }
+      await tx.update(s.contractCommitments).set({ documentId: body.documentId }).where(eq(s.contractCommitments.id, ne.id));
+      await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', body.documentId ? `NE ${ne.number}: nota de empenho original anexada.` : `NE ${ne.number}: nota original desvinculada.`, { commitmentId: ne.id });
+      await audit(tx, req, { action: 'contract.commitment_document', entityType: 'contract', entityId: c.id, metadata: { commitmentId: ne.id, documentId: body.documentId } });
+      return { ok: true };
+    }),
+  }),
+  defineRoute({
+    method: 'GET', url: '/contracts/:id/commitment-control/monthly-report', summary: 'Relatório mensal de medição por empenho (formato do Financeiro): itens medidos no mês por NE, saldo de cada item ao fim do mês, totais, CAPEX e OPEX', tag: 'Contratos', module: 'contratos', params: IdParams,
+    query: z.object({ competence: z.string().regex(/^\d{4}-\d{2}$/), all: z.enum(['0', '1']).optional() }),
+    handler: async ({ app, auth, params, query }) => {
+      const x = await reportOf(app.db, auth, params.id, query.competence, query.all === '1');
+      const fin = await usersBySector(app.db, auth.tenantId, ['financeiro']);
+      return { ...x.meta, report: x.report, financeEmails: fin.map((u) => u.email).filter(Boolean) };
+    },
+  }),
+  defineRoute({
+    method: 'GET', url: '/contracts/:id/commitment-control/monthly-report/xlsx', summary: 'Baixa o relatório mensal de medição em Excel', tag: 'Contratos', module: 'contratos', params: IdParams,
+    query: z.object({ competence: z.string().regex(/^\d{4}-\d{2}$/), all: z.enum(['0', '1']).optional() }),
+    handler: async ({ app, auth, params, query, req, reply }) => {
+      const x = await reportOf(app.db, auth, params.id, query.competence, query.all === '1');
+      await audit(app.db, req, { action: 'contract.monthly_report_download', entityType: 'contract', entityId: params.id, metadata: { competence: query.competence } });
+      return reply.header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(x.meta.fileName)}`).send(reportXlsx(x.report, x.meta.agency));
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/contracts/:id/commitment-control/monthly-report/send', summary: 'Envia o relatório mensal de medição por e-mail (quadro no corpo, planilha e notas de empenho originais anexas)', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.object({ competence: z.string().regex(/^\d{4}-\d{2}$/), all: z.boolean().default(false), to: z.array(z.string().trim().email()).min(1).max(20), cc: z.array(z.string().trim().email()).max(20).default([]), subject: z.string().trim().min(3).max(200).optional(), message: z.string().trim().max(4000).optional(), attachNes: z.boolean().default(true) }),
+    handler: async ({ app, auth, params, body, req }) => {
+      const c = await manageable(app.db, auth, params.id);
+      const x = await reportOf(app.db, auth, c.id, body.competence, body.all);
+      if (!x.report.groups.length) throw unprocessable('Não há medição neste mês para enviar.');
+      const attachments = [{ filename: x.meta.fileName, content: reportXlsx(x.report, x.meta.agency), contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }];
+      const missing: string[] = [];
+      if (body.attachNes) {
+        for (const ne of x.meta.nes) {
+          if (!ne.documentId) { missing.push(ne.number); continue; }
+          const [doc] = await app.db.select({ name: s.contractDocuments.name, mime: s.contractDocuments.mime, data: s.contractDocuments.data }).from(s.contractDocuments).where(and(eq(s.contractDocuments.id, ne.documentId), isNull(s.contractDocuments.deletedAt))).limit(1);
+          if (!doc) { missing.push(ne.number); continue; }
+          const ext = doc.mime === 'application/pdf' ? 'pdf' : doc.mime === 'image/png' ? 'png' : doc.mime === 'image/jpeg' ? 'jpg' : 'docx';
+          attachments.push({ filename: `${ne.number}.${ext}`, content: doc.data, contentType: doc.mime });
+        }
+      }
+      const subject = body.subject || x.meta.subject;
+      const msg = body.message?.trim() || x.meta.message;
+      const html = `<div style="font:13px Arial,sans-serif;color:#111">${msg.split(/\n/).map((l) => `<p style="margin:0 0 8px">${l.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join('')}${reportHtml(x.report, x.meta.agency)}${missing.length ? `<p style="margin-top:10px;color:#9a3412">Sem a nota original anexada: ${missing.join(', ')}.</p>` : ''}</div>`;
+      const text = `${msg}\n\nRelatório em anexo (${x.meta.fileName}). Total do mês: ${brl(x.report.totals.monthCents)} · CAPEX ${brl(x.report.totals.capex.monthCents)} · OPEX ${brl(x.report.totals.opex.monthCents)}.`;
+      const r = await sendAlert(app.db, { tenantId: auth.tenantId, kind: 'medicao_mensal', to: body.to.join(', '), cc: body.cc.join(', ') || null, subject, text, html, attachments, contractId: c.id, createdBy: auth.userId });
+      const status = r?.ok ? 'enviado' : r && 'notConfigured' in r && r.notConfigured ? 'nao_configurado' : 'falhou';
+      if (status !== 'enviado') throw unprocessable(status === 'nao_configurado' ? 'O envio de e-mail não está configurado (Configurações → E-mail).' : `O e-mail não foi enviado: ${(r && !r.ok && r.error) || 'falha no servidor de e-mail'}.`);
+      await addEvent(app.db, auth.tenantId, c.id, auth.userId, 'medicao', `Relatório de medição de ${monthName(body.competence)}/${body.competence.slice(0, 4)} enviado a ${body.to.join(', ')} (${brl(x.report.totals.monthCents)}; ${attachments.length - 1} NE anexada(s)).`);
+      await audit(app.db, req, { action: 'contract.monthly_report_send', entityType: 'contract', entityId: c.id, metadata: { competence: body.competence, to: body.to, cc: body.cc, attachments: attachments.length } });
+      return { status, attachments: attachments.length, missingNes: missing };
+    },
   }),
   defineRoute({
     method: 'POST', url: '/contracts/:id/commitment-control/commitments/import-relation', summary: 'Importa a relação de itens por NE (nº do empenho, código, item do órgão/ARP, especificação, unidade, valor, qtd e saldo): inclui os produtos novos nos itens do contrato, lança as NEs e registra o consumo já feito (qtd − saldo) como medição atestada; tudo ou nada', tag: 'Contratos', module: 'contratos', params: IdParams,

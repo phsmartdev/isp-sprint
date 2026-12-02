@@ -2144,6 +2144,8 @@ export const contractCommitments = pgTable('contract_commitments', {
   replacesId: uuid('replaces_id'),
   /** virada de exercício "seguir": o saldo continua valendo até este ano (restos a pagar) */
   carriedToYear: integer('carried_to_year'),
+  /** nota de empenho original enviada pelo cliente (vai anexa no relatório mensal de medição) */
+  documentId: uuid('document_id'),
   cancelledAt: ts('cancelled_at'),
   cancelledBy: uuid('cancelled_by').references(() => users.id),
   cancelReason: text('cancel_reason'),
