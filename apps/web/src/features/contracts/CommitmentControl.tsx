@@ -13,6 +13,7 @@ import { api } from '../../lib/api';
 import { fmtDate } from '../../lib/format';
 import { Button, Chip, EmptyState, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { ConfirmDialog, Drawer, Modal, useToast } from '../../components/ui/overlay';
+import { MonthlyReportModal, NeOriginal } from './MonthlyReport';
 import { downloadNeRelationTemplate, readNeRelation, RelationImportModal, type RelRow } from './NeRelationImport';
 import { errMsg } from './shared';
 import { downloadCsv, leftToCommit, money, monthLabel, parseNum, pctOf, price, qty, useRefresh, validUntil, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
@@ -25,6 +26,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
   const [tab, setTab] = useState<'itens' | 'empenhos' | 'medicoes' | 'pendencias' | 'projecoes' | 'reajustes'>('itens');
   const [view, setView] = useState<'qtd' | 'valor'>('qtd');
   const [modal, setModal] = useState<null | 'import' | 'medicao' | 'empenho' | 'itens'>(null);
+  const [report, setReport] = useState(false);
   const [line, setLine] = useState<Line | null>(null);
   const [relation, setRelation] = useState<RelRow[] | null>(null);
   const neFile = useRef<HTMLInputElement>(null);
@@ -54,6 +56,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
                 try { setRelation(await readNeRelation(f)); }
                 catch (err) { toast({ tone: 'error', message: err instanceof Error ? err.message : 'Não foi possível ler o arquivo.' }); }
               }} />
+              {!empty && <Button size="sm" icon={<FileSpreadsheet className="h-4 w-4" />} title="Medição do mês por empenho no formato do Financeiro: Excel e envio por e-mail com as NEs originais" onClick={() => setReport(true)}>Relatório mensal</Button>}
               {!empty && <Button size="sm" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setModal('medicao')}>Nova medição</Button>}
             </div>
           )}
@@ -131,6 +134,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
       {modal === 'empenho' && <CommitmentModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
       {relation && <RelationImportModal d={d} contractId={contractId} rows={relation} onClose={() => setRelation(null)} />}
       {modal === 'medicao' && <MeasurementModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
+      {report && <MonthlyReportModal contractId={contractId} today={d.today} onClose={() => setReport(false)} />}
     </div>
   );
 }
@@ -373,6 +377,7 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
             <div>
               <p className="font-bold text-ink">{c.number}</p>
               <p className="text-xs text-muted">Exercício <b className="text-ink">{c.fiscalYear}</b>{c.carriedToYear ? <> · <b className="text-primary">segue até {c.carriedToYear}</b></> : null} · emitido em {fmtDate(c.issuedOn)}{c.sourceName ? ` · ${c.sourceName}` : ''}</p>
+              <NeOriginal c={c} contractId={contractId} canManage={d.canManage} />
               {(c.budgetLine || c.notes) && <p className="text-xs text-text">{c.budgetLine ? `Dotação ${c.budgetLine}` : ''}{c.budgetLine && c.notes ? ' · ' : ''}{c.notes ?? ''}</p>}
               {!!c.substitui.length && <p className="text-xs text-primary">Reempenho de {c.substitui.map((x) => x.number).join(', ')}</p>}
               {!!c.reempenhadaEm.length && <p className="text-xs text-primary">Saldo suprimido ({money(c.suppressedV4)}) reempenhado em {c.reempenhadaEm.map((x) => x.number).join(', ')}</p>}

@@ -81,3 +81,24 @@ describe('exercício da NE (ADR-084)', () => {
     expect([coversYear(ne, 2025), coversYear(ne, 2026), coversYear({ ...ne, carriedToYear: 2026 }, 2026), coversYear({ ...ne, carriedToYear: 2026 }, 2027)]).toEqual([true, false, true, false]);
   });
 });
+
+describe('relatório mensal por empenho (ADR-092)', () => {
+  it('consumo do mês por item de NE, saldo até o mês, sem empenho à parte, CAPEX/OPEX', async () => {
+    const { monthlyCommitmentReport } = await import('./commitmentReport');
+    const lines = [{ id: 'l1', itemNumber: '30', description: 'Serviço', unit: 'UN', classification: 'demanda' as const, qty4: 1_000_000, price4: 100_000, monthlyQty4: null }, { id: 'l2', itemNumber: '40', description: 'Switch', unit: 'UN', classification: 'fornecimento' as const, qty4: 100_000, price4: 1_000_000, monthlyQty4: null }];
+    const commitments = [{ id: 'n1', number: '2026NE1', fiscalYear: 2026, issuedOn: '2026-01-05', cancelled: false, source: null }];
+    const items = [{ id: 'i1', commitmentId: 'n1', lineId: 'l1', code: 'A', itemNumber: '30', qty4: 100_000, adjust4: 0, price4: 100_000 }, { id: 'i2', commitmentId: 'n1', lineId: 'l2', code: 'B', itemNumber: '40', qty4: 20_000, adjust4: 0, price4: 1_000_000 }];
+    const m = (id: string, competence: string) => ({ id, competence, status: 'atestada' as const, superseded: false, title: id, kind: 'mensal' as const, createdAt: '' });
+    const measurements = [m('m10', '2026-10'), m('m11', '2026-11'), { ...m('mx', '2026-11'), status: 'cancelada' as const }];
+    const mItems = [
+      { measurementId: 'm10', lineId: 'l1', qty4: 20_000, price4: 100_000, allocations: [{ commitmentItemId: 'i1', qty4: 20_000 }], uncovered4: 0 },
+      { measurementId: 'm11', lineId: 'l1', qty4: 50_000, price4: 100_000, allocations: [{ commitmentItemId: 'i1', qty4: 30_000 }], uncovered4: 20_000 },
+      { measurementId: 'mx', lineId: 'l2', qty4: 10_000, price4: 1_000_000, allocations: [{ commitmentItemId: 'i2', qty4: 10_000 }], uncovered4: 0 },
+    ];
+    const r = monthlyCommitmentReport({ lines, commitments, items, measurements, mItems }, '2026-11');
+    expect(r.groups.map((g) => [g.number, g.rows.map((x) => [x.qty4, x.saldo4, x.valueCents])])).toEqual([['2026NE1', [[30_000, 50_000, 3_000]]], ['SEM EMPENHO', [[20_000, null, 2_000]]]]);
+    expect(r.totals).toMatchObject({ monthCents: 5_000, capex: { monthCents: 0 }, opex: { monthCents: 5_000 } });
+    const all = monthlyCommitmentReport({ lines, commitments, items, measurements, mItems }, '2026-11', { allItems: true });
+    expect(all.groups[0]!.rows.map((x) => [x.code, x.qty4, x.capex])).toEqual([['A', 30_000, false], ['B', 0, true]]);
+  });
+});

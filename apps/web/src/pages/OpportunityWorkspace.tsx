@@ -891,7 +891,9 @@ export function OpportunityWorkspacePage() {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {/* venda fechada: o próximo passo é o contrato, no canto superior direito */}
-          {opp.stage === 'ganha' && can('contratos') && (opp.contractId
+          {/* consumo de contrato não cadastra contrato novo: consome o contrato escolhido e vira medição nele */}
+          {opp.stage === 'ganha' && can('contratos') && opp.saleKind === 'consumo_contrato' && opp.measurementContractId && <Button variant="primary" size="lg" icon={<FileSignature className="h-5 w-5" />} onClick={() => nav(`/contracts/${opp.measurementContractId}?aba=empenhos`)}>Ver medição no contrato</Button>}
+          {opp.stage === 'ganha' && can('contratos') && opp.saleKind !== 'consumo_contrato' && (opp.contractId
             ? <Button variant="primary" size="lg" icon={<FileSignature className="h-5 w-5" />} onClick={() => nav(`/contracts/${opp.contractId}`)}>{opp.handoffStage === 'sucesso_cliente' ? 'Contrato · Sucesso do Cliente' : 'Ver contrato'}</Button>
             : <Button variant="primary" size="lg" icon={<FileSignature className="h-5 w-5" />} onClick={() => nav(`/contracts/new?opportunityId=${opp.id}`)}>Cadastrar contrato</Button>)}
           <MyOpportunityPoints oppId={opp.id} />

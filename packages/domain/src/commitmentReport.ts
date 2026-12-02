@@ -1,0 +1,67 @@
+/**
+ * Relatório mensal de medição por empenho (ADR-092), no formato que vai ao Financeiro:
+ * Nº do empenho · Código do item do empenho · Item (órgão) · Especificação · Und · Valor unitário ·
+ * Medição do mês (Qtd · Valor total) · Saldo da NE depois do mês — com Valor total, CAPEX e OPEX.
+ * CAPEX = itens de fornecimento (venda); OPEX = sob demanda e recorrentes (serviços).
+ */
+import { commitmentItemBalances, counts, value4, type CCommitment, type CCommitmentItem, type CLine, type CMeasurement, type CMeasurementItem } from './commitments';
+
+export type ReportRow = {
+  commitmentItemId: string | null; code: string | null; itemNumber: string; description: string; unit: string;
+  price4: number; qty4: number; valueCents: number; saldo4: number | null; saldoCents: number | null; capex: boolean;
+};
+export type ReportGroup = { commitmentId: string | null; number: string; fiscalYear: number | null; rows: ReportRow[]; monthCents: number; saldoCents: number };
+export type MonthlyReport = {
+  competence: string;
+  groups: ReportGroup[];
+  totals: { monthCents: number; saldoCents: number; capex: { monthCents: number; saldoCents: number }; opex: { monthCents: number; saldoCents: number } };
+  /** medições do mês ainda não atestadas pelo órgão (o relatório sai, mas avisa) */
+  open: { id: string; title: string; status: string }[];
+  measurements: number;
+};
+
+const cents = (v4: number) => Math.round(v4 / 100);
+
+export function monthlyCommitmentReport(d: { lines: CLine[]; commitments: CCommitment[]; items: CCommitmentItem[]; measurements: CMeasurement[]; mItems: CMeasurementItem[] }, competence: string, opts: { allItems?: boolean } = {}): MonthlyReport {
+  const year = Number(competence.slice(0, 4));
+  const month = d.measurements.filter((m) => counts(m) && m.competence === competence);
+  const monthIds = new Set(month.map((m) => m.id));
+  // saldo de cada item de NE ao fim do mês (medições até a competência)
+  const until = d.measurements.filter((m) => m.competence <= competence);
+  const bal = commitmentItemBalances(d.items, until, d.mItems);
+  const lineOf = new Map(d.lines.map((l) => [l.id, l]));
+  // consumo do mês por item de NE (quantidade e valor pelo preço da medição)
+  const used = new Map<string, { qty4: number; v4: number; price4: number }>();
+  const uncovered = new Map<string, { qty4: number; v4: number; price4: number }>();
+  for (const x of d.mItems) {
+    if (!monthIds.has(x.measurementId)) continue;
+    for (const a of x.allocations) { const u = used.get(a.commitmentItemId) ?? { qty4: 0, v4: 0, price4: x.price4 }; u.qty4 += a.qty4; u.v4 += value4(a.qty4, x.price4); used.set(a.commitmentItemId, u); }
+    if (x.uncovered4 > 0) { const u = uncovered.get(x.lineId) ?? { qty4: 0, v4: 0, price4: x.price4 }; u.qty4 += x.uncovered4; u.v4 += value4(x.uncovered4, x.price4); uncovered.set(x.lineId, u); }
+  }
+  const live = (c: CCommitment) => !c.cancelled && (c.fiscalYear === year || (c.fiscalYear < year && (c.carriedToYear ?? 0) >= year));
+  const groups: ReportGroup[] = [];
+  for (const c of [...d.commitments].sort((a, b) => a.issuedOn.localeCompare(b.issuedOn) || a.number.localeCompare(b.number))) {
+    const its = d.items.filter((i) => i.commitmentId === c.id && (used.has(i.id) || (opts.allItems && live(c))));
+    if (!its.length) continue;
+    const rows = its.map((i): ReportRow => {
+      const l = lineOf.get(i.lineId)!;
+      const u = used.get(i.id);
+      const price4 = u?.price4 ?? i.price4 ?? l.price4;
+      const saldo4 = bal.get(i.id) ?? 0;
+      return { commitmentItemId: i.id, code: i.code, itemNumber: i.itemNumber || l.itemNumber, description: l.description, unit: l.unit, price4, qty4: u?.qty4 ?? 0, valueCents: cents(u?.v4 ?? 0), saldo4, saldoCents: cents(value4(saldo4, i.price4 ?? l.price4)), capex: l.classification === 'fornecimento' };
+    }).sort((a, b) => (Number(a.itemNumber) || 0) - (Number(b.itemNumber) || 0) || a.itemNumber.localeCompare(b.itemNumber));
+    groups.push({ commitmentId: c.id, number: c.number, fiscalYear: c.fiscalYear, rows, monthCents: rows.reduce((a, r) => a + r.valueCents, 0), saldoCents: rows.reduce((a, r) => a + (r.saldoCents ?? 0), 0) });
+  }
+  if (uncovered.size) {
+    const rows = [...uncovered].map(([lineId, u]): ReportRow => { const l = lineOf.get(lineId)!; return { commitmentItemId: null, code: null, itemNumber: l.itemNumber, description: l.description, unit: l.unit, price4: u.price4, qty4: u.qty4, valueCents: cents(u.v4), saldo4: null, saldoCents: null, capex: l.classification === 'fornecimento' }; });
+    groups.push({ commitmentId: null, number: 'SEM EMPENHO', fiscalYear: null, rows, monthCents: rows.reduce((a, r) => a + r.valueCents, 0), saldoCents: 0 });
+  }
+  const all = groups.flatMap((g) => g.rows);
+  const sum = (rs: ReportRow[]) => ({ monthCents: rs.reduce((a, r) => a + r.valueCents, 0), saldoCents: rs.reduce((a, r) => a + (r.saldoCents ?? 0), 0) });
+  return {
+    competence, groups,
+    totals: { ...sum(all), capex: sum(all.filter((r) => r.capex)), opex: sum(all.filter((r) => !r.capex)) },
+    open: month.filter((m) => m.status === 'elaboracao' || m.status === 'enviada').map((m) => ({ id: m.id, title: m.title, status: m.status })),
+    measurements: month.length,
+  };
+}
