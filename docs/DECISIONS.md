@@ -550,3 +550,8 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 
 ## ADR-090 — Inserir itens do contrato pelo Resumo (02/12/2026)
 - Botão "Inserir itens" em Produtos e serviços: tabela editável (especificação, tipo venda/consumo/recorrente, qtd, unitário, total) e o atalho "Trazer N item(ns) do Controle de Empenhos", que preenche com os itens do controle que ainda não são produtos (quantidade contratada — mensal no recorrente —, preço do item e tipo pela classificação). `POST /contracts/:id/products/add` gera nova versão do contrato; nos contratos com controle, os produtos que ainda não existem lá viram itens (ADR-085). Mesma permissão de quem gerencia empenhos.
+
+## ADR-091 — Consumo do contrato na oportunidade: seleção de todos os itens e ida imediata para Produtos (02/12/2026)
+- "Itens do contrato a consumir" vira uma lista com caixa de seleção por item e **"Selecionar todos"** (com filtro quando há muitos itens). Item sem saldo disponível fica desabilitado.
+- Ao marcar, o item entra com **100% do que dá para consumir**: o saldo da NE quando há uma só com saldo (já escolhida), senão o disponível no contrato; trocar a NE refaz a quantidade pelo saldo dela. Quantidade e NE continuam editáveis.
+- **Sem botão "Salvar":** cada mudança salva sozinha (~0,7 s), reserva o saldo e atualiza na hora os Produtos da negociação (mesma rota `PUT /opportunities/:id/contract-items`); mudança feita durante o salvamento é salva em seguida. Com um único contrato, ele já vem escolhido.
