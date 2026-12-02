@@ -205,6 +205,32 @@ function LinesTable({ d, view, onOpen }: { d: Data; view: 'qtd' | 'valor'; onOpe
   );
 }
 
+/** Excluir várias NEs de uma vez (ex.: desfazer uma importação errada); o consumo anterior da importação sai junto. */
+function BulkDeleteModal({ d, contractId, blocked, onClose }: { d: Data; contractId: string; blocked: (c: Commitment) => string | null; onClose: () => void }) {
+  const toast = useToast();
+  const refresh = useRefresh(contractId);
+  const imported = (c: Commitment) => (c.notes ?? '').startsWith('Importada da relação de itens');
+  const [sel, setSel] = useState<Set<string>>(() => new Set(d.commitments.filter((c) => imported(c) && !blocked(c)).map((c) => c.id)));
+  const m = useMutation({ mutationFn: () => api<{ deleted: number }>(`/contracts/${contractId}/commitment-control/commitments/bulk-delete`, { method: 'POST', body: { ids: [...sel] } }), onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.deleted} NE(s) excluída(s)` }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
+  const toggle = (id: string) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  return (
+    <Modal open onClose={onClose} title="Excluir várias NEs" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="danger" disabled={!sel.size} loading={m.isPending} onClick={() => m.mutate()}>Excluir {sel.size} NE(s)</Button></>}>
+      <p className="mb-2 text-sm text-muted">Já vêm marcadas as NEs importadas da relação de itens. O consumo anterior registrado na importação sai junto; NE com consumo atestado ou faturado de verdade não pode ser excluída.</p>
+      <ul className="max-h-[50vh] divide-y divide-line overflow-auto border border-line">{d.commitments.map((c) => {
+        const why = blocked(c);
+        return (
+          <li key={c.id} className={clsx('flex items-center gap-2 px-3 py-2 text-sm', why && 'text-muted')}>
+            <input type="checkbox" aria-label={`Excluir ${c.number}`} disabled={!!why} checked={sel.has(c.id)} onChange={() => toggle(c.id)} />
+            <b className="text-ink">{c.number}</b><span className="text-xs text-muted">{c.fiscalYear} · {c.items.length} item(ns){imported(c) ? ' · importada' : ''}</span>
+            <span className="num ml-auto">{money(c.valueV4)}</span>
+            {why && <span className="w-full pl-6 text-2xs">{why}</span>}
+          </li>
+        );
+      })}</ul>
+    </Modal>
+  );
+}
+
 /** NEs do item com o exercício: valendo agora em destaque, as de ano anterior/anuladas apagadas. */
 function NeChips({ d, lineId }: { d: Data; lineId: string }) {
   const year = Number(d.today.slice(0, 4));
@@ -288,12 +314,14 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
   const lineOf = (id: string) => d.lines.find((l) => l.id === id);
   const [editing, setEditing] = useState<Commitment | null>(null);
   const [removing, setRemoving] = useState<Commitment | null>(null);
+  const [bulk, setBulk] = useState(false);
   const [turn, setTurn] = useState<{ c: Commitment; action: 'anular' | 'seguir' | 'desfazer' } | null>(null);
   const turnover = useMutation({ mutationFn: (x: { c: Commitment; action: 'anular' | 'seguir' | 'desfazer' }) => api(`/contracts/${contractId}/commitment-control/commitments/${x.c.id}/turnover`, { method: 'POST', body: { action: x.action } }), onSuccess: (_r, x) => { refresh(); setTurn(null); toast({ tone: 'success', message: x.action === 'anular' ? `Saldo da ${x.c.number} anulado` : x.action === 'seguir' ? `${x.c.number} segue em ${validUntil(x.c) + 1}` : `${x.c.number} voltou ao exercício ${x.c.fiscalYear}` }); }, onError: (e) => { setTurn(null); toast({ tone: 'error', message: errMsg(e) }); } });
   // exclusão: só bloqueia consumo atestado ou faturado; oportunidades e medições em aberto são refeitas sem a nota
   const consumed = (c: Commitment) => {
     const ids = new Set(c.items.map((i) => i.id));
-    const m = d.measurements.find((x) => !x.superseded && (x.status === 'atestada' || x.status === 'faturada') && x.items.some((it) => it.allocations.some((a) => ids.has(a.commitmentItemId))));
+    // o "consumo anterior" de uma importação da relação de itens sai junto com a NE
+    const m = d.measurements.find((x) => !x.superseded && (x.status === 'atestada' || x.status === 'faturada') && !x.title.startsWith('Consumo anterior às NEs de') && x.items.some((it) => it.allocations.some((a) => ids.has(a.commitmentItemId))));
     return m ? `Tem consumo em medição ${m.status === 'faturada' ? 'faturada' : 'atestada'} (${m.title}): não pode ser excluída (use a anulação).` : null;
   };
   const delItem = useMutation({ mutationFn: (itemId: string) => api(`/contracts/${contractId}/commitment-items/${itemId}`, { method: 'DELETE' }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Item tirado da NE' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
@@ -308,7 +336,10 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
       {d.canManage && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm text-muted">{leftover.length ? <span className="text-[#C2610C]">{leftover.length} NE(s) com saldo na virada ({money(leftover.reduce((a, c) => a + c.balanceV4, 0))}): anule o saldo ou siga com ele no ano seguinte, em cada nota.</span> : 'Empenho vale no seu exercício; na virada, o saldo que sobrar é anulado ou segue no ano seguinte.'}</p>
-          <Button size="sm" icon={<CalendarClock className="h-4 w-4" />} onClick={() => setRollover(true)}>Virada de exercício</Button>
+          <span className="flex flex-wrap gap-2">
+            {d.commitments.length > 1 && <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={() => setBulk(true)}>Excluir várias NEs</Button>}
+            <Button size="sm" icon={<CalendarClock className="h-4 w-4" />} onClick={() => setRollover(true)}>Virada de exercício</Button>
+          </span>
         </div>
       )}
       <RolloverLinkNotice d={d} contractId={contractId} />
@@ -367,6 +398,7 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
       ))}
     </div>
       {editing && <CommitmentModal d={d} contractId={contractId} editing={editing} onClose={() => setEditing(null)} />}
+      {bulk && <BulkDeleteModal d={d} contractId={contractId} blocked={consumed} onClose={() => setBulk(false)} />}
       <ConfirmDialog open={!!removing} title={`Excluir o empenho ${removing?.number ?? ''}?`} tone="danger" confirmLabel="Excluir empenho" loading={del.isPending} onConfirm={() => removing && del.mutate(removing)} onCancel={() => setRemoving(null)}>
         A nota e os itens dela saem do contrato (o histórico registra a exclusão). Oportunidades que usavam este empenho passam a baixar pela regra do contrato, e medições em aberto são refeitas sem ele (o que não tiver outro empenho fica como pendência).
       </ConfirmDialog>

@@ -275,5 +275,16 @@ describe('relação de itens por NE (ADR-086)', () => {
     expect(g.lines.find((l: { itemNumber: string }) => l.itemNumber === '7')).toMatchObject({ arpItemNumber: '17', qty4: 200_000_000 });
     // a mesma NE de novo: recusada (já lançada)
     ok(await carlos.post(`/contracts/${c.id}/commitment-control/commitments/import-relation`, { commitments: [body.commitments[0]] }), 422);
+    // desfazer: as NEs importadas saem com o consumo anterior; o item novo volta a aceitar correção
+    const ids = g.commitments.filter((x: { number: string }) => [n('42'), n('43')].includes(x.number)).map((x: { id: string }) => x.id);
+    ok(await carlos.post(`/contracts/${c.id}/commitment-control/commitments/bulk-delete`, { ids }));
+    const g2 = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json();
+    expect(g2.commitments).toHaveLength(0);
+    expect(g2.measurements.filter((m: { title: string }) => m.title.startsWith('Consumo anterior'))).toHaveLength(0);
+    // preço da conferência vai para a NE (o do contrato não muda)
+    ok(await carlos.post(`/contracts/${c.id}/commitment-control/commitments/import-relation`, { commitments: [{ number: n('44'), issuedOn: `${year}-03-01`, items: [{ lineId: onu, qty: 10, price: 400 }] }] }), 201);
+    const g3 = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json();
+    expect(g3.commitments[0].items[0].price4).toBe(4_000_000);
+    expect(g3.lines.find((l: { id: string }) => l.id === onu).price4).toBe(3_986_800);
   });
 });
