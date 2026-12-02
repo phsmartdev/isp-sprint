@@ -115,7 +115,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
               </div>
             )}
           </div>
-          {tab === 'itens' && <LinesTable d={d} view={view} onOpen={setLine} />}
+          {tab === 'itens' && <LinesTable d={d} contractId={contractId} view={view} onOpen={setLine} />}
           {tab === 'empenhos' && <Commitments d={d} contractId={contractId} />}
           {tab === 'medicoes' && <Measurements d={d} contractId={contractId} />}
           {tab === 'pendencias' && <Pendencias d={d} contractId={contractId} />}
@@ -170,12 +170,34 @@ function exportLines(d: Data) {
   ]);
 }
 
-function LinesTable({ d, view, onOpen }: { d: Data; view: 'qtd' | 'valor'; onOpen: (l: Line) => void }) {
+function LinesTable({ d, contractId, view, onOpen }: { d: Data; contractId: string; view: 'qtd' | 'valor'; onOpen: (l: Line) => void }) {
   const fmt = (l: Line, q4: number) => (view === 'qtd' ? qty(q4) : money(Math.round((q4 * l.price4) / 10_000)));
+  const toast = useToast();
+  const refresh = useRefresh(contractId);
+  // seleção para excluir em lote: item com medição não pode sair (o histórico depende dele)
+  const measured = (l: Line) => l.measured.length > 0;
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [ask, setAsk] = useState(false);
+  const free = d.lines.filter((l) => !measured(l));
+  const toggle = (id: string) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const del = useMutation({ mutationFn: () => api<{ deleted: number }>(`/contracts/${contractId}/lines/bulk-delete`, { method: 'POST', body: { ids: [...sel] } }), onSuccess: (r) => { refresh(); setSel(new Set()); setAsk(false); toast({ tone: 'success', message: `${r.deleted} item(ns) excluído(s) do contrato` }); }, onError: (e) => { setAsk(false); toast({ tone: 'error', message: errMsg(e) }); } });
+  const chosen = d.lines.filter((l) => sel.has(l.id));
   return (
     <div className="overflow-x-auto">
+      {d.canManage && sel.size > 0 && (
+        <div className="sticky left-0 flex flex-wrap items-center gap-2 border-b border-line bg-primary-soft px-3 py-2 text-sm">
+          <b className="text-ink">{sel.size} item(ns) selecionado(s)</b>
+          <Button size="sm" variant="ghost" onClick={() => setSel(new Set())}>Limpar</Button>
+          <Button size="sm" variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setAsk(true)}>Excluir selecionados</Button>
+        </div>
+      )}
+      <ConfirmDialog open={ask} tone="danger" title={`Excluir ${sel.size} item(ns) do contrato?`} confirmLabel="Excluir itens" loading={del.isPending} onConfirm={() => del.mutate()} onCancel={() => setAsk(false)}>
+        <p>Saem do Controle de Empenhos junto com as quantidades nas NEs, os aditivos e os preços de reajuste; as reservas de oportunidades são liberadas.</p>
+        <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5 text-xs">{chosen.map((l) => <li key={l.id}>{l.itemNumber} · {l.description}</li>)}</ul>
+      </ConfirmDialog>
       <table className="w-full min-w-[1240px] text-sm">
         <thead><tr className="border-b border-line bg-surface-2 text-left text-xs font-semibold text-muted">
+          {d.canManage && <th className="w-8 px-3 py-2"><input type="checkbox" aria-label="Selecionar todos os itens sem medição" disabled={!free.length} checked={free.length > 0 && free.every((l) => sel.has(l.id))} onChange={(e) => setSel(e.target.checked ? new Set(free.map((l) => l.id)) : new Set())} /></th>}
           <th className="px-3 py-2">Item</th><th className="px-3 py-2">Especificação</th><th className="px-3 py-2">Un.</th>
           <th className="px-3 py-2 text-right">Contratado</th><th className="px-3 py-2 text-right">Empenhado</th><th className="px-3 py-2 text-right">Medido</th><th className="px-3 py-2 text-right" title="Reservado pelas oportunidades em andamento">Pipeline</th>
           <th className="px-3 py-2 text-right">Saldo do contrato</th><th className="px-3 py-2 text-right">Saldo do empenho</th><th className="px-3 py-2 text-right">Falta empenhar</th><th className="px-3 py-2">Empenhos (exercício)</th>
@@ -184,7 +206,8 @@ function LinesTable({ d, view, onOpen }: { d: Data; view: 'qtd' | 'valor'; onOpe
           const b = l.balance;
           const used = b.executed4 + b.pending4;
           return (
-            <tr key={l.id} className="cursor-pointer border-b border-line last:border-0 hover:bg-surface-2" onClick={() => onOpen(l)}>
+            <tr key={l.id} className={clsx('cursor-pointer border-b border-line last:border-0 hover:bg-surface-2', sel.has(l.id) && 'bg-primary-soft')} onClick={() => onOpen(l)}>
+              {d.canManage && <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Selecionar item ${l.itemNumber}`} disabled={measured(l)} title={measured(l) ? 'Item com medição não pode ser excluído (use a supressão por aditivo)' : undefined} checked={sel.has(l.id)} onChange={() => toggle(l.id)} /></td>}
               <td className="px-3 py-2.5 font-semibold text-ink">{l.itemNumber}{l.arpItemNumber && <span className="block text-2xs font-normal text-muted">ARP {l.arpItemNumber}</span>}</td>
               <td className="max-w-[320px] px-3 py-2.5"><p className="line-clamp-2 text-ink" title={l.description}>{l.description}</p><span className="text-2xs text-muted">{LINE_CLASS_LABELS[l.classification]} · {money(l.price4)} por {l.unit.toLowerCase()}</span></td>
               <td className="px-3 py-2.5 text-text">{l.unit}</td>
