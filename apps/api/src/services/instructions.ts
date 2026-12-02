@@ -320,12 +320,15 @@ export async function ensureSaleTypeForm(db: DbOrTx, tenantId: string) {
  * Licitação (05/11/2026): "Tipo de disputa" passa a ser o modo de disputa (Aberta, Fechada, Fechada-Aberta,
  * Aberta-Fechada) e o cadastro pede Lance inicial e Lance mínimo. Ajusta a instrução ativa uma vez (nova versão).
  */
+/** Lances da licitação: ficam no cadastro, mas não são obrigatórios (ADR-086). */
+const BID_OPTIONAL = ['lance_inicial', 'lance_minimo'];
+
 export async function ensureBidFields(db: DbOrTx, tenantId: string) {
   const [corp] = await db.select({ id: s.pipelines.id }).from(s.pipelines).where(and(eq(s.pipelines.tenantId, tenantId), eq(s.pipelines.key, 'empresarial'), eq(s.pipelines.active, true))).limit(1);
   if (!corp) return false;
-  const fields = await db.select({ key: s.pipelineFields.key, options: s.pipelineFields.options }).from(s.pipelineFields).where(and(eq(s.pipelineFields.pipelineId, corp.id), eq(s.pipelineFields.active, true)));
+  const fields = await db.select({ key: s.pipelineFields.key, options: s.pipelineFields.options, required: s.pipelineFields.required }).from(s.pipelineFields).where(and(eq(s.pipelineFields.pipelineId, corp.id), eq(s.pipelineFields.active, true)));
   const disputa = fields.find((x) => x.key === 'tipo_disputa');
-  const ok = (!disputa || BID_DISPUTE_MODES.every((m) => disputa.options.includes(m))) && fields.some((x) => x.key === 'lance_inicial') && fields.some((x) => x.key === 'lance_minimo');
+  const ok = (!disputa || BID_DISPUTE_MODES.every((m) => disputa.options.includes(m))) && fields.some((x) => x.key === 'lance_inicial') && fields.some((x) => x.key === 'lance_minimo') && !fields.some((x) => BID_OPTIONAL.includes(x.key) && x.required);
   if (ok) return false;
   return (db as unknown as { transaction: <T>(f: (tx: DbOrTx) => Promise<T>) => Promise<T> }).transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'instr:' + tenantId}))`);
@@ -334,16 +337,17 @@ export async function ensureBidFields(db: DbOrTx, tenantId: string) {
     const pick = (k: string) => tpl.find((c) => c.chave === k)!;
     const jornadas = active.content.jornadas.map((j) => {
       if (j.chave !== 'empresarial') return j;
-      const campos = j.campos.filter((c) => !['lance_inicial', 'lance_minimo'].includes(c.chave)).map((c) => (c.chave === 'tipo_disputa' ? { ...c, tipo: 'lista' as const, opcoes: [...BID_DISPUTE_MODES], obrigatorio: true } : c));
+      const campos = j.campos.filter((c) => !BID_OPTIONAL.includes(c.chave)).map((c) => (c.chave === 'tipo_disputa' ? { ...c, tipo: 'lista' as const, opcoes: [...BID_DISPUTE_MODES], obrigatorio: true } : c));
       const at = campos.findIndex((c) => c.chave === 'tipo_disputa');
-      const extra = [pick('lance_inicial'), pick('lance_minimo')];
+      // os lances já preenchidos ficam; só deixam de ser obrigatórios (ADR-086)
+      const extra = BID_OPTIONAL.map((k) => ({ ...(j.campos.find((c) => c.chave === k) ?? pick(k)), obrigatorio: false }));
       return { ...j, campos: at >= 0 ? [...campos.slice(0, at + 1), ...extra, ...campos.slice(at + 1)] : [pick('tipo_disputa'), ...extra, ...campos] };
     });
     const content = { ...active.content, _leia_me: undefined, versao: undefined, jornadas };
     await applyJourneys(tx, tenantId, content.jornadas);
     const [m] = await tx.select({ v: sql<number>`max(${s.businessInstructions.version})` }).from(s.businessInstructions).where(eq(s.businessInstructions.tenantId, tenantId));
     await tx.update(s.businessInstructions).set({ status: 'arquivada' }).where(and(eq(s.businessInstructions.tenantId, tenantId), eq(s.businessInstructions.status, 'ativa')));
-    await tx.insert(s.businessInstructions).values({ tenantId, version: (m?.v ?? 0) + 1, status: 'ativa', content, changes: ['Licitação: Tipo de disputa passa a ser Aberta, Fechada, Fechada-Aberta ou Aberta-Fechada; o cadastro pede Lance inicial e Lance mínimo.'], activatedAt: new Date() });
+    await tx.insert(s.businessInstructions).values({ tenantId, version: (m?.v ?? 0) + 1, status: 'ativa', content, changes: ['Licitação: Tipo de disputa com Aberta, Fechada, Fechada-Aberta ou Aberta-Fechada; Lance inicial e Lance mínimo no cadastro, sem obrigatoriedade.'], activatedAt: new Date() });
     return true;
   });
 }
@@ -362,7 +366,7 @@ export async function ensureTenantSetup(db: DbOrTx, tenantId: string, ensureBran
   const legacy = sql.join(SALE_TYPE_KEYS.map((k) => sql`${k}`), sql`, `);
   const r = await db.execute<{ has_instr: boolean; corp: string | null; legacy: boolean; sale_fields: boolean; retired: boolean; bid_ok: boolean; branches: boolean }>(sql`
     with corp as (select id from pipelines where tenant_id = ${tenantId} and key = 'empresarial' and active limit 1),
-         f as (select key, options, sale_kinds from pipeline_fields where pipeline_id = (select id from corp) and active)
+         f as (select key, options, sale_kinds, required from pipeline_fields where pipeline_id = (select id from corp) and active)
     select
       exists(select 1 from business_instructions where tenant_id = ${tenantId} and status = 'ativa') as has_instr,
       (select id from corp) as corp,
@@ -370,7 +374,8 @@ export async function ensureTenantSetup(db: DbOrTx, tenantId: string, ensureBran
       exists(select 1 from f where cardinality(sale_kinds) > 0) as sale_fields,
       exists(select 1 from f where key in (${retired})) as retired,
       (not exists(select 1 from f where key = 'tipo_disputa' and not (options @> array[${modes}]::text[]))
-        and exists(select 1 from f where key = 'lance_inicial') and exists(select 1 from f where key = 'lance_minimo')) as bid_ok,
+        and exists(select 1 from f where key = 'lance_inicial') and exists(select 1 from f where key = 'lance_minimo')
+        and not exists(select 1 from f where key in ('lance_inicial', 'lance_minimo') and required)) as bid_ok,
       exists(select 1 from sales_branches where tenant_id = ${tenantId}) as branches`);
   const x = r.rows[0]!;
   if (!x.has_instr) await getActiveInstruction(db, tenantId);

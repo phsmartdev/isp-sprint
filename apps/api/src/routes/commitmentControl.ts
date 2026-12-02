@@ -428,6 +428,82 @@ export const commitmentControlRoutes = [
     }),
   }),
   defineRoute({
+    method: 'POST', url: '/contracts/:id/commitment-control/commitments/import-relation', summary: 'Importa a relação de itens por NE (nº do empenho, código, item do órgão/ARP, especificação, unidade, valor, qtd e saldo): inclui os produtos novos nos itens do contrato, lança as NEs e registra o consumo já feito (qtd − saldo) como medição atestada; tudo ou nada', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.object({
+      newLines: z.array(z.object({ key: z.string().min(1).max(60), itemNumber: z.string().trim().min(1).max(20), arpItemNumber: z.string().trim().max(20).nullable().optional(), description: z.string().trim().min(2).max(500), unit: z.string().trim().min(1).max(20), classification: z.enum(LINE_CLASSES).default('demanda'), qty, price: z.number().min(0).max(1_000_000_000) })).max(500).default([]),
+      commitments: z.array(commitmentBody.extend({ items: z.array(z.object({ lineId: z.string().uuid().optional(), newLineKey: z.string().max(60).optional(), qty: z.number().positive().max(1_000_000_000), code: z.string().trim().max(40).nullable().optional(), itemNumber: z.string().trim().max(20).nullable().optional(), saldo: z.number().min(0).nullable().optional() })).min(1).max(500) })).min(1).max(100),
+      /** registra QTD − SALDO de cada item como consumo anterior (medição atestada), para o saldo da NE bater com a planilha */
+      consumption: z.boolean().default(true),
+    }),
+    handler: async ({ app, auth, params, body, req, reply }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const nums = body.commitments.map((x) => x.number.toUpperCase());
+      if (new Set(nums).size !== nums.length) throw unprocessable('A mesma nota de empenho aparece duas vezes na importação.');
+      // 1) produtos que ficaram fora: entram nos itens do contrato
+      const lineIdOf = new Map<string, string>();
+      if (body.newLines.length) {
+        const existing = await tx.select({ itemNumber: s.contractLines.itemNumber, arp: s.contractLines.arpItemNumber, position: s.contractLines.position }).from(s.contractLines).where(eq(s.contractLines.contractId, c.id));
+        const key = (i: string, a: string | null | undefined) => `${i.toLowerCase()}|${(a ?? '').toLowerCase()}`;
+        const seen = new Set(existing.map((e) => key(e.itemNumber, e.arp)));
+        let pos = Math.max(0, ...existing.map((e) => e.position));
+        for (const it of body.newLines) {
+          const k = key(it.itemNumber, it.arpItemNumber);
+          if (seen.has(k)) throw unprocessable(`O item ${it.itemNumber}${it.arpItemNumber ? ` (ARP ${it.arpItemNumber})` : ''} já existe no contrato: relacione o produto a ele em vez de incluir.`);
+          seen.add(k);
+          const [row] = await tx.insert(s.contractLines).values({ tenantId: auth.tenantId, contractId: c.id, position: ++pos, itemNumber: it.itemNumber, arpItemNumber: it.arpItemNumber ?? null, description: it.description, unit: it.unit, classification: it.classification, qty4: q4(it.qty), price4: q4(it.price), monthlyQty4: null, createdBy: auth.userId }).returning({ id: s.contractLines.id });
+          lineIdOf.set(it.key, row!.id);
+        }
+        await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `${body.newLines.length} produto(s) da relação de itens incluído(s) nos itens do contrato.`);
+      }
+      // 2) NEs (em sequência: cada uma já conta o que as anteriores empenharam)
+      const consumed: { lineId: string; commitmentId: string; fy: number; qty4: number }[] = [];
+      for (const ne of body.commitments) {
+        const merged = new Map<string, { lineId: string; qty: number; codes: string[]; itemNumber: string | null; saldo: number | null }>();
+        for (const it of ne.items) {
+          const lineId = it.lineId ?? (it.newLineKey ? lineIdOf.get(it.newLineKey) : undefined);
+          if (!lineId) throw unprocessable(`${ne.number}: produto sem item do contrato. Relacione ou inclua antes de importar.`);
+          const m = merged.get(lineId) ?? { lineId, qty: 0, codes: [], itemNumber: it.itemNumber ?? null, saldo: null };
+          m.qty += it.qty;
+          if (it.code && !m.codes.includes(it.code)) m.codes.push(it.code);
+          if (it.saldo != null && it.saldo > it.qty) throw unprocessable(`${ne.number}: saldo maior que a quantidade empenhada.`);
+          // linha sem saldo conta como nada consumido
+          m.saldo = it.saldo != null || m.saldo != null ? (m.saldo ?? m.qty - it.qty) + (it.saldo ?? it.qty) : null;
+          merged.set(lineId, m);
+        }
+        const items = [...merged.values()];
+        let id: string;
+        try { id = await createCommitment(tx, auth, c, { ...ne, number: ne.number.toUpperCase(), items: items.map((x) => ({ lineId: x.lineId, qty: x.qty, code: x.codes.join(' / ').slice(0, 40) || null, itemNumber: x.itemNumber })) }); }
+        catch (e) { if (e instanceof Error) e.message = `${ne.number}: ${e.message}`; throw e; }
+        const fy = ne.fiscalYear ?? (Number(/^(\d{4})NE/i.exec(ne.number)?.[1]) || Number(ne.issuedOn.slice(0, 4)));
+        for (const x of items) if (x.saldo != null && x.qty - x.saldo > 0) consumed.push({ lineId: x.lineId, commitmentId: id, fy, qty4: q4(x.qty - x.saldo) });
+      }
+      // 3) consumo já feito (qtd − saldo): uma medição atestada por exercício, baixando na NE certa
+      let createdMeasurements = 0;
+      if (body.consumption && consumed.length) {
+        const d = await controlData(tx, c.id);
+        const thisYear = Number(todayIso().slice(0, 4));
+        for (const fy of [...new Set(consumed.map((x) => x.fy))].sort()) {
+          const competence = fy === thisYear ? todayIso().slice(0, 7) : `${fy}-12`;
+          const byLine = new Map<string, { qty4: number; allocations: { commitmentItemId: string; qty4: number }[] }>();
+          for (const x of consumed.filter((y) => y.fy === fy)) {
+            const ci = d.items.find((i) => i.commitmentId === x.commitmentId && i.lineId === x.lineId)!;
+            const m = byLine.get(x.lineId) ?? { qty4: 0, allocations: [] };
+            m.qty4 += x.qty4; m.allocations.push({ commitmentItemId: ci.id, qty4: x.qty4 });
+            byLine.set(x.lineId, m);
+          }
+          checkContractBalance(d, [...byLine].map(([lineId, m]) => ({ lineId, qty4: m.qty4 })));
+          const [m] = await tx.insert(s.contractMeasurements).values({ tenantId: auth.tenantId, contractId: c.id, groupId: randomUUID(), competence, kind: 'avulsa', title: `Consumo anterior às NEs de ${fy} (relação de itens)`, status: 'atestada', attestedAt: new Date(), notes: 'Quantidade empenhada menos o saldo informado na relação de itens importada.', createdBy: auth.userId }).returning();
+          await tx.insert(s.contractMeasurementItems).values([...byLine].map(([lineId, x]) => ({ tenantId: auth.tenantId, measurementId: m!.id, lineId, qty4: x.qty4, price4: linePriceAt(d, lineId, competence), allocations: x.allocations, uncovered4: 0 })));
+          createdMeasurements++;
+        }
+      }
+      await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Relação de itens importada: ${body.commitments.length} NE(s), ${body.newLines.length} item(ns) novo(s)${createdMeasurements ? `, consumo anterior em ${createdMeasurements} medição(ões)` : ''}.`);
+      await audit(tx, req, { action: 'contract.commitment_relation_import', entityType: 'contract', entityId: c.id, metadata: { commitments: body.commitments.length, newLines: body.newLines.length, createdMeasurements } });
+      reply.code(201);
+      return { commitments: body.commitments.length, newLines: body.newLines.length, createdMeasurements };
+    }),
+  }),
+  defineRoute({
     method: 'PUT', url: '/contracts/:id/commitment-control/commitments/:cid', summary: 'Edita uma NE (número, emissão, fonte, dotação, observação e itens); nenhum item fica abaixo do que já foi consumido ou reservado', tag: 'Contratos', module: 'contratos',
     params: z.object({ id: z.string().uuid(), cid: z.string().uuid() }),
     body: commitmentBody,
