@@ -14,7 +14,7 @@ import { fmtDate } from '../../lib/format';
 import { Button, Chip, EmptyState, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { ConfirmDialog, Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from './shared';
-import { downloadCsv, money, monthLabel, parseNum, pctOf, price, qty, useRefresh, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
+import { downloadCsv, leftToCommit, money, monthLabel, parseNum, pctOf, price, qty, useRefresh, validUntil, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
 import { AdjustmentsTab, LineMoveModal, ProjectionsTab, RetroInvoiceModal, RolloverLinkNotice, RolloverModal } from './CommitmentPlanning';
 
 const STATUS_TONE: Record<string, 'neutral' | 'blue' | 'green' | 'yellow' | 'red'> = { elaboracao: 'neutral', enviada: 'blue', atestada: 'yellow', faturada: 'green', cancelada: 'red' };
@@ -159,11 +159,11 @@ function LinesTable({ d, view, onOpen }: { d: Data; view: 'qtd' | 'valor'; onOpe
   const fmt = (l: Line, q4: number) => (view === 'qtd' ? qty(q4) : money(Math.round((q4 * l.price4) / 10_000)));
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[1080px] text-sm">
+      <table className="w-full min-w-[1240px] text-sm">
         <thead><tr className="border-b border-line bg-surface-2 text-left text-xs font-semibold text-muted">
           <th className="px-3 py-2">Item</th><th className="px-3 py-2">Especificação</th><th className="px-3 py-2">Un.</th>
           <th className="px-3 py-2 text-right">Contratado</th><th className="px-3 py-2 text-right">Empenhado</th><th className="px-3 py-2 text-right">Medido</th><th className="px-3 py-2 text-right" title="Reservado pelas oportunidades em andamento">Pipeline</th>
-          <th className="px-3 py-2 text-right">Saldo do contrato</th><th className="px-3 py-2 text-right">Saldo do empenho</th><th className="px-3 py-2 text-right">Falta empenhar</th>
+          <th className="px-3 py-2 text-right">Saldo do contrato</th><th className="px-3 py-2 text-right">Saldo do empenho</th><th className="px-3 py-2 text-right">Falta empenhar</th><th className="px-3 py-2">Empenhos (exercício)</th>
         </tr></thead>
         <tbody>{d.lines.map((l) => {
           const b = l.balance;
@@ -180,12 +180,26 @@ function LinesTable({ d, view, onOpen }: { d: Data; view: 'qtd' | 'valor'; onOpe
               <td className={clsx('num px-3 py-2.5 text-right font-semibold', b.available4 <= 0 ? 'text-danger' : 'text-ink')}>{fmt(l, b.available4)}</td>
               <td className={clsx('num px-3 py-2.5 text-right', b.uncovered4 ? 'font-semibold text-danger' : 'text-ink')}>{fmt(l, b.commitmentBalance4)}{b.uncovered4 > 0 && <span className="block text-2xs">{qty(b.uncovered4)} sem empenho</span>}</td>
               <td className={clsx('num px-3 py-2.5 text-right', b.toCommit4 > 0 ? 'text-[#C2610C]' : 'text-muted')}>{b.toCommit4 > 0 ? fmt(l, b.toCommit4) : '—'}</td>
+              <td className="px-3 py-2.5"><NeChips d={d} lineId={l.id} /></td>
             </tr>
           );
         })}</tbody>
       </table>
       <p className="px-4 py-2 text-xs text-muted">Clique num item para ver o extrato: cada medição, cada empenho e as oportunidades que reservaram saldo.</p>
     </div>
+  );
+}
+
+/** NEs do item com o exercício: valendo agora em destaque, as de ano anterior/anuladas apagadas. */
+function NeChips({ d, lineId }: { d: Data; lineId: string }) {
+  const year = Number(d.today.slice(0, 4));
+  const xs = d.commitments.flatMap((c) => c.items.filter((i) => i.lineId === lineId).map((i) => ({ c, i })));
+  if (!xs.length) return <span className="text-xs text-[#C2610C]">sem NE</span>;
+  return (
+    <ul className="flex max-w-[260px] flex-wrap gap-1">{xs.map(({ c, i }) => {
+      const live = !c.cancelledAt && validUntil(c) >= year;
+      return <li key={i.id} title={`${c.number} · exercício ${c.fiscalYear}${c.carriedToYear ? ` (segue até ${c.carriedToYear})` : ''} · empenhado ${qty(i.qty4 + i.adjust4)} · saldo ${qty(i.balance4)}`} className={clsx('rounded-sm border px-1.5 py-0.5 text-2xs', live ? 'border-primary/40 bg-primary-soft text-ink' : 'border-line text-muted line-through')}><b>{c.number}</b> · {c.fiscalYear}{c.carriedToYear ? `→${c.carriedToYear}` : ''} · {qty(i.balance4)}</li>;
+    })}</ul>
   );
 }
 
@@ -223,7 +237,7 @@ function LineDrawer({ d, line, contractId, onClose }: { d: Data; line: Line; con
       )}
       <h3 className="mt-4 text-sm font-bold text-ink">Empenhos deste item</h3>
       {!cis.length ? <p className="text-sm text-[#C2610C]">Sem empenho: tudo o que for medido fica aguardando NE.</p> : (
-        <ul className="mt-1 divide-y divide-line border border-line">{cis.map(({ c, i }) => <li key={i.id} className={clsx('flex items-center justify-between gap-2 px-3 py-2 text-sm', c.cancelledAt && 'opacity-50')}><span><b>{c.number}</b>{i.code ? ` · código ${i.code}` : ''}{c.cancelledAt ? ' · anulado' : ''}</span><span className="num text-right">{qty(i.qty4 + i.adjust4)} empenhado · <b>{qty(i.balance4)}</b> de saldo</span></li>)}</ul>
+        <ul className="mt-1 divide-y divide-line border border-line">{cis.map(({ c, i }) => <li key={i.id} className={clsx('flex items-center justify-between gap-2 px-3 py-2 text-sm', c.cancelledAt && 'opacity-50')}><span><b>{c.number}</b> · exercício {c.fiscalYear}{c.carriedToYear ? ` → ${c.carriedToYear}` : ''}{i.code ? ` · código ${i.code}` : ''}{c.cancelledAt ? ' · anulado' : ''}</span><span className="num text-right">{qty(i.qty4 + i.adjust4)} empenhado · <b>{qty(i.balance4)}</b> de saldo</span></li>)}</ul>
       )}
       <h3 className="mt-4 text-sm font-bold text-ink">Medições</h3>
       {!ms.length ? <p className="text-sm text-muted">Nenhuma medição ainda.</p> : (
@@ -259,6 +273,8 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
   const lineOf = (id: string) => d.lines.find((l) => l.id === id);
   const [editing, setEditing] = useState<Commitment | null>(null);
   const [removing, setRemoving] = useState<Commitment | null>(null);
+  const [turn, setTurn] = useState<{ c: Commitment; action: 'anular' | 'seguir' | 'desfazer' } | null>(null);
+  const turnover = useMutation({ mutationFn: (x: { c: Commitment; action: 'anular' | 'seguir' | 'desfazer' }) => api(`/contracts/${contractId}/commitment-control/commitments/${x.c.id}/turnover`, { method: 'POST', body: { action: x.action } }), onSuccess: (_r, x) => { refresh(); setTurn(null); toast({ tone: 'success', message: x.action === 'anular' ? `Saldo da ${x.c.number} anulado` : x.action === 'seguir' ? `${x.c.number} segue em ${validUntil(x.c) + 1}` : `${x.c.number} voltou ao exercício ${x.c.fiscalYear}` }); }, onError: (e) => { setTurn(null); toast({ tone: 'error', message: errMsg(e) }); } });
   // exclusão: só bloqueia consumo atestado ou faturado; oportunidades e medições em aberto são refeitas sem a nota
   const consumed = (c: Commitment) => {
     const ids = new Set(c.items.map((i) => i.id));
@@ -269,12 +285,14 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
   const del = useMutation({ mutationFn: (c: Commitment) => api(`/contracts/${contractId}/commitment-control/commitments/${c.id}`, { method: 'DELETE' }), onSuccess: () => { refresh(); setRemoving(null); toast({ tone: 'success', message: 'Empenho excluído' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   if (!d.commitments.length) return <div className="p-5"><EmptyState title="Nenhum empenho" description="Registre a NE com os itens que ela cobre. Sem empenho, as medições ficam como pendência." /></div>;
   const year = Number(d.today.slice(0, 4)), month = Number(d.today.slice(5, 7));
-  const leftover = d.commitments.filter((c) => !c.cancelledAt && c.balanceV4 > 0 && (c.fiscalYear < year || (c.fiscalYear === year && month >= 10)));
+  // saldo na virada: NE que deixa de valer (fim do exercício próximo, ou ano anterior sem seguir)
+  const atTurn = (c: Commitment) => !c.cancelledAt && c.balanceV4 > 0 && (validUntil(c) < year || (validUntil(c) === year && month >= 10));
+  const leftover = d.commitments.filter(atTurn);
   return (
     <div className="space-y-3 p-4">
       {d.canManage && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm text-muted">{leftover.length ? <span className="text-[#C2610C]">{leftover.length} NE(s) com saldo a suprimir na virada ({money(leftover.reduce((a, c) => a + c.balanceV4, 0))}).</span> : 'Empenho só vale no seu exercício; a sobra vai para a NE do ano seguinte na virada.'}</p>
+          <p className="text-sm text-muted">{leftover.length ? <span className="text-[#C2610C]">{leftover.length} NE(s) com saldo na virada ({money(leftover.reduce((a, c) => a + c.balanceV4, 0))}): anule o saldo ou siga com ele no ano seguinte, em cada nota.</span> : 'Empenho vale no seu exercício; na virada, o saldo que sobrar é anulado ou segue no ano seguinte.'}</p>
           <Button size="sm" icon={<CalendarClock className="h-4 w-4" />} onClick={() => setRollover(true)}>Virada de exercício</Button>
         </div>
       )}
@@ -285,14 +303,14 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <p className="font-bold text-ink">{c.number}</p>
-              <p className="text-xs text-muted">Exercício {c.fiscalYear} · emitido em {fmtDate(c.issuedOn)}{c.sourceName ? ` · ${c.sourceName}` : ''}</p>
+              <p className="text-xs text-muted">Exercício <b className="text-ink">{c.fiscalYear}</b>{c.carriedToYear ? <> · <b className="text-primary">segue até {c.carriedToYear}</b></> : null} · emitido em {fmtDate(c.issuedOn)}{c.sourceName ? ` · ${c.sourceName}` : ''}</p>
               {(c.budgetLine || c.notes) && <p className="text-xs text-text">{c.budgetLine ? `Dotação ${c.budgetLine}` : ''}{c.budgetLine && c.notes ? ' · ' : ''}{c.notes ?? ''}</p>}
               {!!c.substitui.length && <p className="text-xs text-primary">Reempenho de {c.substitui.map((x) => x.number).join(', ')}</p>}
               {!!c.reempenhadaEm.length && <p className="text-xs text-primary">Saldo suprimido ({money(c.suppressedV4)}) reempenhado em {c.reempenhadaEm.map((x) => x.number).join(', ')}</p>}
               {!c.reempenhadaEm.length && c.suppressedV4 > 0 && <p className="text-xs text-[#C2610C]">{money(c.suppressedV4)} suprimidos, sem NE nova vinculada</p>}
             </div>
             <div className="flex flex-col items-end gap-1.5">
-              {c.cancelledAt ? <Chip tone="red">Anulado</Chip> : c.suppressedV4 > 0 && c.balanceV4 <= 0 ? <Chip>Encerrada na virada</Chip> : c.fiscalYear < Number(d.today.slice(0, 4)) ? <Chip tone="yellow">Exercício anterior</Chip> : <Chip tone="green">Ativo</Chip>}
+              {c.cancelledAt ? <Chip tone="red">Anulado</Chip> : c.suppressedV4 > 0 && c.balanceV4 <= 0 ? <Chip>Encerrada na virada</Chip> : c.carriedToYear && c.carriedToYear >= year && c.fiscalYear < year ? <Chip tone="blue">Saldo de {c.fiscalYear} em {year}</Chip> : validUntil(c) < year ? <Chip tone="yellow">Exercício anterior</Chip> : c.fiscalYear > year ? <Chip tone="blue">Exercício {c.fiscalYear}</Chip> : <Chip tone="green">Ativo</Chip>}
               {d.canManage && !c.cancelledAt && (
                 <span className="flex gap-1">
                   <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} onClick={() => setEditing(c)}>Editar</Button>
@@ -305,6 +323,14 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
           <div className="flex items-baseline justify-between text-sm"><span className="text-muted">Saldo em R$</span><span className={clsx('num font-bold', c.balanceV4 < 0 ? 'text-danger' : c.balanceV4 === 0 ? 'text-muted' : 'text-ink')}>{money(c.balanceV4)}</span></div>
           {c.valueDeficitV4 > 0 && <p className="mt-1 text-xs font-semibold text-danger">Em {c.items.filter((i) => i.balanceV4 < 0).length} item(ns) o consumo passou do valor empenhado (preço reajustado): falta reforço de valor de {money(c.valueDeficitV4)}. Use “Reforçar / anular” no item.</p>}
           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-2"><span className="block h-full bg-primary" style={{ width: `${pctOf(c.valueV4 - c.balanceV4, c.valueV4)}%` }} /></div>
+          {d.canManage && (atTurn(c) || !!c.carriedToYear) && !c.cancelledAt && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 border border-dashed border-line px-2 py-1.5 text-xs">
+              <span className="mr-auto text-text">{atTurn(c) ? <>Virada de {validUntil(c)}: saldo de <b className="num">{money(c.balanceV4)}</b></> : <>Saldo de {c.fiscalYear} seguindo até {c.carriedToYear}</>}</span>
+              {atTurn(c) && <Button size="sm" variant="ghost" onClick={() => setTurn({ c, action: 'anular' })}>Anular saldo</Button>}
+              {atTurn(c) && <Button size="sm" onClick={() => setTurn({ c, action: 'seguir' })}>Seguir em {validUntil(c) + 1}</Button>}
+              {!!c.carriedToYear && <Button size="sm" variant="ghost" onClick={() => setTurn({ c, action: 'desfazer' })}>Desfazer “seguir”</Button>}
+            </div>
+          )}
           {d.canManage && !!d.sources.length && !c.sourceId && !c.cancelledAt && (
             <label className="mt-2 flex items-center gap-2 text-xs text-[#C2610C]">Fonte de receita:
               <Select aria-label={`Fonte da ${c.number}`} className="h-8 w-48" value="" onChange={(e) => e.target.value && setSource.mutate({ c, sourceId: e.target.value })}><option value="">Definir…</option>{d.sources.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select>
@@ -330,6 +356,9 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
         A nota e os itens dela saem do contrato (o histórico registra a exclusão). Oportunidades que usavam este empenho passam a baixar pela regra do contrato, e medições em aberto são refeitas sem ele (o que não tiver outro empenho fica como pendência).
       </ConfirmDialog>
       {rollover && <RolloverModal d={d} contractId={contractId} onClose={() => setRollover(false)} />}
+      <ConfirmDialog open={!!turn} tone={turn?.action === 'anular' ? 'danger' : undefined} title={turn?.action === 'anular' ? `Anular o saldo da ${turn.c.number}?` : turn?.action === 'seguir' ? `Seguir com a ${turn.c.number} em ${validUntil(turn.c) + 1}?` : `Desfazer o “seguir” da ${turn?.c.number ?? ''}?`} confirmLabel={turn?.action === 'anular' ? 'Anular saldo' : turn?.action === 'seguir' ? 'Seguir no ano seguinte' : 'Desfazer'} loading={turnover.isPending} onConfirm={() => turn && turnover.mutate(turn)} onCancel={() => setTurn(null)}>
+        {turn?.action === 'anular' ? `O saldo de ${money(turn.c.balanceV4)} sai da nota (anulação em cada item, com histórico) e volta a ficar livre para empenhar no contrato, em uma NE nova.` : turn?.action === 'seguir' ? `O saldo de ${money(turn.c.balanceV4)} continua valendo em ${validUntil(turn.c) + 1} (restos a pagar): as medições de ${validUntil(turn.c) + 1} baixam primeiro nele. Depois use “Cobrir com empenho” nas pendências, se houver.` : 'A nota volta a valer só no seu exercício. Não pode ter baixado consumo depois dele.'}
+      </ConfirmDialog>
       {move && <MoveModal contractId={contractId} item={move.item} c={move.c} line={lineOf(move.item.lineId)!} onClose={() => setMove(null)} onDone={() => { refresh(); toast({ tone: 'success', message: 'Movimentação registrada' }); setMove(null); }} />}
     </div>
   );
@@ -565,7 +594,7 @@ const NE_COLS = ['Nº da NE', 'Data de emissão (dd/mm/aaaa)', 'Fonte de receita
 /** Modelo de NE: uma linha por item do contrato; para várias NEs, repita os itens com outro número. */
 function downloadNeTemplate(d: Data) {
   const rows: (string | number | null)[][] = [[...NE_COLS]];
-  for (const l of d.lines) rows.push(['', '', '', '', '', l.itemNumber, l.description, l.unit, Math.max(0, l.balance.toCommit4) / 10_000, '', '']);
+  for (const l of d.lines) rows.push(['', '', '', '', '', l.itemNumber, l.description, l.unit, Math.max(0, leftToCommit(d, l.id, Number(d.today.slice(0, 4)))) / 10_000, '', '']);
   downloadCsv(`modelo-NE-${d.contract.number ?? d.contract.code}.csv`.replace(/[\\/]/g, '-'), rows);
 }
 
@@ -607,7 +636,7 @@ async function readNeTemplate(f: File, d: Data): Promise<{ drafts: NeDraft[]; wa
     if (!ne) {
       const srcName = String(cell(r, c.source) ?? '').trim();
       const src = d.sources.find((x) => norm(x.name) === norm(srcName));
-      ne = { key: byNe.size + 1, number: num, issuedOn: toIso(cell(r, c.issued)) || d.today, source: d.sources.length ? '' : srcName, sourceId: src?.id ?? '', budgetLine: String(cell(r, c.budget) ?? '').trim(), notes: String(cell(r, c.notes) ?? '').trim(), qtys: {} };
+      ne = { key: byNe.size + 1, number: num, issuedOn: toIso(cell(r, c.issued)) || d.today, fiscalYear: '', source: d.sources.length ? '' : srcName, sourceId: src?.id ?? '', budgetLine: String(cell(r, c.budget) ?? '').trim(), notes: String(cell(r, c.notes) ?? '').trim(), qtys: {} };
       if (srcName && d.sources.length && !src) warnings.push(`${num}: fonte "${srcName}" não cadastrada no contrato.`);
       byNe.set(num, ne);
     }
@@ -618,98 +647,183 @@ async function readNeTemplate(f: File, d: Data): Promise<{ drafts: NeDraft[]; wa
   return { drafts: [...byNe.values()], warnings };
 }
 
-type NeDraft = { key: number; number: string; issuedOn: string; source: string; sourceId: string; budgetLine: string; notes: string; qtys: Record<string, { qty: string; code: string }> };
+type NeDraft = { key: number; number: string; issuedOn: string; fiscalYear: string; source: string; sourceId: string; budgetLine: string; notes: string; qtys: Record<string, { qty: string; code: string }> };
 
-/** Lançamento de empenho: uma ou várias NEs de uma vez, cada uma com todos os dados (número, emissão, fonte, dotação, observação e itens). */
+/** Exercício (ano de vigência) da NE: o escolhido, senão o ano do número (2026NE…), senão o da emissão. */
+const fyOf = (ne: Pick<NeDraft, 'fiscalYear' | 'number' | 'issuedOn'>) => Number(ne.fiscalYear) || Number(/^(\d{4})NE/i.exec(ne.number.trim())?.[1]) || Number(ne.issuedOn.slice(0, 4)) || null;
+
+/**
+ * Lançamento de empenho ao lado dos itens do contrato: à esquerda a lista de itens com a quantidade de cada NE, à direita os
+ * dados completos da nota com o exercício (ano de vigência). Várias NEs no mesmo ano ou mês, cada uma à parte, até o saldo
+ * total do contrato no exercício. "Reforço" só existe sobre uma NE já lançada.
+ */
 function CommitmentModal({ d, contractId, onClose, editing, initial, warnings }: { d: Data; contractId: string; onClose: () => void; /** NE a editar (um só formulário, salva por PUT) */ editing?: Commitment; /** NEs vindas do modelo importado, para conferir antes de registrar */ initial?: NeDraft[]; warnings?: string[] }) {
   const toast = useToast();
   const refresh = useRefresh(contractId);
-  const blank = (key: number): NeDraft => ({ key, number: '', issuedOn: d.today, source: '', sourceId: '', budgetLine: '', notes: '', qtys: {} });
-  const fromNe = (c: Commitment): NeDraft => ({ key: 1, number: c.number, issuedOn: c.issuedOn, source: c.sourceId ? '' : c.source ?? '', sourceId: c.sourceId ?? '', budgetLine: c.budgetLine ?? '', notes: c.notes ?? '', qtys: Object.fromEntries(c.items.map((i) => [i.lineId, { qty: String(fromQ4n(i.qty4)).replace('.', ','), code: i.code ?? '' }])) });
-  const [nes, setNes] = useState<NeDraft[]>(editing ? [fromNe(editing)] : initial?.length ? initial : [blank(1)]);
-  // na edição, o que falta empenhar inclui o que a própria NE já tem
-  const ownQty = (lineId: string) => (editing?.items.find((i) => i.lineId === lineId)?.qty4 ?? 0);
-  const [open, setOpen] = useState(1);
+  const year = Number(d.today.slice(0, 4));
+  const blank = (key: number): NeDraft => ({ key, number: '', issuedOn: d.today, fiscalYear: String(year), source: '', sourceId: '', budgetLine: '', notes: '', qtys: {} });
+  const fromNe = (c: Commitment): NeDraft => ({ key: 1, number: c.number, issuedOn: c.issuedOn, fiscalYear: String(c.fiscalYear), source: c.sourceId ? '' : c.source ?? '', sourceId: c.sourceId ?? '', budgetLine: c.budgetLine ?? '', notes: c.notes ?? '', qtys: Object.fromEntries(c.items.map((i) => [i.lineId, { qty: String(fromQ4n(i.qty4)).replace('.', ','), code: i.code ?? '' }])) });
+  const [mode, setMode] = useState<'nova' | 'reforco'>('nova');
+  const [nes, setNes] = useState<NeDraft[]>(editing ? [fromNe(editing)] : initial?.length ? initial.map((x) => ({ ...x, fiscalYear: x.fiscalYear || String(fyOf(x) ?? year) })) : [blank(1)]);
+  const [open, setOpen] = useState(nes[0]!.key);
   const set = (key: number, p: Partial<NeDraft>) => setNes((xs) => xs.map((x) => (x.key === key ? { ...x, ...p } : x)));
   const itemsOf = (ne: NeDraft) => Object.entries(ne.qtys).map(([lineId, x]) => ({ lineId, qty: parseNum(x.qty), code: x.code || null })).filter((x): x is { lineId: string; qty: number; code: string | null } => !!x.qty && x.qty > 0);
   const totalOf = (ne: NeDraft) => itemsOf(ne).reduce((a, x) => a + Math.round(x.qty * (d.lines.find((l) => l.id === x.lineId)?.price4 ?? 0)), 0);
-  const fyOf = (ne: NeDraft) => Number(/^(\d{4})NE/i.exec(ne.number.trim())?.[1]) || Number(ne.issuedOn.slice(0, 4)) || null;
-  // o que falta empenhar já descontando as NEs anteriores deste lançamento
-  const usedBefore = (key: number, lineId: string) => nes.filter((x) => x.key < key).reduce((a, x) => a + Math.round((parseNum(x.qtys[lineId]?.qty ?? '') ?? 0) * 10_000), 0) - ownQty(lineId);
-  const missing = (ne: NeDraft) => [!ne.number.trim() && 'número', !ne.issuedOn && 'data de emissão', !itemsOf(ne).length && 'itens', d.settings.allocation === 'rateio' && !ne.sourceId && 'fonte de receita'].filter(Boolean) as string[];
+  // saldo para empenhar no exercício da NE, já descontando as NEs anteriores deste lançamento (do mesmo ano ou de anos que ainda valem)
+  const leftFor = (ne: NeDraft, lineId: string) => {
+    const fy = fyOf(ne) ?? year;
+    const before = nes.filter((x) => x.key < ne.key && (fyOf(x) ?? year) >= fy).reduce((a, x) => a + Math.round((parseNum(x.qtys[lineId]?.qty ?? '') ?? 0) * 10_000), 0);
+    return leftToCommit(d, lineId, fy, editing?.id) - before - (editing?.items.find((i) => i.lineId === lineId)?.adjust4 ?? 0);
+  };
+  const overOf = (ne: NeDraft) => itemsOf(ne).flatMap((x) => { const l = d.lines.find((y) => y.id === x.lineId); if (!l) return []; const left = Math.max(0, leftFor(ne, l.id)); return Math.round(x.qty * 10_000) > left ? [{ l, left }] : []; });
+  const missing = (ne: NeDraft) => [!ne.number.trim() && 'número', !ne.issuedOn && 'data de emissão', !fyOf(ne) && 'exercício', !itemsOf(ne).length && 'itens', d.settings.allocation === 'rateio' && !ne.sourceId && 'fonte de receita', overOf(ne).length > 0 && 'quantidade acima do saldo'].filter(Boolean) as string[];
   const problems = nes.map((ne) => ({ ne, m: missing(ne) })).filter((x) => x.m.length);
-  // itens acima do que falta empenhar (várias NEs no ano, NE antiga ainda com saldo): pede confirmação
-  const overOf = (ne: NeDraft) => itemsOf(ne).flatMap((x) => { const l = d.lines.find((y) => y.id === x.lineId); if (!l) return []; const left = Math.max(0, l.balance.toCommit4 - usedBefore(ne.key, l.id)); return Math.round(x.qty * 10_000) > left ? [{ l, left }] : []; });
-  const overAll = nes.flatMap((ne) => overOf(ne).map((o) => ({ ne, ...o })));
-  const [allowOver, setAllowOver] = useState(false);
   const total = nes.reduce((a, ne) => a + totalOf(ne), 0);
+  const payload = (ne: NeDraft) => ({ number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, fiscalYear: fyOf(ne) ?? undefined, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) });
   const save = useMutation({
-    mutationFn: () => editing ? api(`/contracts/${contractId}/commitment-control/commitments/${editing.id}`, { method: 'PUT', body: payload(nes[0]!) }) : api(`/contracts/${contractId}/commitment-control/commitments/batch`, { method: 'POST', body: { commitments: nes.map((ne) => ({ allowOver: allowOver || undefined, number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) })) } }),
+    mutationFn: () => editing ? api(`/contracts/${contractId}/commitment-control/commitments/${editing.id}`, { method: 'PUT', body: payload(nes[0]!) }) : api(`/contracts/${contractId}/commitment-control/commitments/batch`, { method: 'POST', body: { commitments: nes.map(payload) } }),
     onSuccess: () => { refresh(); toast({ tone: 'success', message: editing ? 'Empenho atualizado' : nes.length > 1 ? `${nes.length} empenhos registrados` : 'Empenho registrado' }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
-  function payload(ne: NeDraft) { return { allowOver: allowOver || undefined, number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) }; }
-  const fillAll = (ne: NeDraft) => set(ne.key, { qtys: Object.fromEntries(d.lines.map((l) => [l, Math.max(0, l.balance.toCommit4 - usedBefore(ne.key, l.id))] as const).filter(([, q]) => q > 0).map(([l, q]) => [l.id, { qty: String(q / 10_000).replace('.', ','), code: ne.qtys[l.id]?.code ?? '' }])) });
-  const add = () => { const key = Math.max(...nes.map((x) => x.key)) + 1; setNes((xs) => [...xs, blank(key)]); setOpen(key); };
+  const fillAll = (ne: NeDraft) => set(ne.key, { qtys: Object.fromEntries(d.lines.map((l) => [l, Math.max(0, leftFor(ne, l.id))] as const).filter(([, q]) => q > 0).map(([l, q]) => [l.id, { qty: String(q / 10_000).replace('.', ','), code: ne.qtys[l.id]?.code ?? '' }])) });
+  const add = () => { const key = Math.max(...nes.map((x) => x.key)) + 1; const prev = nes.find((x) => x.key === open) ?? nes.at(-1)!; setNes((xs) => [...xs, { ...blank(key), fiscalYear: prev.fiscalYear, sourceId: prev.sourceId, source: prev.source, budgetLine: prev.budgetLine }]); setOpen(key); };
+  const ne = nes.find((x) => x.key === open) ?? nes[0]!;
+  const fy = fyOf(ne) ?? year;
+  const years = [year - 1, year, year + 1, year + 2];
+  if (mode === 'reforco') return <ReinforceModal d={d} contractId={contractId} onClose={onClose} onBack={() => setMode('nova')} />;
   return (
     <Modal open onClose={onClose} size="xl" title={editing ? `Editar empenho ${editing.number}` : nes.length > 1 ? `Registrar ${nes.length} empenhos (NE)` : 'Registrar empenho (NE)'}
-      footer={<><span className="mr-auto text-sm">{nes.length > 1 ? `${nes.length} notas · ` : ''}Valor: <b className="num">{money(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!!problems.length || (overAll.length > 0 && !allowOver)} title={problems.length ? `Falta: ${problems.map((p) => `${p.ne.number || `NE ${nes.indexOf(p.ne) + 1}`} (${p.m.join(', ')})`).join('; ')}` : undefined} loading={save.isPending} onClick={() => save.mutate()}>{editing ? 'Salvar alterações' : nes.length > 1 ? 'Registrar todos' : 'Registrar'}</Button></>}>
-      <p className="mb-3 text-sm text-muted">{editing ? 'Altere os dados e as quantidades da nota. Nenhum item fica abaixo do que já foi consumido ou reservado em oportunidade; para tirar um item, ele não pode ter consumo.' : initial?.length ? `${initial.length} nota(s) lidas do modelo. Confira e registre; dá para ajustar qualquer campo antes.` : 'Informe tudo da nota de uma vez: número, emissão, fonte, dotação, observação e os itens que ela cobre. O contrato aceita várias notas de empenho; use “Adicionar outra NE” para lançar mais de uma agora.'}</p>
-      {overAll.length > 0 && (
-        <div className="mb-3"><Notice tone="warning">
-          <p className="font-semibold">Passa do que falta empenhar no contrato:</p>
-          <ul className="list-disc pl-5">{overAll.slice(0, 6).map((o) => <li key={`${o.ne.key}-${o.l.id}`}>{o.ne.number || 'Nota'} · item {o.l.itemNumber}: falta empenhar {qty(o.left)} {o.l.unit}</li>)}</ul>
-          <p className="mt-1">Acontece com várias NEs no mesmo ano ou mês, ou quando a NE do exercício anterior ainda tem saldo. Se for isso, confirme e cada NE fica registrada à parte (o histórico anota o excesso).</p>
-          <label className="mt-2 flex items-center gap-2 font-semibold"><input type="checkbox" className="accent-primary" checked={allowOver} onChange={(e) => setAllowOver(e.target.checked)} />Registrar assim mesmo</label>
-        </Notice></div>
+      footer={<><span className="mr-auto text-sm">{nes.length > 1 ? `${nes.length} notas · ` : ''}Valor: <b className="num">{money(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!!problems.length} title={problems.length ? `Falta: ${problems.map((p) => `${p.ne.number || `NE ${nes.indexOf(p.ne) + 1}`} (${p.m.join(', ')})`).join('; ')}` : undefined} loading={save.isPending} onClick={() => save.mutate()}>{editing ? 'Salvar alterações' : nes.length > 1 ? 'Registrar todos' : 'Registrar'}</Button></>}>
+      {!editing && !initial?.length && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-line pb-3" role="group" aria-label="Tipo de lançamento">
+          <Button size="sm" variant="primary" aria-pressed>Nova NE</Button>
+          <Button size="sm" disabled={!d.commitments.some((c) => !c.cancelledAt && validUntil(c) >= year)} title="Acrescenta quantidade a uma NE já lançada" onClick={() => setMode('reforco')}>Reforço de NE já lançada</Button>
+          <span className="text-xs text-muted">Pode haver várias NEs no mesmo ano e no mesmo mês; a soma não passa do saldo do contrato no exercício.</span>
+        </div>
       )}
+      {editing ? <p className="mb-3 text-sm text-muted">Altere os dados e as quantidades da nota. Nenhum item fica abaixo do que já foi consumido ou reservado em oportunidade.</p> : initial?.length ? <p className="mb-3 text-sm text-muted">{initial.length} nota(s) lidas do modelo. Confira e registre; dá para ajustar qualquer campo antes.</p> : null}
       {!!warnings?.length && <div className="mb-3"><Notice tone="warning"><p className="font-semibold">Linhas do arquivo que ficaram de fora:</p><ul className="list-disc pl-5">{warnings.slice(0, 8).map((w) => <li key={w}>{w}</li>)}</ul>{warnings.length > 8 && <p>e mais {warnings.length - 8}.</p>}</Notice></div>}
-      <div className="space-y-3">
-        {nes.map((ne, i) => {
-          const isOpen = open === ne.key;
-          const m = missing(ne);
+      {/* uma aba por NE deste lançamento */}
+      <div className="mb-3 flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Notas deste lançamento">
+        {nes.map((x, i) => {
+          const m = missing(x);
           return (
-            <section key={ne.key} className={clsx('border', isOpen ? 'border-primary' : 'border-line')}>
-              <header className="flex flex-wrap items-center justify-between gap-2 bg-surface-2 px-3 py-2">
-                <button type="button" className="min-w-0 flex-1 text-left" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? 0 : ne.key)}>
-                  <span className="font-bold text-ink">{ne.number.trim().toUpperCase() || `Nota ${i + 1}`}</span>
-                  <span className="ml-2 text-xs text-muted">{fyOf(ne) ? `exercício ${fyOf(ne)} · ` : ''}{itemsOf(ne).length} item(ns) · <span className="num">{money(totalOf(ne))}</span>{m.length ? <span className="text-[#C2610C]"> · falta {m.join(', ')}</span> : ''}</span>
-                </button>
-                {nes.length > 1 && !editing && <Button size="sm" variant="ghost" aria-label={`Tirar ${ne.number || `nota ${i + 1}`}`} onClick={() => setNes((xs) => xs.filter((x) => x.key !== ne.key))}>Tirar</Button>}
-              </header>
-              {isOpen && (
-                <div className="p-3">
-                  <div className="mb-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    <FormField label="Nº da NE" htmlFor={`ne-n-${ne.key}`} required hint="Ex.: 2026NE002244 (o ano vira o exercício)"><Input id={`ne-n-${ne.key}`} value={ne.number} onChange={(e) => set(ne.key, { number: e.target.value })} /></FormField>
-                    <FormField label="Data de emissão" htmlFor={`ne-d-${ne.key}`} required><Input id={`ne-d-${ne.key}`} type="date" value={ne.issuedOn} onChange={(e) => set(ne.key, { issuedOn: e.target.value })} /></FormField>
-                    {d.sources.length ? (
-                      <FormField label={d.settings.allocation === 'rateio' ? 'Fonte de receita (obrigatória no rateio)' : 'Fonte de receita'} htmlFor={`ne-s-${ne.key}`}><Select id={`ne-s-${ne.key}`} value={ne.sourceId} onChange={(e) => set(ne.key, { sourceId: e.target.value })}><option value="">—</option>{d.sources.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></FormField>
-                    ) : <FormField label="Fonte de receita" htmlFor={`ne-s-${ne.key}`} hint="De onde sai o recurso do empenho"><Input id={`ne-s-${ne.key}`} value={ne.source} onChange={(e) => set(ne.key, { source: e.target.value })} placeholder="Ex.: Educação estadual" /></FormField>}
-                    <FormField label="Dotação orçamentária" htmlFor={`ne-b-${ne.key}`}><Input id={`ne-b-${ne.key}`} value={ne.budgetLine} onChange={(e) => set(ne.key, { budgetLine: e.target.value })} placeholder="Ex.: 12.361.0001.2001 3.3.90.39" /></FormField>
-                    <FormField label="Observação" htmlFor={`ne-o-${ne.key}`} className="sm:col-span-2"><Input id={`ne-o-${ne.key}`} maxLength={500} value={ne.notes} onChange={(e) => set(ne.key, { notes: e.target.value })} placeholder="Ex.: empenho estimativo do 1º semestre" /></FormField>
-                  </div>
-                  <div className="mb-2 flex flex-wrap items-center gap-2"><Button size="sm" variant="ghost" onClick={() => fillAll(ne)}>Preencher com o que falta empenhar</Button><span className="text-xs text-muted">Informe a quantidade coberta e o código do item na nota.</span></div>
-                  <div className="max-h-[40vh] overflow-auto border border-line">
-                    <table className="w-full min-w-[560px] text-sm">
-                      <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="px-2 py-1.5">Item</th><th className="px-2 py-1.5">Especificação</th><th className="px-2 py-1.5 text-right">Falta empenhar</th><th className="w-28 px-2 py-1.5">Qtde na NE</th><th className="w-32 px-2 py-1.5">Código na NE</th></tr></thead>
-                      <tbody>{d.lines.map((l) => (
-                        <tr key={l.id} className="border-t border-line">
-                          <td className="px-2 py-1.5 font-semibold">{l.itemNumber}</td>
-                          <td className="max-w-[340px] px-2 py-1.5"><span className="line-clamp-1" title={l.description}>{l.description}</span></td>
-                          <td className="num px-2 py-1.5 text-right">{qty(Math.max(0, l.balance.toCommit4 - usedBefore(ne.key, l.id)))} {l.unit}</td>
-                          <td className="px-2 py-1.5"><Input aria-label={`Qtde NE item ${l.itemNumber}`} inputMode="decimal" className="num h-8 text-right" value={ne.qtys[l.id]?.qty ?? ''} onChange={(e) => set(ne.key, { qtys: { ...ne.qtys, [l.id]: { qty: e.target.value, code: ne.qtys[l.id]?.code ?? '' } } })} /></td>
-                          <td className="px-2 py-1.5"><Input aria-label={`Código NE item ${l.itemNumber}`} className="h-8" value={ne.qtys[l.id]?.code ?? ''} onChange={(e) => set(ne.key, { qtys: { ...ne.qtys, [l.id]: { qty: ne.qtys[l.id]?.qty ?? '', code: e.target.value } } })} placeholder="460233-1" /></td>
-                        </tr>
-                      ))}</tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </section>
+            <span key={x.key} className={clsx('flex items-center border text-sm', x.key === ne.key ? 'border-primary bg-primary-soft' : 'border-line')}>
+              <button type="button" role="tab" aria-selected={x.key === ne.key} className="px-2.5 py-1 text-left" onClick={() => setOpen(x.key)}>
+                <b className="text-ink">{x.number.trim().toUpperCase() || `Nota ${i + 1}`}</b> <span className="text-xs text-muted">{fyOf(x) ?? '—'} · <span className="num">{money(totalOf(x))}</span></span>{m.length ? <span className="ml-1 text-xs text-[#C2610C]">•</span> : null}
+              </button>
+              {nes.length > 1 && !editing && <button type="button" className="px-1.5 text-muted hover:text-danger" aria-label={`Tirar ${x.number || `nota ${i + 1}`}`} onClick={() => { setNes((xs) => xs.filter((y) => y.key !== x.key)); if (x.key === ne.key) setOpen(nes.find((y) => y.key !== x.key)!.key); }}><Trash2 className="h-3.5 w-3.5" /></button>}
+            </span>
           );
         })}
+        {!editing && <Button size="sm" variant="ghost" icon={<Plus className="h-4 w-4" />} disabled={nes.length >= 20} onClick={add}>Adicionar outra NE</Button>}
       </div>
-      {!editing && <Button className="mt-3" icon={<Plus className="h-4 w-4" />} disabled={nes.length >= 20} onClick={add}>Adicionar outra NE</Button>}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        {/* itens do contrato */}
+        <div className="min-w-0">
+          <div className="mb-2 flex flex-wrap items-center gap-2"><Button size="sm" variant="ghost" onClick={() => fillAll(ne)}>Preencher com o saldo de {fy}</Button><span className="text-xs text-muted">Quantidade coberta por {ne.number.trim().toUpperCase() || 'esta nota'} e o código do item na nota.</span></div>
+          <div className="max-h-[52vh] overflow-auto border border-line">
+            <table className="w-full min-w-[560px] text-sm">
+              <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="px-2 py-1.5">Item</th><th className="px-2 py-1.5">Especificação</th><th className="px-2 py-1.5 text-right" title={`Contratado menos o que as NEs válidas em ${fy} já prendem`}>Saldo p/ empenhar em {fy}</th><th className="w-28 px-2 py-1.5">Qtde na NE</th><th className="w-32 px-2 py-1.5">Código na NE</th></tr></thead>
+              <tbody>{d.lines.map((l) => {
+                const left = leftFor(ne, l.id);
+                const q = Math.round((parseNum(ne.qtys[l.id]?.qty ?? '') ?? 0) * 10_000);
+                const over = q > Math.max(0, left);
+                const others = d.commitments.filter((c) => !c.cancelledAt && c.id !== editing?.id && c.items.some((i) => i.lineId === l.id) && validUntil(c) >= fy);
+                return (
+                  <tr key={l.id} className="border-t border-line align-top">
+                    <td className="px-2 py-1.5 font-semibold">{l.itemNumber}</td>
+                    <td className="max-w-[300px] px-2 py-1.5"><span className="line-clamp-1" title={l.description}>{l.description}</span>{!!others.length && <span className="block text-2xs text-muted">Já em {others.map((c) => `${c.number} (${c.fiscalYear}${c.carriedToYear ? `→${c.carriedToYear}` : ''})`).join(', ')}</span>}</td>
+                    <td className={clsx('num px-2 py-1.5 text-right', left <= 0 && 'text-muted')}>{qty(Math.max(0, left))} {l.unit}<span className="block text-2xs text-muted">de {qty(l.balance.contracted4)}</span></td>
+                    <td className="px-2 py-1.5"><Input aria-label={`Qtde NE item ${l.itemNumber}`} inputMode="decimal" className={clsx('num h-8 text-right', over && 'border-danger')} value={ne.qtys[l.id]?.qty ?? ''} onChange={(e) => set(ne.key, { qtys: { ...ne.qtys, [l.id]: { qty: e.target.value, code: ne.qtys[l.id]?.code ?? '' } } })} />{over && <span className="block text-2xs text-danger">acima do saldo</span>}</td>
+                    <td className="px-2 py-1.5"><Input aria-label={`Código NE item ${l.itemNumber}`} className="h-8" value={ne.qtys[l.id]?.code ?? ''} onChange={(e) => set(ne.key, { qtys: { ...ne.qtys, [l.id]: { qty: ne.qtys[l.id]?.qty ?? '', code: e.target.value } } })} placeholder="opcional" /></td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
+        </div>
+        {/* dados completos da NE */}
+        <aside className="space-y-3 border border-line bg-surface-2 p-3" aria-label="Dados da nota de empenho">
+          <p className="text-xs font-bold uppercase tracking-wide text-muted">Dados da nota</p>
+          <FormField label="Nº da NE" htmlFor={`ne-n-${ne.key}`} required hint="Ex.: 2026NE002244"><Input id={`ne-n-${ne.key}`} value={ne.number} onChange={(e) => { const n = e.target.value; const y = /^(\d{4})NE/i.exec(n.trim())?.[1]; set(ne.key, { number: n, ...(y && !editing ? { fiscalYear: y } : {}) }); }} /></FormField>
+          <div className="grid grid-cols-2 gap-2">
+            <FormField label="Emissão" htmlFor={`ne-d-${ne.key}`} required><Input id={`ne-d-${ne.key}`} type="date" value={ne.issuedOn} onChange={(e) => set(ne.key, { issuedOn: e.target.value })} /></FormField>
+            <FormField label="Exercício (vigência)" htmlFor={`ne-y-${ne.key}`} required><Select id={`ne-y-${ne.key}`} value={String(fy)} onChange={(e) => set(ne.key, { fiscalYear: e.target.value })}>{[...new Set([...years, fy])].sort().map((y) => <option key={y} value={y}>{y}</option>)}</Select></FormField>
+          </div>
+          <p className="text-xs text-text">Vale para consumos de <b>{fy}</b>. Na virada, o saldo que sobrar pode ser anulado ou seguir em {fy + 1}.</p>
+          {d.sources.length ? (
+            <FormField label={d.settings.allocation === 'rateio' ? 'Fonte de receita (obrigatória)' : 'Fonte de receita'} htmlFor={`ne-s-${ne.key}`}><Select id={`ne-s-${ne.key}`} value={ne.sourceId} onChange={(e) => set(ne.key, { sourceId: e.target.value })}><option value="">—</option>{d.sources.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></FormField>
+          ) : <FormField label="Fonte de receita" htmlFor={`ne-s-${ne.key}`}><Input id={`ne-s-${ne.key}`} value={ne.source} onChange={(e) => set(ne.key, { source: e.target.value })} placeholder="Ex.: Educação estadual" /></FormField>}
+          <FormField label="Dotação orçamentária" htmlFor={`ne-b-${ne.key}`}><Input id={`ne-b-${ne.key}`} value={ne.budgetLine} onChange={(e) => set(ne.key, { budgetLine: e.target.value })} placeholder="12.361.0001.2001 3.3.90.39" /></FormField>
+          <FormField label="Observação" htmlFor={`ne-o-${ne.key}`}><Textarea id={`ne-o-${ne.key}`} rows={2} maxLength={500} value={ne.notes} onChange={(e) => set(ne.key, { notes: e.target.value })} placeholder="Ex.: empenho estimativo do 1º semestre" /></FormField>
+          <dl className="space-y-1 border-t border-line pt-2 text-sm">
+            <div className="flex justify-between"><dt className="text-muted">Itens</dt><dd className="num">{itemsOf(ne).length}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">Valor da nota</dt><dd className="num font-bold text-ink">{money(totalOf(ne))}</dd></div>
+          </dl>
+          {missing(ne).length > 0 && <p className="text-xs text-[#C2610C]">Falta: {missing(ne).join(', ')}.</p>}
+        </aside>
+      </div>
+    </Modal>
+  );
+}
+
+/** Reforço: só sobre uma NE já lançada e válida; a quantidade a mais respeita o saldo do contrato no exercício da nota. */
+function ReinforceModal({ d, contractId, onClose, onBack }: { d: Data; contractId: string; onClose: () => void; onBack: () => void }) {
+  const toast = useToast();
+  const refresh = useRefresh(contractId);
+  const year = Number(d.today.slice(0, 4));
+  const options = d.commitments.filter((c) => !c.cancelledAt && validUntil(c) >= year);
+  const [neId, setNeId] = useState(options[0]?.id ?? '');
+  const [qtys, setQtys] = useState<Record<string, string>>({});
+  const [occurredOn, setOccurredOn] = useState(d.today);
+  const [reason, setReason] = useState('');
+  const c = options.find((x) => x.id === neId);
+  const rows = (c?.items ?? []).map((i) => { const l = d.lines.find((x) => x.id === i.lineId)!; const left = c ? leftToCommit(d, i.lineId, c.fiscalYear) : 0; const q = Math.round((parseNum(qtys[i.id] ?? '') ?? 0) * 10_000); return { i, l, left, q, over: q > Math.max(0, left) }; });
+  const picked = rows.filter((r) => r.q > 0);
+  const total = picked.reduce((a, r) => a + Math.round((r.q * r.i.price4) / 10_000), 0);
+  const save = useMutation({
+    mutationFn: async () => { for (const r of picked) await api(`/contracts/${contractId}/commitment-items/${r.i.id}/moves`, { method: 'POST', body: { kind: 'reforco', qty: r.q / 10_000, occurredOn, reason: reason.trim() } }); },
+    onSuccess: () => { refresh(); toast({ tone: 'success', message: `Reforço registrado na ${c?.number}` }); onClose(); },
+    onError: (e) => { refresh(); toast({ tone: 'error', message: errMsg(e) }); },
+  });
+  return (
+    <Modal open onClose={onClose} size="xl" title="Reforço de NE já lançada"
+      footer={<><span className="mr-auto text-sm">Reforço: <b className="num">{money(total)}</b></span><Button onClick={onBack}>Voltar para nova NE</Button><Button variant="primary" disabled={!c || !picked.length || rows.some((r) => r.over) || reason.trim().length < 5} loading={save.isPending} onClick={() => save.mutate()}>Registrar reforço</Button></>}>
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="min-w-0">
+          {!c ? <EmptyState title="Nenhuma NE válida" description="O reforço só vale sobre uma nota já lançada. Lance a NE primeiro." /> : (
+            <div className="max-h-[52vh] overflow-auto border border-line">
+              <table className="w-full min-w-[560px] text-sm">
+                <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="px-2 py-1.5">Item</th><th className="px-2 py-1.5">Especificação</th><th className="px-2 py-1.5 text-right">Na NE</th><th className="px-2 py-1.5 text-right">Saldo p/ empenhar em {c.fiscalYear}</th><th className="w-28 px-2 py-1.5">Reforço</th></tr></thead>
+                <tbody>{rows.map((r) => (
+                  <tr key={r.i.id} className="border-t border-line">
+                    <td className="px-2 py-1.5 font-semibold">{r.l.itemNumber}</td>
+                    <td className="max-w-[300px] px-2 py-1.5"><span className="line-clamp-1" title={r.l.description}>{r.l.description}</span></td>
+                    <td className="num px-2 py-1.5 text-right">{qty(r.i.qty4 + r.i.adjust4)}<span className="block text-2xs text-muted">saldo {qty(r.i.balance4)}</span></td>
+                    <td className="num px-2 py-1.5 text-right">{qty(Math.max(0, r.left))} {r.l.unit}</td>
+                    <td className="px-2 py-1.5"><Input aria-label={`Reforço item ${r.l.itemNumber}`} inputMode="decimal" className={clsx('num h-8 text-right', r.over && 'border-danger')} value={qtys[r.i.id] ?? ''} onChange={(e) => setQtys({ ...qtys, [r.i.id]: e.target.value })} />{r.over && <span className="block text-2xs text-danger">acima do saldo</span>}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+        </div>
+        <aside className="space-y-3 border border-line bg-surface-2 p-3" aria-label="NE reforçada">
+          <FormField label="NE a reforçar" htmlFor="rf-ne" required><Select id="rf-ne" value={neId} onChange={(e) => { setNeId(e.target.value); setQtys({}); }}>{options.map((x) => <option key={x.id} value={x.id}>{x.number} · {x.fiscalYear}{x.carriedToYear ? ` → ${x.carriedToYear}` : ''}</option>)}</Select></FormField>
+          {c && <dl className="space-y-1 text-sm">
+            <div className="flex justify-between"><dt className="text-muted">Exercício</dt><dd>{c.fiscalYear}{c.carriedToYear ? ` (segue até ${c.carriedToYear})` : ''}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">Emissão</dt><dd>{fmtDate(c.issuedOn)}</dd></div>
+            {c.sourceName && <div className="flex justify-between"><dt className="text-muted">Fonte</dt><dd>{c.sourceName}</dd></div>}
+            {c.budgetLine && <div className="flex justify-between gap-2"><dt className="text-muted">Dotação</dt><dd className="text-right">{c.budgetLine}</dd></div>}
+            <div className="flex justify-between"><dt className="text-muted">Valor da nota</dt><dd className="num">{money(c.valueV4)}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">Saldo</dt><dd className="num font-semibold">{money(c.balanceV4)}</dd></div>
+          </dl>}
+          <FormField label="Data do reforço" htmlFor="rf-d"><Input id="rf-d" type="date" value={occurredOn} onChange={(e) => setOccurredOn(e.target.value)} /></FormField>
+          <FormField label="Justificativa" htmlFor="rf-r" required><Textarea id="rf-r" rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex.: NE de reforço 2026NE003100" /></FormField>
+          <p className="text-xs text-muted">Reforço de valor (depois de reajuste) fica em “Reforçar / anular” no item da NE.</p>
+        </aside>
+      </div>
     </Modal>
   );
 }

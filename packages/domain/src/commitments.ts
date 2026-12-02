@@ -36,7 +36,22 @@ export const isFinal = (st: MeasurementStatus) => st === 'atestada' || st === 'f
 export const isLive = (st: MeasurementStatus) => st !== 'cancelada';
 
 export type CLine = { id: string; itemNumber: string; description: string; unit: string; classification: LineClass; qty4: number; price4: number; monthlyQty4: number | null };
-export type CCommitment = { id: string; number: string; fiscalYear: number; issuedOn: string; cancelled: boolean; source: string | null; /** fonte de receita (RN09-a) */ sourceId?: string | null };
+export type CCommitment = { id: string; number: string; fiscalYear: number; issuedOn: string; cancelled: boolean; source: string | null; /** fonte de receita (RN09-a) */ sourceId?: string | null;
+  /** virada de exercício "seguir": o saldo da NE continua valendo até este ano (inclusive) */ carriedToYear?: number | null };
+
+/** A NE cobre consumos deste exercício? Só o seu ano (RN10), ou os anos seguintes quando o saldo foi levado adiante na virada. */
+export const coversYear = (c: CCommitment, year: number) => !c.cancelled && (c.fiscalYear === year || (c.fiscalYear < year && (c.carriedToYear ?? 0) >= year));
+
+/**
+ * Quanto ainda dá para empenhar de um item do contrato num exercício (respeitando o saldo total do contrato):
+ * contratado − o que as NEs ainda prendem. NE que vale no ano (ou depois) prende tudo o que empenhou; NE de ano
+ * anterior que não seguiu adiante prende só o que já foi consumido (a sobra dela morreu na virada).
+ * Assim o contrato aceita várias NEs no mesmo ano e no mesmo mês, sem passar do total.
+ */
+export function toCommitForYear(contracted4: number, nes: { fiscalYear: number; carriedToYear?: number | null; cancelled: boolean; committed4: number; balance4: number }[], year: number) {
+  const held = nes.filter((n) => !n.cancelled).reduce((a, n) => a + (n.fiscalYear >= year || (n.carriedToYear ?? 0) >= year ? n.committed4 : n.committed4 - Math.max(0, n.balance4)), 0);
+  return contracted4 - held;
+}
 export const COMMITMENT_MOVE_KINDS = ['reforco', 'anulacao', 'supressao', 'reforco_valor'] as const;
 export type CommitmentMoveKind = (typeof COMMITMENT_MOVE_KINDS)[number];
 export const COMMITMENT_MOVE_LABELS: Record<CommitmentMoveKind, string> = { reforco: 'Reforço', anulacao: 'Anulação parcial', supressao: 'Supressão (virada de exercício)', reforco_valor: 'Reforço de valor' };
@@ -67,7 +82,7 @@ export type LineBalance = {
   invoiced4: number;
   /** contratado − executado − comprometido − reservado */
   available4: number;
-  /** contratado − empenhado válido */
+  /** contratado − empenhado válido; com o exercício, o que ainda dá para empenhar nele (sobra morta de NE antiga não conta) */
   toCommit4: number;
   /** empenhado − consumido (baixas nos itens de empenho) */
   commitmentBalance4: number;
@@ -76,8 +91,10 @@ export type LineBalance = {
 };
 
 /** Saldos por item (RN06: sempre recalculados do histórico). */
-export function lineBalances(data: { lines: CLine[]; commitments: CCommitment[]; items: CCommitmentItem[]; measurements: CMeasurement[]; mItems: CMeasurementItem[]; reservations: CReservation[] }): LineBalance[] {
+export function lineBalances(data: { lines: CLine[]; commitments: CCommitment[]; items: CCommitmentItem[]; measurements: CMeasurement[]; mItems: CMeasurementItem[]; reservations: CReservation[]; /** exercício do "falta empenhar" (sem ele: contratado − todo o empenhado) */ year?: number }): LineBalance[] {
   const active = new Set(data.commitments.filter((c) => !c.cancelled).map((c) => c.id));
+  const ciBal = data.year != null ? commitmentItemBalances(data.items, data.measurements, data.mItems) : null;
+  const neOf = new Map(data.commitments.map((c) => [c.id, c]));
   const live = new Map(data.measurements.filter(counts).map((m) => [m.id, m]));
   return data.lines.map((l) => {
     const cis = data.items.filter((i) => i.lineId === l.id && active.has(i.commitmentId));
@@ -94,7 +111,7 @@ export function lineBalances(data: { lines: CLine[]; commitments: CCommitment[];
     const reserved4 = data.reservations.filter((r) => r.lineId === l.id).reduce((s, r) => s + r.qty4, 0);
     return {
       lineId: l.id, contracted4: l.qty4, contractedV4: value4(l.qty4, l.price4), committed4, executed4, pending4, reserved4, invoiced4,
-      available4: l.qty4 - executed4 - pending4 - reserved4, toCommit4: l.qty4 - committed4, commitmentBalance4: committed4 - allocated4, uncovered4,
+      available4: l.qty4 - executed4 - pending4 - reserved4, toCommit4: ciBal ? toCommitForYear(l.qty4, cis.map((i) => ({ ...neOf.get(i.commitmentId)!, committed4: i.qty4 + i.adjust4, balance4: ciBal.get(i.id) ?? 0 })), data.year!) : l.qty4 - committed4, commitmentBalance4: committed4 - allocated4, uncovered4,
     };
   });
 }
@@ -135,7 +152,8 @@ export function allocateFifo(lineId: string, qty4: number, competence: string, c
   const year = Number(competence.slice(0, 4));
   const cands = ctx.items
     .map((i) => ({ i, c: ctx.commitments.find((c) => c.id === i.commitmentId)! }))
-    .filter(({ i, c }) => i.lineId === lineId && c && !c.cancelled && c.fiscalYear === year)
+    .filter(({ i, c }) => i.lineId === lineId && c && coversYear(c, year))
+    // saldo levado do ano anterior baixa antes (é o mais antigo)
     .sort((a, b) => a.c.issuedOn.localeCompare(b.c.issuedOn) || a.c.number.localeCompare(b.c.number));
   let left = qty4;
   const allocations: CAllocation[] = [];
@@ -214,12 +232,12 @@ export function commitmentAlerts(args: { today: string; lines: CLine[]; bal: Lin
   const bal = commitmentItemBalances(args.items, args.measurements, args.mItems);
   const left = (c: CCommitment) => args.items.filter((i) => i.commitmentId === c.id).reduce((s, i) => s + value4(Math.max(0, bal.get(i.id) ?? 0), args.lines.find((l) => l.id === i.lineId)?.price4 ?? 0), 0);
   if (month >= 10) {
-    const rem = args.commitments.filter((c) => !c.cancelled && c.fiscalYear === year).map((c) => ({ c, v: left(c) })).filter((x) => x.v > 0);
-    if (rem.length) out.push({ level: 'medio', key: 'virada', text: `Virada de exercício: ${rem.length} empenho(s) de ${year} com saldo de ${fmt(rem.reduce((s, x) => s + x.v, 0))} a suprimir e reempenhar em ${year + 1}.` });
+    const rem = args.commitments.filter((c) => coversYear(c, year) && !coversYear(c, year + 1)).map((c) => ({ c, v: left(c) })).filter((x) => x.v > 0);
+    if (rem.length) out.push({ level: 'medio', key: 'virada', text: `Virada de exercício: ${rem.length} empenho(s) de ${year} com saldo de ${fmt(rem.reduce((s, x) => s + x.v, 0))}: anule o saldo ou siga com ele em ${year + 1}.` });
   }
-  const oldYear = args.commitments.filter((c) => !c.cancelled && c.fiscalYear < year && left(c) > 0);
-  if (oldYear.length) out.push({ level: 'alto', key: 'ne_exercicio_anterior', text: `${oldYear.length} empenho(s) de exercício anterior com saldo: suprima e vincule a NE do exercício atual (${oldYear.map((c) => c.number).slice(0, 3).join(', ')}).` });
-  if (!args.commitments.some((c) => !c.cancelled && c.fiscalYear === year) && args.lines.length) out.push({ level: 'alto', key: 'sem_ne_ano', text: `Nenhum empenho do exercício ${year}: consumos deste ano ficam aguardando empenho.` });
+  const oldYear = args.commitments.filter((c) => !c.cancelled && c.fiscalYear < year && !coversYear(c, year) && left(c) > 0);
+  if (oldYear.length) out.push({ level: 'alto', key: 'ne_exercicio_anterior', text: `${oldYear.length} empenho(s) de exercício anterior com saldo parado: anule o saldo ou siga com ele em ${year} (${oldYear.map((c) => c.number).slice(0, 3).join(', ')}).` });
+  if (!args.commitments.some((c) => coversYear(c, year)) && args.lines.length) out.push({ level: 'alto', key: 'sem_ne_ano', text: `Nenhum empenho do exercício ${year}: consumos deste ano ficam aguardando empenho.` });
   // recorrente sem medição na competência anterior
   const prev = month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, '0')}`;
   const rec = args.lines.filter((l) => l.classification === 'recorrente');

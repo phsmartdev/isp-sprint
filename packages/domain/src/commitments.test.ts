@@ -68,3 +68,16 @@ describe('controle de empenhos', () => {
     expect(r.errors).toEqual(['1 item(ns) sem valor unitário na planilha: informe depois em cada item.']);
   });
 });
+
+describe('exercício da NE (ADR-084)', () => {
+  it('saldo para empenhar no ano: NE antiga sem seguir prende só o consumido; seguindo, prende tudo', async () => {
+    const { toCommitForYear, coversYear } = await import('./commitments');
+    const old = { fiscalYear: 2025, carriedToYear: null, cancelled: false, committed4: 60, balance4: 20 };
+    const cur = { fiscalYear: 2026, carriedToYear: null, cancelled: false, committed4: 30, balance4: 30 };
+    expect(toCommitForYear(100, [old, cur], 2026)).toBe(100 - 40 - 30);
+    expect(toCommitForYear(100, [{ ...old, carriedToYear: 2026 }, cur], 2026)).toBe(100 - 60 - 30);
+    expect(toCommitForYear(100, [old, { ...cur, cancelled: true }], 2025)).toBe(40);
+    const ne = { id: 'a', number: 'x', fiscalYear: 2025, issuedOn: '2025-01-01', cancelled: false, source: null };
+    expect([coversYear(ne, 2025), coversYear(ne, 2026), coversYear({ ...ne, carriedToYear: 2026 }, 2026), coversYear({ ...ne, carriedToYear: 2026 }, 2027)]).toEqual([true, false, true, false]);
+  });
+});
