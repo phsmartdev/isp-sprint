@@ -191,15 +191,33 @@ describe('editar e excluir NE; valores na conta', () => {
     expect(ok(await carlos.get(`/contacts/${contactId}`)).json().phone).toBe('(79) 99999-0000');
   });
 
-  it('várias NEs no mesmo mês: acima do que falta empenhar só com confirmação, cada uma registrada à parte', async () => {
-    const g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
-    const l1 = g.lines.find((l: { id: string }) => l.id === L['1']);
-    const over = l1.balance.toCommit4 / 10_000 + 1;
-    const body = (n: string) => ({ number: `${year}NE${stamp}${n}`, issuedOn: `${year}-04-02`, items: [{ lineId: L['1']!, qty: over }] });
-    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments`, body('7')), 422);
-    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments`, { ...body('7'), allowOver: true }), 201);
-    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments`, { ...body('8'), allowOver: true }), 201);
-    const g2 = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
-    expect(g2.commitments.filter((c: { number: string }) => [`${year}NE${stamp}7`, `${year}NE${stamp}8`].includes(c.number))).toHaveLength(2);
+  it('várias NEs no ano até o saldo total do contrato; reforço só em NE válida; virada: seguir ou anular', async () => {
+    const [l4] = ok(await carlos.post(`/contracts/${cid}/lines`, { items: [{ itemNumber: '4', description: 'Item do exercício (teste)', unit: 'UN', classification: 'demanda', qty: 10, price: 20 }] }), 201).json().ids;
+    const ne = (n: string, y = year) => `${y}NE${stamp}${n}`;
+    const post = (number: string, issuedOn: string, q: number, extra = {}) => carlos.post(`/contracts/${cid}/commitment-control/commitments`, { number, issuedOn, items: [{ lineId: l4, qty: q }], ...extra });
+    ok(await post(ne('40', year - 1), `${year - 1}-05-02`, 6), 201);
+    // o saldo de 6 da NE do ano passado morreu na virada (não seguiu): em `year` dá para empenhar os 10
+    ok(await post(ne('41'), `${year}-04-02`, 4), 201);
+    let g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    const old = g.commitments.find((c: { number: string }) => c.number === ne('40', year - 1));
+    const turn = (action: string) => carlos.post(`/contracts/${cid}/commitment-control/commitments/${old.id}/turnover`, { action });
+    // reforço só em NE já lançada e válida no exercício
+    ok(await carlos.post(`/contracts/${cid}/commitment-items/${old.items[0].id}/moves`, { kind: 'reforco', qty: 1, occurredOn: `${year}-04-02`, reason: 'reforço indevido' }), 422);
+    // seguir com a NE antiga: os 6 passam a valer em `year` (10 − 6 − 4 = 0 livres)
+    ok(await turn('seguir'));
+    g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    expect(g.commitments.find((c: { id: string }) => c.id === old.id).carriedToYear).toBe(year);
+    expect(g.lines.find((l: { id: string }) => l.id === l4).balance.toCommit4).toBe(0);
+    ok(await post(ne('42'), `${year}-04-02`, 1, { allowOver: true }), 422);
+    ok(await turn('desfazer'));
+    // mesma data, outra NE: 6 cabem; mais 1 passa do total (allowOver não libera mais)
+    ok(await post(ne('42'), `${year}-04-02`, 6), 201);
+    ok(await post(ne('43'), `${year}-04-02`, 1, { allowOver: true }), 422);
+    ok(await turn('seguir'), 422); // levaria o contrato acima do total
+    ok(await turn('anular'));
+    g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    const o2 = g.commitments.find((c: { id: string }) => c.id === old.id);
+    expect([o2.balanceV4, o2.items[0].balance4, o2.items[0].moves[0].kind]).toEqual([0, 0, 'anulacao']);
+    expect(g.commitments.filter((c: { number: string }) => [ne('41'), ne('42')].includes(c.number))).toHaveLength(2);
   });
 });

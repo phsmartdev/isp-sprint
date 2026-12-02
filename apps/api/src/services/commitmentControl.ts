@@ -4,7 +4,7 @@
  */
 import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import {
-  allocateRateio, commitmentAlerts, commitmentCurve, commitmentItemBalances, commitmentItemValues, commitmentProjection, contractTotals, lineBalances, priceAt,
+  allocateRateio, commitmentAlerts, commitmentCurve, commitmentItemBalances, commitmentItemValues, commitmentProjection, contractTotals, lineBalances, priceAt, toCommitForYear,
   type CCommitment, type CCommitmentItem, type CLine, type CMeasurement, type CMeasurementItem, type CPrice, type CReservation, type CShare, type CommitmentMoveKind, type LineClass, type MeasurementKind, type MeasurementStatus,
 } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
@@ -88,7 +88,7 @@ function buildControlData(raw: RawRows) {
   // quantidade contratada = original + aditivos (acréscimo − supressão); preço = tabela vigente hoje (reajustes, PF08)
   const netQty = (l: (typeof lines)[number]) => l.qty4 + lineMoves.filter((m) => m.lineId === l.id).reduce((a, m) => a + (m.kind === 'acrescimo' ? m.qty4 : -m.qty4), 0);
   const dl: CLine[] = lines.map((l) => ({ id: l.id, itemNumber: l.itemNumber, description: l.description, unit: l.unit, classification: l.classification as LineClass, qty4: netQty(l), price4: priceAt(l, prices, today), monthlyQty4: l.monthlyQty4 }));
-  const dc: CCommitment[] = commitments.map((c) => ({ id: c.id, number: c.number, fiscalYear: c.fiscalYear, issuedOn: c.issuedOn, cancelled: !!c.cancelledAt, source: c.source, sourceId: c.sourceId }));
+  const dc: CCommitment[] = commitments.map((c) => ({ id: c.id, number: c.number, fiscalYear: c.fiscalYear, issuedOn: c.issuedOn, cancelled: !!c.cancelledAt, source: c.source, sourceId: c.sourceId, carriedToYear: c.carriedToYear }));
   const di: CCommitmentItem[] = cItems.map((i) => {
     const mv = (movesByItem.get(i.id) ?? []).map((m) => ({ kind: m.kind as CommitmentMoveKind, qty4: m.qty4, value4: m.value4, occurredOn: m.occurredOn }));
     const adjust4 = mv.reduce((a, m) => a + (m.kind === 'reforco' ? m.qty4 : m.kind === 'reforco_valor' ? 0 : -m.qty4), 0);
@@ -110,7 +110,7 @@ export const settingsOf = (c: { commitmentAllocation: string; commitmentAgingDay
 /** Saldos, totais, projeção, alertas e pendências a partir do histórico. */
 export function controlState(d: ControlData, contract: { startAt: string | null; endAt: string | null }, settings?: ControlSettings) {
   const today = todayIso();
-  const bal = lineBalances({ lines: d.lines, commitments: d.commitments, items: d.items, measurements: d.measurements, mItems: d.mItems, reservations: d.reservations });
+  const bal = lineBalances({ lines: d.lines, commitments: d.commitments, items: d.items, measurements: d.measurements, mItems: d.mItems, reservations: d.reservations, year: Number(today.slice(0, 4)) });
   const ciBal = commitmentItemBalances(d.items, d.measurements, d.mItems);
   const totals = contractTotals(d.lines, bal, { measurements: d.measurements, mItems: d.mItems });
   // empenho em R$: valor da nota fixo (preço da emissão + reforços de valor) − consumo pelo preço da medição
@@ -183,6 +183,21 @@ export function allocateItems(d: ControlData, competence: string, items: { lineI
     const r = left > 0 ? allocateRateio(x.lineId, left, competence, { commitments: d.commitments, items: d.items, balances, shares }) : { allocations: [], uncovered4: 0 };
     return { ...x, allocations: [...pre, ...r.allocations], uncovered4: r.uncovered4 };
   });
+}
+
+/**
+ * O que ainda dá para empenhar de um item num exercício, respeitando o saldo total do contrato (várias NEs no ano).
+ * `except` = NE em edição (as quantidades dela voltam antes da conta).
+ */
+export function toCommitIn(d: ControlData, lineId: string, year: number, except?: string) {
+  const l = d.lines.find((x) => x.id === lineId);
+  if (!l) return 0;
+  const bal = commitmentItemBalances(d.items, d.measurements, d.mItems);
+  const nes = d.items.filter((i) => i.lineId === lineId && i.commitmentId !== except).flatMap((i) => {
+    const c = d.commitments.find((x) => x.id === i.commitmentId);
+    return c ? [{ ...c, committed4: i.qty4 + i.adjust4, balance4: bal.get(i.id) ?? 0 }] : [];
+  });
+  return toCommitForYear(l.qty4, nes, year);
 }
 
 /** Empenhos com saldo de um item do contrato (para escolher na negociação de consumo). */

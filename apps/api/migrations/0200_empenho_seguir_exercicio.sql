@@ -1,0 +1,1 @@
+ALTER TABLE "contract_commitments" ADD COLUMN "carried_to_year" integer;

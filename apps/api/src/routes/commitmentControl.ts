@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
+import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, coversYear, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -14,7 +14,7 @@ import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { addEvent, contractScope, loadContract } from '../services/contracts';
 import { bumpVersion, loadOpportunity } from '../services/opportunities';
-import { allocateItems, availableFor, commitmentOptionsFor, canManageCommitments, controlCurve, controlData, controlDataMany, controlState, linePriceAt, settingsOf, sharesAt, todayIso, type ControlData } from '../services/commitmentControl';
+import { allocateItems, availableFor, commitmentOptionsFor, canManageCommitments, controlCurve, controlData, controlDataMany, controlState, linePriceAt, settingsOf, sharesAt, toCommitIn, todayIso, type ControlData } from '../services/commitmentControl';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Competência no formato AAAA-MM');
@@ -113,7 +113,7 @@ const commitmentBody = z.object({
   number: z.string().trim().min(3).max(40), issuedOn: day, fiscalYear: z.number().int().min(2000).max(2100).optional(),
   source: z.string().trim().max(120).nullable().optional(), sourceId: z.string().uuid().nullable().optional(), replacesId: z.string().uuid().nullable().optional(), notes: z.string().trim().max(500).nullable().optional(), budgetLine: z.string().trim().max(200).nullable().optional(),
   items: z.array(z.object({ lineId: z.string().uuid(), qty: z.number().positive().max(1_000_000_000), code: z.string().trim().max(40).nullable().optional(), itemNumber: z.string().trim().max(20).nullable().optional() })).min(1).max(500),
-  /** registra mesmo passando do que falta empenhar (ex.: várias NEs no ano ou NE do exercício anterior ainda com saldo); fica no histórico */
+  /** obsoleto (ADR-084): o limite agora é o saldo total do contrato no exercício; aceito e ignorado */
   allowOver: z.boolean().optional(),
 });
 
@@ -125,22 +125,18 @@ async function createCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; 
   if (new Set(body.items.map((i) => i.lineId)).size !== body.items.length) throw unprocessable('O mesmo item aparece duas vezes na nota.');
   if (c.commitmentAllocation === 'rateio' && !body.sourceId) throw unprocessable('Este contrato faz rateio entre fontes: informe a fonte de receita da NE.', [{ path: 'sourceId', message: 'Obrigatório' }]);
   const src = body.sourceId ? await sourceOf(tx, c.id, body.sourceId) : null;
-  const st = controlState(d, { startAt: null, endAt: null });
-  const over: string[] = [];
+  const fy = body.fiscalYear ?? (Number(/^(\d{4})NE/i.exec(body.number)?.[1]) || Number(body.issuedOn.slice(0, 4)));
+  // várias NEs no ano (e no mesmo mês) valem, desde que a soma não passe do saldo total do contrato no exercício
   for (const it of body.items) {
     const l = d.lines.find((x) => x.id === it.lineId);
     if (!l) throw unprocessable('Item que não é deste contrato.');
-    const b = st.bal.find((x) => x.lineId === it.lineId)!;
-    if (q4(it.qty) > b.toCommit4) {
-      if (!body.allowOver) throw unprocessable(`Item ${l.itemNumber}: empenhar ${nQty(q4(it.qty))} passa do que falta empenhar (${nQty(Math.max(0, b.toCommit4))}). Confirme para registrar assim mesmo ou suprima o saldo da NE antiga (virada de exercício).`, [{ path: 'allowOver', message: 'over' }]);
-      over.push(`item ${l.itemNumber} (+${nQty(q4(it.qty) - Math.max(0, b.toCommit4))})`);
-    }
+    const left = toCommitIn(d, it.lineId, fy);
+    if (q4(it.qty) > left) throw unprocessable(`Item ${l.itemNumber}: empenhar ${nQty(q4(it.qty))} passa do saldo do contrato para ${fy} (${nQty(Math.max(0, left))} ainda sem empenho). Anule o saldo de uma NE antiga ou registre um aditivo.`, [{ path: `items.${it.lineId}`, message: 'Saldo do contrato' }]);
   }
   const amount = body.items.reduce((a, it) => a + value4(q4(it.qty), linePriceAt(d, it.lineId, body.issuedOn.slice(0, 7))), 0);
-  const fy = body.fiscalYear ?? (Number(/^(\d{4})NE/i.exec(body.number)?.[1]) || Number(body.issuedOn.slice(0, 4)));
   const [e] = await tx.insert(s.contractCommitments).values({ tenantId: auth.tenantId, contractId: c.id, number: body.number, issuedOn: body.issuedOn, fiscalYear: fy, amountCents: Math.max(1, cents(amount)), source: src?.name ?? body.source ?? null, sourceId: src?.id ?? null, replacesId: body.replacesId ?? null, notes: body.notes ?? null, budgetLine: body.budgetLine || null, createdBy: auth.userId }).returning({ id: s.contractCommitments.id });
   await tx.insert(s.contractCommitmentItems).values(body.items.map((it) => ({ tenantId: auth.tenantId, commitmentId: e!.id, lineId: it.lineId, qty4: q4(it.qty), price4: linePriceAt(d, it.lineId, body.issuedOn.slice(0, 7)), code: it.code ?? null, itemNumber: it.itemNumber ?? null })));
-  await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${body.number} (${fy}) de ${brl4(amount)} cobrindo ${body.items.length} item(ns)${src ? ` · fonte ${src.name}` : ''}${over.length ? ` · registrado acima do que faltava empenhar: ${over.join(', ')}` : ''}.`, { commitmentId: e!.id });
+  await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${body.number} (${fy}) de ${brl4(amount)} cobrindo ${body.items.length} item(ns)${src ? ` · fonte ${src.name}` : ''}.`, { commitmentId: e!.id });
   return e!.id;
 }
 
@@ -436,7 +432,7 @@ export const commitmentControlRoutes = [
       if (c.commitmentAllocation === 'rateio' && !body.sourceId) throw unprocessable('Este contrato faz rateio entre fontes: informe a fonte de receita da NE.', [{ path: 'sourceId', message: 'Obrigatório' }]);
       const src = body.sourceId ? await sourceOf(tx, c.id, body.sourceId) : null;
       const d = await controlData(tx, c.id);
-      const st = controlState(d, { startAt: null, endAt: null });
+      const editFy = body.fiscalYear ?? (Number(/^(\d{4})NE/i.exec(number)?.[1]) || Number(body.issuedOn.slice(0, 4)));
       const mine = d.items.filter((i) => i.commitmentId === ne.id);
       const bal = commitmentItemBalances(d.items, d.measurements, d.mItems);
       const reserved = new Map<string, number>();
@@ -453,8 +449,9 @@ export const commitmentControlRoutes = [
         if (!l) throw unprocessable('Item que não é deste contrato.');
         const old = mine.find((i) => i.lineId === it.lineId);
         const newQ = q4(it.qty);
-        const toCommit = (st.bal.find((x) => x.lineId === it.lineId)?.toCommit4 ?? 0) + (old?.qty4 ?? 0);
-        if (newQ > toCommit && !body.allowOver) throw unprocessable(`Item ${l.itemNumber}: ${nQty(newQ)} passa do que falta empenhar (${nQty(Math.max(0, toCommit))}). Confirme para salvar assim mesmo.`, [{ path: 'allowOver', message: 'over' }]);
+        // o que a própria NE já tinha volta para a conta; reforços/anulações dela continuam valendo
+        const toCommit = toCommitIn(d, it.lineId, editFy, ne.id) - (old?.adjust4 ?? 0);
+        if (newQ > toCommit) throw unprocessable(`Item ${l.itemNumber}: ${nQty(newQ)} passa do saldo do contrato para ${editFy} (${nQty(Math.max(0, toCommit))} disponíveis para esta NE).`, [{ path: `items.${it.lineId}`, message: 'Saldo do contrato' }]);
         if (old) {
           const floor = old.qty4 - (bal.get(old.id) ?? 0) + (reserved.get(old.id) ?? 0);
           if (newQ < floor) throw unprocessable(`Item ${l.itemNumber}: a NE já tem ${nQty(floor)} consumido ou reservado; a quantidade não pode ficar abaixo disso.`);
@@ -473,7 +470,7 @@ export const commitmentControlRoutes = [
         if (old) await tx.update(s.contractCommitmentItems).set({ qty4: q4(it.qty), code: it.code ?? null, itemNumber: it.itemNumber ?? old.itemNumber ?? null }).where(eq(s.contractCommitmentItems.id, old.id));
         else await tx.insert(s.contractCommitmentItems).values({ tenantId: auth.tenantId, commitmentId: ne.id, lineId: it.lineId, qty4: q4(it.qty), price4, code: it.code ?? null, itemNumber: it.itemNumber ?? null });
       }
-      const fy = body.fiscalYear ?? (Number(/^(\d{4})NE/i.exec(number)?.[1]) || Number(body.issuedOn.slice(0, 4)));
+      const fy = editFy;
       await tx.update(s.contractCommitments).set({ number, issuedOn: body.issuedOn, fiscalYear: fy, amountCents: Math.max(1, cents(amount)), source: src?.name ?? body.source ?? null, sourceId: src?.id ?? null, notes: body.notes ?? null, budgetLine: body.budgetLine || null }).where(eq(s.contractCommitments.id, ne.id));
       await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${number} editado: ${body.items.length} item(ns), ${brl4(amount)}${ne.number !== number ? ` (antes ${ne.number})` : ''}.`, { commitmentId: ne.id });
       await audit(tx, req, { action: 'contract.commitment_edit', entityType: 'contract', entityId: c.id, metadata: { commitmentId: ne.id, before: { number: ne.number, issuedOn: ne.issuedOn, amountCents: ne.amountCents }, after: { number, issuedOn: body.issuedOn, items: body.items.length } } });
@@ -544,7 +541,13 @@ export const commitmentControlRoutes = [
       if (!it) throw notFound('Item de empenho não encontrado.');
       const st = controlState(d, { startAt: null, endAt: null });
       if (body.kind !== 'reforco' && q4(body.qty) > Math.max(0, st.ciBal.get(it.id) ?? 0)) throw unprocessable(`A ${body.kind === 'supressao' ? 'supressão' : 'anulação'} passa do saldo do item de empenho (${nQty(Math.max(0, st.ciBal.get(it.id) ?? 0))}).`);
-      if (body.kind === 'reforco' && q4(body.qty) > (st.bal.find((b) => b.lineId === it.lineId)?.toCommit4 ?? 0)) throw unprocessable('O reforço passa do que falta empenhar no item do contrato.');
+      const ne0 = d.commitments.find((x) => x.id === it.commitmentId)!;
+      if ((body.kind === 'reforco' || body.kind === 'reforco_valor') && ne0.cancelled) throw unprocessable('Reforço só em NE já lançada e válida: esta NE foi anulada.');
+      if ((body.kind === 'reforco' || body.kind === 'reforco_valor') && !coversYear(ne0, Number(todayIso().slice(0, 4))) && ne0.fiscalYear < Number(todayIso().slice(0, 4))) throw unprocessable(`A NE ${ne0.number} é de ${ne0.fiscalYear} e não seguiu para este exercício: siga com ela na virada ou lance uma NE nova.`);
+      if (body.kind === 'reforco') {
+        const left = toCommitIn(d, it.lineId, ne0.fiscalYear);
+        if (q4(body.qty) > left) throw unprocessable(`O reforço passa do saldo do contrato no item (${nQty(Math.max(0, left))} ainda sem empenho).`);
+      }
       if (body.kind === 'reforco' || body.kind === 'reforco_valor') { /* reforço não reduz saldo */ } else if (q4(body.qty) > Math.max(0, st.ciBal.get(it.id) ?? 0)) throw unprocessable('A movimentação passa do saldo do item de empenho.');
       // anulação/supressão tiram em R$ no máximo o que sobra de valor na nota (depois de reajuste, menos que qtd × preço)
       const itemPrice = it.price4 ?? d.lines.find((l) => l.id === it.lineId)?.price4 ?? 0;
@@ -556,6 +559,53 @@ export const commitmentControlRoutes = [
       reply.code(201);
       return { ok: true };
     },
+  }),
+  defineRoute({
+    method: 'POST', url: '/contracts/:id/commitment-control/commitments/:cid/turnover', summary: 'Virada de exercício de uma NE: anula o saldo que sobrou ou segue com ele no ano seguinte (restos a pagar); "desfazer" volta a NE ao seu exercício', tag: 'Contratos', module: 'contratos',
+    params: z.object({ id: z.string().uuid(), cid: z.string().uuid() }),
+    body: z.object({ action: z.enum(['anular', 'seguir', 'desfazer']), toYear: z.number().int().min(2000).max(2100).optional(), occurredOn: day.optional(), reason: z.string().trim().max(500).optional() }),
+    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const d = await controlData(tx, c.id);
+      const ne = d.commitments.find((x) => x.id === params.cid);
+      if (!ne) throw notFound('Empenho não encontrado.');
+      if (ne.cancelled) throw unprocessable('NE anulada não tem virada.');
+      const st = controlState(d, { startAt: null, endAt: null });
+      const its = d.items.filter((i) => i.commitmentId === ne.id);
+      const leftV4 = its.reduce((a, i) => a + Math.max(0, st.ciVal.get(i.id)?.balanceV4 ?? 0), 0);
+      if (body.action === 'anular') {
+        const open = its.filter((i) => (st.ciBal.get(i.id) ?? 0) > 0);
+        if (!open.length) throw unprocessable(`A NE ${ne.number} não tem saldo para anular.`);
+        const reason = body.reason?.trim() || `Anulação do saldo na virada do exercício ${ne.carriedToYear ?? ne.fiscalYear}`;
+        for (const i of open) {
+          const q = st.ciBal.get(i.id)!;
+          const v = Math.min(value4(q, i.price4 ?? d.lines.find((l) => l.id === i.lineId)?.price4 ?? 0), Math.max(0, st.ciVal.get(i.id)?.balanceV4 ?? 0));
+          await tx.insert(s.contractCommitmentMoves).values({ tenantId: auth.tenantId, commitmentItemId: i.id, kind: 'anulacao', qty4: q, value4: v, occurredOn: body.occurredOn ?? todayIso(), reason, createdBy: auth.userId });
+        }
+        await tx.update(s.contractCommitments).set({ carriedToYear: null }).where(eq(s.contractCommitments.id, ne.id));
+        await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Saldo de ${brl4(leftV4)} da NE ${ne.number} anulado na virada (${open.length} item(ns)): volta a ficar livre para empenhar no contrato.`, { commitmentId: ne.id });
+      } else if (body.action === 'seguir') {
+        const to = body.toYear ?? Math.max(ne.fiscalYear, ne.carriedToYear ?? ne.fiscalYear) + 1;
+        if (to <= ne.fiscalYear || to > ne.fiscalYear + 5) throw unprocessable(`Escolha um ano depois de ${ne.fiscalYear} (até ${ne.fiscalYear + 5}).`);
+        if (!its.some((i) => (st.ciBal.get(i.id) ?? 0) > 0)) throw unprocessable(`A NE ${ne.number} não tem saldo para levar a ${to}.`);
+        // levar o saldo adiante não pode passar do saldo total do contrato nos anos em que ele passa a valer
+        const carried = { ...d, commitments: d.commitments.map((x) => (x.id === ne.id ? { ...x, carriedToYear: to } : x)) };
+        for (let y = ne.fiscalYear + 1; y <= to; y++) for (const i of its) {
+          if (toCommitIn(carried, i.lineId, y) < 0) throw unprocessable(`Seguir com a ${ne.number} em ${y} passa do saldo do contrato no item ${d.lines.find((l) => l.id === i.lineId)?.itemNumber ?? ''} (as NEs de ${y} já empenham o restante). Anule o saldo ou reduza a NE nova.`);
+        }
+        await tx.update(s.contractCommitments).set({ carriedToYear: to }).where(eq(s.contractCommitments.id, ne.id));
+        await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `NE ${ne.number} (${ne.fiscalYear}) segue em ${to} com saldo de ${brl4(leftV4)}${body.reason?.trim() ? `: ${body.reason.trim()}` : ''}.`, { commitmentId: ne.id });
+      } else {
+        if (ne.carriedToYear == null) throw unprocessable(`A NE ${ne.number} não seguiu para outro exercício.`);
+        const ids = new Set(its.map((i) => i.id));
+        const usedAfter = d.measurements.some((m) => m.status !== 'cancelada' && !m.superseded && Number(m.competence.slice(0, 4)) > ne.fiscalYear && d.mItems.some((x) => x.measurementId === m.id && x.allocations.some((a) => ids.has(a.commitmentItemId))));
+        if (usedAfter) throw unprocessable(`A NE ${ne.number} já baixou consumo depois de ${ne.fiscalYear}: refaça essas medições antes de desfazer.`);
+        await tx.update(s.contractCommitments).set({ carriedToYear: null }).where(eq(s.contractCommitments.id, ne.id));
+        await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `NE ${ne.number} voltou a valer só em ${ne.fiscalYear}.`, { commitmentId: ne.id });
+      }
+      await audit(tx, req, { action: `contract.commitment_turnover_${body.action}`, entityType: 'contract', entityId: c.id, metadata: { commitmentId: ne.id, ...body } });
+      return { ok: true };
+    }),
   }),
 
   // ------------------------------------------------------------------ medições

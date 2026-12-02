@@ -7,7 +7,7 @@
  *        empenho e contrato, necessidade de empenho por exercício (RN10) e previsão de faturamento;
  *   PF07.5 curva contratado × empenhado × executado × faturado.
  */
-import { allocateFifo, isFinal, isLive, value4, type CAllocation, type CCommitment, type CCommitmentItem, type CLine, type CMeasurement, type CMeasurementItem, type CReservation, type LineBalance } from './commitments';
+import { allocateFifo, coversYear, isFinal, isLive, value4, type CAllocation, type CCommitment, type CCommitmentItem, type CLine, type CMeasurement, type CMeasurementItem, type CReservation, type LineBalance } from './commitments';
 
 // ------------------------------------------------------------------ competências (AAAA-MM)
 export const compAddMonths = (comp: string, n: number) => {
@@ -183,7 +183,7 @@ export function commitmentProjection(a: ProjectionInput) {
 
   // por empenho: até quando cobre, consumindo os empenhos do ano na ordem FIFO de cada item
   const year = Number(today.slice(0, 4));
-  const yearNes = a.commitments.filter((c) => !c.cancelled && c.fiscalYear === year).sort((x, y) => x.issuedOn.localeCompare(y.issuedOn) || x.number.localeCompare(y.number));
+  const yearNes = a.commitments.filter((c) => coversYear(c, year)).sort((x, y) => x.issuedOn.localeCompare(y.issuedOn) || x.number.localeCompare(y.number));
   const coverUntil = new Map<string, string | null>();
   const before = new Map<string, number>();
   for (const c of yearNes) {
@@ -214,7 +214,7 @@ export function commitmentProjection(a: ProjectionInput) {
       for (const x of lines) {
         const q = Math.min(left.get(x.lineId)!, x.rate4 * months);
         left.set(x.lineId, left.get(x.lineId)! - q);
-        const cov = a.items.filter((i) => i.lineId === x.lineId && a.commitments.some((c) => c.id === i.commitmentId && !c.cancelled && c.fiscalYear === y)).reduce((s, i) => s + Math.max(0, a.ciBal.get(i.id) ?? 0), 0);
+        const cov = a.items.filter((i) => i.lineId === x.lineId && a.commitments.some((c) => c.id === i.commitmentId && coversYear(c, y))).reduce((s, i) => s + Math.max(0, a.ciBal.get(i.id) ?? 0), 0);
         const p = price.get(x.lineId) ?? 0;
         projectedV4 += value4(q, p); coveredV4 += value4(Math.min(cov, q), p); needV4 += value4(Math.max(0, q - cov), p);
       }

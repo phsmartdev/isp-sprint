@@ -1,7 +1,7 @@
 /** Tipos e formatação do Controle de Empenhos (a resposta de GET /contracts/:id/commitment-control). */
 import { MASK, moneyHidden } from '../../lib/privacy';
 import { useQueryClient } from '@tanstack/react-query';
-import type { CommitmentProjection, LineClass, MeasurementKind } from '@isp/domain';
+import { toCommitForYear, type CommitmentProjection, type LineClass, type MeasurementKind } from '@isp/domain';
 
 export type Bal = { contracted4: number; committed4: number; executed4: number; pending4: number; reserved4: number; invoiced4: number; available4: number; toCommit4: number; commitmentBalance4: number; uncovered4: number };
 export type LineMove = { id: string; kind: 'acrescimo' | 'supressao'; qty4: number; effectiveOn: string; reason: string; reference: string | null };
@@ -10,7 +10,7 @@ export type Line = { id: string; itemNumber: string; arpItemNumber: string | nul
 export type CMove = { id: string; kind: 'reforco' | 'anulacao' | 'supressao' | 'reforco_valor'; kindLabel: string; qty4: number; value4: number | null; occurredOn: string; reason: string; linkedCommitmentId: string | null };
 /** dois controles: quantidade (balance4) e valor em R$ (valueV4 empenhado no preço da emissão, usedV4 consumido no preço da medição) */
 export type CItem = { id: string; lineId: string; code: string | null; itemNumber: string | null; qty4: number; adjust4: number; price4: number; balance4: number; valueV4: number; usedV4: number; balanceV4: number; valueAdjust4: number; moves: CMove[] };
-export type Commitment = { id: string; number: string; fiscalYear: number; issuedOn: string; source: string | null; sourceId: string | null; sourceName: string | null; budgetLine?: string | null; notes?: string | null; cancelledAt: string | null; cancelReason: string | null; valueV4: number; balanceV4: number; suppressedV4: number; valueDeficitV4: number; reempenhadaEm: { id: string; number: string }[]; substitui: { id: string; number: string }[]; items: CItem[] };
+export type Commitment = { id: string; number: string; fiscalYear: number; issuedOn: string; source: string | null; sourceId: string | null; sourceName: string | null; budgetLine?: string | null; notes?: string | null; cancelledAt: string | null; cancelReason: string | null; /** virada "seguir": o saldo vale até este ano */ carriedToYear?: number | null; valueV4: number; balanceV4: number; suppressedV4: number; valueDeficitV4: number; reempenhadaEm: { id: string; number: string }[]; substitui: { id: string; number: string }[]; items: CItem[] };
 export type MItem = { lineId: string; qty4: number; price4: number; valueV4: number; allocations: { commitmentItemId: string; qty4: number }[]; uncovered4: number };
 export type Measurement = { id: string; groupId: string; version: number; superseded: boolean; competence: string; kind: MeasurementKind; title: string; status: string; statusLabel: string; opportunityId: string | null; revisionReasonLabel: string | null; revisionNote: string | null; invoiceNumber: string | null; invoiceDate: string | null; invoiceCents: number | null; attestedAt: string | null; createdAt: string; valueV4: number; uncoveredV4: number; items: MItem[] };
 export type Retro = { id: string; measurementId: string; items: { lineId: string; qty4: number; oldPrice4: number; newPrice4: number; diffV4: number }[]; diffV4: number; status: 'pendente' | 'faturado'; invoiceNumber: string | null; invoiceDate: string | null };
@@ -52,4 +52,18 @@ export function downloadCsv(filename: string, rows: (string | number | null)[][]
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = filename; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/** Último exercício em que a NE vale (o seu, ou o ano até onde o saldo seguiu na virada). */
+export const validUntil = (c: Pick<Commitment, 'fiscalYear' | 'carriedToYear'>) => Math.max(c.fiscalYear, c.carriedToYear ?? c.fiscalYear);
+
+/**
+ * Quanto ainda dá para empenhar de um item num exercício, respeitando o saldo total do contrato (mesma regra da API):
+ * NE que vale no ano prende tudo o que empenhou; NE de ano anterior que não seguiu prende só o consumido.
+ */
+export function leftToCommit(d: Data, lineId: string, year: number, exceptNe?: string) {
+  const l = d.lines.find((x) => x.id === lineId);
+  if (!l) return 0;
+  const nes = d.commitments.filter((c) => c.id !== exceptNe).flatMap((c) => c.items.filter((i) => i.lineId === lineId).map((i) => ({ fiscalYear: c.fiscalYear, carriedToYear: c.carriedToYear ?? null, cancelled: !!c.cancelledAt, committed4: i.qty4 + i.adjust4, balance4: i.balance4 })));
+  return toCommitForYear(l.balance.contracted4, nes, year);
 }

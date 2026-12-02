@@ -2142,6 +2142,8 @@ export const contractCommitments = pgTable('contract_commitments', {
   budgetLine: text('budget_line'),
   /** NE que esta substitui (virada de exercício: NE antiga → NE nova) */
   replacesId: uuid('replaces_id'),
+  /** virada de exercício "seguir": o saldo continua valendo até este ano (restos a pagar) */
+  carriedToYear: integer('carried_to_year'),
   cancelledAt: ts('cancelled_at'),
   cancelledBy: uuid('cancelled_by').references(() => users.id),
   cancelReason: text('cancel_reason'),

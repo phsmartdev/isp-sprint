@@ -1401,6 +1401,13 @@
       "when": 1796151004487,
       "tag": "0199_mcp_ia",
       "breakpoints": true
+    },
+    {
+      "idx": 200,
+      "version": "7",
+      "when": 1796214909931,
+      "tag": "0200_empenho_seguir_exercicio",
+      "breakpoints": true
     }
   ]
 }
