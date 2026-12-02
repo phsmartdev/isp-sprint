@@ -269,7 +269,7 @@ export const contactRoutes = [
       const sn = await freshSnapshot(app.db, auth.tenantId, params.id).catch((e) => { req.log.error(e, 'tier da conta'); return null; });
       const strategic = sn ? {
         tier: sn.tier, acvCents: sn.groupAcvCents, ownAcvCents: sn.acvCents, groupContacts: sn.groupContacts,
-        acvParts: sn.acvParts ?? null, acvExcluded: sn.acvExcluded ?? null, classKey: sn.classKey, provisioned: sn.provisioned ?? null, objects: sn.objects ?? [],
+        acvParts: sn.acvParts ?? null, acvExcluded: sn.acvExcluded ?? null, classKey: sn.classKey, provisioned: sn.provisioned ?? null, committed: sn.committed ?? null, objects: sn.objects ?? [],
         ipc: { total: sn.ipc.total, partial: sn.ipc.partial, pending: sn.ipc.pending.length }, computedAt: sn.computedAt,
       } : null;
       await audit(app.db, req, { action: 'customer.view', entityType: 'contact', entityId: params.id });

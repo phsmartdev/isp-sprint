@@ -28,6 +28,7 @@ export type Data = {
   alerts: { level: 'alto' | 'medio' | 'info'; key: string; text: string }[];
   projection: CommitmentProjection; curve: CurvePoint[];
   sources: { id: string; name: string }[]; shareVersions: ShareVersion[]; adjustments: Adjustment[];
+  /** produtos do contrato que ainda não viraram item do controle */ unsyncedProducts?: number;
   canManage: boolean; today: string; globalCheck: { itemsCents: number; globalCents: number; diffCents: number } | null;
 };
 
@@ -67,3 +68,6 @@ export function leftToCommit(d: Data, lineId: string, year: number, exceptNe?: s
   const nes = d.commitments.filter((c) => c.id !== exceptNe).flatMap((c) => c.items.filter((i) => i.lineId === lineId).map((i) => ({ fiscalYear: c.fiscalYear, carriedToYear: c.carriedToYear ?? null, cancelled: !!c.cancelledAt, committed4: i.qty4 + i.adjust4, balance4: i.balance4 })));
   return toCommitForYear(l.balance.contracted4, nes, year);
 }
+
+/** Especificação normalizada (mesma regra da API) para casar produto do contrato com item do controle. */
+export const normDesc = (t: string) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
