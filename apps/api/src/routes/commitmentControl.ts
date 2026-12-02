@@ -118,26 +118,35 @@ const commitmentBody = z.object({
   allowOver: z.boolean().optional(),
 });
 
-/** Exclui um item do Controle de Empenhos (ver a rota DELETE): só sem medição. */
-async function deleteLine(tx: DbOrTx, auth: AuthContext, c: { id: string }, lineId: string, req: Parameters<typeof audit>[1]) {
-  const [l] = await tx.select().from(s.contractLines).where(and(eq(s.contractLines.id, lineId), eq(s.contractLines.contractId, c.id))).limit(1);
-  if (!l) throw notFound('Item não encontrado.');
-  const [used] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.contractMeasurementItems).where(eq(s.contractMeasurementItems.lineId, l.id));
-  if ((used?.n ?? 0) > 0) throw unprocessable(`O item ${l.itemNumber ?? ''} já tem medição e não pode ser excluído (o histórico de consumo depende dele). Use a supressão por aditivo.`);
-  const cis = await tx.select({ id: s.contractCommitmentItems.id, commitmentId: s.contractCommitmentItems.commitmentId }).from(s.contractCommitmentItems).where(eq(s.contractCommitmentItems.lineId, l.id));
+/**
+ * Exclui itens do Controle de Empenhos em poucas consultas (vale para 1 ou para centenas — a função tem 30 s na Vercel):
+ * só sem medição; tira junto os itens de NE, aditivos, preços de reajuste e reservas. Tudo ou nada.
+ */
+async function deleteLines(tx: DbOrTx, auth: AuthContext, c: { id: string }, ids: string[], req: Parameters<typeof audit>[1]) {
+  const want = [...new Set(ids)];
+  if (!want.length) return [];
+  const ls = await tx.select({ id: s.contractLines.id, itemNumber: s.contractLines.itemNumber, description: s.contractLines.description, qty4: s.contractLines.qty4, price4: s.contractLines.price4 }).from(s.contractLines).where(and(inArray(s.contractLines.id, want), eq(s.contractLines.contractId, c.id)));
+  if (ls.length !== want.length) throw notFound('Item não encontrado.');
+  const used = await tx.selectDistinct({ lineId: s.contractMeasurementItems.lineId }).from(s.contractMeasurementItems).where(inArray(s.contractMeasurementItems.lineId, want));
+  if (used.length) {
+    const names = ls.filter((l) => used.some((u) => u.lineId === l.id)).map((l) => l.itemNumber);
+    throw unprocessable(`${names.length === 1 ? `O item ${names[0]} já tem medição` : `Os itens ${names.join(', ')} já têm medição`} e não pode${names.length === 1 ? '' : 'm'} ser excluído${names.length === 1 ? '' : 's'} (o histórico de consumo depende dele). Use a supressão por aditivo.`);
+  }
+  const cis = await tx.select({ id: s.contractCommitmentItems.id, commitmentId: s.contractCommitmentItems.commitmentId }).from(s.contractCommitmentItems).where(inArray(s.contractCommitmentItems.lineId, want));
   if (cis.length) {
     await tx.delete(s.contractCommitmentMoves).where(inArray(s.contractCommitmentMoves.commitmentItemId, cis.map((x) => x.id)));
     await tx.delete(s.contractCommitmentItems).where(inArray(s.contractCommitmentItems.id, cis.map((x) => x.id)));
     await recomputeCommitmentAmounts(tx, [...new Set(cis.map((x) => x.commitmentId))]);
   }
-  await tx.delete(s.contractOpportunityLines).where(eq(s.contractOpportunityLines.lineId, l.id));
-  await tx.delete(s.contractLineMoves).where(eq(s.contractLineMoves.lineId, l.id));
-  await tx.delete(s.contractLinePrices).where(eq(s.contractLinePrices.lineId, l.id));
-  await tx.delete(s.contractLines).where(eq(s.contractLines.id, l.id));
+  await tx.delete(s.contractOpportunityLines).where(inArray(s.contractOpportunityLines.lineId, want));
+  await tx.delete(s.contractLineMoves).where(inArray(s.contractLineMoves.lineId, want));
+  await tx.delete(s.contractLinePrices).where(inArray(s.contractLinePrices.lineId, want));
+  await tx.delete(s.contractLines).where(inArray(s.contractLines.id, want));
   await tx.update(s.contracts).set({ updatedAt: new Date() }).where(eq(s.contracts.id, c.id));
-  await addEvent(tx, auth.tenantId, c.id, auth.userId, 'item', `Produto ${l.itemNumber ? `${l.itemNumber} · ` : ''}${l.description} excluído do contrato${cis.length ? ` (saiu de ${cis.length} NE)` : ''}.`);
-  await audit(tx, req, { action: 'contract.line_delete', entityType: 'contract', entityId: c.id, metadata: { lineId: l.id, itemNumber: l.itemNumber, qty4: l.qty4, price4: l.price4 } });
-  return l;
+  const desc = ls.length === 1 ? `Produto ${ls[0]!.itemNumber ? `${ls[0]!.itemNumber} · ` : ''}${ls[0]!.description} excluído do contrato` : `${ls.length} produtos excluídos do contrato (itens ${ls.map((l) => l.itemNumber).join(', ').slice(0, 300)})`;
+  await addEvent(tx, auth.tenantId, c.id, auth.userId, 'item', `${desc}${cis.length ? ` (saíram de ${new Set(cis.map((x) => x.commitmentId)).size} NE)` : ''}.`);
+  await audit(tx, req, { action: 'contract.line_delete', entityType: 'contract', entityId: c.id, metadata: { lines: ls.map((l) => ({ id: l.id, itemNumber: l.itemNumber, qty4: l.qty4, price4: l.price4 })) } });
+  return ls;
 }
 
 /** Consumo anterior registrado pela importação da relação de itens: sai junto quando a NE é excluída. */
@@ -230,11 +239,12 @@ async function planAdjustment(db: DbOrTx, contractId: string, body: z.infer<type
 
 /** Valor da NE = soma dos itens (qtd × preço da emissão); refeito quando um item sai. */
 async function recomputeCommitmentAmounts(tx: DbOrTx, ids: string[]) {
-  for (const id of ids) {
-    const its = await tx.select({ qty4: s.contractCommitmentItems.qty4, price4: s.contractCommitmentItems.price4 }).from(s.contractCommitmentItems).where(eq(s.contractCommitmentItems.commitmentId, id));
-    const amount = its.reduce((a, i) => a + value4(i.qty4, i.price4 ?? 0), 0);
-    await tx.update(s.contractCommitments).set({ amountCents: Math.max(1, cents(amount)) }).where(eq(s.contractCommitments.id, id));
-  }
+  if (!ids.length) return;
+  // uma consulta só, para qualquer quantidade de NEs (mesma conta de value4 → centavos)
+  await tx.execute(sql`
+    update contract_commitments n
+       set amount_cents = greatest(1, round(coalesce((select sum(round(ci.qty4::numeric * coalesce(ci.price4, 0) / 10000)) from contract_commitment_items ci where ci.commitment_id = n.id), 0) / 100))
+     where n.id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`);
 }
 
 const CLASS_BUCKET: Record<string, 'recorrente' | 'venda' | 'consumo'> = { recorrente: 'recorrente', fornecimento: 'venda', demanda: 'consumo' };
@@ -417,7 +427,7 @@ export const commitmentControlRoutes = [
     params: z.object({ id: z.string().uuid(), lineId: z.string().uuid() }),
     handler: async ({ app, auth, params, req }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
-      await deleteLine(tx, auth, c, params.lineId, req);
+      await deleteLines(tx, auth, c, [params.lineId], req);
       return { ok: true };
     }),
   }),
@@ -426,8 +436,8 @@ export const commitmentControlRoutes = [
     body: z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }),
     handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
-      for (const id of new Set(body.ids)) await deleteLine(tx, auth, c, id, req);
-      return { deleted: new Set(body.ids).size };
+      const out = await deleteLines(tx, auth, c, body.ids, req);
+      return { deleted: out.length };
     }),
   }),
   defineRoute({
@@ -446,13 +456,10 @@ export const commitmentControlRoutes = [
       if (body.withLines) {
         const keys = new Set(removed.map((x) => normDesc(x.description)));
         const still = new Set(keep.map((x) => normDesc(x.description)));
-        const lines = await tx.select({ id: s.contractLines.id, description: s.contractLines.description, itemNumber: s.contractLines.itemNumber }).from(s.contractLines).where(eq(s.contractLines.contractId, c.id));
-        for (const l of lines.filter((x) => keys.has(normDesc(x.description)) && !still.has(normDesc(x.description)))) {
-          const [used] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.contractMeasurementItems).where(eq(s.contractMeasurementItems.lineId, l.id));
-          if ((used?.n ?? 0) > 0) { kept.push(`${l.itemNumber} · ${l.description}`); continue; }
-          await deleteLine(tx, auth, c, l.id, req);
-          deletedLines.push(l.id);
-        }
+        const lines = (await tx.select({ id: s.contractLines.id, description: s.contractLines.description, itemNumber: s.contractLines.itemNumber }).from(s.contractLines).where(eq(s.contractLines.contractId, c.id))).filter((x) => keys.has(normDesc(x.description)) && !still.has(normDesc(x.description)));
+        const used = lines.length ? new Set((await tx.selectDistinct({ lineId: s.contractMeasurementItems.lineId }).from(s.contractMeasurementItems).where(inArray(s.contractMeasurementItems.lineId, lines.map((l) => l.id)))).map((u) => u.lineId)) : new Set<string>();
+        for (const l of lines) if (used.has(l.id)) kept.push(`${l.itemNumber} · ${l.description}`); else deletedLines.push(l.id);
+        await deleteLines(tx, auth, c, deletedLines, req);
       }
       await audit(tx, req, { action: 'contract.products_remove', entityType: 'contract', entityId: c.id, metadata: { removed: removed.map((x) => x.description), deletedLines: deletedLines.length, kept } });
       return { removed: removed.length, deletedLines: deletedLines.length, keptLines: kept };
