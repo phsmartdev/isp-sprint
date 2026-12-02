@@ -60,7 +60,7 @@ type Detail = {
     tier: Tier | null; acvCents: number | null; ownAcvCents: number | null; groupContacts: number;
     acvParts: { recorrente: number; medicao: number; frequente: number; semContrato: number } | null;
     acvExcluded: { count: number; cents: number } | null; classKey: string | null;
-    provisioned?: { totalCents: number; consumedCents: number } | null; objects?: string[];
+    provisioned?: { totalCents: number; consumedCents: number } | null; committed?: { year: number; cents: number; consumedCents: number } | null; objects?: string[];
     ipc: { total: number | null; partial: number; pending: number }; computedAt: string;
   };
 };
@@ -108,6 +108,7 @@ function StrategicSummary({ st }: { st: NonNullable<Detail['strategic']> }) {
         <div>
           <dt className="text-sm text-muted">Valor anual consolidado (ACV)</dt>
           <dd className="num font-semibold text-ink">{fmtBRL(st.acvCents)}<span className="font-normal text-muted">/ano</span></dd>
+          {st.committed && <dd className="text-xs text-muted">Empenhado em {st.committed.year} (base do ACV): <span className="num font-semibold text-text">{fmtBRL(st.committed.cents)}</span> · consumido <span className="num font-semibold text-text">{fmtBRL(st.committed.consumedCents)}</span> ({st.committed.cents ? Math.round((st.committed.consumedCents / st.committed.cents) * 100) : 0}%)</dd>}
           {st.provisioned && <dd className="text-xs text-muted">Produtos provisionados nos contratos: <span className="num font-semibold text-text">{fmtBRL(st.provisioned.totalCents)}</span> · consumido <span className="num font-semibold text-text">{fmtBRL(st.provisioned.consumedCents)}</span> ({st.provisioned.totalCents ? Math.round((st.provisioned.consumedCents / st.provisioned.totalCents) * 100) : 0}%)</dd>}
           {st.groupContacts > 1 && <dd className="text-xs text-muted">Grupo econômico: {st.groupContacts} contas somadas</dd>}
         </div>

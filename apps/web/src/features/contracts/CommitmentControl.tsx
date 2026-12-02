@@ -34,6 +34,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
   const empty = !d.lines.length;
   return (
     <div className="space-y-4">
+      {!!d.unsyncedProducts && d.canManage && <SyncProducts contractId={contractId} n={d.unsyncedProducts} />}
       <section className="card p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -130,6 +131,19 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
       {neDrafts && <CommitmentModal d={d} contractId={contractId} initial={neDrafts.drafts} warnings={neDrafts.warnings} onClose={() => setNeDrafts(null)} />}
       {modal === 'medicao' && <MeasurementModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
     </div>
+  );
+}
+
+/** Produtos e serviços do contrato que ainda não viraram item do controle: traz com quantidade e preço do produto. */
+function SyncProducts({ contractId, n }: { contractId: string; n: number }) {
+  const toast = useToast();
+  const refresh = useRefresh(contractId);
+  const m = useMutation({ mutationFn: () => api<{ created: number }>(`/contracts/${contractId}/commitment-control/lines/from-products`, { method: 'POST' }), onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.created} produto(s) incluído(s) nos itens` }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
+  return (
+    <Notice tone="warning">
+      <span className="flex flex-wrap items-center justify-between gap-2"><span>{n} produto(s) cadastrado(s) no contrato ainda não estão nos itens do Controle de Empenhos. Traga-os para lançar as NEs neles (quantidade e preço vêm do produto; recorrente pela vigência).</span>
+        <Button size="sm" variant="primary" loading={m.isPending} onClick={() => m.mutate()}>Trazer produtos do contrato</Button></span>
+    </Notice>
   );
 }
 

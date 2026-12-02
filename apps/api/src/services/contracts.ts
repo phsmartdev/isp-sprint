@@ -5,7 +5,7 @@
  */
 import { and, asc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import {
-  CONTRACT_TAB_LABELS, DEFAULT_CONTRACT_SETTINGS, DEFAULT_OFICIO, SECTOR_LABELS, allowedContractTabs, dashboardFor, isContractTab, normalizeContractComm, normalizeDashboard, processSteps,
+  CONTRACT_TAB_LABELS, DEFAULT_CONTRACT_SETTINGS, itemKindOf, DEFAULT_OFICIO, SECTOR_LABELS, allowedContractTabs, dashboardFor, isContractTab, normalizeContractComm, normalizeDashboard, processSteps,
   type ContractCommConfig, type ContractKind, type ContractSettings, type ContractTab, type ContractTabAccess, type ContractUserDashboards, type ContractUserTabs, type ProcessKind, type Sector, type StepDef,
 } from '@isp/domain';
 import type { Config } from '../config';
@@ -116,6 +116,36 @@ export async function addEvent(db: DbOrTx, tenantId: string, contractId: string,
 /** JSON com chaves em ordem (o jsonb do banco reordena as chaves; a comparação não pode depender disso). */
 const stableJson = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))) : x));
 export type VersionPatch = Partial<Omit<VersionRow, 'id' | 'tenantId' | 'contractId' | 'version' | 'createdAt' | 'createdBy' | 'changeKind' | 'reason'>>;
+/** Especificação normalizada para casar produto do contrato com item do Controle de Empenhos. */
+export const normDesc = (t: string) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Produtos e serviços do contrato (versão vigente) → itens do Controle de Empenhos (ADR-085): o que ainda não existe ali
+ * (pela especificação) entra com quantidade e preço do produto. Recorrente entra pela vigência (qtd mensal × meses).
+ * Item já existente não é alterado (pode ter medição, aditivo ou reajuste). `dry` só conta.
+ */
+export async function productsToLines(db: DbOrTx, tenantId: string, actorId: string | null, contractId: string, dry = false) {
+  const [row] = await db.select({ items: s.contractVersions.items, termMonths: s.contractVersions.termMonths, kind: s.contracts.kind, billingType: s.contracts.billingType }).from(s.contracts).innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion))).where(eq(s.contracts.id, contractId)).limit(1);
+  // só contratos com Controle de Empenhos (público ou por medição); recorrente privado segue pelo cadastro
+  if (!row || (row.kind !== 'publico' && row.billingType !== 'medicao')) return 0;
+  const lines = await db.select({ description: s.contractLines.description, itemNumber: s.contractLines.itemNumber, position: s.contractLines.position }).from(s.contractLines).where(eq(s.contractLines.contractId, contractId));
+  const have = new Set(lines.map((l) => normDesc(l.description)));
+  const missing = ((row.items ?? []) as s.ContractItem[]).filter((i) => i.qty > 0 && i.description?.trim()).filter((i) => { const k = normDesc(i.description); if (have.has(k)) return false; have.add(k); return true; });
+  if (dry || !missing.length) return missing.length;
+  const used = new Set(lines.map((l) => l.itemNumber));
+  let n = Math.max(0, ...lines.map((l) => Number(l.itemNumber) || 0));
+  let pos = Math.max(0, ...lines.map((l) => l.position));
+  const months = row.termMonths && row.termMonths > 0 ? row.termMonths : 12;
+  const q4 = (x: number) => Math.round(x * 10_000);
+  await db.insert(s.contractLines).values(missing.map((i) => {
+    while (used.has(String(++n)));
+    const kind = itemKindOf(i);
+    return { tenantId, contractId, position: ++pos, itemNumber: String(n), description: i.description.trim().slice(0, 500), unit: 'UN', classification: kind === 'recorrente' ? 'recorrente' : kind === 'venda' ? 'fornecimento' : 'demanda', qty4: q4(kind === 'recorrente' ? i.qty * months : i.qty), price4: Math.max(0, i.unitCents) * 100, monthlyQty4: kind === 'recorrente' ? q4(i.qty) : null, createdBy: actorId };
+  }));
+  await addEvent(db, tenantId, contractId, actorId, 'empenho', `${missing.length} produto(s) do contrato incluído(s) no controle de empenhos.`);
+  return missing.length;
+}
+
 /** Nova versão = cópia da atual + mudanças (INSERT). A anterior continua intacta. */
 export async function newVersion(db: DbOrTx, c: ContractRow, actorId: string | null, patch: VersionPatch, changeKind: VersionRow['changeKind'], reason: string) {
   const cur = await currentVersion(db, c);
@@ -128,6 +158,7 @@ export async function newVersion(db: DbOrTx, c: ContractRow, actorId: string | n
   await db.insert(s.contractVersions).values(values as typeof s.contractVersions.$inferInsert);
   await db.update(s.contracts).set({ currentVersion: next, updatedAt: new Date(), rowVersion: sql`${s.contracts.rowVersion} + 1` }).where(eq(s.contracts.id, c.id));
   await addEvent(db, c.tenantId, c.id, actorId, 'versao', `Versão ${next} (${changeKind}): ${reason}`, { version: next, changed });
+  if (changed.includes('items')) await productsToLines(db, c.tenantId, actorId, c.id);
   return { version: next, changed };
 }
 

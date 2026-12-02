@@ -179,7 +179,9 @@ describe('editar e excluir NE; valores na conta', () => {
     // produtos: 100 × 50 + 10 × 20 = 5.200; consumido 20 × 50 = 1.000 (vigência de 12 meses → anual = total)
     expect(d.strategic.provisioned).toEqual({ totalCents: 520_000, consumedCents: 100_000 });
     expect(d.strategic.objects).toEqual(['Rede óptica (teste)']);
-    expect(d.strategic.acvCents).toBeGreaterThanOrEqual(500_000);
+    // ADR-085: com NE no exercício, o ACV é o empenhado (não o provisionado)
+    expect(d.strategic.acvCents).toBe(d.strategic.committed.cents);
+    expect(d.strategic.committed.cents).toBeGreaterThan(0);
     const a = ok(await carlos.post(`/contacts/${contactId}/addresses`, { street: 'Rua Teste', number: '10', city: 'Aracaju', state: 'se' }), 201).json();
     ok(await carlos.patch(`/contacts/${contactId}/addresses/${a.id}`, { street: 'Rua Teste', number: '12', city: 'Aracaju', state: 'SE' }));
     let addrs = ok(await carlos.get(`/contacts/${contactId}`)).json().addresses as { id: string; number: string; state: string }[];
@@ -219,5 +221,30 @@ describe('editar e excluir NE; valores na conta', () => {
     const o2 = g.commitments.find((c: { id: string }) => c.id === old.id);
     expect([o2.balanceV4, o2.items[0].balance4, o2.items[0].moves[0].kind]).toEqual([0, 0, 'anulacao']);
     expect(g.commitments.filter((c: { number: string }) => [ne('41'), ne('42')].includes(c.number))).toHaveLength(2);
+  });
+});
+
+describe('produtos do contrato no Controle de Empenhos; ACV pelo empenhado (ADR-085)', () => {
+  it('produtos viram itens do controle; o ACV da conta é o empenhado no exercício', async () => {
+    const acc = ok(await carlos.post('/contacts', { name: `Órgão ACV ${stamp}`, segment: 'governamental' }), 201).json();
+    const items = [
+      { planId: null, description: 'Optical Line Terminal (teste)', qty: 2, unitCents: 1_000_000, kind: 'venda' },
+      { planId: null, description: 'Instalação de OLT (teste)', qty: 4, unitCents: 50_000, kind: 'consumo' },
+    ];
+    const c = ok(await carlos.post('/contracts', { contactId: acc.id, billingType: 'medicao', kind: 'publico', legalRegime: 'lei_14133', commercialOwnerId: carlos.me.user.id, initialBalanceCents: 2_200_000,
+      version: { number: `CT-ACV-${stamp}`, object: 'OLT (teste)', signedAt: `${year}-01-10`, startAt: `${year}-01-10`, endAt: `${year + 1}-01-09`, termMonths: 12, monthlyCents: 0, totalCents: 2_200_000, items, serviceType: 'outro' } }), 201).json();
+    let g = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json();
+    expect(g.lines.map((l: { description: string; qty4: number; price4: number; classification: string }) => [l.description, l.qty4, l.price4, l.classification]).sort())
+      .toEqual([['Instalação de OLT (teste)', 40_000, 5_000_000, 'demanda'], ['Optical Line Terminal (teste)', 20_000, 100_000_000, 'fornecimento']]);
+    expect(g.unsyncedProducts).toBe(0);
+    expect(ok(await carlos.post(`/contracts/${c.id}/commitment-control/lines/from-products`, {})).json().created).toBe(0);
+    const olt = g.lines.find((l: { description: string }) => l.description.startsWith('Optical'));
+    // empenha 1 das 2 OLTs: R$ 10.000 é o ACV, não os R$ 22.000 dos produtos
+    ok(await carlos.post(`/contracts/${c.id}/commitment-control/commitments`, { number: `${year}NE${stamp}77`, issuedOn: `${year}-02-01`, items: [{ lineId: olt.id, qty: 1 }] }), 201);
+    const detail = ok(await carlos.get(`/contacts/${acc.id}`)).json();
+    expect(detail.strategic.committed).toMatchObject({ year, cents: 1_000_000 });
+    expect(detail.strategic.acvCents).toBe(1_000_000);
+    g = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json();
+    expect(g.lines).toHaveLength(2);
   });
 });

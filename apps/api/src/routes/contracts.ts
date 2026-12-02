@@ -28,7 +28,7 @@ import { brl, smtpConfig } from '../services/email';
 import { zapiCfg } from '../services/contractNotify';
 import {
   addEvent, contractCommOf, contractScope, contractSettingsOf, contractSummary, contractTabsOf, contractViewOf, createTask, currentVersion, hasSector, isAdmin, loadContract, mailTo,
-  newVersion, openPendencies, openProcess, requireContractTab, sectorOwners, setStage, userById, type ContractRow, type VersionPatch,
+  newVersion, openPendencies, productsToLines, openProcess, requireContractTab, sectorOwners, setStage, userById, type ContractRow, type VersionPatch,
 } from '../services/contracts';
 import { runContractAlerts } from '../services/contractAlerts';
 import { ledgerOf } from '../services/contractLedger';
@@ -333,6 +333,7 @@ export const contractRoutes = [
           await tx.insert(s.contractLedger).values({ tenantId: auth.tenantId, contractId: c!.id, kind: 'credito', amountCents: body.initialBalanceCents, occurredOn: ver.signedAt ?? new Date().toISOString().slice(0, 10), description: 'Saldo inicial do contrato', createdBy: auth.userId });
         }
         await syncZenithSlas(tx, auth.tenantId, c!.id, ver.zenith, auth.userId);
+        await productsToLines(tx, auth.tenantId, auth.userId, c!.id);
         await addEvent(tx, auth.tenantId, c!.id, auth.userId, 'cadastro', `Contrato ${ver.number} (${BILLING_TYPE_LABELS[body.billingType]}) cadastrado${oppTitle ? ` a partir da oportunidade “${oppTitle}”` : ''}`, { opportunityId: body.opportunityId });
         if (body.opportunityId) {
           await tx.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: body.opportunityId, type: 'contrato_cadastrado', actorId: auth.userId, payload: { contractId: c!.id, number: ver.number } });

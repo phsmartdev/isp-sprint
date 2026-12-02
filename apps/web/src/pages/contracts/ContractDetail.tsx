@@ -19,6 +19,7 @@ import { ProcessPanel } from '../../features/contracts/ProcessPanel';
 import { LedgerPanel } from '../../features/contracts/LedgerPanel';
 import { ConsumptionPanel } from '../../features/contracts/ConsumptionPanel';
 import { CommitmentControl } from '../../features/contracts/CommitmentControl';
+import { ContractProducts } from '../../features/contracts/ContractProducts';
 import { AmendmentsPanel } from '../../features/contracts/AmendmentsPanel';
 import { ExecutionPanel } from '../../features/contracts/ExecutionPanel';
 import { ErpPanel } from '../../features/contracts/ErpPanel';
@@ -211,15 +212,7 @@ export function ContractDetailPage() {
                 <Info label="Oportunidade de origem">{c.opportunity ? <Link className="link" to={`/opportunities/${c.opportunity.id}`}>OP-{c.opportunity.code}{c.opportunity.handoffStage === 'sucesso_cliente' ? ' · Sucesso do Cliente' : ''}</Link> : '—'}</Info>
                 <Info label="Validado">{c.validatedAt ? `${fmtDateTime(c.validatedAt)} · ${c.validatedByName ?? ''}` : 'Ainda não'}</Info>
               </dl>
-              <div>
-                <h2 className="mb-2 font-bold text-ink">Produtos e serviços</h2>
-                {!v.items.length ? <p className="text-sm text-muted">Nenhum item.</p> : (
-                  <div className="overflow-x-auto"><table className="w-full min-w-[480px] text-left text-sm">
-                    <thead className="bg-surface-2 text-xs text-muted"><tr><th className="px-3 py-2 font-medium">Item</th><th className="px-3 py-2 text-right font-medium">Qtd.</th><th className="px-3 py-2 text-right font-medium">Unitário</th><th className="px-3 py-2 text-right font-medium">Total</th></tr></thead>
-                    <tbody>{v.items.map((i, k) => <tr key={k} className="border-t border-line"><td className="px-3 py-2 text-ink">{i.description}<span className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted">{CONTRACT_ITEM_KIND_LABELS[itemKindOf(i)]}</span></td><td className="num px-3 py-2 text-right">{i.qty}</td><td className="num px-3 py-2 text-right">{fmtBRL(i.unitCents)}</td><td className="num px-3 py-2 text-right font-semibold">{fmtBRL(i.qty * i.unitCents)}</td></tr>)}</tbody>
-                  </table></div>
-                )}
-              </div>
+              <ContractProducts contractId={c.id} items={v.items} withCommitments={c.billingType === 'medicao' || c.kind === 'publico'} onOpenControl={() => setTab('empenhos')} />
               <DeliveryList value={v.deliveryAddresses} />
               {v.specialConditions && <div><h2 className="mb-1 font-bold text-ink">Condições específicas</h2><p className="whitespace-pre-line text-sm text-text">{v.specialConditions}</p></div>}
               <div><h2 className="mb-1 font-bold text-ink">Cliente</h2><p className="text-sm text-text">{c.contact.name}{c.contact.email ? ` · ${c.contact.email}` : ''}{c.contact.phone ? ` · ${c.contact.phone}` : ''}{c.address ? ` · ${[c.address.street, c.address.number, c.address.district, c.address.city, c.address.state].filter(Boolean).join(', ')}` : ''}</p><p className="text-xs text-muted">Dados do cadastro do cliente no CRM (não são copiados para o contrato).</p></div>

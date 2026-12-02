@@ -12,7 +12,7 @@ import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
-import { addEvent, contractScope, loadContract } from '../services/contracts';
+import { addEvent, contractScope, loadContract, productsToLines } from '../services/contracts';
 import { bumpVersion, loadOpportunity } from '../services/opportunities';
 import { allocateItems, availableFor, commitmentOptionsFor, canManageCommitments, controlCurve, controlData, controlDataMany, controlState, linePriceAt, settingsOf, sharesAt, toCommitIn, todayIso, type ControlData } from '../services/commitmentControl';
 
@@ -252,7 +252,9 @@ export const commitmentControlRoutes = [
       const sum = d.lines.reduce((a, l) => a + value4(l.qty4, l.price4), 0);
       const [confirmer] = c.commitmentAllocationBy ? await app.db.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, c.commitmentAllocationBy)).limit(1) : [];
       const global = v?.totalCents ?? null;
+      const unsyncedProducts = await productsToLines(app.db, auth.tenantId, auth.userId, c.id, true);
       return {
+        unsyncedProducts,
         contract: { id: c.id, code: c.code, kind: c.kind, number: v?.number ?? null, object: v?.object ?? null, startAt: v?.startAt ?? null, endAt: v?.endAt ?? null, totalCents: global, commitmentBlock: c.commitmentBlock },
         settings: { ...settings, commitmentBlock: c.commitmentBlock, allocationConfirmedAt: c.commitmentAllocationAt, allocationConfirmedBy: confirmer?.name ?? null },
         ...serialize(d, st), curve: controlCurve(d, v?.startAt ?? null), canManage: canManageCommitments(auth, c), today: todayIso(),
@@ -296,6 +298,15 @@ export const commitmentControlRoutes = [
   }),
 
   // ------------------------------------------------------------------ itens do contrato
+  defineRoute({
+    method: 'POST', url: '/contracts/:id/commitment-control/lines/from-products', summary: 'Traz para o Controle de Empenhos os produtos e serviços do contrato que ainda não estão nele (pela especificação)', tag: 'Contratos', module: 'contratos', params: IdParams,
+    handler: async ({ app, auth, params, req }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const created = await productsToLines(tx, auth.tenantId, auth.userId, c.id);
+      await audit(tx, req, { action: 'contract.lines_from_products', entityType: 'contract', entityId: c.id, metadata: { created } });
+      return { created };
+    }),
+  }),
   defineRoute({
     method: 'POST', url: '/contracts/:id/lines', summary: 'Inclui itens do contrato (item do órgão, item da ARP, especificação, unidade, quantidade, valor unitário, classificação)', tag: 'Contratos', module: 'contratos', params: IdParams,
     body: z.object({ items: z.array(z.object({ itemNumber: z.string().trim().min(1).max(20), arpItemNumber: z.string().trim().max(20).nullable().optional(), description: z.string().trim().min(2).max(500), unit: z.string().trim().min(1).max(20), classification: z.enum(LINE_CLASSES).default('demanda'), qty, price: z.number().min(0).max(1_000_000_000), monthlyQty: qty.nullable().optional() })).min(1).max(500) }),
