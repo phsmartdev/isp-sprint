@@ -306,5 +306,11 @@ describe('seleção de itens para excluir (ADR-088)', () => {
     expect(g.unsyncedProducts).toBe(0);
     ok(await carlos.post(`/contracts/${c.id}/lines/bulk-delete`, { ids: [g.lines[0].id] }));
     expect(ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json().lines).toHaveLength(0);
+    // inserir itens: nova versão e item no controle (o que já é produto não duplica)
+    ok(await carlos.post(`/contracts/${c.id}/products/add`, { items: [{ description: 'Produto D (seleção)', kind: 'venda', qty: 3, unitCents: 25_000 }] }));
+    const det2 = ok(await carlos.get(`/contracts/${c.id}`)).json();
+    expect(det2.current.items.map((x: { description: string }) => x.description)).toEqual(['Produto B (seleção)', 'Produto D (seleção)']);
+    const g4 = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json();
+    expect(g4.lines.map((l: { description: string; qty4: number; price4: number }) => [l.description, l.qty4, l.price4]).sort()).toEqual([['Produto B (seleção)', 20_000, 1_000_000], ['Produto D (seleção)', 30_000, 2_500_000]]);
   });
 });

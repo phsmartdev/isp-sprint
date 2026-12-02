@@ -547,3 +547,6 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 
 ## ADR-089 — Exclusão em lote em poucas consultas (timeout de 30 s na Vercel) (02/12/2026)
 - "Excluir selecionados" (itens do controle e produtos do Resumo) estourava o limite de 30 s da função na produção: cada item fazia ~10 idas ao banco, mais evento e auditoria. `deleteLines` passa a excluir qualquer quantidade de itens com consultas por conjunto (`inArray`), um evento e uma auditoria; `recomputeCommitmentAmounts` vira um único UPDATE. Mesmas regras: item com medição recusa (a mensagem lista os itens), tudo ou nada.
+
+## ADR-090 — Inserir itens do contrato pelo Resumo (02/12/2026)
+- Botão "Inserir itens" em Produtos e serviços: tabela editável (especificação, tipo venda/consumo/recorrente, qtd, unitário, total) e o atalho "Trazer N item(ns) do Controle de Empenhos", que preenche com os itens do controle que ainda não são produtos (quantidade contratada — mensal no recorrente —, preço do item e tipo pela classificação). `POST /contracts/:id/products/add` gera nova versão do contrato; nos contratos com controle, os produtos que ainda não existem lá viram itens (ADR-085). Mesma permissão de quem gerencia empenhos.
