@@ -8414,3 +8414,104 @@ export const importDrafts = pgTable('import_drafts', {
   st: check('import_drafts_status_chk', sql`${t.status} in ('pendente','confirmado','descartado')`),
   tg: check('import_drafts_target_chk', sql`${t.target} in ('itens_contrato','notas_empenho')`),
 }));
+
+// ------------------------------------------------------------------------------------------------ MyMind (ADR-096)
+/**
+ * MyMind: memória privada de gestão de UMA pessoa autorizada pela identidade (lista MYMIND_OWNERS no ambiente), não pelo
+ * perfil. Toda tabela leva tenant + owner e toda consulta filtra pelos dois; nada daqui entra em busca global, painel,
+ * notificação ou na auditoria corporativa (há auditoria própria, privada).
+ */
+export const mymindEvents = pgTable('mymind_events', {
+  id: id(),
+  tenantId: tenantId(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id),
+  title: text('title').notNull(),
+  /** problema · ganho · decisao · risco · aprendizado · marco · oportunidade · intervencao · compromisso · percepcao · reflexao · observacao */
+  category: text('category').notNull().default('observacao'),
+  extraCategories: text('extra_categories').array().notNull().default(sql`'{}'::text[]`),
+  /** dentro · fora · compartilhada · externo · nao_identificada */
+  sphere: text('sphere').notNull().default('nao_identificada'),
+  /** aberto · acompanhando · resolvido · arquivado */
+  status: text('status').notNull().default('aberto'),
+  criticality: text('criticality').notNull().default('media'),
+  occurredOn: date('occurred_on', { mode: 'string' }).notNull(),
+  identifiedOn: date('identified_on', { mode: 'string' }),
+  /** ciclo mensal de origem (AAAA-MM) */
+  cycle: text('cycle').notNull(),
+  summary: text('summary'),
+  /** minha percepção: privada, fora das exportações por padrão */
+  note: text('note'),
+  originArea: text('origin_area'),
+  impactedAreas: text('impacted_areas').array().notNull().default(sql`'{}'::text[]`),
+  tags: text('tags').array().notNull().default(sql`'{}'::text[]`),
+  watching: boolean('watching').notNull().default(false),
+  dueOn: date('due_on', { mode: 'string' }),
+  resolvedOn: date('resolved_on', { mode: 'string' }),
+  createdAt: createdAt(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+}, (t) => ({
+  own: index('mymind_events_owner_idx').on(t.tenantId, t.ownerId, t.cycle),
+  st: check('mymind_events_status_chk', sql`${t.status} in ('aberto','acompanhando','resolvido','arquivado')`),
+}));
+
+/** Linha do tempo interna do acontecimento: esclarecimentos, evidências, decisões, resolução, aprendizado (append-only). */
+export const mymindUpdates = pgTable('mymind_updates', {
+  id: id(),
+  tenantId: tenantId(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id),
+  eventId: uuid('event_id').notNull().references(() => mymindEvents.id),
+  kind: text('kind').notNull(),
+  body: text('body'),
+  occurredOn: date('occurred_on', { mode: 'string' }).notNull(),
+  createdAt: createdAt(),
+}, (t) => ({ ev: index('mymind_updates_event_idx').on(t.eventId) }));
+
+/** Fonte capturada do RevOps: referência dinâmica (tipo + id + link) e snapshot imutável do momento da captura. */
+export const mymindSources = pgTable('mymind_sources', {
+  id: id(),
+  tenantId: tenantId(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id),
+  eventId: uuid('event_id').notNull().references(() => mymindEvents.id),
+  updateId: uuid('update_id').references(() => mymindUpdates.id),
+  kind: text('kind').notNull(),
+  entityId: text('entity_id'),
+  module: text('module').notNull(),
+  title: text('title').notNull(),
+  url: text('url').notNull(),
+  snapshot: jsonb('snapshot').$type<{ status?: string | null; fields: { key: string; label: string; value: string }[]; filters?: Record<string, string> }>().notNull(),
+  capturedAt: ts('captured_at').notNull().defaultNow(),
+}, (t) => ({ ev: index('mymind_sources_event_idx').on(t.eventId), ent: index('mymind_sources_entity_idx').on(t.ownerId, t.kind, t.entityId) }));
+
+export const mymindEvidences = pgTable('mymind_evidences', {
+  id: id(),
+  tenantId: tenantId(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id),
+  eventId: uuid('event_id').notNull().references(() => mymindEvents.id),
+  updateId: uuid('update_id').references(() => mymindUpdates.id),
+  name: text('name').notNull(),
+  mime: text('mime'),
+  data: bytea('data'),
+  link: text('link'),
+  createdAt: createdAt(),
+}, (t) => ({ ev: index('mymind_evidences_event_idx').on(t.eventId) }));
+
+/** Grafo: acontecimento → acontecimento (causa, consequência, dependência, recorrência, resolução…). */
+export const mymindLinks = pgTable('mymind_links', {
+  id: id(),
+  tenantId: tenantId(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id),
+  fromId: uuid('from_id').notNull().references(() => mymindEvents.id),
+  toId: uuid('to_id').notNull().references(() => mymindEvents.id),
+  kind: text('kind').notNull(),
+  createdAt: createdAt(),
+}, (t) => ({ uq: uniqueIndex('mymind_links_uq').on(t.fromId, t.toId, t.kind) }));
+
+/** Auditoria privada do MyMind (não vai para a auditoria corporativa, que administradores leem). */
+export const mymindAudit = pgTable('mymind_audit', {
+  id: id(),
+  tenantId: tenantId(),
+  ownerId: uuid('owner_id').notNull().references(() => users.id),
+  action: text('action').notNull(),
+  targetId: uuid('target_id'),
+  at: ts('at').notNull().defaultNow(),
+});

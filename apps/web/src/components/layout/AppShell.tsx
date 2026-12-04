@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import {
   BarChart3, Bell, UsersRound, HandHelping, Eye, EyeOff, Briefcase, FileSignature, ChevronDown, CircleHelp, Home, Lightbulb, LogOut, Megaphone, Menu, Monitor, Moon, Package, Settings, Sun, UserRound, X, HeartHandshake, FolderKanban, Gauge, Mail, Wallet, Star, BookOpen, Presentation, Plug } from 'lucide-react';
+import { MyMindButton } from '../../features/mymind/MyMindButton';
 import { CONTRACT_MENU_TABS, type ContractTab, type FeatureKey, type Module } from '@isp/domain';
 import { useApprovalCount } from '../../pages/Approvals';
 import { MentionsMenu, NotificationsMenu } from '../../features/MentionsMenu';
@@ -381,6 +382,7 @@ export function AppShell() {
             <NotificationsMenu activities={can('atividades') ? { due: notify } : null} />
             {/* no celular estes vão para o menu da conta (o topo não pode passar da largura da tela) */}
             <div className="hidden items-center gap-4 sm:flex"><HeaderSupport /><HeaderPlaybooks /><HeaderMoneyToggle /></div>
+            <MyMindButton />
             <MentionsMenu />
             <div className="hidden sm:block"><HelpButton /></div>
             <UserMenu />

@@ -41,6 +41,11 @@ export type Config = {
    * Os endereços do Google só podem ser trocados fora de produção (servidor simulado nos testes).
    */
   gmail: { clientId: string; clientSecret: string; simulated: boolean; endpoints: GoogleEndpoints } | null;
+  /**
+   * MyMind (ADR-096): e-mails das pessoas autorizadas, pela identidade e não pelo perfil. Fica no ambiente da
+   * hospedagem de propósito: nenhum administrador do sistema consegue se liberar pela tela.
+   */
+  mymindOwners: string[];
 };
 export type GoogleEndpoints = { auth: string; token: string; userinfo: string; revoke: string; gmail: string };
 export const REAL_GOOGLE: GoogleEndpoints = {
@@ -79,5 +84,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET, allowedDomains: (env.GOOGLE_ALLOWED_DOMAINS ?? '').split(',').map((d) => d.trim().toLowerCase()).filter(Boolean) }
       : null,
     gmail: gmailConfig(env, isProd),
+    mymindOwners: (env.MYMIND_OWNERS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean),
   };
 }

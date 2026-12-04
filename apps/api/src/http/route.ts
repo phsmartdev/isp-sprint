@@ -30,6 +30,8 @@ export type RouteDef<B extends ZodTypeAny = ZodTypeAny, Q extends ZodTypeAny = Z
   bodyLimit?: number;
   /** só prepara algo para a pessoa conferir (a IA com liberação de leitura pode chamar) */
   mcpProposal?: boolean;
+  /** fora do OpenAPI e do manual do sistema (MyMind: nem a existência das rotas aparece para os demais) */
+  hidden?: boolean;
   /** Limite específico da rota, calculado a partir da configuração (ex.: login). */
   rateLimit?: (c: FastifyInstance['config']) => { max: number; timeWindow: string };
   handler: (ctx: {
@@ -78,7 +80,7 @@ export function registerRoutes(app: FastifyInstance, prefix: string, defs: Route
       throw new Error(`Rota ${def.method} ${def.url} sem política de acesso declarada`);
     }
     const feature = def.public ? null : routeFeature(def.method, def.url);
-    routeRegistry.push({ ...def, url: prefix + def.url, feature });
+    if (!def.hidden) routeRegistry.push({ ...def, url: prefix + def.url, feature });
     app.route({
       method: def.method,
       url: prefix + def.url,
