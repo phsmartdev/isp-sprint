@@ -92,6 +92,25 @@ describe('acesso por IA (MCP)', () => {
     }
     const w = (await mcp(tokens.access_token, { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'criar_tarefa', arguments: { titulo: 'via IA' } } })).json();
     expect(w.result.isError).toBe(true);
+    // importar documento: a IA lê do lado dela e prepara; nada grava até a pessoa conferir (vale na liberação de leitura)
+    const acc = (await carlos.post('/contacts', { name: `Órgão IA ${Date.now().toString(36)}`, segment: 'governamental' })).json();
+    const y = new Date().getFullYear();
+    const ct = (await carlos.post('/contracts', { contactId: acc.id, billingType: 'medicao', kind: 'publico', legalRegime: 'lei_14133', commercialOwnerId: uid, initialBalanceCents: 1_000_000,
+      version: { number: `CT-IA-${Date.now().toString(36)}`, object: 'Edital (teste)', signedAt: `${y}-01-10`, startAt: `${y}-01-10`, endAt: `${y + 1}-01-09`, termMonths: 12, monthlyCents: 0, totalCents: 1_000_000, items: [], serviceType: 'outro' } })).json();
+    const prep = (await mcp(tokens.access_token, { jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'preparar_itens_contrato', arguments: { contrato_id: ct.id, documento: 'Edital 12/2026.pdf', observacao: 'Página 7 ilegível', itens: [{ item: '30', arp: '5', especificacao: 'Serviço de Manutenção ONU', unidade: 'UNIDADE', quantidade: 3.78, valor_unitario: 344.07, tipo: 'consumo', pagina: 4 }] } } })).json();
+    expect(prep.result.isError, JSON.stringify(prep).slice(0, 300)).toBeUndefined();
+    expect(prep.result.structuredContent).toMatchObject({ linhas: 1, conferir: expect.stringContaining(`/contracts/${ct.id}?aba=resumo&importacao=`) });
+    const nes = (await mcp(tokens.access_token, { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'preparar_notas_empenho', arguments: { contrato_id: ct.id, itens: [{ numero_ne: `${y}NE017384`, codigo_item: '460319-2', item: '30', quantidade: 2, saldo: 1, valor_unitario: 344.07 }] } } })).json();
+    expect(nes.result.isError, JSON.stringify(nes).slice(0, 300)).toBeUndefined();
+    const itens = (await mcp(tokens.access_token, { jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'itens_do_contrato', arguments: { contrato_id: ct.id } } })).json();
+    expect(itens.result.structuredContent.itens).toEqual([]);
+    const drafts = (await carlos.get(`/contracts/${ct.id}/import-drafts`)).json().drafts;
+    expect(drafts.map((d: { target: string; source: string; rows: unknown[] }) => [d.target, d.source, d.rows.length]).sort()).toEqual([['itens_contrato', 'ia_mcp', 1], ['notas_empenho', 'ia_mcp', 1]]);
+    expect((await carlos.get(`/contracts/${ct.id}`)).json().current.items).toEqual([]);
+    expect((await carlos.post(`/contracts/${ct.id}/import-drafts/${drafts[0].id}/resolve`, { status: 'descartado' })).statusCode).toBe(200);
+    expect((await carlos.post(`/contracts/${ct.id}/import-drafts/${drafts[0].id}/resolve`, { status: 'descartado' })).statusCode).toBe(404);
+    const cat = (await carlos.get('/mcp/tools')).json();
+    expect(cat.tools.find((t: { name: string }) => t.name === 'preparar_itens_contrato').kind).toBe('conferencia');
     // o token da IA não abre a API direto (só o servidor MCP usa)
     expect((await ctx.app.inject({ method: 'GET', url: '/api/v1/contacts', headers: { authorization: `Bearer ${tokens.access_token}` } })).statusCode).toBe(401);
   });

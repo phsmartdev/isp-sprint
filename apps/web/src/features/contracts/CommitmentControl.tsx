@@ -14,7 +14,8 @@ import { fmtDate } from '../../lib/format';
 import { Button, Chip, EmptyState, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { ConfirmDialog, Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { MonthlyReportModal, NeOriginal } from './MonthlyReport';
-import { downloadNeRelationTemplate, readNeRelation, RelationImportModal, type RelRow } from './NeRelationImport';
+import { downloadNeRelationTemplate, readNeRelation, relRowsFromDraft, RelationImportModal, type RelRow } from './NeRelationImport';
+import { DraftBanner, draftFromUrl, useImportDrafts, useResolveDraft, type Draft as ImportDraft } from './ImportDrafts';
 import { errMsg } from './shared';
 import { downloadCsv, leftToCommit, money, monthLabel, parseNum, pctOf, price, qty, useRefresh, validUntil, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
 import { AdjustmentsTab, LineMoveModal, ProjectionsTab, RetroInvoiceModal, RolloverLinkNotice, RolloverModal } from './CommitmentPlanning';
@@ -29,6 +30,14 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
   const [report, setReport] = useState(false);
   const [line, setLine] = useState<Line | null>(null);
   const [relation, setRelation] = useState<RelRow[] | null>(null);
+  // relação de NE preparada pela IA (MCP): mesma conferência da planilha
+  const drafts = useImportDrafts(contractId, !!q.data?.canManage);
+  const neDrafts = (drafts.data?.drafts ?? []).filter((x) => x.target === 'notas_empenho');
+  const resolveDraft = useResolveDraft(contractId);
+  const [draft, setDraft] = useState<ImportDraft | null>(null);
+  const [autoOpened, setAutoOpened] = useState(false);
+  const wanted = draftFromUrl();
+  if (!autoOpened && wanted && neDrafts.length) { const x = neDrafts.find((y) => y.id === wanted); setAutoOpened(true); if (x) { setDraft(x); setRelation(relRowsFromDraft(x.rows)); } }
   const neFile = useRef<HTMLInputElement>(null);
   const toast = useToast();
   if (q.isLoading || !q.data) return <div className="card p-5"><LoadingRows /></div>;
@@ -38,6 +47,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
   return (
     <div className="space-y-4">
       {!!d.unsyncedProducts && d.canManage && <SyncProducts contractId={contractId} n={d.unsyncedProducts} />}
+      {d.canManage && <DraftBanner contractId={contractId} drafts={neDrafts} onOpen={(x) => { setDraft(x); setRelation(relRowsFromDraft(x.rows)); }} />}
       <section className="card p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -132,7 +142,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
       {modal === 'import' && <ImportModal contractId={contractId} onClose={() => setModal(null)} />}
       {modal === 'itens' && <LinesModal contractId={contractId} onClose={() => setModal(null)} />}
       {modal === 'empenho' && <CommitmentModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
-      {relation && <RelationImportModal d={d} contractId={contractId} rows={relation} onClose={() => setRelation(null)} />}
+      {relation && <RelationImportModal d={d} contractId={contractId} rows={relation} onClose={() => { setRelation(null); setDraft(null); }} onDone={(r) => { if (draft) resolveDraft.mutate({ id: draft.id, status: 'confirmado', result: r }); }} />}
       {modal === 'medicao' && <MeasurementModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
       {report && <MonthlyReportModal contractId={contractId} today={d.today} onClose={() => setReport(false)} />}
     </div>

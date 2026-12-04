@@ -28,6 +28,8 @@ export type RouteDef<B extends ZodTypeAny = ZodTypeAny, Q extends ZodTypeAny = Z
   query?: Q;
   params?: P;
   bodyLimit?: number;
+  /** só prepara algo para a pessoa conferir (a IA com liberação de leitura pode chamar) */
+  mcpProposal?: boolean;
   /** Limite específico da rota, calculado a partir da configuração (ex.: login). */
   rateLimit?: (c: FastifyInstance['config']) => { max: number; timeWindow: string };
   handler: (ctx: {
@@ -92,7 +94,8 @@ export function registerRoutes(app: FastifyInstance, prefix: string, defs: Route
           // IA (MCP): nunca administra; com liberação só de leitura, nada que grave
           if (auth.sessionId.startsWith('mcp:')) {
             if (def.module === 'configuracoes' || /^\/(auth|me\/password|mcp\/consent|admin)/.test(def.url)) throw forbidden('Não disponível para a IA.');
-            if (auth.sessionId.startsWith('mcp:leitura:') && def.method !== 'GET') throw forbidden('A liberação desta IA é só de leitura. Peça ao administrador a liberação de escrita.');
+            // preparar importação não grava no contrato (a pessoa confere e confirma na tela): vale também na liberação de leitura
+            if (auth.sessionId.startsWith('mcp:leitura:') && def.method !== 'GET' && !def.mcpProposal) throw forbidden('A liberação desta IA é só de leitura. Peça ao administrador a liberação de escrita.');
           }
           assertModuleOpen(auth, def.module, feature);
           if (def.module) requireLevel(auth, def.module, def.min ?? 'proprio');

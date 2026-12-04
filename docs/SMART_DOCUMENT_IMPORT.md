@@ -1,6 +1,6 @@
 # Smart Document Import — proposta técnica (para aprovação)
 
-Status: **proposta**, nada implementado além do que já existe (planilha, colar do Excel, relação de itens por NE).
+Status: **decidido em 03/12/2026 — IA via MCP (ADR-094).** O RevOps não recebe nem processa o documento: a IA do usuário (Claude/ChatGPT, na conta dele) lê o PDF/imagem e manda os itens estruturados pelas ferramentas `preparar_itens_contrato` e `preparar_notas_empenho`; o RevOps abre a conferência e só grava depois da confirmação. Documentação no módulo **API e IA** (`/integracao-ia`). As seções abaixo ficam como registro da proposta original (motor próprio com OCR/IA), que não será construído agora.
 Data: 03/12/2026.
 
 ## 1. O que o RevOps já tem e dá para reaproveitar

@@ -83,7 +83,7 @@ type Resolution = { mode: 'line'; lineId: string } | { mode: 'new'; itemNumber: 
 type Edit = { qty: string; price: string; saldo: string };
 const br = (n: number | null | undefined) => (n == null ? '' : String(n).replace('.', ','));
 
-export function RelationImportModal({ d, contractId, rows, onClose }: { d: Data; contractId: string; rows: RelRow[]; onClose: () => void }) {
+export function RelationImportModal({ d, contractId, rows, onClose, onDone }: { d: Data; contractId: string; rows: RelRow[]; onClose: () => void; /** importação preparada pela IA: fecha o rascunho depois de gravar */ onDone?: (r: { commitments: number; newLines: number }) => void }) {
   const toast = useToast();
   const refresh = useRefresh(contractId);
   // casamento seguro: item + ARP com a mesma especificação, ou a mesma especificação. Só o número do item não basta
@@ -152,7 +152,7 @@ export function RelationImportModal({ d, contractId, rows, onClose }: { d: Data;
   const needSource = d.settings.allocation === 'rateio' && toSend.some((x) => 'sourceId' in x && !x.sourceId);
   const save = useMutation({
     mutationFn: () => api<{ commitments: number; newLines: number; createdMeasurements: number }>(`/contracts/${contractId}/commitment-control/commitments/import-relation`, { method: 'POST', body: { newLines, commitments: toSend, consumption } }),
-    onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.commitments} NE(s) lançadas${r.newLines ? `, ${r.newLines} item(ns) incluído(s) no contrato` : ''}${r.createdMeasurements ? ', consumo anterior registrado' : ''}` }); onClose(); },
+    onSuccess: (r) => { refresh(); onDone?.(r); toast({ tone: 'success', message: `${r.commitments} NE(s) lançadas${r.newLines ? `, ${r.newLines} item(ns) incluído(s) no contrato` : ''}${r.createdMeasurements ? ', consumo anterior registrado' : ''}` }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   const set = (k: string, x: Resolution) => setRes({ ...res, [k]: x });
@@ -274,4 +274,11 @@ export function RelationImportModal({ d, contractId, rows, onClose }: { d: Data;
       </section>
     </Modal>
   );
+}
+
+/** Linhas de NE preparadas pela IA (MCP) → linhas da relação de itens, para a mesma conferência. */
+export function relRowsFromDraft(rows: Record<string, unknown>[]): RelRow[] {
+  const t = (v: unknown) => (v == null ? '' : String(v).trim());
+  const n = (v: unknown) => (v == null || v === '' ? null : Number(v));
+  return rows.map((r, i) => ({ row: typeof r.pagina === 'number' ? r.pagina : i + 1, ne: t(r.numero_ne).toUpperCase().replace(/\s/g, ''), code: t(r.codigo_item), item: t(r.item), arp: t(r.arp), spec: t(r.especificacao), unit: t(r.unidade) || 'UN', price: n(r.valor_unitario), qty: Number(r.quantidade) || 0, saldo: n(r.saldo), issuedOn: t(r.emissao), source: t(r.fonte), budget: t(r.dotacao), notes: '' })).filter((r) => r.ne && r.qty > 0);
 }

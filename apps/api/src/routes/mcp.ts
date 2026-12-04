@@ -72,7 +72,8 @@ async function issueTokens(db: FastifyInstance['db'], p: { tenantId: string; use
 
 // ------------------------------------------------------------------------------------------- ferramentas da IA
 
-type Tool = { name: string; title: string; description: string; write?: boolean; inputSchema: Record<string, unknown>; run: (a: Record<string, unknown>, call: Caller) => Promise<unknown> };
+/** write: grava direto (só com liberação de escrita) · proposal: só prepara algo que a pessoa confere e confirma na tela (vale também na leitura) */
+type Tool = { name: string; title: string; description: string; write?: boolean; proposal?: boolean; inputSchema: Record<string, unknown>; run: (a: Record<string, unknown>, call: Caller, ctx: { origin: string }) => Promise<unknown> };
 type Caller = (method: 'GET' | 'POST', path: string, body?: unknown) => Promise<unknown>;
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 const q = (o: Record<string, unknown>) => { const p = new URLSearchParams(); for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); const t = p.toString(); return t ? `?${t}` : ''; };
@@ -140,6 +141,51 @@ const TOOLS: Tool[] = [
     run: (a, call) => call('GET', `/tasks${q({ view: 'minhas', q: str(a.texto) })}`),
   },
   {
+    name: 'itens_do_contrato', title: 'Itens do contrato', description: 'Lista enxuta dos itens do Controle de Empenhos do contrato (nº do item do órgão, ARP, especificação, unidade, preço, contratado e quanto falta empenhar no ano). Use antes de preparar uma importação, para casar com o que já existe.',
+    inputSchema: obj({ contrato_id: uuidArg('Id do contrato') }, ['contrato_id']),
+    run: async (a, call) => {
+      const d = await call('GET', `/contracts/${str(a.contrato_id)}/commitment-control`) as { lines: { itemNumber: string; arpItemNumber: string | null; description: string; unit: string; price4: number; balance: { contracted4: number; toCommit4: number } }[]; commitments: { number: string; fiscalYear: number; cancelledAt: string | null }[] };
+      return {
+        itens: d.lines.map((l) => ({ item: l.itemNumber, arp: l.arpItemNumber, especificacao: l.description, unidade: l.unit, valor_unitario: l.price4 / 10_000, contratado: l.balance.contracted4 / 10_000, falta_empenhar: Math.max(0, l.balance.toCommit4) / 10_000 })),
+        notas_de_empenho: d.commitments.filter((c) => !c.cancelledAt).map((c) => ({ numero: c.number, exercicio: c.fiscalYear })),
+      };
+    },
+  },
+  {
+    name: 'preparar_itens_contrato', title: 'Preparar itens do contrato para conferência', proposal: true,
+    description: 'Envia ao RevOps os produtos/serviços que você extraiu de um documento (edital, termo de referência, ARP, contrato, proposta) para entrarem em Produtos e serviços do contrato. NÃO grava: cria uma importação que a pessoa confere, corrige e confirma na tela; devolva a ela o link "conferir". Copie a especificação integralmente, sem resumir; não invente valores — omita campos ilegíveis e diga quais ficaram em dúvida em "observacao".',
+    inputSchema: obj({
+      contrato_id: uuidArg('Id do contrato'), documento: { type: 'string', description: 'Nome do arquivo ou do documento de origem' }, observacao: { type: 'string', description: 'Dúvidas, páginas ilegíveis, totais que não bateram' },
+      itens: { type: 'array', minItems: 1, maxItems: 2000, items: obj({
+        item: { type: 'string', description: 'Nº do item no documento do órgão' }, arp: { type: 'string', description: 'Nº do item na ARP, se houver' },
+        especificacao: { type: 'string', description: 'Especificação completa, como no documento' }, unidade: { type: 'string', description: 'Unidade (UN, METRO, EVENTO, FOLHA…)' },
+        quantidade: { type: 'number', exclusiveMinimum: 0, description: 'Quantidade contratada (recorrente: quantidade mensal)' }, valor_unitario: { type: 'number', minimum: 0, description: 'Valor unitário em reais (ex.: 344.07)' },
+        tipo: { type: 'string', enum: ['venda', 'consumo', 'recorrente'], description: 'venda = fornecimento/CAPEX; consumo = serviço sob demanda; recorrente = mensal' }, pagina: { type: 'integer', minimum: 1, description: 'Página de origem no documento' }, observacao: { type: 'string' },
+      }, ['especificacao', 'quantidade', 'valor_unitario']) },
+    }, ['contrato_id', 'itens']),
+    run: async (a, call, ctx) => {
+      const r = await call('POST', `/contracts/${str(a.contrato_id)}/import-drafts`, { alvo: 'itens_contrato', documento: str(a.documento) || undefined, observacao: str(a.observacao) || undefined, itens: a.itens }) as { id: string; linhas: number; conferir: string };
+      return { importacao_id: r.id, linhas: r.linhas, conferir: `${ctx.origin}${r.conferir}`, aviso: 'Nada foi gravado no contrato. Peça para a pessoa abrir o link, conferir e confirmar.' };
+    },
+  },
+  {
+    name: 'preparar_notas_empenho', title: 'Preparar notas de empenho para conferência', proposal: true,
+    description: 'Envia ao RevOps a relação de itens por nota de empenho (NE) que você extraiu de um documento (NE, relação de itens, planilha de empenho). Uma linha por item de cada NE. NÃO grava: abre a conferência da relação de itens no Controle de Empenhos, onde a pessoa casa com os itens do contrato, ajusta preço, quantidade e saldo e confirma. Devolva o link "conferir". Não invente valores.',
+    inputSchema: obj({
+      contrato_id: uuidArg('Id do contrato'), documento: { type: 'string' }, observacao: { type: 'string' },
+      itens: { type: 'array', minItems: 1, maxItems: 2000, items: obj({
+        numero_ne: { type: 'string', description: 'Número da nota de empenho (ex.: 2026NE017384)' }, codigo_item: { type: 'string', description: 'Código do item na NE' },
+        item: { type: 'string', description: 'Nº do item do órgão (ex.: item da SEED)' }, arp: { type: 'string' }, especificacao: { type: 'string' }, unidade: { type: 'string' },
+        valor_unitario: { type: 'number', minimum: 0 }, quantidade: { type: 'number', exclusiveMinimum: 0, description: 'Quantidade empenhada' }, saldo: { type: 'number', minimum: 0, description: 'Saldo que ainda resta no item da NE, se o documento informar' },
+        emissao: { type: 'string', format: 'date' }, fonte: { type: 'string' }, dotacao: { type: 'string' }, pagina: { type: 'integer', minimum: 1 },
+      }, ['numero_ne', 'quantidade']) },
+    }, ['contrato_id', 'itens']),
+    run: async (a, call, ctx) => {
+      const r = await call('POST', `/contracts/${str(a.contrato_id)}/import-drafts`, { alvo: 'notas_empenho', documento: str(a.documento) || undefined, observacao: str(a.observacao) || undefined, itens: a.itens }) as { id: string; linhas: number; conferir: string };
+      return { importacao_id: r.id, linhas: r.linhas, conferir: `${ctx.origin}${r.conferir}`, aviso: 'Nada foi gravado. Peça para a pessoa abrir o link, conferir e confirmar.' };
+    },
+  },
+  {
     name: 'criar_tarefa', title: 'Criar tarefa', write: true, description: 'Cria uma tarefa para o usuário (ou para outra pessoa, se o perfil permitir), opcionalmente ligada a conta, oportunidade ou contrato.',
     inputSchema: obj({ titulo: { type: 'string', minLength: 2, maxLength: 200 }, notas: { type: 'string' }, prazo: { type: 'string', format: 'date' }, responsavel_id: uuidArg('Responsável (padrão: o usuário)'), conta_id: uuidArg('Conta'), oportunidade_id: uuidArg('Oportunidade'), contrato_id: uuidArg('Contrato') }, ['titulo']),
     run: (a, call) => call('POST', '/tasks', { title: str(a.titulo), notes: str(a.notas) || null, dueOn: a.prazo ?? null, ownerId: a.responsavel_id ?? undefined, contactId: a.conta_id ?? null, opportunityId: a.oportunidade_id ?? null, contractId: a.contrato_id ?? null }),
@@ -151,7 +197,7 @@ class ToolError extends Error {}
 function toolList(scope: string) {
   return TOOLS.filter((t) => scope === 'escrita' || !t.write).map((t) => ({
     name: t.name, title: t.title, description: t.description, inputSchema: t.inputSchema,
-    annotations: { title: t.title, readOnlyHint: !t.write, destructiveHint: false, openWorldHint: false },
+    annotations: { title: t.title, readOnlyHint: !t.write && !t.proposal, destructiveHint: false, openWorldHint: false },
   }));
 }
 
@@ -306,8 +352,8 @@ export function registerMcp(app: FastifyInstance) {
           if (!tool) return err(-32602, `Ferramenta desconhecida: ${name}`);
           if (tool.write && auth.mcpScope !== 'escrita') return ok({ content: [{ type: 'text', text: 'A liberação desta IA é só de leitura.' }], isError: true });
           try {
-            const data = await tool.run((m.params?.arguments ?? {}) as Record<string, unknown>, call);
-            if (tool.write) await audit(app.db, req, { action: `mcp.${tool.name}`, entityType: 'user', entityId: auth.userId, tenantId: auth.tenantId, actorId: auth.userId, metadata: { connection: auth.mcpTokenId, ai: true } }).catch(() => undefined);
+            const data = await tool.run((m.params?.arguments ?? {}) as Record<string, unknown>, call, { origin: originOf(req) });
+            if (tool.write || tool.proposal) await audit(app.db, req, { action: `mcp.${tool.name}`, entityType: 'user', entityId: auth.userId, tenantId: auth.tenantId, actorId: auth.userId, metadata: { connection: auth.mcpTokenId, ai: true } }).catch(() => undefined);
             return ok({ content: asContent(data), structuredContent: data && typeof data === 'object' && !Array.isArray(data) ? data : { data } });
           } catch (e) {
             return ok({ content: [{ type: 'text', text: e instanceof Error ? e.message : 'Falha ao executar.' }], isError: true });
@@ -339,6 +385,17 @@ const GrantBody = z.object({
 });
 
 export const mcpRoutes = [
+  defineRoute({
+    method: 'GET', url: '/mcp/tools', summary: 'Catálogo das ferramentas que a IA (Claude, ChatGPT) usa via MCP: nome, o que faz, se grava e os parâmetros (documentação do módulo API e IA)', tag: 'IA (MCP)', anyAuthenticated: true,
+    handler: async ({ req, app, auth }) => {
+      const [g] = await app.db.select({ scope: s.mcpGrants.scope, clients: s.mcpGrants.clients, expiresAt: s.mcpGrants.expiresAt }).from(s.mcpGrants).where(and(eq(s.mcpGrants.tenantId, auth.tenantId), eq(s.mcpGrants.userId, auth.userId), isNull(s.mcpGrants.revokedAt))).limit(1);
+      return {
+        server: `${originOf(req)}/api/mcp`,
+        myGrant: g ?? null,
+        tools: TOOLS.map((t) => ({ name: t.name, title: t.title, description: t.description, kind: t.write ? 'escrita' : t.proposal ? 'conferencia' : 'leitura', inputSchema: t.inputSchema })),
+      };
+    },
+  }),
   defineRoute({
     method: 'GET', url: '/mcp/consent/:id', summary: 'Tela de autorização da IA: quem pede, o que poderá fazer e se o usuário tem liberação', tag: 'IA (MCP)', anyAuthenticated: true,
     params: z.object({ id: z.string().uuid() }),

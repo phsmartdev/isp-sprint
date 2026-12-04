@@ -1415,6 +1415,13 @@
       "when": 1796244961162,
       "tag": "0201_ne_documento_original",
       "breakpoints": true
+    },
+    {
+      "idx": 202,
+      "version": "7",
+      "when": 1796343714876,
+      "tag": "0202_importacao_preparada_ia",
+      "breakpoints": true
     }
   ]
 }

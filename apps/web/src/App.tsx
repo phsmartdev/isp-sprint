@@ -128,6 +128,7 @@ const AdminApprovalSettings = lazy(() => import('./pages/admin/ApprovalSettings'
 const AdminOverview = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminOverview })));
 const AdminUsers = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminUsers })));
 const AdminAiAccess = lazy(() => import('./pages/admin/AiAccess').then((m) => ({ default: m.AdminAiAccess })));
+const ApiAiPage = lazy(() => import('./pages/ApiDocs').then((m) => ({ default: m.ApiAiPage })));
 const McpAuthorizePage = lazy(() => import('./pages/McpAuthorize').then((m) => ({ default: m.McpAuthorizePage })));
 const AdminWebservice = lazy(() => import('./pages/admin/Webservice').then((m) => ({ default: m.AdminWebservice })));
 const AcademyTrackPage = lazy(() => import('./pages/playbooks/academy/Learn').then((m) => ({ default: m.AcademyTrackPage })));
@@ -284,6 +285,7 @@ export function App() {
         <Route path="licitacoes/projetos/:id/planejamento" element={<Gate module="oportunidades"><BidProjectGate><BidPlanningPage /></BidProjectGate></Gate>} />
         <Route path="reports" element={<Gate module="relatorios" feature="relatorios.comercial"><ReportsPage /></Gate>} />
         <Route path="intelligence" element={<Gate module="inteligencia"><IntelligencePage /></Gate>} />
+        <Route path="integracao-ia" element={<Suspense fallback={<LoadingRows rows={6} />}><ApiAiPage /></Suspense>} />
         <Route path="campaigns" element={<Gate module="campanhas"><CampaignsPage /></Gate>} />
         <Route path="campaigns/:id" element={<Gate module="campanhas"><CampaignDetailPage /></Gate>} />
         <Route path="contracts" element={<Gate module="contratos"><ContractsPage /></Gate>} />

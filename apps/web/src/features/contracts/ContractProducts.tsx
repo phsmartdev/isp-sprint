@@ -18,6 +18,7 @@ import { ConfirmDialog, Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from './shared';
 import { normDesc, parseNum, qty, useRefresh, validUntil, type Commitment, type Data, type Line } from './commitmentShared';
 import { norm, num } from './NeRelationImport';
+import { DraftBanner, draftFromUrl, useImportDrafts, useResolveDraft, type Draft as ImportDraft } from './ImportDrafts';
 
 type Item = { description: string; qty: number; unitCents: number; kind?: string | null; recurring?: boolean; itemNumber?: string | null; arpItemNumber?: string | null; unit?: string | null };
 const PAGE = 100;
@@ -32,6 +33,13 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [ask, setAsk] = useState(false);
   const [adding, setAdding] = useState(false);
+  // importação preparada pela IA (MCP): abre a mesma conferência, com as linhas dela
+  const drafts = useImportDrafts(contractId, canEdit);
+  const itemDrafts = (drafts.data?.drafts ?? []).filter((x) => x.target === 'itens_contrato');
+  const [draft, setDraft] = useState<ImportDraft | null>(null);
+  const [autoOpened, setAutoOpened] = useState(false);
+  const wanted = draftFromUrl();
+  if (!autoOpened && wanted && itemDrafts.length) { const x = itemDrafts.find((y) => y.id === wanted); setAutoOpened(true); if (x) setDraft(x); }
   const [withLines, setWithLines] = useState(true);
   const [view, setView] = useState<'todos' | 'falta' | 'empenhados'>('todos');
   const [search, setSearch] = useState('');
@@ -102,7 +110,8 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
         <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5 text-xs">{[...sel].sort((a, b) => a - b).slice(0, 50).map((i) => <li key={i}>{items[i]?.description}</li>)}{sel.size > 50 && <li>e mais {sel.size - 50}</li>}</ul>
         {withCommitments && <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5" checked={withLines} onChange={(e) => setWithLines(e.target.checked)} /><span>Excluir também do Controle de Empenhos (itens sem medição saem com as quantidades nas NEs)</span></label>}
       </ConfirmDialog>
-      {adding && <AddProductsModal contractId={contractId} items={items} d={d} onClose={() => setAdding(false)} />}
+      {canEdit && <DraftBanner contractId={contractId} drafts={itemDrafts} onOpen={setDraft} />}
+      {(adding || draft) && <AddProductsModal contractId={contractId} items={items} d={d} draft={draft} onClose={() => { setAdding(false); setDraft(null); }} />}
       {!items.length ? <p className="text-sm text-muted">Nenhum item.{canEdit ? ' Use “Inserir itens” para digitar, colar do Excel ou importar a planilha de itens do contrato.' : ''}</p> : (
         <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm">
           <thead className="bg-surface-2 text-xs text-muted"><tr>
@@ -134,7 +143,7 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
   );
 }
 
-type Draft = { on: boolean; itemNumber: string; arp: string; description: string; unit: string; kind: ContractItemKind; qty: string; price: string };
+type Draft = { on: boolean; itemNumber: string; arp: string; description: string; unit: string; kind: ContractItemKind; qty: string; price: string; /** página de origem no documento (importação pela IA) */ page?: number };
 const KIND_OF_CLASS = { recorrente: 'recorrente', fornecimento: 'venda', demanda: 'consumo' } as const;
 const br = (n: number | null | undefined) => (n == null ? '' : String(n).replace('.', ','));
 const kindOf = (t: string, fallback: ContractItemKind): ContractItemKind => { const x = norm(t); return x.startsWith('rec') ? 'recorrente' : x.startsWith('vend') || x.startsWith('forn') || x === 'capex' ? 'venda' : x.startsWith('cons') || x.startsWith('serv') || x.startsWith('dem') || x === 'opex' ? 'consumo' : fallback; };
@@ -165,11 +174,21 @@ function parseRows(raw: unknown[][], fallback: ContractItemKind): Draft[] {
 }
 
 /** Inserir produtos e serviços: digitar, colar do Excel, importar planilha ou trazer do Controle de Empenhos. Gera uma versão nova. */
-function AddProductsModal({ contractId, items, d, onClose }: { contractId: string; items: Item[]; d: Data | undefined; onClose: () => void }) {
+function AddProductsModal({ contractId, items, d, draft, onClose }: { contractId: string; items: Item[]; d: Data | undefined; /** importação preparada pela IA */ draft?: ImportDraft | null; onClose: () => void }) {
   const toast = useToast();
   const refresh = useRefresh(contractId);
+  const resolve = useResolveDraft(contractId);
   const blank = (): Draft => ({ on: true, itemNumber: '', arp: '', description: '', unit: '', kind: 'consumo', qty: '1', price: '' });
-  const [rows, setRows] = useState<Draft[]>([blank()]);
+  const existing0 = useMemo(() => new Set(items.map((i) => normDesc(i.description))), [items]);
+  const [rows, setRows] = useState<Draft[]>(() => {
+    if (!draft) return [blank()];
+    const seen = new Set(existing0);
+    return draft.rows.map((r) => {
+      const desc = String(r.especificacao ?? '');
+      const dup = seen.has(normDesc(desc)); seen.add(normDesc(desc));
+      return { on: !dup, itemNumber: String(r.item ?? ''), arp: String(r.arp ?? ''), description: desc, unit: String(r.unidade ?? ''), kind: (['venda', 'consumo', 'recorrente'].includes(String(r.tipo)) ? r.tipo : 'consumo') as ContractItemKind, qty: br(Number(r.quantidade) || null), price: br(r.valor_unitario == null ? null : Number(r.valor_unitario)), page: typeof r.pagina === 'number' ? r.pagina : undefined };
+    });
+  });
   const [mode, setMode] = useState<'grid' | 'paste'>('grid');
   const [pasted, setPasted] = useState('');
   const [defKind, setDefKind] = useState<ContractItemKind>('consumo');
@@ -202,12 +221,12 @@ function AddProductsModal({ contractId, items, d, onClose }: { contractId: strin
   const total = valid.reduce((a, r) => a + Math.round((parseNum(r.qty) ?? 0) * (parseNum(r.price) ?? 0) * 100), 0);
   const save = useMutation({
     mutationFn: () => api<{ added: number }>(`/contracts/${contractId}/products/add`, { method: 'POST', body: { items: valid.map((r) => ({ description: r.description.trim(), kind: r.kind, qty: parseNum(r.qty)!, unitCents: Math.round(parseNum(r.price)! * 100), itemNumber: r.itemNumber.trim() || null, arpItemNumber: r.arp.trim() || null, unit: r.unit.trim() || null })) } }),
-    onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.added} produto(s) incluído(s) no contrato` }); onClose(); },
+    onSuccess: (r) => { refresh(); if (draft) resolve.mutate({ id: draft.id, status: 'confirmado', result: { added: r.added } }); toast({ tone: 'success', message: `${r.added} produto(s) incluído(s) no contrato` }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   const ci = 'h-8 px-1.5 text-xs';
   return (
-    <Modal open onClose={onClose} size="xl" title="Inserir itens do contrato"
+    <Modal open onClose={onClose} size="xl" title={draft ? `Conferir itens preparados pela IA${draft.documentName ? ` · ${draft.documentName}` : ''}` : 'Inserir itens do contrato'}
       footer={<><span className="mr-auto text-sm">{valid.length} item(ns) · <b className="num">{fmtBRL(total)}</b>{bad.length ? <span className="ml-2 text-danger">{bad.length} sem quantidade ou valor</span> : null}</span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!valid.length || bad.length > 0} loading={save.isPending} onClick={() => save.mutate()}>Inserir {valid.length || ''} item(ns)</Button></>}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Button size="sm" variant={mode === 'grid' ? 'primary' : 'ghost'} onClick={() => setMode('grid')}>Digitar</Button>
@@ -217,6 +236,8 @@ function AddProductsModal({ contractId, items, d, onClose }: { contractId: strin
         {fromControl.length > 0 && <Button size="sm" variant="ghost" onClick={bring}>Trazer {fromControl.length} do Controle de Empenhos</Button>}
         <span className="ml-auto flex items-center gap-1.5 text-xs text-muted">Tipo quando não vier na planilha <Select aria-label="Tipo padrão" className="h-8 w-36" value={defKind} onChange={(e) => setDefKind(e.target.value as ContractItemKind)}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select></span>
       </div>
+      {draft?.notes && <div className="mb-2"><Notice tone="warning">Observação da IA: {draft.notes}</Notice></div>}
+      {draft && <p className="mb-2 text-xs text-muted">Linhas lidas pela IA{draft.documentName ? ` em “${draft.documentName}”` : ''}. Confira com o documento (a página de origem aparece embaixo da especificação), corrija o que precisar e confirme. Nada foi gravado ainda.</p>}
       {mode === 'paste' ? (
         <div>
           <p className="mb-1 text-sm text-muted">Copie as linhas no Excel (com o cabeçalho, se tiver) e cole aqui. Sem cabeçalho, a ordem é: <b>Item · Especificação · Und · Qtd · Valor unitário · Tipo</b>.</p>
@@ -234,7 +255,7 @@ function AddProductsModal({ contractId, items, d, onClose }: { contractId: strin
                   <td className="px-2 py-1"><input type="checkbox" aria-label={`Incluir linha ${i + 1}`} checked={r.on} onChange={(e) => set(i, { on: e.target.checked })} /></td>
                   <td className="px-1 py-1"><Input aria-label={`Item ${i + 1}`} className={ci} value={r.itemNumber} onChange={(e) => set(i, { itemNumber: e.target.value })} /></td>
                   <td className="px-1 py-1"><Input aria-label={`ARP ${i + 1}`} className={ci} value={r.arp} onChange={(e) => set(i, { arp: e.target.value })} /></td>
-                  <td className="px-1 py-1"><Input aria-label={`Especificação ${i + 1}`} className={ci} value={r.description} onChange={(e) => set(i, { description: e.target.value })} placeholder="Ex.: Instalação e Configuração de ONU" title={r.description} /></td>
+                  <td className="px-1 py-1"><Input aria-label={`Especificação ${i + 1}`} className={ci} value={r.description} onChange={(e) => set(i, { description: e.target.value })} placeholder="Ex.: Instalação e Configuração de ONU" title={r.description} />{r.page ? <span className="text-2xs text-muted">pág. {r.page} do documento</span> : null}</td>
                   <td className="px-1 py-1"><Input aria-label={`Und ${i + 1}`} className={ci} value={r.unit} onChange={(e) => set(i, { unit: e.target.value })} placeholder="UN" /></td>
                   <td className="px-1 py-1"><Select aria-label={`Tipo ${i + 1}`} className={ci} value={r.kind} onChange={(e) => set(i, { kind: e.target.value as ContractItemKind })}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select></td>
                   <td className="px-1 py-1"><Input aria-label={`Qtd ${i + 1}`} inputMode="decimal" className={clsx(ci, 'num text-right', r.on && !(parseNum(r.qty) ?? 0) && 'border-danger')} value={r.qty} onChange={(e) => set(i, { qty: e.target.value })} title={r.kind === 'recorrente' ? 'Quantidade mensal' : undefined} /></td>
