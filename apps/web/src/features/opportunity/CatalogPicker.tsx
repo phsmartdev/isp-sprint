@@ -21,7 +21,8 @@ export type CatalogHit = {
   dealKind?: string; kind?: 'investimento' | 'mensal'; impact?: string | null; currentPriceCents?: number | null;
 };
 
-export function CatalogPicker({ type, open, onClose, onPick, onNew }: {
+export function CatalogPicker({ type, open, onClose, onPick, onNew, selectWithoutPrice = false }: {
+  selectWithoutPrice?: boolean;
   type: 'produto' | 'custo'; open: boolean; onClose: () => void;
   onPick: (hit: CatalogHit, price: string) => void; onNew: () => void;
 }) {
@@ -32,7 +33,15 @@ export function CatalogPicker({ type, open, onClose, onPick, onNew }: {
   useEffect(() => { if (!open) { setQ(''); setPicked(null); setPrice(''); } }, [open]);
   const res = useQuery({ queryKey: ['catalog-search', type, dq], queryFn: () => api<{ items: CatalogHit[] }>(`/catalog-search${qs({ type, q: dq || undefined })}`), enabled: open, staleTime: 30_000 });
   const noun = type === 'produto' ? 'produto ou serviço' : 'custo';
-  const choose = (h: CatalogHit) => { setPicked(h); setPrice(moneyText(h.lastPriceCents)); };
+  const choose = (h: CatalogHit) => {
+    if (selectWithoutPrice) {
+      onPick(h, '');
+      onClose();
+      return;
+    }
+    setPicked(h);
+    setPrice(moneyText(h.lastPriceCents));
+  };
   const confirm = () => { if (picked) { onPick(picked, price); onClose(); } };
   return (
     <Modal open={open} onClose={onClose} size="xl" title={picked ? `Preço de ${picked.name}` : `Buscar ${noun}`}
@@ -61,14 +70,14 @@ export function CatalogPicker({ type, open, onClose, onPick, onNew }: {
           ) : (
             <div className="max-h-[55vh] overflow-auto border border-line">
               <table className="w-full min-w-[760px] text-sm" aria-label={`Resultados de ${noun}`}>
-                <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr>{['Item', 'Cadastro', 'Último contrato', type === 'produto' ? 'Documento fiscal' : 'Tipo', 'Último preço', ''].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}</tr></thead>
+                <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr>{['Item', 'Cadastro', 'Último contrato', ...(selectWithoutPrice ? [] : [type === 'produto' ? 'Documento fiscal' : 'Tipo', 'Último preço']), ''].map((h) => <th key={h} className="px-3 py-2 font-medium">{h}</th>)}</tr></thead>
                 <tbody>{res.data.items.map((h) => (
                   <tr key={h.id} className="cursor-pointer border-t border-line hover:bg-primary-soft" onClick={() => choose(h)}>
                     <td className="px-3 py-2 font-semibold text-ink">{h.name}<span className="ml-1 text-xs font-normal text-muted">({h.unit})</span></td>
                     <td className="num px-3 py-2">{h.createdAt ? fmtDate(h.createdAt) : '—'}</td>
                     <td className="px-3 py-2">{h.lastContract ? <Link className="link" to={`/contracts/${h.lastContract.id}`} target="_blank" onClick={(e) => e.stopPropagation()}>{h.lastContract.label}</Link> : <span className="text-muted">Nenhum</span>}</td>
-                    <td className="px-3 py-2">{type === 'produto' ? h.fiscalDoc ?? <span className="text-muted">—</span> : h.kind === 'mensal' ? 'Mensal' : 'Investimento'}</td>
-                    <td className="num px-3 py-2">{h.lastPriceCents == null ? <span className="text-muted">—</span> : fmtBRL(h.lastPriceCents)}</td>
+                    {!selectWithoutPrice && <><td className="px-3 py-2">{type === 'produto' ? h.fiscalDoc ?? <span className="text-muted">—</span> : h.kind === 'mensal' ? 'Mensal' : 'Investimento'}</td>
+                    <td className="num px-3 py-2">{h.lastPriceCents == null ? <span className="text-muted">—</span> : fmtBRL(h.lastPriceCents)}</td></>}
                     <td className="px-3 py-2 text-right"><Button size="sm" variant="primary" aria-label={`Selecionar ${h.name}`} onClick={(e) => { e.stopPropagation(); choose(h); }}>Selecionar</Button></td>
                   </tr>
                 ))}</tbody>

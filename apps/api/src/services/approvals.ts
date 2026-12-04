@@ -279,8 +279,11 @@ export async function buildAnalysis(db: DbOrTx, auth: AuthContext, opp: Opportun
   const listMonthly = planRow?.priceCents ?? opp.valueCents ?? null;
   // viabilidade econômica da oportunidade recalculada no preço proposto (mensal = contribuição do motor financeiro)
   const ectx = await economicsContext(db, { ...opp, tenantId: t });
-  const fin = terms.proposedMonthlyCents !== null ? computeEconomics(ectx, { ...ectx.input, priceCents: terms.proposedMonthlyCents }) : null;
-  const finKpi = fin?.kpi ?? null;
+  const price = terms.proposedMonthlyCents;
+  const fin = price === null ? null : ectx.scoped
+    ? computeEconomics(ectx, undefined, price)
+    : computeEconomics(ectx, { ...ectx.input, priceCents: price });
+  const finKpi = (ectx.scoped ? fin?.proposedResult : fin)?.kpi ?? null;
   const recurring = ectx.input.mode === 'recorrente';
   const newCost = finKpi && recurring && terms.proposedMonthlyCents !== null ? terms.proposedMonthlyCents - finKpi.contributionCents : null;
   const newMarginCents = finKpi && recurring ? finKpi.contributionCents : null;

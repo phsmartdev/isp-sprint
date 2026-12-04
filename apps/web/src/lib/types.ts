@@ -131,6 +131,7 @@ export type Opportunity = {
   branchId: string | null;
   /** Tipo de venda (opção de formulário do funil). */
   saleKind: string | null;
+  referencePricing?: boolean | null;
   /** Quantidade de produtos/serviços lançados. */
   itemCount: number;
   bidMode: 'item' | 'global' | null;

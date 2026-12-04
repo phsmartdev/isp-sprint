@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Calculator, ChevronDown, Eye, EyeOff, Maximize2 } from 'lucide-react';
 import {
-  globalInputFromSections, econInputErrors, econPaybackErrors, econPaybackLimit, econTargetErrors, econBasketViews, type EconBasketView, type EconCostProfile, defaultCostProfile, type CostProfile, DEAL_KINDS, DEAL_KIND_LABELS, ECON_LOT_LABELS, ECON_VERDICT_LABELS, econCompare, isMonthlyKind, isOneTimeKind, lotOfKind, type EconLot, type DealKind, costQty, econDre, econMemory, econHeadline, emptyEconInput, financeEngine, parseMoney,
+  globalInputFromSections, netMarginTargetForSector, econInputErrors, econPaybackErrors, econPaybackLimit, econTargetErrors, econBasketViews, type EconBasketView, type EconCostProfile, type EconScopedBasket, defaultCostProfile, type CostProfile, DEAL_KINDS, DEAL_KIND_LABELS, ECON_LOT_LABELS, ECON_VERDICT_LABELS, econCompare, isMonthlyKind, isOneTimeKind, lotOfKind, type EconLot, type DealKind, costQty, econDre, econMemory, econHeadline, emptyEconInput, financeEngine, parseMoney,
   buildModel, b2gFromEconomics, contractMargins, type FinOverride, type FiscalArgs, type CostImpact, type EconInput, type EconItem, type EconResult, type EconSettings, type EconVerdict, type B2gResult,
 } from '@isp/domain';
 import { TAX_REGIME_LABELS, type TaxRegime } from '@isp/shared';
@@ -445,7 +445,7 @@ function ProductTotals({ r, profiles }: { r: B2gResult | null | undefined; profi
   const baskets = r.baskets?.filter((b) => profiles.includes(b.profile)) ?? [];
   const facts = r.blocked.length ? [['Custo global do contrato', fmtBRL(g.costCents)]] : [['Valor global', fmtBRL(g.priceCents)], ['Custo global do contrato', fmtBRL(g.costCents)], ['Markup efetivo (resultado)', g.markup == null ? '—' : `${g.markup.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}×`], ['Margem líquida', `${fmtBRL(g.netCents)} · ${pct(g.netPct)}`], ['Piso global', fmtBRL(g.floorCents)], ['Desconto máximo', pct(g.maxDiscountPct)]];
   return <div className="space-y-3">
-    {!!baskets.length && <dl className={clsx('grid gap-2', baskets.length === 2 ? 'sm:grid-cols-2' : baskets.length === 3 && 'sm:grid-cols-3')} aria-label="Custos totais por cesta">{baskets.map((b) => <div key={b.profile} className="border border-line p-3 text-xs"><dt className="font-semibold text-ink">{b.profile === 'fornecimento' ? 'Fornecimento' : b.profile === 'instalacao' ? 'Serviço de Instalação (Sem recorrência)' : 'Serviço Fornecimento + Instalação'}</dt><dd className="num mt-1 font-bold text-ink">{fmtBRL(b.costCents)}</dd>{b.baseCents != null && <dd className="mt-1 text-2xs text-muted">Base {fmtBRL(b.baseCents)} + contingência {fmtBRL(b.contingencyCents ?? 0)}{b.serviceInvestmentCents ? ` + inferência custo de serviço (${((b.serviceCostBp ?? 3500) / 100).toLocaleString('pt-BR')}%) ${fmtBRL(b.serviceInvestmentCents)}` : ''}{b.serviceMonthlyCents ? ` + inferência custo de serviço (${((b.serviceCostBp ?? 3500) / 100).toLocaleString('pt-BR')}%) ${fmtBRL(b.serviceMonthlyCents)}/mês` : ''}{b.variableFixedCents ? ` + entrega/taxas ${fmtBRL(b.variableFixedCents)}` : ''}</dd>}<dd className="mt-1 text-2xs text-muted">Investimento {fmtBRL(b.investmentCents)}{b.monthlyCostCents > 0 ? ` + ${fmtBRL(b.monthlyCostCents)}/mês durante a vigência` : ''}</dd></div>)}</dl>}
+    {!!baskets.length && <dl className={clsx('grid gap-2', baskets.length === 2 ? 'sm:grid-cols-2' : baskets.length === 3 && 'sm:grid-cols-3')} aria-label="Custos totais por cesta">{baskets.map((b) => <div key={b.profile} className="border border-line p-3 text-xs"><dt className="font-semibold text-ink">{b.profile === 'fornecimento' ? 'Fornecimento' : b.profile === 'instalacao' ? 'Serviço de Instalação (Sem recorrência)' : 'Serviço Fornecimento + Instalação'}</dt><dd className="num mt-1 font-bold text-ink">{fmtBRL(b.costCents)}</dd>{b.baseCents != null && <dd className="mt-1 text-2xs text-muted">Base {fmtBRL(b.baseCents)} + contingência {fmtBRL(b.contingencyCents ?? 0)}{b.serviceInvestmentCents ? ` + inferência custo de serviço (${((b.serviceCostBp ?? 3500) / 100).toLocaleString('pt-BR')}%) ${fmtBRL(b.serviceInvestmentCents)}` : ''}{b.serviceMonthlyCents ? ` + inferência custo de serviço (${((b.serviceCostBp ?? 3500) / 100).toLocaleString('pt-BR')}%) ${fmtBRL(b.serviceMonthlyCents)}/mês${b.serviceMonthlyLimited ? ' · teto mensal aplicado' : ''}` : ''}{b.variableFixedCents ? ` + entrega/taxas ${fmtBRL(b.variableFixedCents)}` : ''}</dd>}<dd className="mt-1 text-2xs text-muted">Investimento {fmtBRL(b.investmentCents)}{b.monthlyCostCents > 0 ? ` + ${fmtBRL(b.monthlyCostCents)}/mês durante a vigência` : ''}</dd></div>)}</dl>}
     <dl className="grid grid-cols-2 gap-x-4 gap-y-2 bg-surface-2 p-3 text-xs sm:grid-cols-3" aria-label="Resumo dos preços por produto">{facts.map(([label, value]) => <div key={label}><dt className="text-muted">{label}</dt><dd className="num font-semibold text-ink">{value}</dd></div>)}</dl>
   </div>;
 }
@@ -568,22 +568,39 @@ export function EconomicsTab(props: { oppId: string; onProducts?: () => void }) 
   const q = useQuery({ queryKey: ['economics', props.oppId], queryFn: () => api<Data>('/opportunities/' + props.oppId + '/economics') });
   const d = q.data;
   if (d?.input?.sections?.length && !d.editable && d.result?.sections) return <div className="space-y-4"><Notice tone="info">Valores da viabilidade salva, em modo de consulta.</Notice><SectionsSummary r={d.result} /></div>;
-  if (d?.input?.sections?.length && (d.settings?.netMarginTargetBp == null || !globalInputFromSections(d.input, d.items))) {
+  if (d?.input?.sections?.length && (netMarginTargetForSector(d.settings, d.publicSector) == null || !globalInputFromSections(d.input, d.items))) {
     if (d.financeHidden) return <HiddenEconomics d={d} />;
     return <div className="space-y-4"><Notice tone="info">Esta negociação possui prazos, preços ou custos específicos por seção. O detalhamento foi preservado.</Notice><SectionsEconomics oppId={props.oppId} footer={(r, official) => <DecisionBar oppId={props.oppId} d={d} canSubmit={official && !d.stale && d.editable && !!r?.sections?.length && r.sections.every((s) => s.priceSource === 'informado')} />} /></div>;
   }
   return <GlobalEconomicsTab {...props} />;
 }
 
+function scopedBasketDefaults(input: EconInput, kind: DealKind, settings: EconSettings | null, publicSector: boolean) {
+  const termMonths = input.scopedBaskets?.[kind]?.termMonths ?? input.termMonths;
+  return {
+    margin: input.b2g?.netTargetBp ?? netMarginTargetForSector(settings, publicSector),
+    payback: settings && isMonthlyKind(kind) ? econPaybackLimit({ termMonths }, settings, publicSector) : null,
+  };
+}
+
 function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?: () => void }) {
   const qc = useQueryClient(), toast = useToast();
   const q = useQuery({ queryKey: ['economics', oppId], queryFn: () => api<Data>('/opportunities/' + oppId + '/economics') });
-  type GlobalForm = { source: EconInput; version: string | null; baskets: Record<EconCostProfile, BasketForm>; variable: string; loss: string; year: string };
+  type BasketKey = EconCostProfile | DealKind;
+  const keyOf = (view: EconBasketView): BasketKey => view.cell?.basketKind ?? view.profile;
+  type GlobalForm = { source: EconInput; version: string | null; baskets: Partial<Record<BasketKey, BasketForm>>; variable: string; loss: string; year: string };
   const [form, setForm] = useState<GlobalForm | null>(null);
-  const [advancedProfile, setAdvancedProfile] = useState<EconCostProfile | null>(null);
-  const [itemsProfile, setItemsProfile] = useState<EconCostProfile | null>(null);
+  const [advancedProfile, setAdvancedProfile] = useState<BasketKey | null>(null);
+  const [itemsProfile, setItemsProfile] = useState<BasketKey | null>(null);
+  const scopedKinds = useMemo(() => {
+    const data = q.data;
+    if (!data?.input?.scopedBaskets) return null;
+    return DEAL_KINDS.filter((kind) => data.input.scopedBaskets?.[kind] || data.items.some((i) => i.basketKind === kind) ||
+      [...data.input.capex, ...data.input.opex].some((l) => l.kind === kind));
+  }, [q.data]);
   const profiles = useMemo(() => [...new Set((q.data?.items ?? []).map((i) => defaultCostProfile(i.kind ?? (q.data?.input?.mode === 'pontual' ? 'venda' : 'recorrencia'))))], [q.data?.items, q.data?.input?.mode]);
   const model = useMemo(() => { try { return buildModel(q.data?.modelOverrides ?? []); } catch { return undefined; } }, [q.data?.modelOverrides]);
+  const recommendedMargin = netMarginTargetForSector(q.data?.settings, q.data?.publicSector ?? false);
   useEffect(() => {
     const d = q.data;
     if (form || !d?.input || d.financeHidden) return;
@@ -598,32 +615,65 @@ function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?:
       const own = i.baskets?.[profile];
       const oldPrice = profile === 'implantacao' ? i.priceCents : mixed ? i.salePriceCents : i.priceCents;
       const inheritedPrice = oldPrice != null ? legacy.find((v) => v.profile === profile)?.result.decision?.priceCents : null;
-      return [profile, { margin: rateText(own?.netTargetBp ?? i.b2g?.netTargetBp ?? st?.netMarginTargetBp), payback: st ? String(Math.min(own?.paybackMonths ?? i.paybackMonths ?? econPaybackLimit(i, st, d.publicSector), econPaybackLimit(i, st, d.publicSector))) : '', price: money(own?.priceCents ?? inheritedPrice ?? null) }];
+      return [profile, { margin: rateText(own?.netTargetBp ?? i.b2g?.netTargetBp ?? recommendedMargin), payback: st ? String(Math.min(own?.paybackMonths ?? i.paybackMonths ?? econPaybackLimit(i, st, d.publicSector), econPaybackLimit(i, st, d.publicSector))) : '', price: money(own?.priceCents ?? inheritedPrice ?? null) }];
     })) as Record<EconCostProfile, BasketForm>;
-    setForm({ source: { ...i, pricingMode: 'global', priceCents: null, salePriceCents: null, paybackMonths: null, b2g: { ...i.b2g, netTargetBp: null } }, version: d.saved?.updatedAt ?? null, baskets, variable: rateText(i.variableBp), loss: rateText(i.lossBp), year: i.fiscalYear ? String(i.fiscalYear) : '' });
-  }, [q.data, form, model, profiles]);
+    const scopedForms = Object.fromEntries((scopedKinds ?? []).map((kind) => {
+      const own = i.scopedBaskets?.[kind];
+      const defaults = scopedBasketDefaults(i, kind, st, d.publicSector);
+      return [kind, {
+        margin: rateText(own?.netTargetBp ?? defaults.margin),
+        payback: defaults.payback == null ? '' : String(Math.min(own?.paybackMonths ?? defaults.payback, defaults.payback)),
+        price: money(own?.priceCents ?? null),
+      }];
+    }));
+    setForm({ source: { ...i, pricingMode: 'global', priceCents: null, salePriceCents: null, paybackMonths: null, b2g: scopedKinds ? i.b2g : { ...i.b2g, netTargetBp: null } }, version: d.saved?.updatedAt ?? null, baskets: scopedKinds ? scopedForms : baskets, variable: rateText(i.variableBp), loss: rateText(i.lossBp), year: i.fiscalYear ? String(i.fiscalYear) : '' });
+  }, [q.data, form, model, profiles, scopedKinds, recommendedMargin]);
   const input = useMemo<EconInput | null>(() => {
     if (!form) return null;
+    const common = { ...form.source, pricingMode: 'global' as const, variableBp: parseRate(form.variable), lossBp: parseRate(form.loss), fiscalYear: form.year.trim() ? Number(form.year) : null };
+    if (scopedKinds) {
+      const scopedBaskets = { ...form.source.scopedBaskets };
+      for (const kind of scopedKinds) {
+        const f = form.baskets[kind]!;
+        const own = scopedBaskets[kind];
+        const defaults = scopedBasketDefaults(form.source, kind, q.data?.settings ?? null, q.data?.publicSector ?? false);
+        const margin = parseRate(f.margin);
+        const payback = f.payback.trim() ? Number(f.payback) : null;
+        const price = f.price.trim() ? parseMoney(f.price) ?? -1 : null;
+        // Um valor exibido por padrão continua vinculado à política publicada.
+        const next: EconScopedBasket = {
+          ...own,
+          netTargetBp: own?.netTargetBp == null && (margin == null || margin === defaults.margin) ? own?.netTargetBp : margin,
+          paybackMonths: own?.paybackMonths == null && (payback == null || payback === defaults.payback) ? own?.paybackMonths : payback,
+          priceCents: price ?? (own?.priceCents == null ? own?.priceCents : null),
+        };
+        if (own || next.netTargetBp != null || next.paybackMonths != null || next.priceCents != null) scopedBaskets[kind] = next;
+      }
+      return { ...common, scopedBaskets };
+    }
     const baskets = { ...form.source.baskets };
     for (const profile of profiles) {
-      const f = form.baskets[profile];
-      baskets[profile] = { ...baskets[profile], netTargetBp: f.margin.trim() ? parseRate(f.margin) : q.data?.settings?.netMarginTargetBp ?? null, paybackMonths: profile === 'implantacao' && f.payback.trim() ? Number(f.payback) : null, priceCents: f.price.trim() ? parseMoney(f.price) ?? -1 : null };
+      const f = form.baskets[profile]!;
+      const previousTarget = baskets[profile]?.netTargetBp;
+      const margin = parseRate(f.margin);
+      const netTargetBp = previousTarget == null && (margin == null || margin === recommendedMargin) ? previousTarget : margin;
+      baskets[profile] = { ...baskets[profile], netTargetBp, paybackMonths: profile === 'implantacao' && f.payback.trim() ? Number(f.payback) : null, priceCents: f.price.trim() ? parseMoney(f.price) ?? -1 : null };
     }
-    return { ...form.source, baskets, pricingMode: 'global', variableBp: parseRate(form.variable), lossBp: parseRate(form.loss), fiscalYear: form.year.trim() ? Number(form.year) : null };
-  }, [form, profiles, q.data?.settings?.netMarginTargetBp]);
+    return { ...common, baskets };
+  }, [form, profiles, scopedKinds, q.data?.settings, q.data?.publicSector, recommendedMargin]);
   const errors = useMemo(() => input ? [...econInputErrors(input), ...(q.data?.settings ?  [...econTargetErrors(input, q.data.settings), ...econPaybackErrors(input, q.data.settings, q.data.publicSector)] : []), ...(form?.year && (form.year.length !== 4 || Number(form.year) < 2020 || Number(form.year) > 2100) ? ['Confira a vigência fiscal.'] : [])] : [], [input, q.data?.settings, q.data?.publicSector, form?.year]);
   const [debounced, setDebounced] = useState<EconInput | null>(null);
   useEffect(() => { const timer = setTimeout(() => setDebounced(input), 400); return () => clearTimeout(timer); }, [input]);
   const pending = JSON.stringify(debounced) !== JSON.stringify(input);
   const live = useMemo(() => {
-    if (!debounced || !q.data?.settings || q.data.settings.netMarginTargetBp == null || errors.length || !model) return null;
+    if (!debounced || !q.data?.settings || recommendedMargin == null || errors.length || !model) return null;
     try { return financeEngine({ input: debounced, items: q.data.items, settings: q.data.settings, publicSector: q.data.publicSector, fiscal: q.data.fiscal, model }); } catch { return null; }
-  }, [debounced, q.data, model, errors]);
+  }, [debounced, q.data, model, errors, recommendedMargin]);
   const [lastValid, setLastValid] = useState<EconResult | null>(null);
   useEffect(() => { if (live) setLastValid(live); }, [live]);
   const inputKey = (value: unknown) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
   const official = !!q.data?.saved && q.data.input?.pricingMode === 'global' && !q.data.stale && inputKey(input) === inputKey(q.data.input);
-  const result = official ? q.data?.result ?? live : live ?? lastValid;
+  const result = q.data?.input?.scopedBaskets && !q.data.editable ? q.data.result : official ? q.data?.result ?? live : live ?? lastValid;
   const views = useMemo(() => result && input && q.data?.settings ? econBasketViews(input, q.data.items, q.data.settings, result) : [], [result, input, q.data]);
   const b2g = useMemo(() => {
     if (!result || !input || !q.data?.settings || errors.length) return null;
@@ -641,29 +691,33 @@ function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?:
   if (!st) return <Notice tone="warning">Configure os parâmetros em Configurações → Viabilidade para calcular a negociação.</Notice>;
   const editable = d.editable && !save.isPending;
   const outdated = form.version !== (d.saved?.updatedAt ?? null);
-  const canSave = editable && errors.length === 0 && st.netMarginTargetBp != null && !outdated && profiles.length > 0;
-  const setBasket = (profile: EconCostProfile, patch: Partial<BasketForm>) => setForm((f) => f ? { ...f, baskets: { ...f.baskets, [profile]: { ...f.baskets[profile], ...patch } } } : f);
-  const activeAdvanced = views.find((v) => v.profile === advancedProfile);
-  const activeItems = views.find((v) => v.profile === itemsProfile) ?? null;
-  const targetOf = (profile: EconCostProfile) => input.baskets?.[profile]?.netTargetBp ?? st.netMarginTargetBp;
-  const targetInvalid = (profile: EconCostProfile) => {
+  const basketCount = (scopedKinds ?? profiles).length;
+  const canSave = editable && errors.length === 0 && recommendedMargin != null && !outdated && basketCount > 0;
+  const setBasket = (profile: BasketKey, patch: Partial<BasketForm>) => setForm((f) => f ? { ...f, baskets: { ...f.baskets, [profile]: { ...f.baskets[profile]!, ...patch } } } : f);
+  const activeAdvanced = views.find((v) => keyOf(v) === advancedProfile);
+  const activeItems = views.find((v) => keyOf(v) === itemsProfile) ?? null;
+  const targetOf = (key: BasketKey) => (scopedKinds ? input.scopedBaskets?.[key as DealKind] : input.baskets?.[key as EconCostProfile])?.netTargetBp ?? recommendedMargin;
+  const targetInvalid = (profile: BasketKey) => {
     const n = targetOf(profile);
     return n != null && (!Number.isFinite(n) || (st.netMarginMinBp != null && n < st.netMarginMinBp) || (st.netMarginMaxBp != null && n > st.netMarginMaxBp));
   };
   return <div className="space-y-4" aria-label="Viabilidade global">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="flex items-center gap-2 text-md font-bold text-ink"><Calculator className="h-5 w-5 text-primary" />Viabilidade econômica</h2><p className="mt-1 text-sm text-muted">Precificação global por cesta. Os custos vêm de Produtos e serviços; ajuste a margem líquida e o payback de cada cesta.</p></div><div className="flex flex-wrap gap-2"><Chip tone={official ? 'green' : 'yellow'}>{official ? 'Salvo' : pending ? 'Recalculando…' : 'Simulação — ainda não salva'}</Chip>{result && !errors.length && <Chip tone={TONE[result.verdict].chip}>{ECON_VERDICT_LABELS[result.verdict]}</Chip>}</div></div>
+    {scopedKinds && <label className="flex flex-wrap items-center gap-2 text-sm text-muted">Ano fiscal
+      <Input className="h-8 w-24" type="number" min={2020} max={2100} placeholder={d.fiscal?.today.slice(0, 4)} value={form.year} disabled={!editable} onChange={(e) => setForm({ ...form, year: e.target.value })} />
+    </label>}
     {onProducts && <button type="button" className="text-xs font-semibold text-primary hover:underline" onClick={onProducts}>Editar produtos e custos</button>}
-    {d.stale && <Notice tone="warning">Produtos, tributos ou parâmetros mudaram desde o último cálculo salvo. Confira e salve novamente antes de pedir aprovação.</Notice>}
+    {d.stale && (!scopedKinds || d.editable) && <Notice tone="warning">Produtos, tributos ou parâmetros mudaram desde o último cálculo salvo. Confira e salve novamente antes de pedir aprovação.</Notice>}
     {outdated && <Notice tone="warning"><p>Outro cálculo foi salvo depois que esta tela foi aberta. Recarregue os valores para preservar as alterações recentes.</p><Button size="sm" onClick={() => setForm(null)}>Recarregar cálculo</Button></Notice>}
     <DecisionBar oppId={oppId} d={d} canSubmit={official && !d.stale && d.editable && !errors.length && views.length > 0 && views.every((v) => v.result.decision?.basis === 'proposto') && !result?.withReservations} />
     {!!d.history.length && <details className="text-xs"><summary className="cursor-pointer font-semibold text-ink">Histórico de cálculos ({d.history.length})</summary><ul className="mt-2 divide-y divide-line">{d.history.map((h) => <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span>{fmtDateTime(h.createdAt)} · {h.actorName ?? 'sistema'} · {ECON_VERDICT_LABELS[h.verdict]}</span><span className="flex gap-3"><a className="text-primary" href={exportHref(oppId, h.id, 'pdf')}>PDF</a><a className="text-primary" href={exportHref(oppId, h.id, 'csv')}>CSV</a>{h.sha256 && <span className="text-success" title={h.sha256}>assinado {h.sha256.slice(0, 8)}</span>}</span></li>)}</ul></details>}
-    {st.netMarginTargetBp == null && <Notice tone="warning">Configure a margem líquida esperada em Configurações → Viabilidade para calcular os preços.</Notice>}
-    {!profiles.length && <Notice tone="info">Adicione os produtos e custos em Produtos e serviços. Os blocos aparecem conforme os perfis dos itens.</Notice>}
-    <div className="grid items-start gap-4 lg:grid-cols-2">{views.map((view, index) => <BasketPanel key={view.profile} view={view} form={form.baskets[view.profile]} input={input} settings={st} index={index} disabled={!editable} pending={pending} invalid={errors.length > 0} targetInvalid={targetInvalid(view.profile)} onChange={(p) => setBasket(view.profile, p)} onUse={() => setBasket(view.profile, { price: money(view.result.suggestedCents ?? null) })} onAdvanced={() => setAdvancedProfile(view.profile)} onItems={() => setItemsProfile(view.profile)} />)}</div>
-    {!views.length && profiles.length > 0 && st.netMarginTargetBp != null && !errors.length && <p className="text-sm text-muted">Calculando os preços das cestas…</p>}
+    {recommendedMargin == null && <Notice tone="warning">Configure a margem líquida esperada em Configurações → Viabilidade para calcular os preços.</Notice>}
+    {!basketCount && <Notice tone="info">Adicione os produtos e custos em Produtos e serviços. Os blocos aparecem conforme os perfis dos itens.</Notice>}
+    <div className="grid items-start gap-4 lg:grid-cols-2">{views.map((view, index) => <BasketPanel key={keyOf(view)} view={view} form={form.baskets[keyOf(view)]!} input={input} settings={st} index={index} disabled={!editable} pending={pending} invalid={errors.length > 0} targetInvalid={targetInvalid(keyOf(view))} onChange={(p) => setBasket(keyOf(view), p)} onUse={() => setBasket(keyOf(view), { price: money(view.result.suggestedCents ?? null) })} onAdvanced={() => setAdvancedProfile(keyOf(view))} onItems={() => setItemsProfile(keyOf(view))} />)}</div>
+    {!views.length && basketCount > 0 && recommendedMargin != null && !errors.length && <p className="text-sm text-muted">Calculando os preços das cestas…</p>}
     {!!errors.length && <Notice tone="warning"><p>Confira os parâmetros para calcular e salvar:</p><ul className="list-disc pl-4">{errors.map((e) => <li key={e}>{e}</li>)}</ul></Notice>}
     {!errors.length && views.length > 0 && views.every((v) => v.evaluation.statement) && <BusinessOverview views={views} input={input} settings={st} />}
-    {activeAdvanced && <AdvancedCalculation r={activeAdvanced.evaluation} settings={{ ...st, netMarginTargetBp: targetOf(activeAdvanced.profile) }} open title={'Cálculo avançado — ' + basketName(activeAdvanced)} onClose={() => setAdvancedProfile(null)} />}
+    {activeAdvanced && <AdvancedCalculation r={activeAdvanced.evaluation} settings={{ ...st, netMarginTargetBp: targetOf(keyOf(activeAdvanced)) }} open title={'Cálculo avançado — ' + basketName(activeAdvanced)} onClose={() => setAdvancedProfile(null)} />}
     <ItemValuesModal view={activeItems} items={d.items} result={b2g} onClose={() => setItemsProfile(null)} />
     {d.editable && <div className="flex justify-end"><Button variant="primary" disabled={!canSave} loading={save.isPending} onClick={() => save.mutate({ input, version: form.version })}>Salvar viabilidade</Button></div>}
     {!!result?.warnings.length && <details className="text-xs"><summary className="cursor-pointer font-semibold text-muted">Avisos do cálculo ({result.warnings.length})</summary><ul className="mt-2 list-disc space-y-1 pl-5 text-muted">{result.warnings.map((w) => <li key={w}>{w}</li>)}</ul></details>}

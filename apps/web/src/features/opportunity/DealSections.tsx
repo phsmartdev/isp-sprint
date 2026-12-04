@@ -14,7 +14,7 @@ import { Calculator, ClipboardPaste, FileSpreadsheet, Plus, Trash2 } from 'lucid
 import { FISCAL_KINDS, FISCAL_KIND_LABELS, type FiscalKind } from '@isp/shared';
 import {
   COST_CATEGORIES, COST_CATEGORY_LABELS, COST_CATEGORY_SHORT, ECON_VERDICT_LABELS, ITEM_UNITS, ITEM_UNIT_LABELS, SECTION_KINDS, SECTION_KIND_LABELS,
-  buildModel, categoryOfImpact, costQty, isMonthlySection, parseCostTable, parseMoney, parseQty, sectionCostTotal, sectionsEngine, sectionsFromLegacy,
+  buildModel, categoryOfImpact, costQty, econPaybackLimit, isMonthlySection, parseCostTable, parseMoney, parseQty, sectionCostTotal, sectionsEngine, sectionsFromLegacy,
   type CostCategory, type CostFrequency, type CostImpact, type DealKind, type DealSection, type EconInput, type EconItem, type EconResult, type EconSettings, type EconVerdict,
   type FinOverride, type FiscalArgs, type ItemUnit, type SectionCost, type SectionKind, type SectionOutcome,
 } from '@isp/domain';
@@ -428,7 +428,6 @@ export function SectionsEconomics({ oppId, footer }: { oppId: string; footer?: (
   const outs = r?.sections ?? [];
   const ov = r?.sectionsOverview;
   const editable = d.editable;
-  const teto = d.publicSector ? st.paybackMaxPublic : st.paybackMaxPrivate;
   const mSug = st.marginSuggestedBp ?? st.marginTargetBp;
   const itemNames = (k: number) => (itemsQ.data?.items ?? []).filter((x) => (x.section ?? 0) === k).map((x) => x.description);
   return (
@@ -447,6 +446,7 @@ export function SectionsEconomics({ oppId, footer }: { oppId: string; footer?: (
         {sections.map((s, k) => {
           const o = outs[k];
           const monthly = isMonthlySection(s.kind);
+          const teto = st.paybackByTerm ? econPaybackLimit(s, st, d.publicSector) : d.publicSector ? st.paybackMaxPublic : st.paybackMaxPrivate;
           const a = adj[s.id] ?? { margin: bpText(s.marginTargetBp), payback: s.paybackMonths != null ? String(s.paybackMonths) : '' };
           const setA = (p: Partial<typeof a>) => setAdj({ ...adj, [s.id]: { ...a, ...p } });
           const mNow = parseBp(a.margin);

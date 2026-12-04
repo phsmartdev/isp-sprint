@@ -48,16 +48,23 @@ export function fiscalDocErrors(d: { code: string; name: string; taxes: FiscalTa
 
 // ------------------------------------------------------------------ parâmetros e entradas
 /** Versão do motor gravada em cada cálculo salvo (muda quando uma regra de cálculo muda). */
-export const ENGINE_VERSION = 'FINANCE-3.11.1';
+export const ENGINE_VERSION = 'FINANCE-3.11.2';
 /** Acréscimo de investimento dos serviços; independente de contingência, margem e despesas fixas. */
 export const SERVICE_INVESTMENT_BP = 3500;
 export const serviceInvestmentExtra = (baseCents: number, serviceCostBp?: number | null) => Math.round(baseCents * (serviceCostBp ?? SERVICE_INVESTMENT_BP) / 10_000);
+export const SERVICE_MONTHLY_CAP_CENTS = 250_000;
+export const serviceMonthlyInference = (baseCents: number, serviceCostBp?: number | null) =>
+  Math.min(serviceInvestmentExtra(baseCents, serviceCostBp), SERVICE_MONTHLY_CAP_CENTS);
 
 /**
  * Parâmetros da empresa, informados em Configurações → Viabilidade com data de vigência.
  * Não há valor padrão no código: sem parâmetros vigentes a viabilidade não calcula.
  */
+export const PAYBACK_TERMS = [12, 24, 36] as const;
+export type PaybackByTerm = Record<(typeof PAYBACK_TERMS)[number], { private: number; public: number }>;
+
 export type EconSettings = {
+  paybackByTerm?: PaybackByTerm;
   /** piso da margem de contribuição (abaixo dele a venda sai da política) */ marginTargetBp: number;
   /** teto e sugestão da margem que o vendedor escolhe (a sugestão inicia a tela); ausentes em versões antigas */ marginMaxBp?: number | null; marginSuggestedBp?: number | null;
   /** TMA mensal (derivada da anual nas versões novas) */ tmaMonthlyBp: number;
@@ -81,20 +88,31 @@ export type EconSettings = {
   /** (3.0) despesas variáveis % sobre o preço, no divisor do markup; sem valor = 0. A comissão não é mais usada. */
   variableExpenseBp?: number | null;
   /** (3.1) margem líquida alvo da Direção: gera a margem de contribuição recomendada (MO = alvo ÷ (1 − IR); MC = MO + fixas + glosa + inadimplência) */
+  /** Margem pública e padrão das versões anteriores sem margem privada. */
   netMarginTargetBp?: number | null;
+  netMarginTargetPrivateBp?: number | null;
   /** (3.2) faixa de margem líquida que torna a venda viável (meses 1..D): acima do mínimo e abaixo do máximo */
   netMarginMinBp?: number | null;
   netMarginMaxBp?: number | null;
   /** prazo médio de pagamento do órgão (dias): só informa o payback de caixa (B2G) */
   paymentTermDays?: number | null;
 };
+export function netMarginTargetForSector(settings: EconSettings | null | undefined, publicSector: boolean): number | null {
+  const publicTarget = settings?.netMarginTargetBp ?? null;
+  return publicSector ? publicTarget : settings?.netMarginTargetPrivateBp ?? publicTarget;
+}
+
 export function econSettingsErrors(s: EconSettings) {
   const e: string[] = [];
-  for (const [k, v] of [['Margem mínima', s.marginTargetBp], ['TMA', s.tmaMonthlyBp], ['Comissão', s.commissionBp], ['Glosa do setor privado', s.lossPrivateBp], ['Glosa do setor público', s.lossPublicBp], ['Contingência de investimento', s.contingencyCapexBp], ['Contingência de custo mensal', s.contingencyOpexBp], ...(s.serviceCostBp != null ? [['Inferência custo de serviço', s.serviceCostBp] as const] : []), ...(s.variableExpenseBp != null ? [['Despesas variáveis', s.variableExpenseBp] as const] : []), ...(s.overheadBp != null ? [['Despesas fixas', s.overheadBp] as const] : []), ...(s.incomeTaxBp != null ? [['IR/CSLL', s.incomeTaxBp] as const] : []), ...(s.netMarginTargetBp != null ? [['Margem líquida alvo', s.netMarginTargetBp] as const] : []), ...(s.netMarginMinBp != null ? [['Margem líquida mínima', s.netMarginMinBp] as const] : []), ...(s.netMarginMaxBp != null ? [['Margem líquida máxima', s.netMarginMaxBp] as const] : [])] as const) if (!Number.isInteger(v) || v < 0 || v >= 10_000) e.push(`${k} inválida.`);
+  for (const [k, v] of [['Margem mínima', s.marginTargetBp], ['TMA', s.tmaMonthlyBp], ['Comissão', s.commissionBp], ['Glosa do setor privado', s.lossPrivateBp], ['Glosa do setor público', s.lossPublicBp], ['Contingência de investimento', s.contingencyCapexBp], ['Contingência de custo mensal', s.contingencyOpexBp], ...(s.serviceCostBp != null ? [['Inferência custo de serviço', s.serviceCostBp] as const] : []), ...(s.variableExpenseBp != null ? [['Despesas variáveis', s.variableExpenseBp] as const] : []), ...(s.overheadBp != null ? [['Despesas fixas', s.overheadBp] as const] : []), ...(s.incomeTaxBp != null ? [['IR/CSLL', s.incomeTaxBp] as const] : []), ...(s.netMarginTargetBp != null ? [['Margem líquida alvo', s.netMarginTargetBp] as const] : []), ...(s.netMarginTargetPrivateBp != null ? [['Margem líquida alvo do setor privado', s.netMarginTargetPrivateBp] as const] : []), ...(s.netMarginMinBp != null ? [['Margem líquida mínima', s.netMarginMinBp] as const] : []), ...(s.netMarginMaxBp != null ? [['Margem líquida máxima', s.netMarginMaxBp] as const] : [])] as const) if (!Number.isInteger(v) || v < 0 || v >= 10_000) e.push(`${k} inválida.`);
   for (const [k, v] of [['Teto da margem', s.marginMaxBp], ['Sugestão de margem', s.marginSuggestedBp], ['TMA anual', s.tmaAnnualBp], ['Inflação anual', s.inflationAnnualBp], ['Inadimplência', s.badDebtBp]] as const) if (v != null && (!Number.isInteger(v) || v < 0 || v >= 100_000)) e.push(`${k} inválida.`);
   if (s.marginMaxBp != null && s.marginMaxBp < s.marginTargetBp) e.push('O teto da margem precisa ser maior ou igual ao piso.');
   if (s.netMarginMinBp != null && s.netMarginMaxBp != null && s.netMarginMaxBp <= s.netMarginMinBp) e.push('A margem líquida máxima precisa ser maior que a mínima.');
-  if (s.netMarginTargetBp != null && ((s.netMarginMinBp != null && s.netMarginTargetBp <= s.netMarginMinBp) || (s.netMarginMaxBp != null && s.netMarginTargetBp >= s.netMarginMaxBp))) e.push('A margem líquida esperada precisa estar acima da mínima e abaixo da máxima.');
+  for (const [target, sector] of [[s.netMarginTargetBp, 'público'], [s.netMarginTargetPrivateBp, 'privado']] as const) {
+    if (target != null && ((s.netMarginMinBp != null && target <= s.netMarginMinBp) || (s.netMarginMaxBp != null && target >= s.netMarginMaxBp))) {
+      e.push(`A margem líquida esperada do setor ${sector} precisa estar acima da mínima e abaixo da máxima.`);
+    }
+  }
   if (s.marginSuggestedBp != null && (s.marginSuggestedBp < s.marginTargetBp || (s.marginMaxBp != null && s.marginSuggestedBp > s.marginMaxBp))) e.push('A sugestão de margem precisa ficar entre o piso e o teto.');
   if (s.horizonMaxMonths != null && !(Number.isInteger(s.horizonMaxMonths) && s.horizonMaxMonths >= 1 && s.horizonMaxMonths <= 240)) e.push('Prazo máximo de previsão entre 1 e 240 meses.');
   for (const [k, v] of [['Fator histórico da venda pontual', s.legacyOneTimeX100], ['Fator histórico da recorrente', s.legacyRecurringX100]] as const) if (v != null && (!Number.isInteger(v) || v < 100 || v > 2000)) e.push(`${k} entre ×1 e ×20.`);
@@ -132,7 +150,10 @@ export type CostLine = { category?: 'materia_prima' | 'mao_de_obra' | 'parceiros
 export type EconCostProfile = 'fornecimento' | 'instalacao' | 'implantacao';
 export type EconBasketInput = { netTargetBp?: number | null; paybackMonths?: number | null; priceCents?: number | null };
 export const profileOfLot = (lot: EconLot): EconCostProfile => lot === 'venda' ? 'fornecimento' : lot === 'instalacao' ? 'instalacao' : 'implantacao';
+export const usesScopedBaskets = (opp: { saleKind?: string | null; referencePricing?: boolean | null }) => opp.referencePricing != null && (opp.saleKind === 'licitacao' || opp.saleKind === 'venda_consultiva');
+export type EconScopedBasket = EconBasketInput & { termMonths?: number; receiveMonth?: number; fiscalDocId?: string | null };
 export type EconInput = {
+  scopedBaskets?: Partial<Record<DealKind, EconScopedBasket>>;
   pricingMode?: 'global' | 'item';
   baskets?: Partial<Record<EconCostProfile, EconBasketInput>>;
 
@@ -178,8 +199,10 @@ export function econInputErrors(i: EconInput) {
   for (const l of i.opex) if (l.kind && isOneTimeKind(l.kind)) e.push(`Custo mensal deve atender recorrência ou locação: ${l.description}.`);
   if (i.salePriceCents != null && (!Number.isInteger(i.salePriceCents) || i.salePriceCents < 0)) e.push('Preço da venda inválido.');
   if (i.fiscalYear != null && !(Number.isInteger(i.fiscalYear) && i.fiscalYear >= 2020 && i.fiscalYear <= 2100)) e.push('Vigência fiscal inválida.');
-  for (const [profile, basket] of Object.entries(i.baskets ?? {})) {
+  for (const [profile, basket] of Object.entries({ ...i.baskets, ...i.scopedBaskets })) {
     if (!basket) continue;
+    if ('termMonths' in basket && basket.termMonths != null && (!Number.isInteger(basket.termMonths) || Number(basket.termMonths) < 1 || Number(basket.termMonths) > 240)) e.push('Vigência de ' + profile + ' entre 1 e 240 meses.');
+    if ('receiveMonth' in basket && basket.receiveMonth != null && (!Number.isInteger(basket.receiveMonth) || Number(basket.receiveMonth) < 0 || Number(basket.receiveMonth) > 60)) e.push('Mês de recebimento de ' + profile + ' entre 0 e 60.');
     if (basket.paybackMonths != null && (!Number.isInteger(basket.paybackMonths) || basket.paybackMonths < 1 || basket.paybackMonths > 240)) e.push('Payback de ' + profile + ' entre 1 e 240 meses.');
     if (basket.priceCents != null && (!Number.isInteger(basket.priceCents) || basket.priceCents < 0)) e.push('Preço global inválido em ' + profile + '.');
   }
@@ -188,22 +211,31 @@ export function econInputErrors(i: EconInput) {
 
 /** Limites da empresa valem para o alvo geral e para cada cesta. */
 export function econTargetErrors(input: EconInput, settings: EconSettings): string[] {
-  const values = [['negociação', input.b2g?.netTargetBp], ...Object.entries(input.baskets ?? {}).map(([k, v]) => [k, v?.netTargetBp])] as [string, number | null | undefined][];
+  const values = [['negociação', input.b2g?.netTargetBp], ...Object.entries({ ...input.baskets, ...input.scopedBaskets }).map(([k, v]) => [k, v?.netTargetBp])] as [string, number | null | undefined][];
   return values.filter(([, value]) => value != null && (!Number.isInteger(value) || value < 0 || value >= 10000 || (settings.netMarginMinBp != null && value < settings.netMarginMinBp) || (settings.netMarginMaxBp != null && value > settings.netMarginMaxBp))).map(([name]) => 'A margem líquida esperada de ' + name + ' deve ficar dentro da faixa das Configurações.');
 }
 
 /** Prazo de recuperação solicitado, limitado ao setor e à projeção. */
-export function econPaybackLimit(input: EconInput, settings: EconSettings, publicSector: boolean): number {
-  return Math.max(1, Math.min(publicSector ? settings.paybackMaxPublic : settings.paybackMaxPrivate, input.termMonths, settings.horizonMaxMonths ?? input.termMonths));
+export function econPaybackLimit(input: Pick<EconInput, 'termMonths'>, settings: EconSettings, publicSector: boolean): number {
+  const term = input.termMonths;
+  const band = term < 24 ? 12 : term < 36 ? 24 : 36;
+  const configured = settings.paybackByTerm?.[band][publicSector ? 'public' : 'private']
+    ?? (publicSector ? settings.paybackMaxPublic : settings.paybackMaxPrivate);
+  return Math.max(1, Math.min(configured, term, settings.horizonMaxMonths ?? term));
 }
 export function econPaybackErrors(input: EconInput, settings: EconSettings, publicSector: boolean): string[] {
+  if (input.scopedBaskets) return Object.entries(input.scopedBaskets).flatMap(([kind, basket]) => {
+    if (!isMonthlyKind(kind as DealKind) || basket?.paybackMonths == null) return [];
+    const limit = econPaybackLimit({ termMonths: basket.termMonths ?? input.termMonths }, settings, publicSector);
+    return basket.paybackMonths > limit ? [`O payback de ${DEAL_KIND_LABELS[kind as DealKind]} deve ficar entre 1 e ${limit} meses.`] : [];
+  });
   const limit = econPaybackLimit(input, settings, publicSector);
   const requested = [input.mode === 'recorrente' ? input.paybackMonths : null, input.baskets?.implantacao?.paybackMonths];
   return requested.some((n) => n != null && (!Number.isInteger(n) || n < 1 || n > limit)) ? ['O prazo de recuperação deve ficar entre 1 e ' + limit + ' meses, respeitando o teto do setor ' + (publicSector ? 'público' : 'privado') + ' e a vigência.'] : [];
 }
 
 /** Item da oportunidade com a resolução fiscal do vínculo Filial + Documento + Item. doc null = sem regra (ressalva). */
-export type EconItem = { section?: number | null; id?: string; qtyMilli?: number; unit?: string; /** perfil de custo B2G (vazio = padrão pelo tipo) */ costProfile?: 'fornecimento' | 'implantacao' | 'instalacao' | null; priceDefined?: boolean; description: string; revenueCents: number; /** tipo de negociação; sem ele vale o tipo da viabilidade (pontual = venda, recorrente = recorrência) */ kind?: DealKind | null; doc: { id?: string; version?: number; name: string; percentBp: number; fixedCents: number; complete: boolean; /** natureza do documento (venda = NF-e de mercadoria; serviço; locação) */ fiscalKind?: string | null; /** (3.2) tributos crus do documento, base e por ano, para a vigência da simulação */ raw?: { taxes: FiscalTax[]; taxesByYear?: Record<string, FiscalTax[]> | null } } | null };
+export type EconItem = { basketKind?: DealKind | null; referenceUnitCents?: number | null; commercialCents?: number; section?: number | null; id?: string; qtyMilli?: number; unit?: string; /** perfil de custo B2G (vazio = padrão pelo tipo) */ costProfile?: 'fornecimento' | 'implantacao' | 'instalacao' | null; priceDefined?: boolean; description: string; revenueCents: number; /** tipo de negociação; sem ele vale o tipo da viabilidade (pontual = venda, recorrente = recorrência) */ kind?: DealKind | null; doc: { id?: string; version?: number; name: string; percentBp: number; fixedCents: number; complete: boolean; /** natureza do documento (venda = NF-e de mercadoria; serviço; locação) */ fiscalKind?: string | null; /** (3.2) tributos crus do documento, base e por ano, para a vigência da simulação */ raw?: { taxes: FiscalTax[]; taxesByYear?: Record<string, FiscalTax[]> | null } } | null };
 
 // ------------------------------------------------------------------ cálculo
 export const ECON_VERDICTS = ['viavel', 'abaixo_recomendado', 'fora_politica', 'abaixo_minimo', 'inviavel', 'sem_preco', 'abaixo_faixa', 'acima_faixa', 'aguardando_sugerido', 'sem_margem_liquida'] as const;
@@ -219,6 +251,7 @@ export type EconStatement = { revenue: number; tax: number; commission: number; 
 
 /** Célula de preço (FINANCE-3.0): ritmo (pagamento único ou mensal) × cesta fiscal (Produtos ou Serviços). */
 export type EconCell = {
+  basketKind?: DealKind; referenceCents?: number | null; referenceMarginPct?: number | null; allocationPending?: boolean; paybackLimit?: number;
   key: string; ritmo: 'unico' | 'mensal'; lot: EconLot; kinds: DealKind[]; items: number; revenueCents: number;
   doc: string | null; taxPct: number; pending: boolean;
   /** custo da célula: investimento (com contingência) e, na mensal, custo mensal protegido */
@@ -277,7 +310,7 @@ export type EconResult = {
   fixedTaxCents: number;
   /** I (investimento) e O (custo mensal) já com contingência; as bases e as contingências vêm separadas */
   initialCents: number; monthlyCostCents: number;
-  capexBaseCents: number; capexContingencyCents: number; serviceInvestmentCents?: number; serviceMonthlyCents?: number; serviceCostBp?: number; opexBaseCents: number; opexContingencyCents: number;
+  capexBaseCents: number; capexContingencyCents: number; serviceInvestmentCents?: number; serviceMonthlyCents?: number; serviceMonthlyLimited?: boolean; serviceCostBp?: number; opexBaseCents: number; opexContingencyCents: number;
   /** (v2) despesas variáveis em R$ de valor único (entrega, taxa fixa de venda): sem contingência; investimento total = I + E */
   variableFixedCents?: number; investmentCents?: number;
   /** N meses projetados (vigência limitada ao horizonte máximo) · Dalvo teto de payback · D payback do vendedor · d mês do recebimento */
@@ -440,8 +473,15 @@ export const monthlyTma = (st: Pick<EconSettings, 'tmaMonthlyBp' | 'tmaAnnualBp'
  *    inadimplência, tributos, comissão e custos; VPL e payback pela TMA (anual → mensal), TIR e ROI;
  * 4. decisão: preço mínimo, margem e payback; aprovação automática quando VPL > 0 e TIR > TMA, senão alçada.
  */
-export type FiscalArgs = { envelopes: FiscalEnvelope[]; branchId: string | null; today: string };
-export type EngineArgs = { input: EconInput; items: EconItem[]; settings: EconSettings; publicSector: boolean; model?: FinModel; fiscal?: FiscalArgs };
+export type BasketFiscalDoc = NonNullable<EconItem['doc']> & { id: string; fiscalKind: string | null };
+export const fiscalKindForBasket = (kind: DealKind) => kind === 'venda' ? 'venda' : kind === 'locacao' ? 'locacao' : 'servico';
+export function resolveBasketDoc(kind: DealKind, id: string | null | undefined, docs: readonly BasketFiscalDoc[]) {
+  const candidates = docs.filter((d) => d.fiscalKind === fiscalKindForBasket(kind));
+  return candidates.find((d) => d.id === id) ?? (id == null && candidates.length === 1 ? candidates[0]! : null);
+}
+
+export type FiscalArgs = { basketDocs?: BasketFiscalDoc[]; envelopes: FiscalEnvelope[]; branchId: string | null; today: string };
+export type EngineArgs = { serviceMonthlyLimitCents?: number; scenarioPriceCents?: number; input: EconInput; items: EconItem[]; settings: EconSettings; publicSector: boolean; model?: FinModel; fiscal?: FiscalArgs };
 
 /**
  * Aplica o envelope fiscal da vigência da simulação: cada documento fiscal usa os tributos cadastrados para o ano
@@ -483,9 +523,19 @@ export function applyFiscalEnvelope(args: EngineArgs): { args: EngineArgs; info:
 }
 
 export function financeEngine(args: EngineArgs): EconResult {
-  const target = args.input.b2g?.netTargetBp ?? args.settings.netMarginTargetBp;
+  const target = args.input.b2g?.netTargetBp ?? netMarginTargetForSector(args.settings, args.publicSector);
   const effective = { ...args, settings: { ...args.settings, netMarginTargetBp: target, overheadBp: args.input.b2g?.overheadBp ?? args.settings.overheadBp } };
-  const fx = applyFiscalEnvelope(effective);
+  const scoped = args.input.scopedBaskets;
+  const prepared = scoped ? DEAL_KINDS.flatMap((kind) => {
+    const basket = scoped[kind];
+    const products = args.items.filter((i) => (i.basketKind ?? i.kind) === kind);
+    if (!basket && !products.length && ![...args.input.capex, ...args.input.opex].some((l) => l.kind === kind)) return [];
+    const doc = resolveBasketDoc(kind, basket?.fiscalDocId, args.fiscal?.basketDocs ?? []);
+    // A linha sintética permite calcular custos sem produtos e tem peso zero no rateio.
+    return (products.length ? products : [{ description: DEAL_KIND_LABELS[kind], revenueCents: 0, doc: null }])
+      .map((i): EconItem => ({ ...i, kind, basketKind: products.length ? kind : null, commercialCents: i.revenueCents, revenueCents: 0, doc }));
+  }) : args.items;
+  const fx = applyFiscalEnvelope({ ...effective, items: prepared });
   let r0 = financeEngineCore(fx.args);
   const profiles = new Set(fx.args.items.map((i) => lotOfKind(i.kind ?? (fx.args.input.mode === 'pontual' ? 'venda' : 'recorrencia'))));
   const unmatched = fx.args.items.length > 0 && fx.args.input.capex.some((l) => l.kind && costLineTotal(l) > 0 && !profiles.has(lotOfKind(l.kind)));
@@ -522,6 +572,11 @@ export function applyNetMarginRule(r: EconResult, st: EconSettings): EconResult 
   return { ...r, decision, verdict, withinPolicy: ok, autoApproval: decision.autoApproval };
 }
 
+function serviceInferenceBase(capex: CostLine[], serviceItems: boolean) {
+  return capex.filter((l) => !isVariableFixed(l.impact) && (l.kind ? l.kind !== 'venda' : serviceItems))
+    .reduce((total, line) => total + costLineTotal(line), 0);
+}
+
 function financeEngineCore(args0: EngineArgs): EconResult {
 
   const inp0 = args0.input;
@@ -533,9 +588,9 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   const top = new Map<EconLot, NonNullable<EconItem['doc']>>();
   for (const i of args0.items) { const l = lotOfItem(i), d = i.doc; if (d?.complete && better(d, top.get(l))) top.set(l, d); }
   const lotOf = new Map<EconItem, EconLot>();
-  const items = args0.items.map((i) => { const it = { ...i, kind: kindOf(i), doc: top.get(lotOfItem(i)) ?? i.doc }; lotOf.set(it, lotOfItem(i)); return it; });
+  const items = args0.items.map((i) => { const it = { ...i, kind: kindOf(i), doc: inp0.scopedBaskets ? i.doc : top.get(lotOfItem(i)) ?? i.doc }; lotOf.set(it, lotOfItem(i)); return it; });
   const inherited = args0.items.filter((i) => !i.doc?.complete && top.has(lotOfItem(i))).length;
-  const extraWarnings = inherited ? [`${inherited} produto(s) sem documento fiscal próprio usam o documento de maior tributo da sua cesta.`] : [];
+  const extraWarnings = inherited && !inp0.scopedBaskets ? [`${inherited} produto(s) sem documento fiscal próprio usam o documento de maior tributo da sua cesta.`] : [];
   const args: EngineArgs = { ...args0, items };
   const st = args.settings;
   const N = Math.min(inp0.termMonths, st.horizonMaxMonths ?? inp0.termMonths);
@@ -543,11 +598,16 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   // células: ritmo × cesta
   type Cell = { key: string; ritmo: 'unico' | 'mensal'; lot: EconLot; items: EconItem[] };
   const cells: Cell[] = [];
-  for (const ritmo of ['unico', 'mensal'] as const) for (const lot of ECON_LOTS) {
+  const scoped = inp0.scopedBaskets;
+  if (scoped) for (const kind of DEAL_KINDS) {
+    const its = items.filter((i) => i.kind === kind);
+    if (its.length) cells.push({ key: kind, ritmo: isMonthlyKind(kind) ? 'mensal' : 'unico', lot: lotOfKind(kind), items: its });
+  }
+  else for (const ritmo of ['unico', 'mensal'] as const) for (const lot of ECON_LOTS) {
     const its = items.filter((i) => (isOneTimeKind(i.kind!) ? 'unico' : 'mensal') === ritmo && lotOf.get(i) === lot);
     if (its.length) cells.push({ key: `${ritmo}:${lot}`, ritmo, lot, items: its });
   }
-  const evalAt = (a: EngineArgs, price: number | null) => financeEngineDetailed({ ...a, input: { ...a.input, priceCents: price, salePriceCents: null } }).result;
+  const evalAt = (a: EngineArgs, price: number | null) => financeEngineDetailedCore({ ...a, input: { ...a.input, priceCents: price, salePriceCents: null } }).result;
 
   // sem produtos: uma parte só, com todos os custos
   if (!cells.length) {
@@ -565,6 +625,11 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   // custos de cada célula: cesta do investimento (Produtos / Serviços); sem cesta = comum, rateado pela receita do contrato
   const rev = (c: Cell) => c.items.reduce((t, i) => t + Math.max(0, i.revenueCents), 0);
   const weightOf = (cs: Cell[]) => {
+    if (scoped) {
+      const counts = cs.map((c) => c.items.filter((i) => i.basketKind != null).length);
+      const total = counts.reduce((sum, count) => sum + count, 0);
+      return counts.map((count) => total ? count / total : 1 / cs.length);
+    }
     const w = cs.map((c) => (c.ritmo === 'unico' ? rev(c) : rev(c) * Math.max(1, N)));
     const tot = w.reduce((t, x) => t + x, 0);
     return tot > 0 ? w.map((x) => x / tot) : cs.map((c) => c.items.length / cs.reduce((t, x) => t + x.items.length, 0));
@@ -579,7 +644,13 @@ function financeEngineCore(args0: EngineArgs): EconResult {
     targets.forEach((c, k) => into.get(c.key)!.push(...lines.map((l) => split(l, w[k]!)).filter((l) => l.unitCents > 0)));
     return true;
   };
-  for (const lot of ECON_LOTS) {
+  if (scoped) {
+    for (const cell of cells) {
+      capex.set(cell.key, inp0.capex.filter((l) => l.kind === cell.key));
+      opex.set(cell.key, inp0.opex.filter((l) => l.kind === cell.key));
+    }
+  }
+  else for (const lot of ECON_LOTS) {
     const lines = inp0.capex.filter((l) => l.kind && lotOfKind(l.kind) === lot);
     if (!lines.length) continue;
     if (!spread(lines, cells.filter((c) => c.lot === lot), capex)) warnings.push(`${lines.length} investimento(s) da cesta ${ECON_LOT_LABELS[lot]} sem produto correspondente. Corrija a cesta: esses custos não foram rateados entre outros perfis.`);
@@ -587,7 +658,7 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   spread(inp0.capex.filter((l) => !l.kind), cells, capex);
   const monthly = cells.filter((c) => c.ritmo === 'mensal');
   if (monthly.length) {
-    for (const lot of ECON_LOTS) {
+    if (!scoped) for (const lot of ECON_LOTS) {
       const lines = inp0.opex.filter((l) => l.kind && lotOfKind(l.kind) === lot);
       if (lines.length && !spread(lines, monthly.filter((c) => c.lot === lot), opex)) warnings.push(`Custo mensal sem produto no mesmo perfil: ${ECON_LOT_LABELS[lot]}.`);
     }
@@ -595,11 +666,33 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   } else if (inp0.opex.length) warnings.push('Sem produto mensal: os custos mensais não entram no cálculo (use o investimento inicial).');
   const wAll = weightOf(cells);
   // despesas fixas rateadas não incidem no Fornecimento (venda pura): não há estrutura de serviço para só vender
-  const basketOf = (c: Cell) => inp0.baskets?.[profileOfLot(c.lot)];
-  const parts = cells.map((c, k) => ({
+  const basketOf = (c: Cell): EconScopedBasket | undefined => scoped ? scoped[c.key as DealKind] : inp0.baskets?.[profileOfLot(c.lot)];
+  const serviceLimits = new Map<string, number>();
+  if (monthly.length > 1 && !inp0.atProposed && !inp0.investmentOutOfPrice) {
+    const amounts = monthly.map((cell) => (basketOf(cell)?.netTargetBp ?? st.netMarginTargetBp) == null ? 0
+      : serviceInvestmentExtra(serviceInferenceBase(capex.get(cell.key)!, true), st.serviceCostBp));
+    const total = amounts.reduce((sum, cents) => sum + cents, 0);
+    if (total > SERVICE_MONTHLY_CAP_CENTS) {
+      let cumulative = 0;
+      let allocated = 0;
+      monthly.forEach((cell, index) => {
+        cumulative += amounts[index]!;
+        const next = Math.round(SERVICE_MONTHLY_CAP_CENTS * cumulative / total);
+        serviceLimits.set(cell.key, next - allocated);
+        allocated = next;
+      });
+    }
+  }
+  const parts = cells.map((c, k) => {
+    const basket = basketOf(c);
+    const termMonths = basket?.termMonths ?? inp0.termMonths;
+    const limit = scoped && c.ritmo === 'mensal' ? econPaybackLimit({ termMonths }, st, args.publicSector) : null;
+    return ({
     cell: c,
-    args: { ...args, settings: { ...args.settings, netMarginTargetBp: basketOf(c)?.netTargetBp ?? args.settings.netMarginTargetBp, ...(c.lot === 'venda' && args.settings.overheadBp != null ? { overheadBp: 0 } : {}) }, items: c.items, input: { ...inp0, paybackMonths: basketOf(c)?.paybackMonths ?? inp0.paybackMonths, mode: c.ritmo === 'unico' ? 'pontual' as const : 'recorrente' as const, capex: capex.get(c.key)!, opex: c.ritmo === 'mensal' ? opex.get(c.key)! : [], extraInitialCents: Math.round(inp0.extraInitialCents * wAll[k]!), priceCents: null, salePriceCents: null } },
-  }));
+    args: { ...args, serviceMonthlyLimitCents: serviceLimits.get(c.key), settings: { ...args.settings, netMarginTargetBp: basket?.netTargetBp ?? args.settings.netMarginTargetBp, ...(c.lot === 'venda' && args.settings.overheadBp != null ? { overheadBp: 0 } : {}) }, items: c.items, input: { ...inp0, termMonths, receiveMonth: basket?.receiveMonth ?? inp0.receiveMonth, paybackMonths: basket?.paybackMonths ?? (scoped ? null : inp0.paybackMonths), mode: c.ritmo === 'unico' ? 'pontual' as const : 'recorrente' as const, capex: capex.get(c.key)!, opex: c.ritmo === 'mensal' ? opex.get(c.key)! : [], extraInitialCents: Math.round(inp0.extraInitialCents * wAll[k]!), priceCents: null, salePriceCents: null } },
+    limit,
+    });
+  });
 
   // preço sugerido de cada célula (markup na margem escolhida) e o mínimo (no piso)
   const pre = parts.map((p) => evalAt(p.args, null));
@@ -611,11 +704,11 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   const askU = hasU ? (hasM ? inp0.salePriceCents ?? null : inp0.priceCents) : null;
   const askM = hasM ? inp0.priceCents : null;
   // Zero nas linhas comerciais não define o preço da viabilidade. Zero informado na cesta continua explícito.
-  const propU = askU ?? (revR('unico') || null);
-  const propM = askM ?? (revR('mensal') || null);
+  const propU = scoped ? hasM ? null : args.scenarioPriceCents ?? null : askU ?? (revR('unico') || null);
+  const propM = scoped ? hasM ? args.scenarioPriceCents ?? null : null : askM ?? (revR('mensal') || null);
   const proposedCell = (c: Cell) => basketOf(c)?.priceCents != null || (c.ritmo === 'unico' ? propU : propM) != null;
   const anyProposed = cells.some(proposedCell);
-  const source: EconDecision['source'] = askU != null || askM != null || cells.some((c) => basketOf(c)?.priceCents != null) ? 'informado' : anyProposed ? 'itens' : 'motor';
+  const source: EconDecision['source'] = args.scenarioPriceCents != null || (!scoped && (askU != null || askM != null)) || cells.some((c) => basketOf(c)?.priceCents != null) ? 'informado' : anyProposed ? 'itens' : 'motor';
   const share = (r: 'unico' | 'mensal', total: number | null) => {
     const idx = parts.map((p, k) => (p.cell.ritmo === r ? k : -1)).filter((k) => k >= 0);
     const base = idx.map((k) => (revR(r) > 0 ? rev(parts[k]!.cell) : sugOf(k) ?? 0));
@@ -625,9 +718,13 @@ function financeEngineCore(args0: EngineArgs): EconResult {
     return out;
   };
   const shU = share('unico', propU), shM = share('mensal', propM);
-  const P = anyProposed ? parts.map((p, k) => evalAt(p.args, basketOf(p.cell)?.priceCents ?? (p.cell.ritmo === 'unico' ? shU : shM).get(k) ?? null)) : null;
+  const P = anyProposed ? parts.map((p, k) => {
+    const scenario = scoped && args.scenarioPriceCents != null && p.cell.ritmo === (hasM ? 'mensal' : 'unico');
+    const distributed = (p.cell.ritmo === 'unico' ? shU : shM).get(k) ?? null;
+    return evalAt(p.args, scenario ? distributed : basketOf(p.cell)?.priceCents ?? distributed);
+  }) : null;
 
-  if (cells.length === 1) {
+  if (cells.length === 1 && !scoped) {
     if (inp0.atProposed && P) { const r = finalize(P[0]!, P[0]!, source, warnings); r.suggestedCents = S[0]!.priceCents; r.lots = lotsOf([P[0]!]); return r; }
     const r = finalize(S[0]!, proposedCell(cells[0]!) ? P?.[0] ?? null : null, source, warnings);
     r.lots = lotsOf([S[0]!]);
@@ -636,8 +733,9 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   const sum = (r: 'unico' | 'mensal', xs: (number | null | undefined)[]) => { const v = xs.filter((_, k) => parts[k]!.cell.ritmo === r); return v.length && v.every((x) => x != null) ? (v as number[]).reduce((t, x) => t + x, 0) : null; };
   const proposedU = P && hasU ? sum('unico', P.map((p) => p.priceCents)) : null;
   const proposedM = P && hasM ? sum('mensal', P.map((p) => p.priceCents)) : null;
-  const comb = combineParts(parts.map((p) => p.cell), S, N, warnings);
-  const combP = P ? combineParts(parts.map((p) => p.cell), P, N, warnings) : null;
+  const projection = scoped ? Math.max(...S.map((r) => r.term.N)) : N;
+  const comb = S.length === 1 ? { ...S[0]! } : combineParts(cells, S, projection, warnings, !!scoped);
+  const combP = P ? P.length === 1 ? P[0]! : combineParts(cells, P, projection, warnings, !!scoped) : null;
   const sugU = sum('unico', pre.map((x) => x.suggestedCents)), sugM = sum('mensal', pre.map((x) => x.suggestedCents));
   const minU = sum('unico', pre.map((x) => x.suggestedMinCents)), minM = sum('mensal', pre.map((x) => x.suggestedMinCents));
   const main = hasM ? 'mensal' : 'unico';
@@ -651,14 +749,23 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   r.priceCents = atP ? combP!.priceCents : comb.priceCents;
   if (combP) r.decision = { ...r.decision!, priceCents: main === 'mensal' ? proposedM : proposedU, oneTimeCents: hasM && hasU ? proposedU : null };
   r.lots = lotsOf(S);
+  if (scoped && cells.some((c) => c.items.some((i) => !i.doc?.complete))) r.withReservations = true;
   const revK = (k: DealKind) => items.filter((i) => i.kind === k).reduce((t, i) => t + Math.max(0, i.revenueCents), 0);
   r.deal = {
     cells: parts.map((p, k) => {
+      const kind = scoped ? p.cell.key as DealKind : undefined;
+      const products = kind ? args0.items.filter((i) => i.basketKind === kind) : [];
+      const referenceCents = products.length && products.every((i) => i.referenceUnitCents != null)
+        ? products.reduce((sum, i) => sum + Math.round((i.qtyMilli ?? 1000) * i.referenceUnitCents! / 1000), 0) : null;
+      const reference = referenceCents == null ? null : evalAt(p.args, referenceCents);
+      const commercialTotal = products.reduce((sum, i) => sum + (i.commercialCents ?? 0), 0);
       const x = S[k]!, D = x.rates.bMarkup != null ? x.rates.bMarkup - x.rates.m : null;
       const cost = x.mode === 'recorrente' ? Math.round((x.investmentCents ?? 0) / Math.max(1, x.term.D) + x.monthlyCostCents) : x.investmentCents ?? 0;
       return {
+        ...(kind ? { basketKind: kind, referenceCents, referenceMarginPct: reference ? contractMargins(reference)?.netPct ?? reference.kpi?.margins?.netPct ?? null : null,
+          allocationPending: commercialTotal > 0 && (x.suggestedCents == null || commercialTotal > x.suggestedCents), paybackLimit: p.limit ?? undefined } : {}),
         key: p.cell.key, ritmo: p.cell.ritmo, lot: p.cell.lot, kinds: DEAL_KINDS.filter((kk) => p.cell.items.some((i) => i.kind === kk)), items: p.cell.items.length, revenueCents: rev(p.cell),
-        doc: x.lots?.[0]?.doc ?? null, taxPct: x.rates.a * 100, pending: x.withReservations, investmentCents: x.investmentCents ?? 0, monthlyCostCents: x.monthlyCostCents, costCents: cost, divisor: D,
+        doc: x.lots?.[0]?.doc ?? null, taxPct: x.rates.a * 100, pending: kind ? p.cell.items.some((item) => !item.doc?.complete) : x.withReservations, investmentCents: x.investmentCents ?? 0, monthlyCostCents: x.monthlyCostCents, costCents: cost, divisor: D,
         suggestedCents: x.suggestedCents ?? null, minCents: x.suggestedMinCents ?? null, proposedCents: P && proposedCell(p.cell) ? P[k]!.priceCents : null, marginPct: x.kpi?.marginPct ?? null, result: x, costInput: { capex: p.args.input.capex, opex: p.args.input.opex, extraInitialCents: p.args.input.extraInitialCents }, proposedResult: P && proposedCell(p.cell) ? P[k]! : null,
       };
     }),
@@ -670,8 +777,13 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   return r;
 }
 
-export type EconBasketView = { profile: EconCostProfile; lot: EconLot; kinds: DealKind[]; result: EconResult; evaluation: EconResult; costInput: Pick<EconInput, 'capex' | 'opex' | 'extraInitialCents'> };
+export type EconBasketView = { cell?: EconCell; profile: EconCostProfile; lot: EconLot; kinds: DealKind[]; result: EconResult; evaluation: EconResult; costInput: Pick<EconInput, 'capex' | 'opex' | 'extraInitialCents'> };
 export function econBasketViews(input: EconInput, items: EconItem[], settings: EconSettings, result: EconResult): EconBasketView[] {
+  if (input.scopedBaskets) return (result.deal?.cells ?? []).map((cell) => {
+    const proposed = cell.proposedResult ?? null;
+    const view = applyNetMarginRule(finalize(cell.result, proposed, proposed ? 'informado' : 'motor', []), settings);
+    return { cell, profile: profileOfLot(cell.lot), lot: cell.lot, kinds: cell.kinds, costInput: cell.costInput ?? input, result: view, evaluation: proposed ? { ...proposed, decision: view.decision, verdict: view.verdict, withinPolicy: view.withinPolicy, suggestedCents: cell.result.suggestedCents, paybackComparison: cell.result.paybackComparison } : view };
+  });
   const profiles = [...new Set(items.map((i) => lotOfKind(i.kind ?? (input.mode === 'pontual' ? 'venda' : 'recorrencia'))))];
   return profiles.flatMap((lot) => {
     const cell = result.deal?.cells.find((c) => c.lot === lot);
@@ -719,7 +831,7 @@ function finalize(r: EconResult, p: EconResult | null, source: EconDecision['sou
  * Junta as células num resultado só: fluxos somados (VPL, TIR, payback da negociação), margens sobre a mesma base
  * (mês na mensal, valor único na única), investimentos e custos somados; decisão = a mais restritiva das partes.
  */
-function combineParts(cells: { ritmo: 'unico' | 'mensal' }[], parts: EconResult[], N: number, warnings: string[]): EconResult {
+function combineParts(cells: { ritmo: 'unico' | 'mensal' }[], parts: EconResult[], N: number, warnings: string[], scoped = false): EconResult {
   const base = parts.find((_, k) => cells[k]!.ritmo === 'mensal') ?? parts[0]!;
   const hasM = cells.some((c) => c.ritmo === 'mensal');
   const len = Math.max(...parts.map((p) => p.cashflow.length));
@@ -733,7 +845,9 @@ function combineParts(cells: { ritmo: 'unico' | 'mensal' }[], parts: EconResult[
   const ir = priced ? irrOf(flows) : null;
   const inv = parts.reduce((t, p) => t + (p.investmentCents ?? 0), 0);
   const Dalvo = base.term.Dalvo;
-  const paybackOk = !priced ? null : hasM ? inv === 0 || (pb != null && pb <= Dalvo) : null;
+  const paybackOk = !priced || !hasM ? null : scoped
+    ? parts.every((part, i) => cells[i]!.ritmo === 'unico' || part.paybackOk === true)
+    : inv === 0 || (pb != null && pb <= Dalvo);
   const order: EconVerdict[] = ['inviavel', 'sem_preco', 'abaixo_minimo', 'fora_politica', 'abaixo_recomendado', 'viavel'];
   let verdict = order[Math.min(...parts.map((p) => order.indexOf(p.verdict === 'fora_politica' ? 'viavel' : p.verdict)))]!;
   if ((verdict === 'viavel' || verdict === 'abaixo_recomendado') && paybackOk === false) verdict = 'fora_politica';
@@ -771,7 +885,7 @@ function combineParts(cells: { ritmo: 'unico' | 'mensal' }[], parts: EconResult[
     rates: { ...base.rates, a: revB > 0 ? (add('tax') ?? 0) / revB : base.rates.a },
     fixedTaxCents: parts.reduce((t, p) => t + p.fixedTaxCents, 0),
     initialCents: parts.reduce((t, p) => t + p.initialCents, 0), monthlyCostCents: monthParts.reduce((t, p) => t + p.monthlyCostCents, 0),
-    capexBaseCents: parts.reduce((t, p) => t + p.capexBaseCents, 0), capexContingencyCents: parts.reduce((t, p) => t + p.capexContingencyCents, 0), serviceInvestmentCents: parts.reduce((t, p) => t + (p.serviceInvestmentCents ?? 0), 0), serviceMonthlyCents: parts.reduce((t, p) => t + (p.serviceMonthlyCents ?? 0), 0),
+    capexBaseCents: parts.reduce((t, p) => t + p.capexBaseCents, 0), capexContingencyCents: parts.reduce((t, p) => t + p.capexContingencyCents, 0), serviceInvestmentCents: parts.reduce((t, p) => t + (p.serviceInvestmentCents ?? 0), 0), serviceMonthlyCents: parts.reduce((t, p) => t + (p.serviceMonthlyCents ?? 0), 0), serviceMonthlyLimited: parts.some((p) => p.serviceMonthlyLimited),
     opexBaseCents: monthParts.reduce((t, p) => t + p.opexBaseCents, 0), opexContingencyCents: monthParts.reduce((t, p) => t + p.opexContingencyCents, 0),
     variableFixedCents: parts.reduce((t, p) => t + (p.variableFixedCents ?? 0), 0), investmentCents: inv,
     term: { ...base.term, N: hasM ? N : 0 },
@@ -807,10 +921,15 @@ function combineParts(cells: { ritmo: 'unico' | 'mensal' }[], parts: EconResult[
 
 /** O motor com o que o Financial Studio mostra: as variáveis de entrada (com o preço avaliado) e a execução do modelo. */
 type NetPricingPlan = { netTargetPriceCents: number | null; priceCents: number | null; contribution: number; minimum: number; maximum: number | null; recommendation: EconRecommendation | null };
-export function financeEngineDetailed(args: EngineArgs, pricing?: NetPricingPlan | false): { result: EconResult; base: FinBase; run: ModelRun; model: FinModel } {
+export function financeEngineDetailed(args: EngineArgs, pricing?: NetPricingPlan | false) {
+  const target = args.input.b2g?.netTargetBp ?? netMarginTargetForSector(args.settings, args.publicSector);
+  return financeEngineDetailedCore({ ...args, settings: { ...args.settings, netMarginTargetBp: target } }, pricing);
+}
+
+function financeEngineDetailedCore(args: EngineArgs, pricing?: NetPricingPlan | false): { result: EconResult; base: FinBase; run: ModelRun; model: FinModel } {
   // O preço busca a margem líquida do contrato; o payback informado é o prazo máximo de retorno.
   if (pricing === undefined && args.settings.netMarginTargetBp != null && !args.input.investmentOutOfPrice && !args.input.atProposed && !args.input.skipRecommendation) {
-    const probe = financeEngineDetailed(args, false);
+    const probe = financeEngineDetailedCore(args, false);
     const recommendation = probe.result.recommendation ?? null;
     const netTargetPriceCents = recommendation?.priceCents ?? null;
     let price = netTargetPriceCents;
@@ -837,7 +956,7 @@ export function financeEngineDetailed(args: EngineArgs, pricing?: NetPricingPlan
       const mc = run.values.margem_contribuicao_pct;
       return typeof mc === 'number' && Number.isFinite(mc) ? mc : 0;
     };
-    return financeEngineDetailed(args, { netTargetPriceCents, priceCents: price, contribution: contributionAt(price), minimum: contributionAt(recommendation?.range?.min.priceCents), maximum: recommendation?.range?.max.priceCents != null ? contributionAt(recommendation.range.max.priceCents) : null, recommendation: recommendation ? { ...recommendation, contributionPct: price != null ? contributionAt(price) * 100 : null } : null });
+    return financeEngineDetailedCore(args, { netTargetPriceCents, priceCents: price, contribution: contributionAt(price), minimum: contributionAt(recommendation?.range?.min.priceCents), maximum: recommendation?.range?.max.priceCents != null ? contributionAt(recommendation.range.max.priceCents) : null, recommendation: recommendation ? { ...recommendation, contributionPct: price != null ? contributionAt(price) * 100 : null } : null });
   }
   const targetPricing = pricing || null;
   const { input: inp, settings: st, publicSector } = args;
@@ -850,12 +969,13 @@ export function financeEngineDetailed(args: EngineArgs, pricing?: NetPricingPlan
   const E = inp.capex.filter((l) => isVariableFixed(l.impact)).reduce((s, l) => s + costLineTotal(l), 0) + inp.extraInitialCents;
   const opexBase = rec ? inp.opex.reduce((s, l) => s + costLineTotal(l), 0) : 0;
   const serviceItems = args.items.length > 0 && args.items.every((i) => (i.kind ?? (rec ? 'recorrencia' : 'venda')) !== 'venda');
-  const serviceBase = inp.capex.filter((l) => !isVariableFixed(l.impact) && (l.kind ? l.kind !== 'venda' : serviceItems)).reduce((t, l) => t + costLineTotal(l), 0);
+  const serviceBase = serviceInferenceBase(inp.capex, serviceItems);
   const serviceExtra = inp.atProposed || inp.investmentOutOfPrice ? 0 : serviceInvestmentExtra(serviceBase, st.serviceCostBp);
   // Sem alvo líquido, mantém a compatibilidade do motor histórico.
   const monthlyService = rec && st.netMarginTargetBp != null;
   const serviceInvestmentCents = monthlyService ? 0 : serviceExtra;
-  const serviceMonthlyCents = monthlyService ? serviceExtra : 0;
+  const serviceMonthlyCents = monthlyService ? Math.min(serviceExtra, args.serviceMonthlyLimitCents ?? SERVICE_MONTHLY_CAP_CENTS) : 0;
+  const serviceMonthlyLimited = monthlyService && serviceMonthlyCents < serviceExtra;
   const invEstimate = capexBase * (1 + bp(st.contingencyCapexBp)) + serviceInvestmentCents + E; // só para os avisos de prazo
   if (!rec && inp.opex.length) warnings.push('Venda pontual: custos mensais não entram no cálculo (use o investimento inicial).');
   // tributos por lote: em cada lote (Venda / Serviço) vale o documento fiscal de maior tributo entre os produtos do lote;
@@ -897,7 +1017,9 @@ export function financeEngineDetailed(args: EngineArgs, pricing?: NetPricingPlan
   const mAsk = inp.marginTargetBp != null ? bp(inp.marginTargetBp) : bp(st.marginSuggestedBp ?? st.marginTargetBp);
   const m = targetPricing ? targetPricing.contribution : clamp(mAsk, mMin, mMax ?? 1);
   if (!targetPricing && inp.marginTargetBp != null && m !== mAsk) warnings.push(`Margem pedida (${(mAsk * 100).toLocaleString('pt-BR')}%) fora dos limites da Direção: ajustada para ${(m * 100).toLocaleString('pt-BR')}%.`);
-  const Dalvo = publicSector ? st.paybackMaxPublic : st.paybackMaxPrivate;
+  const Dalvo = rec && (st.paybackByTerm || inp.scopedBaskets)
+    ? econPaybackLimit(inp, st, publicSector)
+    : publicSector ? st.paybackMaxPublic : st.paybackMaxPrivate;
   const horizon = st.horizonMaxMonths ?? null;
   const N = rec ? Math.min(inp.termMonths, horizon ?? inp.termMonths) : 0;
   if (rec && horizon != null && inp.termMonths > horizon) warnings.push(`Vigência de ${inp.termMonths} meses acima do prazo máximo de previsão: a projeção vai até ${horizon} meses.`);
@@ -1072,7 +1194,7 @@ export function financeEngineDetailed(args: EngineArgs, pricing?: NetPricingPlan
     mode: inp.mode, publicSector, revenueCents: revenue, priceCents: round(P), priceSource,
     rates: { a, c, g, m, r, b, glosa, badDebt, bMarkup: bMk, mMin, mMax, inflationMonthly: inflM, tmaAnnual: st.tmaAnnualBp != null ? bp(st.tmaAnnualBp) : null },
     fixedTaxCents: F, initialCents: Math.round(I), monthlyCostCents: Math.round(O),
-    capexBaseCents: capexBase, capexContingencyCents: Math.round(capexCont), serviceInvestmentCents, serviceMonthlyCents, serviceCostBp: st.serviceCostBp ?? SERVICE_INVESTMENT_BP, opexBaseCents: opexBase, opexContingencyCents: Math.round(opexCont),
+    capexBaseCents: capexBase, capexContingencyCents: Math.round(capexCont), serviceInvestmentCents, serviceMonthlyCents, serviceMonthlyLimited, serviceCostBp: st.serviceCostBp ?? SERVICE_INVESTMENT_BP, opexBaseCents: opexBase, opexContingencyCents: Math.round(opexCont),
     variableFixedCents: E, investmentCents: Math.round(Inv),
     term: { N, Dalvo, D, d, termMonths: inp.termMonths, horizon, paybackAsked: pbAsk }, items, lots: lotsOut,
     floor: { cashCents: roundUp(cash), economicCents: roundUp(eco), minCents: roundUp(minP) },
@@ -1313,6 +1435,13 @@ function marginAt(r: EconResult, P: number) {
   return ((r.mode === 'pontual' ? contribution - r.initialCents : contribution) / P) * 100;
 }
 
+function monthlyInferenceMemory(r: EconResult, fmt: (c: number) => string): string {
+  if (!r.serviceMonthlyCents && !r.serviceMonthlyLimited) return '';
+  const rate = ((r.serviceCostBp ?? SERVICE_INVESTMENT_BP) / 100).toLocaleString('pt-BR');
+  const cap = r.serviceMonthlyLimited ? ', com teto mensal de ' + fmt(SERVICE_MONTHLY_CAP_CENTS) + ' aplicado' : '';
+  return ` + inferência custo de serviço (${rate}% da base${cap}) ${fmt(r.serviceMonthlyCents ?? 0)}/mês`;
+}
+
 /**
  * Memória de cálculo do resultado salvo, em passos (entradas → preço → comparativo histórico → fluxo de caixa → decisão),
  * com cada fórmula e os números que entraram nela. Só lê o resultado: nada é recalculado na regra, e a mesma função
@@ -1339,7 +1468,7 @@ export function econMemory(r: EconResult, fmt: (c: number) => string, opts: Memo
     rows: [
       { label: 'Investimento inicial (I)', formula: r.capexContingencyCents || r.serviceInvestmentCents ? `${money(r.capexBaseCents)} + contingência ${money(r.capexContingencyCents)}${r.serviceInvestmentCents ? ` + inferência custo de serviço (${((r.serviceCostBp ?? SERVICE_INVESTMENT_BP) / 100).toLocaleString('pt-BR')}%) ${money(r.serviceInvestmentCents)}` : ''}` : 'materiais, equipamentos e serviços de valor único', value: money(I), strong: true },
       ...(E ? [{ label: 'Despesas variáveis em R$ (E)', formula: 'despesa de entrega e taxa fixa de venda, sem contingência', value: money(E) }] : []),
-      ...(rec ? [{ label: 'Custos mensais (O)', formula: `${money(r.opexBaseCents)} + contingência ${money(r.opexContingencyCents)}${r.serviceMonthlyCents ? ` + inferência custo de serviço (${((r.serviceCostBp ?? SERVICE_INVESTMENT_BP) / 100).toLocaleString('pt-BR')}%) ${money(r.serviceMonthlyCents)}/mês` : ''}`, value: money(O), strong: true }] : []),
+      ...(rec ? [{ label: 'Custos mensais (O)', formula: `${money(r.opexBaseCents)} + contingência ${money(r.opexContingencyCents)}${monthlyInferenceMemory(r, fmt)}`, value: money(O), strong: true }] : []),
       { label: 'Tributos sobre o preço (a)', formula: r.items.length ? `maior documento de cada lote, pelo peso na receita: ${taxParts}` : 'sem produtos', value: pc(a * 100) },
       ...(r.fiscal ? [
         { label: `Vigência fiscal ${r.fiscal.year} (${r.fiscal.regime === 'reforma' ? 'Reforma Tributária' : 'regime atual'})`, formula: r.fiscal.docs?.length ? r.fiscal.docs.map((x) => `${x.name}: ${pc(x.percentBp / 100)}${x.fromYear != null ? ` (tributos de ${x.fromYear})` : ' (cadastro atual)'}`).join(' · ') : 'sem documento fiscal nos produtos', value: 'na carga da nota' },
@@ -1461,7 +1590,7 @@ function econMemoryV1(r: EconResult, fmt: (c: number) => string, opts: MemoryOpt
     key: 'entradas', title: 'Entradas', desc: 'Custos da oportunidade, tributos dos documentos fiscais e parâmetros vigentes do motor.',
     rows: [
       { label: 'Investimento inicial (I)', formula: r.capexContingencyCents || r.serviceInvestmentCents ? `${money(capexBase)} + contingência ${money(r.capexContingencyCents)}${r.serviceInvestmentCents ? ` + inferência custo de serviço (${((r.serviceCostBp ?? SERVICE_INVESTMENT_BP) / 100).toLocaleString('pt-BR')}%) ${money(r.serviceInvestmentCents)}` : ''}` : undefined, value: money(I), strong: true },
-      ...(rec ? [{ label: 'Custos mensais (O)', formula: `${money(opexBase)} + contingência ${money(r.opexContingencyCents)}${r.serviceMonthlyCents ? ` + inferência custo de serviço (${((r.serviceCostBp ?? SERVICE_INVESTMENT_BP) / 100).toLocaleString('pt-BR')}%) ${money(r.serviceMonthlyCents)}/mês` : ''}`, value: money(O), strong: true }] : []),
+      ...(rec ? [{ label: 'Custos mensais (O)', formula: `${money(opexBase)} + contingência ${money(r.opexContingencyCents)}${monthlyInferenceMemory(r, fmt)}`, value: money(O), strong: true }] : []),
       { label: 'Tributos sobre o preço (a)', formula: r.items.length ? `maior documento de cada lote, pelo peso na receita: ${taxParts}` : 'sem produtos', value: pc(a * 100) },
       ...(F ? [{ label: 'Tributo fixo por fatura (F)', value: money(F) }] : []),
       { label: 'Comissão (c)', value: pc(c * 100) },

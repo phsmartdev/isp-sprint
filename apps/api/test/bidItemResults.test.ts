@@ -17,9 +17,9 @@ afterAll(async () => ctx.close());
 async function newOpp(saleKind: string) {
   const lk = ok(await lucas.get('/meta/lookups')).json();
   const p = lk.pipelines.find((x: { key: string }) => x.key === 'empresarial');
-  return ok(await lucas.post('/opportunities', { newContact: { name: `Órgão Preço ${Date.now().toString(36)}`, segment: 'governamental' }, pipelineId: p.id, saleKind, branchId: lk.branches[0].id, ...(saleKind === 'licitacao' ? { custom: { tipo_disputa: 'Aberta', lance_inicial: 1000, lance_minimo: 800, orgao_contratante: 'Prefeitura Fictícia' } } : {}) }), 201).json();
+  return ok(await lucas.post('/opportunities', { newContact: { name: `Órgão Preço ${Date.now().toString(36)}`, segment: 'governamental' }, pipelineId: p.id, saleKind, referencePricing: true, branchId: lk.branches[0].id, ...(saleKind === 'licitacao' ? { custom: { tipo_disputa: 'Aberta', lance_inicial: 1000, lance_minimo: 800, orgao_contratante: 'Prefeitura Fictícia' } } : {}) }), 201).json();
 }
-const item = (description: string, bidUnitCents: number | null) => ({ description, unit: 'un', qtyMilli: 10_000, unitCents: 15_000, bidUnitCents });
+const item = (description: string, bidUnitCents: number | null) => ({ description, unit: 'un', qtyMilli: 10_000, unitCents: 15_000, basketKind: 'recorrencia', referenceUnitCents: 20_000, bidUnitCents });
 
 describe('Resultado por item da licitação', () => {
   it('grava nosso final e a vencedora, mantém ao salvar itens, vale depois de encerrada e alimenta o histórico de preços', async () => {

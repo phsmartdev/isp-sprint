@@ -14,15 +14,15 @@ it('licitação vencida vira contrato com objeto, órgão, processo, itens pelo 
   const p = lk.pipelines.find((x: { key: string }) => x.key === 'empresarial');
   const objeto = 'Contratação de link dedicado de 500 Mbps para as unidades do Conselho, conforme termo de referência.';
   const o = ok(await lucas.post('/opportunities', {
-    newContact: { name: 'Conselho Regional Fictício', segment: 'governamental' }, title: 'DE Nº 23/2026 - LINK 500MBPS', pipelineId: p.id, saleKind: 'licitacao', branchId: lk.branches[0].id,
+    newContact: { name: 'Conselho Regional Fictício', segment: 'governamental' }, title: 'DE Nº 23/2026 - LINK 500MBPS', pipelineId: p.id, saleKind: 'licitacao', referencePricing: true, branchId: lk.branches[0].id,
     installStreet: 'Rua da Sede', installNumber: '10', installCity: 'Aracaju', installCep: '49000-000',
     deliveryAddresses: [{ label: 'Delegacia Itabaiana', street: 'Rua B', city: 'Itabaiana', notes: 'Falar com o zelador' }],
     custom: { tipo_disputa: 'Aberta', lance_inicial: 10000, lance_minimo: 8000, objeto, numero_processo: 'PROC 77/2026', numero_edital: '23/2026', orgao_contratante: 'Conselho Regional Fictício — Sede', data_sessao: '2026-11-03' },
   }), 201).json();
   const addrs = ok(await lucas.get(`/opportunities/${o.id}/delivery-addresses`)).json().items;
   let rv = ok(await lucas.put(`/opportunities/${o.id}/items`, { rowVersion: o.rowVersion, items: [
-    { description: 'Link 500 Mbps', unit: 'un', qtyMilli: 1000, unitCents: 300_000, bidUnitCents: 250_000, dealKind: 'recorrencia' },
-    { description: 'Link 100 Mbps', unit: 'un', qtyMilli: 2000, unitCents: 100_000, dealKind: 'recorrencia', deliveryAddressId: addrs[0].id },
+    { description: 'Link 500 Mbps', unit: 'un', qtyMilli: 1000, unitCents: 300_000, bidUnitCents: 250_000, dealKind: 'recorrencia', basketKind: 'recorrencia', referenceUnitCents: 320_000 },
+    { description: 'Link 100 Mbps', unit: 'un', qtyMilli: 2000, unitCents: 100_000, dealKind: 'recorrencia', basketKind: 'recorrencia', referenceUnitCents: 120_000, deliveryAddressId: addrs[0].id },
   ] })).json().rowVersion;
   const its = ok(await lucas.get(`/opportunities/${o.id}/items`)).json().items;
   rv = ok(await lucas.put(`/opportunities/${o.id}/items/bid-results`, { rowVersion: rv, items: [{ id: its[0].id, finalUnitCents: 200_000, winnerIsUs: true, winnerUnitCents: null }, { id: its[1].id, finalUnitCents: 90_000, winnerIsUs: true, winnerUnitCents: null }] })).json().rowVersion;

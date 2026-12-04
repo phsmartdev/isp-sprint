@@ -16,26 +16,39 @@ const clients: QueryClient[] = [];
 afterEach(() => { cleanup(); clients.splice(0).forEach((c) => c.clear()); vi.mocked(api).mockReset(); toast.mockReset(); });
 const kinds = ['venda', 'servico', 'recorrencia', 'locacao'] as const;
 const initial: EconInput = { ...emptyEconInput(), paybackMonths: 6, b2g: { netTargetBp: 3000 }, capex: kinds.map((kind) => ({ description: 'Investimento ' + kind, qtyMilli: 1000, unitCents: 800000, kind, impact: 'material' })), opex: [{ description: 'Operação recorrente', qtyMilli: 1000, unitCents: 10000, kind: 'recorrencia', impact: 'operacional' }] };
-function setup(hidden = false, onlyMonthly = false, bid = false) {
+function setup(hidden = false, onlyMonthly = false, bid = false, referencePricing?: boolean) {
   const requests: { items: { dealKind: string; priceDefined: boolean; unitCents: number }[]; economics?: EconInput; economicsUpdatedAt?: string | null; rowVersion: number; bidMode?: string; bidGlobalCents?: number }[] = [];
   const selected = onlyMonthly ? kinds.filter((k) => k === 'recorrencia') : kinds;
-  const items = selected.map((dealKind, position) => ({ id: String(position), description: 'Produto ' + dealKind, unit: 'un', qtyMilli: 1000, unitCents: 0, priceDefined: false, discountCents: 0, surchargeCents: 0, notes: null, bidUnitCents: null, fiscalDocTypeId: 'doc', dealKind }));
-  const input = { ...initial, capex: initial.capex.filter((c) => selected.includes(c.kind as never)) };
+  const items = selected.map((dealKind, position) => ({ id: String(position), description: 'Produto ' + dealKind, unit: 'un', qtyMilli: 1000, unitCents: 0, priceDefined: false, discountCents: 0, surchargeCents: 0, notes: null, bidUnitCents: null, fiscalDocTypeId: 'doc', dealKind, ...(referencePricing === undefined ? {} : { basketKind: dealKind, referenceUnitCents: referencePricing ? 10000 : null }) }));
+  const input = { ...initial, ...(referencePricing === undefined ? {} : { scopedBaskets: { recorrencia: { termMonths: 24 } } }), capex: initial.capex.filter((c) => selected.includes(c.kind as never)) };
   const settings = { marginTargetBp: 0, tmaMonthlyBp: 10, commissionBp: 0, lossPrivateBp: 100, lossPublicBp: 100, badDebtBp: 100, contingencyCapexBp: 200, contingencyOpexBp: 500, overheadBp: 0, incomeTaxBp: 757, paybackMaxPrivate: 6, paybackMaxPublic: 12, blockOutsidePolicy: true, netMarginTargetBp: 2000, netMarginMinBp: 900, netMarginMaxBp: 9900 };
   vi.mocked(api).mockImplementation(async (url, options) => {
     if (options?.method === 'PUT') { requests.push(options.body as never); return { id: 'opp', rowVersion: 2 } as never; }
     if (url.endsWith('/items')) return { items, editable: true, rowVersion: 1, bid } as never;
-    if (url.endsWith('/economics')) return { input: hidden ? null : input, editable: !hidden, financeHidden: hidden, settings: hidden ? null : settings, publicSector: false } as never;
+    if (url.endsWith('/economics')) return { input: hidden ? null : input, editable: !hidden, financeHidden: hidden, settings: hidden ? null : settings, publicSector: false, emitter: { name: 'Filial de teste' }, fiscal: { today: '2026-12-04', branchId: 'branch', envelopes: [], basketDocs: [{ id: 'doc', name: 'NFS-E · Serviço', fiscalKind: 'servico', complete: true, percentBp: 1000, fixedCents: 0 }] } } as never;
     if (url.startsWith('/catalog-search?type=produto')) return { items: [{ id: 'p1', name: 'Link dedicado 100 Mb', unit: 'un', createdAt: '2026-10-01T15:00:00Z', lastPriceCents: 150000, fiscalDocTypeId: 'doc', fiscalDoc: 'NFS-E · Serviço', lastContract: { id: 'c1', label: 'CT-2026/10' } }] } as never;
     if (url.startsWith('/catalog-search?type=custo')) return { items: [{ id: 'k1', name: 'Cabo 01FO', unit: 'm', kind: 'investimento', impact: 'material', createdAt: '2026-09-01T00:00:00Z', lastPriceCents: 150, fiscalDoc: null, lastContract: null }] } as never;
     if (url === '/fiscal-docs') return { items: [{ id: 'doc', branchId: 'branch', fiscalKind: 'servico', code: 'NFS-E', name: 'Serviço', rates: { percentBp: 1000, fixedCents: 0, complete: true } }] } as never;
     return { items: [] } as never;
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }); clients.push(client);
-  render(<MemoryRouter><QueryClientProvider client={client}><DealProducts opp={{ id: 'opp', branchId: 'branch' } as Opportunity} /></QueryClientProvider></MemoryRouter>);
+  render(<MemoryRouter><QueryClientProvider client={client}><DealProducts opp={{ id: 'opp', branchId: 'branch', saleKind: 'venda_consultiva', referencePricing } as Opportunity} /></QueryClientProvider></MemoryRouter>);
   return requests;
 }
 describe('produtos e custos por tipo de negócio', () => {
+  it('abre catálogo sem herdar preço, oculta tipo por produto e salva preço referência separado', async () => {
+    const requests = setup(false, true, false, true);
+    const recurrence = await screen.findByRole('region', { name: 'Negociação Recorrência' });
+    expect(within(recurrence).getByText('Filial de teste')).toBeTruthy();
+    expect((within(recurrence).getByLabelText('Documento fiscal de Recorrência') as HTMLSelectElement).value).toBe('doc');
+    fireEvent.click(within(recurrence).getByRole('button', { name: 'Adicionar produto ou serviço' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Selecionar Link dedicado 100 Mb' }));
+    expect(within(recurrence).queryByLabelText('Tipo de negócio de Link dedicado 100 Mb')).toBeNull();
+    expect((within(recurrence).getByLabelText('Valor Link dedicado 100 Mb') as HTMLInputElement).value).toBe('');
+    fireEvent.change(within(recurrence).getByLabelText('Preço referência Link dedicado 100 Mb'), { target: { value: '0,00' } });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar produtos e custos' })[0]!);
+    await waitFor(() => expect(requests[0]?.items).toContainEqual(expect.objectContaining({ description: 'Link dedicado 100 Mb', basketKind: 'recorrencia', priceDefined: false, referenceUnitCents: 0 })));
+  });
   it('mantém as ações de produtos e custos em grupos separados', async () => {
     const requests = setup(false, true);
     const recurrence = await screen.findByRole('region', { name: 'Negociação Recorrência' });

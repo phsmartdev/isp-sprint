@@ -18,12 +18,12 @@ let hidden: boolean;
 beforeEach(() => { hidden = moneyHidden(); setMoneyHidden(false); vi.mocked(api).mockReset(); vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => { cleanup(); clients.splice(0).forEach((c) => c.clear()); setMoneyHidden(hidden); vi.unstubAllGlobals(); });
 
-function setup(selected: DealKind[] = ['venda', 'servico', 'recorrencia'], override?: Partial<EconInput>, publicSector = false) {
+function setup(selected: DealKind[] = ['venda', 'servico', 'recorrencia'], override?: Partial<EconInput>, publicSector = false, configuredSettings = settings) {
   const selectedItems = selected.map((kind) => ({ ...items[kind === 'venda' ? 0 : kind === 'servico' ? 1 : 2]!, kind, description: kind === 'locacao' ? 'Aluguel roteador' : items[kind === 'venda' ? 0 : kind === 'servico' ? 1 : 2]!.description }));
   const profiles = new Set<DealKind>(selected.map((k) => k === 'venda' ? 'venda' : k === 'servico' ? 'servico' : 'recorrencia'));
   const input: EconInput = { ...baseInput, capex: baseInput.capex.filter((c) => profiles.has(c.kind!)), opex: profiles.has('recorrencia') ? baseInput.opex : [], ...override };
-  const calc = (i: EconInput) => { const r = financeEngine({ input: i, items: selectedItems, settings, publicSector }); return { ...r, b2g: b2gFromEconomics({ input: i, items: selectedItems, settings, publicSector }, undefined, r) }; };
-  let data = { input, settings, items: selectedItems, publicSector, saved: { updatedAt: '2026-11-19T12:00:00Z' }, result: calc(input), stale: false, editable: true, emitter: null, financeHidden: false, modelOverrides: [], settingsVersion: { id: 'settings', validFrom: '2026-11-19' }, status: 'calculada', canDecide: false, decisions: [], history: [] };
+  const calc = (i: EconInput) => { const r = financeEngine({ input: i, items: selectedItems, settings: configuredSettings, publicSector }); return { ...r, b2g: b2gFromEconomics({ input: i, items: selectedItems, settings: configuredSettings, publicSector }, undefined, r) }; };
+  let data = { input, settings: configuredSettings, items: selectedItems, publicSector, saved: { updatedAt: '2026-11-19T12:00:00Z' }, result: calc(input), stale: false, editable: true, emitter: null, financeHidden: false, modelOverrides: [], settingsVersion: { id: 'settings', validFrom: '2026-11-19' }, status: 'calculada', canDecide: false, decisions: [], history: [] };
   const requests: (EconInput & { economicsUpdatedAt?: string | null })[] = [];
   vi.mocked(api).mockImplementation(async (_url, options) => {
     if (options?.method === 'PUT') {
@@ -42,6 +42,31 @@ function setup(selected: DealKind[] = ['venda', 'servico', 'recorrencia'], overr
 const panel = (name: string) => screen.getByRole('region', { name: 'Viabilidade — ' + name });
 
 describe('viabilidade global por cesta', () => {
+  it.each([[true, '20'], [false, '30']])('seleciona a margem recomendada do setor público=%s', async (publicSector, target) => {
+    setup(['recorrencia'], { scopedBaskets: { recorrencia: { termMonths: 36 } } }, publicSector, { ...settings, netMarginTargetPrivateBp: 3000 });
+    expect((await screen.findByLabelText('Margem líquida de Recorrência') as HTMLInputElement).value).toBe(target);
+    expect(within(panel('Recorrência')).getByText(new RegExp('recomendação ' + target + '%'))).toBeTruthy();
+  });
+  it('preenche a margem padrão e o teto por vigência, preservando ajustes já salvos', async () => {
+    const configuredSettings = {
+      ...settings,
+      paybackByTerm: { 12: { private: 6, public: 8 }, 24: { private: 9, public: 12 }, 36: { private: 10, public: 16 } },
+    };
+    const { requests } = setup(['recorrencia', 'locacao'], {
+      scopedBaskets: { recorrencia: { termMonths: 36 }, locacao: { termMonths: 24, netTargetBp: 2700, paybackMonths: 7 } },
+      pricingMode: 'global',
+    }, false, configuredSettings);
+    expect((await screen.findByLabelText('Margem líquida de Recorrência') as HTMLInputElement).value).toBe('20');
+    expect((screen.getByLabelText('Payback de Recorrência') as HTMLInputElement).value).toBe('10');
+    expect((screen.getByLabelText('Margem líquida de Aluguel') as HTMLInputElement).value).toBe('27');
+    expect((screen.getByLabelText('Payback de Aluguel') as HTMLInputElement).max).toBe('9');
+    expect((screen.getByLabelText('Payback de Aluguel') as HTMLInputElement).value).toBe('7');
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar viabilidade' }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]?.scopedBaskets?.recorrencia?.netTargetBp).toBeUndefined();
+    expect(requests[0]?.scopedBaskets?.recorrencia?.paybackMonths).toBeUndefined();
+    expect(requests[0]?.scopedBaskets?.locacao).toMatchObject({ termMonths: 24, netTargetBp: 2700, paybackMonths: 7 });
+  });
   it('mantém o cálculo avançado de resultado, sem exibir toda a memória inicialmente', () => {
     const r = financeEngine({ input: baseInput, items, settings, publicSector: false });
     render(<EconomicsResult r={r} settings={settings} compact />);
@@ -70,7 +95,8 @@ describe('viabilidade global por cesta', () => {
     fireEvent.change(screen.getByLabelText('Payback de Recorrência'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Salvar viabilidade' }));
     await waitFor(() => expect(requests).toHaveLength(1));
-    expect(requests[0]).toMatchObject({ pricingMode: 'global', baskets: { fornecimento: { netTargetBp: 3000 }, instalacao: { netTargetBp: 2000 }, implantacao: { netTargetBp: 3500, paybackMonths: 2 } }, economicsUpdatedAt: '2026-11-19T12:00:00Z' });
+    expect(requests[0]).toMatchObject({ pricingMode: 'global', baskets: { fornecimento: { netTargetBp: 3000 }, instalacao: {}, implantacao: { netTargetBp: 3500, paybackMonths: 2 } }, economicsUpdatedAt: '2026-11-19T12:00:00Z' });
+    expect(requests[0]?.baskets?.instalacao?.netTargetBp).toBeUndefined();
     expect(requests[0]!.capex).toEqual(baseInput.capex);
     expect(requests[0]!.opex).toEqual(baseInput.opex);
     await screen.findByText('Salvo', { exact: true });
@@ -152,6 +178,15 @@ describe('viabilidade global por cesta', () => {
     const updatedRow = within(panel('Recorrência')).getByText('(−) Inferência custo de serviço').parentElement!;
     expect(updatedRow.textContent).toContain('35% da base');
     expect(updatedRow.textContent).toContain('420,00');
+  });
+  it('mostra o custo limitado no painel e no cálculo avançado', async () => {
+    setup(['recorrencia'], { capex: [{ description: 'Implantação', kind: 'recorrencia', impact: 'material', qtyMilli: 1000, unitCents: 800000 }] });
+    const warning = await screen.findByText('35% da base · teto mensal aplicado');
+    expect(warning.parentElement?.textContent).toContain('2.500,00');
+    fireEvent.click(within(panel('Recorrência')).getByRole('button', { name: 'Cálculo avançado' }));
+    const dialog = screen.getByRole('dialog', { name: 'Cálculo avançado — Recorrência' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mostrar Entradas' }));
+    expect(within(dialog).getByText(/com teto mensal de.*2\.500,00.*aplicado/)).toBeTruthy();
   });
   it('encurtar o payback eleva a sugestão sem trocar a margem alvo e explica o aumento do lucro final', async () => {
     setup(['recorrencia']);

@@ -181,6 +181,7 @@ export const OpportunityCreate = z
     branchId: uuid.optional().nullable(),
     /** Tipo de venda: opção de formulário do funil (licitacao, adesao_ata, consumo_contrato, venda_consultiva). */
     saleKind: z.enum(['licitacao', 'adesao_ata', 'consumo_contrato', 'venda_consultiva']).optional().nullable(),
+    referencePricing: z.boolean().optional(),
     /** Etapa inicial do funil (aberta). Em branco: a primeira. */
     stage: stageKey.optional().nullable(),
     /** Cliente da base: true duplica a oportunidade no funil Sucesso do Cliente. */

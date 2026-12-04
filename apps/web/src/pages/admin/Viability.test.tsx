@@ -29,10 +29,14 @@ it('edita a inferência de serviço e publica despesas fixas em zero, sem exibir
     const field = await screen.findByLabelText('Inferência custo de serviço');
     expect((field as HTMLInputElement).value).toBe('35');
     expect(screen.queryByLabelText('Despesas fixas rateadas')).toBeNull();
+    const privateTarget = screen.getByLabelText('Margem líquida esperada · Privado') as HTMLInputElement;
+    expect(privateTarget.value).toBe('20');
+    fireEvent.change(privateTarget, { target: { value: '25' } });
+    fireEvent.blur(privateTarget);
     fireEvent.change(field, { target: { value: '20,5' } });
     fireEvent.blur(field);
     fireEvent.click(screen.getByRole('button', { name: 'Publicar parâmetros' }));
     await waitFor(() => expect(published).toHaveLength(1));
-    expect(published[0]).toMatchObject({ serviceCostBp: 2050, overheadBp: 0, contingencyCapexBp: 200, netMarginTargetBp: 2000 });
+    expect(published[0]).toMatchObject({ serviceCostBp: 2050, overheadBp: 0, contingencyCapexBp: 200, netMarginTargetBp: 2000, netMarginTargetPrivateBp: 2500 });
   } finally { client.clear(); }
 });

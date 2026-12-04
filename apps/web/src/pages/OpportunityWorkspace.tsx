@@ -90,6 +90,7 @@ export function NewOpportunityPage() {
   const [campaignId, setCampaignId] = useState('');
   const [planId, setPlanId] = useState('');
   const [ownerId, setOwnerId] = useState('');
+  const [referencePricing, setReferencePricing] = useState(false);
   const [saleKind, setSaleKind] = useState<SaleTypeKey | ''>('');
   const [branchId, setBranchId] = useState('');
   const [stage, setStage] = useState('');
@@ -129,6 +130,7 @@ export function NewOpportunityPage() {
           ownerId: ownerId || null,
           pipelineId: journey?.id ?? null,
           saleKind: saleKind || null,
+          referencePricing,
           branchId: branchId || null,
           stage: stage || null,
           reasons: [],
@@ -191,6 +193,7 @@ export function NewOpportunityPage() {
                   {SALE_TYPE_KEYS.map((k) => <option key={k} value={k}>{SALE_TYPE_LABELS[k]}</option>)}
                 </Select>
               </FormField>
+              {(saleKind === 'licitacao' || saleKind === 'venda_consultiva') && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={referencePricing} onChange={(e) => setReferencePricing(e.target.checked)} />Objetos têm preço referência definido no leilão</label>}
               {journey && (
                 <FormField label="Etapa do funil" htmlFor="no-stage" hint="Em branco: a primeira etapa">
                   <Select id="no-stage" value={stage} onChange={(e) => setStage(e.target.value)}>

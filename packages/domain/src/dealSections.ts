@@ -10,7 +10,7 @@
  *   O preço ideal é o maior entre o que atinge a margem e o que paga o investimento dentro do payback máximo.
  */
 import {
-  costLineTotal, financeEngine, type CostImpact, type CostLine, type DealKind, type EconInput, type EconItem, type EconResult,
+  costLineTotal, econPaybackLimit, financeEngine, type CostImpact, type CostLine, type DealKind, type EconInput, type EconItem, type EconResult,
   type EconSettings, type EconStatement, type EconVerdict, type EngineArgs,
 } from './finance';
 
@@ -158,7 +158,10 @@ export function sectionOutcome(sec: DealSection, index: number, args: SecArgs): 
   const marginPrice = ceil(Math.max(r0.suggestedCents ?? 0, r0.recommendedCents ?? 0)) || null;
   const bandMin = r0.recommendation?.range?.min.priceCents ?? null;
   // 2. recorrência e aluguel: preço que paga o investimento dentro do payback máximo (payback descontado pela TMA)
-  const Dmax = monthly ? sec.paybackMonths ?? (args.publicSector ? st.paybackMaxPublic : st.paybackMaxPrivate) : null;
+  const ceiling = st.paybackByTerm ? econPaybackLimit(sec, st, args.publicSector) : null;
+  const Dmax = !monthly ? null : ceiling != null
+    ? Math.min(sec.paybackMonths ?? ceiling, ceiling)
+    : sec.paybackMonths ?? (args.publicSector ? st.paybackMaxPublic : st.paybackMaxPrivate);
   let paybackPrice: number | null = null;
   const inv = Math.max(0, -(r0.cashflow[0] ?? 0)) || (r0.investmentCents ?? 0);
   if (monthly && Dmax != null && inv > 0) {

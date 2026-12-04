@@ -15,7 +15,7 @@
  * Dinheiro em centavos; percentuais em frações (0,35 = 35%).
  */
 import { annuityFactor, paybackMonths as paybackOf } from './formula';
-import { econPaybackLimit, financeEngine, type EconResult, serviceInvestmentExtra, SERVICE_INVESTMENT_BP, applyFiscalEnvelope, type CostLine, type DealKind, type EngineArgs } from './finance';
+import { netMarginTargetForSector, econPaybackLimit, financeEngine, type EconResult, serviceInvestmentExtra, serviceMonthlyInference, SERVICE_INVESTMENT_BP, applyFiscalEnvelope, type CostLine, type DealKind, type EngineArgs } from './finance';
 
 export type CostProfile = 'fornecimento' | 'implantacao' | 'instalacao';
 export const COST_PROFILES: CostProfile[] = ['fornecimento', 'instalacao', 'implantacao'];
@@ -117,7 +117,7 @@ export type B2gResult = {
   verdict: 'viavel' | 'abaixo_minimo' | 'produto_abaixo' | 'produto_negativo' | 'sem_minimo' | 'bloqueado';
   alerts: string[]; notes: string[];
   costs: ReturnType<typeof b2gCosts>;
-  baskets?: { profile: CostProfile; investmentCents: number; baseCents?: number; contingencyCents?: number; serviceInvestmentCents?: number; serviceMonthlyCents?: number; serviceCostBp?: number; variableFixedCents?: number; monthlyCostCents: number; costCents: number; allocatedCents: number }[];
+  baskets?: { profile: CostProfile; investmentCents: number; baseCents?: number; contingencyCents?: number; serviceInvestmentCents?: number; serviceMonthlyCents?: number; serviceMonthlyLimited?: boolean; serviceCostBp?: number; variableFixedCents?: number; monthlyCostCents: number; costCents: number; allocatedCents: number }[];
 };
 
 function chain(P: number, cost: number, a: number, fixed: number, p: B2gParams, overheadPct: number) {
@@ -144,7 +144,7 @@ export function b2gViability(products: B2gProduct[], capex: CostLine[], opex: Co
   const blocked = products.filter((x) => !x.doc).map((x) => ({ id: x.id, description: x.description }));
   const kinds = { unica: products.some((x) => revenueOf(x.kind) === 'unica'), recorrente: products.some((x) => revenueOf(x.kind) === 'recorrente') };
   const investmentOf = (baseCents: number, profile: CostProfile) => Math.round(baseCents * (1 + bp(p.contingencyCapexBp))) + ((profile === 'instalacao' || (!p.netPricing && profile === 'implantacao')) ? serviceInvestmentExtra(baseCents, p.serviceCostBp) : 0);
-  const initialBaskets = p.reference?.baskets ?? COST_PROFILES.map((profile) => { const baseCents = costs.unica[profile] + costs.recorrente[profile]; const contingencyCents = Math.round(baseCents * bp(p.contingencyCapexBp)); const serviceInvestmentCents = (profile === 'instalacao' || (!p.netPricing && profile === 'implantacao')) ? serviceInvestmentExtra(baseCents, p.serviceCostBp) : 0; const investmentCents = investmentOf(baseCents, profile); const monthlyCostCents = profile === 'implantacao' ? Math.round(costs.mensal * (1 + bp(p.contingencyOpexBp))) + (p.netPricing ? serviceInvestmentExtra(baseCents, p.serviceCostBp) : 0) : 0; return { profile, baseCents, contingencyCents, serviceInvestmentCents, serviceMonthlyCents: p.netPricing && profile === 'implantacao' ? serviceInvestmentExtra(baseCents, p.serviceCostBp) : 0, serviceCostBp: p.serviceCostBp ?? SERVICE_INVESTMENT_BP, investmentCents, monthlyCostCents, costCents: investmentCents + monthlyCostCents * Math.max(1, p.termMonths), allocatedCents: 0 }; });
+  const initialBaskets = p.reference?.baskets ?? COST_PROFILES.map((profile) => { const baseCents = costs.unica[profile] + costs.recorrente[profile]; const contingencyCents = Math.round(baseCents * bp(p.contingencyCapexBp)); const serviceInvestmentCents = (profile === 'instalacao' || (!p.netPricing && profile === 'implantacao')) ? serviceInvestmentExtra(baseCents, p.serviceCostBp) : 0; const investmentCents = investmentOf(baseCents, profile); const monthlyCostCents = profile === 'implantacao' ? Math.round(costs.mensal * (1 + bp(p.contingencyOpexBp))) + (p.netPricing ? serviceMonthlyInference(baseCents, p.serviceCostBp) : 0) : 0; return { profile, baseCents, contingencyCents, serviceInvestmentCents, serviceMonthlyCents: p.netPricing && profile === 'implantacao' ? serviceMonthlyInference(baseCents, p.serviceCostBp) : 0, serviceCostBp: p.serviceCostBp ?? SERVICE_INVESTMENT_BP, investmentCents, monthlyCostCents, costCents: investmentCents + monthlyCostCents * Math.max(1, p.termMonths), allocatedCents: 0 }; });
   const empty: B2gResult = { mode: p.mode, blocked, kinds, unica: null, recorrente: null, global: { priceCents: 0, costCents: initialBaskets.reduce((t, b) => t + b.costCents, 0) + costs.semCesta + costs.variavel, markup: null, netCents: 0, netPct: null, floorCents: null, estimatedCents: 0, maxDiscountPct: null }, byDoc: [], verdict: 'bloqueado', alerts, notes, costs, baskets: initialBaskets };
   if (blocked.length) { alerts.push(`${blocked.length} produto(s) sem documento fiscal: informe em Produtos e serviços para calcular (sem documento, o produto ficaria sem tributos).`); return empty; }
   if (!products.length) return { ...empty, verdict: 'sem_minimo' };
@@ -227,7 +227,7 @@ export function b2gViability(products: B2gProduct[], capex: CostLine[], opex: Co
     // despesas fixas rateadas: % da mensalidade (só produtos de Implantação), não entram no investimento
     const overheadOnCost = 0;
     const ohOf = (x: B2gProduct) => (x.profile === 'implantacao' ? f : 0);
-    const monthly = Math.round(costs.mensal * opC) + (p.netPricing ? serviceInvestmentExtra(costs.recorrente.implantacao, p.serviceCostBp) : 0);
+    const monthly = Math.round(costs.mensal * opC) + (p.netPricing ? serviceMonthlyInference(costs.recorrente.implantacao, p.serviceCostBp) : 0);
     const implTargets = recP.filter((x) => x.profile === 'implantacao'), matTargets = recP.filter((x) => x.profile === 'fornecimento');
     const dImpl = p.reference ? new Map(recP.map((x) => [x.id, p.reference!.investments.get(`${x.profile}:${x.id}`) ?? 0])) : distribute(implTargets.length ? implTargets : recP, impl + overheadOnCost, p.weights);
     const dMat = p.reference ? new Map<string, number>() : distribute(matTargets.length ? matTargets : recP, mat, p.weights);
@@ -314,8 +314,8 @@ export function b2gViability(products: B2gProduct[], capex: CostLine[], opex: Co
     const contingencyCents = Math.round(baseCents * bp(p.contingencyCapexBp));
     const serviceInvestmentCents = (profile === 'instalacao' || (!p.netPricing && profile === 'implantacao')) ? serviceInvestmentExtra(baseCents, p.serviceCostBp) : 0;
     const investmentCents = investmentOf(baseCents, profile);
-    const monthlyCostCents = profile === 'implantacao' ? Math.round(costs.mensal * opC) + (p.netPricing ? serviceInvestmentExtra(baseCents, p.serviceCostBp) : 0) : 0;
-    return { profile, baseCents, contingencyCents, serviceInvestmentCents, serviceMonthlyCents: p.netPricing && profile === 'implantacao' ? serviceInvestmentExtra(baseCents, p.serviceCostBp) : 0, serviceCostBp: p.serviceCostBp ?? SERVICE_INVESTMENT_BP, investmentCents, monthlyCostCents, costCents: investmentCents + monthlyCostCents * N, allocatedCents: all.filter((l) => l.profile === profile).reduce((t, l) => t + l.costCents, 0) };
+    const monthlyCostCents = profile === 'implantacao' ? Math.round(costs.mensal * opC) + (p.netPricing ? serviceMonthlyInference(baseCents, p.serviceCostBp) : 0) : 0;
+    return { profile, baseCents, contingencyCents, serviceInvestmentCents, serviceMonthlyCents: p.netPricing && profile === 'implantacao' ? serviceMonthlyInference(baseCents, p.serviceCostBp) : 0, serviceCostBp: p.serviceCostBp ?? SERVICE_INVESTMENT_BP, investmentCents, monthlyCostCents, costCents: investmentCents + monthlyCostCents * N, allocatedCents: all.filter((l) => l.profile === profile).reduce((t, l) => t + l.costCents, 0) };
   });
   const priceT = all.reduce((t, l) => t + revOf(l), 0), costT = baskets.reduce((t, b) => t + b.costCents, 0) + (p.reference ? 0 : costs.variavel);
   const netT = all.reduce((t, l) => t + (l.netCents ?? 0), 0) - Math.max(0, costT - all.reduce((t, l) => t + l.costCents, 0));
@@ -420,7 +420,7 @@ export function b2gFromEconomics(args: Omit<EngineArgs, 'model'>, profitTaxBp?: 
   const fx = applyFiscalEnvelope(args);
   const key = (d: string) => d.trim().toLowerCase();
   const b = inp.b2g ?? {};
-  const target = b.netTargetBp ?? st.netMarginTargetBp ?? null;
+  const target = b.netTargetBp ?? netMarginTargetForSector(st, args.publicSector);
   const defaultMargin = inp.marginTargetBp ?? st.marginSuggestedBp ?? st.marginTargetBp;
   const contribution = Object.fromEntries(COST_PROFILES.map((profile) => [profile, b.contributionBp?.[profile] ?? (target == null ? defaultMargin : null)]));
   const globalMode = inp.pricingMode === 'global';
@@ -452,8 +452,8 @@ export function b2gFromEconomics(args: Omit<EngineArgs, 'model'>, profitTaxBp?: 
         const contingencyCents = Math.round(baseCents * st.contingencyCapexBp / 10000);
         const serviceInvestmentCents = profile === 'instalacao' ? serviceInvestmentExtra(baseCents, st.serviceCostBp) : 0;
         const investmentCents = baseCents + contingencyCents + serviceInvestmentCents;
-        const monthlyCostCents = profile === 'implantacao' ? Math.round(raw.mensal * (1 + st.contingencyOpexBp / 10000)) + serviceInvestmentExtra(baseCents, st.serviceCostBp) : 0;
-        reference.baskets.push({ profile, baseCents, contingencyCents, serviceInvestmentCents, serviceMonthlyCents: profile === 'implantacao' ? serviceInvestmentExtra(baseCents, st.serviceCostBp) : 0, serviceCostBp: st.serviceCostBp ?? SERVICE_INVESTMENT_BP, investmentCents, monthlyCostCents, costCents: investmentCents + monthlyCostCents * Math.min(inp.termMonths, st.horizonMaxMonths ?? inp.termMonths), allocatedCents: 0 });
+        const monthlyCostCents = profile === 'implantacao' ? Math.round(raw.mensal * (1 + st.contingencyOpexBp / 10000)) + serviceMonthlyInference(baseCents, st.serviceCostBp) : 0;
+        reference.baskets.push({ profile, baseCents, contingencyCents, serviceInvestmentCents, serviceMonthlyCents: profile === 'implantacao' ? serviceMonthlyInference(baseCents, st.serviceCostBp) : 0, serviceCostBp: st.serviceCostBp ?? SERVICE_INVESTMENT_BP, investmentCents, monthlyCostCents, costCents: investmentCents + monthlyCostCents * Math.min(inp.termMonths, st.horizonMaxMonths ?? inp.termMonths), allocatedCents: 0 });
         continue;
       }
       const lot = profile === 'fornecimento' ? 'venda' : profile === 'instalacao' ? 'instalacao' : 'servico';
@@ -474,7 +474,7 @@ export function b2gFromEconomics(args: Omit<EngineArgs, 'model'>, profitTaxBp?: 
         if (proposed) reference.proposedProfiles!.add(profile);
         if (price != null) for (const [id, value] of distribute(same, price, weights)) reference.prices!.set(profile + ':' + id, value);
       }
-      reference.baskets.push({ profile, investmentCents, monthlyCostCents, baseCents: result.capexBaseCents, contingencyCents: result.capexContingencyCents, serviceInvestmentCents: result.serviceInvestmentCents, serviceMonthlyCents: result.serviceMonthlyCents, serviceCostBp: result.serviceCostBp, variableFixedCents: result.variableFixedCents, costCents: investmentCents + monthlyCostCents * result.term.N, allocatedCents: investmentCents + monthlyCostCents * result.term.N });
+      reference.baskets.push({ profile, investmentCents, monthlyCostCents, baseCents: result.capexBaseCents, contingencyCents: result.capexContingencyCents, serviceInvestmentCents: result.serviceInvestmentCents, serviceMonthlyCents: result.serviceMonthlyCents, serviceMonthlyLimited: result.serviceMonthlyLimited, serviceCostBp: result.serviceCostBp, variableFixedCents: result.variableFixedCents, costCents: investmentCents + monthlyCostCents * result.term.N, allocatedCents: investmentCents + monthlyCostCents * result.term.N });
     }
   }
   return b2gViability(products, inp.capex, inp.opex, {

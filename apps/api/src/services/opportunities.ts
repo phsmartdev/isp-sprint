@@ -25,6 +25,7 @@ export type CreateOpportunityInput = Partial<OpportunityDetails> & {
   pipelineId?: string | null;
   branchId?: string | null;
   saleKind?: string | null;
+  referencePricing?: boolean;
   /** Etapa inicial (aberta) da jornada. */
   stage?: string | null;
   channel: string | null;
@@ -130,6 +131,7 @@ export async function createOpportunity(tx: DbOrTx, auth: AuthContext, req: Fast
       sourceId: input.sourceId ?? null,
       branchId: input.branchId ?? null,
       saleKind: input.saleKind ?? null,
+      referencePricing: input.saleKind === 'licitacao' || input.saleKind === 'venda_consultiva' ? input.referencePricing ?? false : null,
       campaignId: input.campaignId ?? null,
       planId: plan?.id ?? null,
       valueCents: plan?.priceCents ?? null,
@@ -205,6 +207,7 @@ export const opportunitySelect = {
   measurementContractId: s.opportunities.measurementContractId,
   branchId: s.opportunities.branchId,
   saleKind: s.opportunities.saleKind,
+  referencePricing: s.opportunities.referencePricing,
   bidMode: s.opportunities.bidMode,
   bidGlobalCents: s.opportunities.bidGlobalCents,
   itemCount: sql<number>`(select count(*)::int from opportunity_items oi where oi.opportunity_id = ${s.opportunities.id})`,

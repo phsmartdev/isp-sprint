@@ -1,14 +1,14 @@
 /** Viabilidade econômica: parâmetros do motor, documentos fiscais por filial e o cálculo de cada oportunidade. */
 import { and, desc, eq, inArray, lte, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { sectionErrors, COST_IMPACTS, ECON_MODES, econTargetErrors, econPaybackErrors, econInputErrors, econBasketViews, type EconResult, econSettingsErrors, fiscalDocErrors, TERMINAL_STAGES, type EconInput, DEAL_KINDS, viabilityRecommendationPayload, ENVELOPE_RETENTIONS, FISCAL_REGIME_LABELS, fiscalEnvelopeErrors, regimeOfYear, type FiscalEnvelopeValues } from '@isp/domain';
+import { netMarginTargetForSector, usesScopedBaskets, sectionErrors, COST_IMPACTS, ECON_MODES, econTargetErrors, econPaybackErrors, econInputErrors, econBasketViews, type EconResult, econSettingsErrors, fiscalDocErrors, TERMINAL_STAGES, type EconInput, DEAL_KINDS, viabilityRecommendationPayload, ENVELOPE_RETENTIONS, FISCAL_REGIME_LABELS, fiscalEnvelopeErrors, regimeOfYear, type FiscalEnvelopeValues } from '@isp/domain';
 import { FISCAL_KINDS, FISCAL_KIND_LABELS } from '@isp/shared';
 import { defineRoute, IdParams } from '../http/route';
 import { conflict, forbidden, notFound, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { loadOpportunity, oppVisibility } from '../services/opportunities';
-import { catalogSectionCosts, publicSectorOf, computeEconomics, costItemsOf, economicsRun, econSettingsHistory, econSettingsOf, econStatus, economicsContext, economicsHistory, fiscalDocsOf, isStale, pendingDecisions, recordFiscalDocVersion, learnCostLines, resolveCostLines, saveEconomics, today, type EconContext } from '../services/economics';
+import { catalogSectionCosts, publicSectorOf, computeEconomics, costItemsOf, economicsRun, econSettingsHistory, econSettingsOf, econStatus, economicsContext, economicsHistory, fiscalDocsOf, isStale, pendingDecisions, recordFiscalDocVersion, learnCostLines, resolveCostLines, saveEconomics, scopedEconomicsInput, invalidBasketDoc, today, type EconContext } from '../services/economics';
 import { requireAction } from '../services/modules';
 import { buildEconCsv, buildEconPdf, econFileName, letterheadMime, letterheadSample } from '../services/economicsExport';
 
@@ -16,6 +16,7 @@ import { EconBody } from './economicsInput';
 
 const ADMIN = { module: 'configuracoes', min: 'total' } as const;
 const RunParams = z.object({ id: z.string().uuid(), runId: z.union([z.literal('ultimo'), z.string().uuid()]) });
+const PaybackBand = z.object({ private: z.number().int().min(1).max(120), public: z.number().int().min(1).max(120) });
 const bp = z.number().int().min(0).max(9_999);
 const Tax = z.object({ name: z.string().trim().min(1).max(60), percentBp: z.number().int().min(0).max(10_000), fixedCents: z.number().int().min(0).max(100_000_000), active: z.boolean(), validFrom: z.string().date().nullable().optional(), validTo: z.string().date().nullable().optional() });
 
@@ -32,18 +33,24 @@ export const economicsRoutes = [
   defineRoute({
     method: 'POST', url: '/admin/viability/econ', summary: 'Publica uma versão dos parâmetros com data de vigência (hoje ou futura; versões anteriores ficam no histórico)', tag: 'Viabilidade', ...ADMIN,
     body: z.object({
-      marginTargetBp: bp, marginSuggestedBp: bp, marginMaxBp: bp, tmaAnnualBp: z.number().int().min(0).max(99_999), inflationAnnualBp: bp, horizonMaxMonths: z.number().int().min(1).max(240), badDebtBp: bp, commissionBp: bp, lossPrivateBp: bp, lossPublicBp: bp, contingencyCapexBp: bp, contingencyOpexBp: bp, serviceCostBp: bp.optional(), overheadBp: bp, incomeTaxBp: bp, netMarginTargetBp: bp.nullable().optional(), netMarginMinBp: bp.nullable().optional(), netMarginMaxBp: bp.nullable().optional(),
+      marginTargetBp: bp, marginSuggestedBp: bp, marginMaxBp: bp, tmaAnnualBp: z.number().int().min(0).max(99_999), inflationAnnualBp: bp, horizonMaxMonths: z.number().int().min(1).max(240), badDebtBp: bp, commissionBp: bp, lossPrivateBp: bp, lossPublicBp: bp, contingencyCapexBp: bp, contingencyOpexBp: bp, serviceCostBp: bp.optional(), overheadBp: bp, incomeTaxBp: bp, netMarginTargetBp: bp.nullable().optional(), netMarginTargetPrivateBp: bp.optional(), netMarginMinBp: bp.nullable().optional(), netMarginMaxBp: bp.nullable().optional(),
       legacyOneTimeX100: z.number().int().min(100).max(2000).nullable().optional(), legacyRecurringX100: z.number().int().min(100).max(2000).nullable().optional(),
       variableExpenseBp: bp.nullable().optional(),
       /** prazo médio de pagamento do órgão (dias): payback de caixa informativo na viabilidade B2G */ paymentTermDays: z.number().int().min(0).max(720).nullable().optional(),
-      paybackMaxPrivate: z.number().int().min(1).max(120), paybackMaxPublic: z.number().int().min(1).max(120), blockOutsidePolicy: z.boolean(),
+      paybackByTerm: z.object({ 12: PaybackBand, 24: PaybackBand, 36: PaybackBand }).optional(),
+      paybackMaxPrivate: z.number().int().min(1).max(120).optional(), paybackMaxPublic: z.number().int().min(1).max(120).optional(), blockOutsidePolicy: z.boolean(),
       validFrom: z.string().date(),
     }),
     handler: async ({ app, auth, body, req, reply }) => {
       const { validFrom, ...rest } = body;
       const before = await econSettingsOf(app.db, auth.tenantId);
       // a TMA é informada ao ano; a mensal equivalente fica guardada junto (compatível com os cálculos anteriores)
-      const values = { ...rest, serviceCostBp: rest.serviceCostBp ?? before?.settings.serviceCostBp ?? 3500, tmaMonthlyBp: Math.round(((1 + rest.tmaAnnualBp / 10_000) ** (1 / 12) - 1) * 10_000) };
+      const paybackByTerm = rest.paybackByTerm ?? before?.settings.paybackByTerm;
+      const paybackMaxPrivate = paybackByTerm?.[12].private ?? rest.paybackMaxPrivate;
+      const paybackMaxPublic = paybackByTerm?.[12].public ?? rest.paybackMaxPublic;
+      if (paybackMaxPrivate == null || paybackMaxPublic == null) throw unprocessable('Preencha os tetos de payback por vigência e setor.');
+      const netMarginTargetPrivateBp = rest.netMarginTargetPrivateBp ?? before?.settings.netMarginTargetPrivateBp;
+      const values = { ...rest, netMarginTargetPrivateBp, paybackByTerm, paybackMaxPrivate, paybackMaxPublic, serviceCostBp: rest.serviceCostBp ?? before?.settings.serviceCostBp ?? 3500, tmaMonthlyBp: Math.round(((1 + rest.tmaAnnualBp / 10_000) ** (1 / 12) - 1) * 10_000) };
       const e = econSettingsErrors(values);
       if (e.length) throw unprocessable(e.join(' '));
       if (validFrom < today()) throw unprocessable('A vigência começa hoje ou numa data futura: cálculos já salvos não mudam de regra.');
@@ -256,7 +263,7 @@ export const economicsRoutes = [
     method: 'PUT', url: '/opportunities/:id/economics', summary: 'Salva a viabilidade econômica (calcula no servidor com os parâmetros vigentes e guarda a fotografia auditável)', tag: 'Oportunidades', module: 'oportunidades', params: IdParams,
     body: EconBody.extend({ economicsUpdatedAt: z.string().datetime().nullable().optional() }),
     handler: async ({ app, auth, params, body: payload, req }) => app.db.transaction(async (tx) => {
-      const { economicsUpdatedAt, ...body } = payload;
+      const { economicsUpdatedAt, ...submitted } = payload;
       requireAction(auth, 'ver_financeiro', 'A viabilidade econômica é preenchida por quem vê valores financeiros.');
       const opp = await loadOpportunity(tx, auth, params.id);
       if (TERMINAL_STAGES.includes(opp.stage as (typeof TERMINAL_STAGES)[number])) throw unprocessable('Oportunidade encerrada: a viabilidade fica como estava no fechamento.');
@@ -264,14 +271,17 @@ export const economicsRoutes = [
         const [saved] = await tx.select({ updatedAt: s.opportunityEconomics.updatedAt }).from(s.opportunityEconomics).where(eq(s.opportunityEconomics.opportunityId, opp.id)).limit(1).for('update');
         if ((saved?.updatedAt.getTime() ?? null) !== (economicsUpdatedAt == null ? null : new Date(economicsUpdatedAt).getTime())) throw conflict(opp.rowVersion);
       }
-      const e = [...econInputErrors(body as EconInput), ...(body.pricingMode !== 'global' ? sectionErrors((body.sections ?? []) as never) : [])];
+      const body = scopedEconomicsInput(submitted as EconInput, usesScopedBaskets(opp));
+      if (body.scopedBaskets && invalidBasketDoc(body, await economicsContext(tx, { ...opp, tenantId: auth.tenantId }))) throw unprocessable('Escolha um documento fiscal ativo da filial e compatível com o tipo da cesta.');
+      const e = [...econInputErrors(body), ...(body.pricingMode !== 'global' ? sectionErrors((body.sections ?? []) as never) : [])];
       if (e.length) throw unprocessable(e.join(' '));
       const pricingSettings = await econSettingsOf(tx, auth.tenantId);
       const targetErrors = pricingSettings ? econTargetErrors(body as EconInput, pricingSettings.settings) : [];
       if (targetErrors.length) throw unprocessable(targetErrors.join(' '));
-      const paybackErrors = pricingSettings ? econPaybackErrors(body as EconInput, pricingSettings.settings, await publicSectorOf(tx, opp)) : [];
+      const publicSector = await publicSectorOf(tx, opp);
+      const paybackErrors = pricingSettings ? econPaybackErrors(body as EconInput, pricingSettings.settings, publicSector) : [];
       if (paybackErrors.length) throw unprocessable(paybackErrors.join(' '));
-      if (pricingSettings?.settings.netMarginTargetBp == null && !(body.sections?.length && body.pricingMode !== 'global')) throw unprocessable('Configure a margem líquida esperada em Configurações → Viabilidade para calcular o preço.');
+      if (netMarginTargetForSector(pricingSettings?.settings, publicSector) == null && !(body.sections?.length && body.pricingMode !== 'global')) throw unprocessable('Configure a margem líquida esperada em Configurações → Viabilidade para calcular o preço.');
       // planilha: confere o catálogo e aprende os itens pela descrição + unidade (impacto e preço da cotação)
       const input = body.sections?.length && body.pricingMode !== 'global'
         ? await catalogSectionCosts(tx, auth.tenantId, auth.userId, { ...(body as EconInput), capex: [], opex: [], extraInitialCents: 0 })
@@ -371,5 +381,6 @@ function assertDecidable(ctx: EconContext) {
   const fresh = computeEconomics(ctx);
   if (!fresh) throw unprocessable(NO_SETTINGS);
   if (isStale(ctx.savedResult!, fresh)) throw unprocessable('A viabilidade mudou desde que foi salva (produtos, tributos ou parâmetros). Abra a aba Viabilidade econômica, confira e salve de novo.');
+  if (fresh.withReservations && ctx.scoped) throw unprocessable('Confira o documento fiscal e os tributos vigentes de cada cesta na aba Produtos.');
   if (fresh.withReservations) throw unprocessable('Todos os produtos precisam de documento fiscal com tributos vigentes cadastrados na filial (Configurações → Filiais e documentos fiscais).');
 }

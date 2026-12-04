@@ -6,7 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
-import { COST_IMPACTS, COST_IMPACT_LABELS, toCents, type CostImpact } from '@isp/domain';
+import { PAYBACK_TERMS, type PaybackByTerm, COST_IMPACTS, COST_IMPACT_LABELS, toCents, type CostImpact } from '@isp/domain';
 import { api, ApiError } from '../../lib/api';
 import { fmtBRL, fmtDate, fmtDateTime } from '../../lib/format';
 import { Button, Chip, FormField, Input, LoadingRows, Notice, Select } from '../../components/ui/primitives';
@@ -29,14 +29,15 @@ function NumInput({ id, value, onChange, label, suffix, int }: { id: string; val
   );
 }
 
-const ECON_KEYS = ['marginTargetBp', 'marginSuggestedBp', 'marginMaxBp', 'tmaAnnualBp', 'inflationAnnualBp', 'badDebtBp', 'commissionBp', 'variableExpenseBp', 'lossPrivateBp', 'lossPublicBp', 'contingencyCapexBp', 'contingencyOpexBp', 'serviceCostBp', 'overheadBp', 'incomeTaxBp', 'netMarginTargetBp', 'netMarginMinBp', 'netMarginMaxBp', 'legacyOneTimeX100', 'legacyRecurringX100'] as const;
+const ECON_KEYS = ['marginTargetBp', 'marginSuggestedBp', 'marginMaxBp', 'tmaAnnualBp', 'inflationAnnualBp', 'badDebtBp', 'commissionBp', 'variableExpenseBp', 'lossPrivateBp', 'lossPublicBp', 'contingencyCapexBp', 'contingencyOpexBp', 'serviceCostBp', 'overheadBp', 'incomeTaxBp', 'netMarginTargetBp', 'netMarginTargetPrivateBp', 'netMarginMinBp', 'netMarginMaxBp', 'legacyOneTimeX100', 'legacyRecurringX100'] as const;
 type EconKey = (typeof ECON_KEYS)[number];
-type EconForm = Record<EconKey, number | null> & { paybackMaxPrivate: number | null; paybackMaxPublic: number | null; horizonMaxMonths: number | null; paymentTermDays: number | null; blockOutsidePolicy: boolean; validFrom: string };
-type EconVersion = Record<EconKey, number | undefined> & { tmaMonthlyBp?: number; paybackMaxPrivate: number; paybackMaxPublic: number; horizonMaxMonths?: number; paymentTermDays?: number | null; blockOutsidePolicy: boolean };
+type PaybackDraft = Record<(typeof PAYBACK_TERMS)[number], { private: number | null; public: number | null }>;
+type EconForm = Record<EconKey, number | null> & { paybackByTerm: PaybackDraft; horizonMaxMonths: number | null; paymentTermDays: number | null; blockOutsidePolicy: boolean; validFrom: string };
+type EconVersion = Record<EconKey, number | undefined> & { paybackByTerm?: PaybackByTerm; tmaMonthlyBp?: number; paybackMaxPrivate: number; paybackMaxPublic: number; horizonMaxMonths?: number; paymentTermDays?: number | null; blockOutsidePolicy: boolean };
 type EconData = { current: (EconVersion & { id: string; validFrom: string }) | null; versions: { id: string; validFrom: string; createdAt: string; createdByName: string | null; values: EconVersion }[]; today: string };
 
 /** Campos em grupos, na ordem em que o cálculo os usa. */
-type Field = { key: EconKey | 'paybackMaxPrivate' | 'paybackMaxPublic' | 'horizonMaxMonths' | 'paymentTermDays'; label: string; hint: string; months?: boolean; days?: boolean; factor?: boolean; optional?: boolean };
+type Field = { key: EconKey | 'horizonMaxMonths' | 'paymentTermDays'; label: string; hint: string; months?: boolean; days?: boolean; factor?: boolean; optional?: boolean };
 const GROUPS: { title: string; desc: string; fields: Field[] }[] = [
   { title: 'Divisor do markup (sai da nota)', desc: 'Preço = custos ÷ (1 − tributos da cesta − despesas variáveis − margem). Os tributos vêm do documento fiscal de maior tributo de cada cesta. Não há comissão.', fields: [
     { key: 'variableExpenseBp', label: 'Despesas variáveis', hint: 'Sobre o preço (ex.: taxas de cobrança); em branco = 0. O vendedor pode ajustar', optional: true },
@@ -48,14 +49,15 @@ const GROUPS: { title: string; desc: string; fields: Field[] }[] = [
   ] },
   { title: 'Acréscimos sobre os custos', desc: 'Folga somada aos custos informados na oportunidade.', fields: [
     { key: 'contingencyCapexBp', label: 'Sobre o investimento', hint: 'Somada ao investimento inicial (CAPEX)' },
-    { key: 'serviceCostBp', label: 'Inferência custo de serviço', hint: 'Sobre o investimento-base dos serviços: na Instalação, uma vez; na Implantação, mensalmente. Percentual independente da contingência; não incide no Fornecimento' },
+    { key: 'serviceCostBp', label: 'Inferência custo de serviço', hint: 'Sobre o investimento-base dos serviços: na Instalação, uma vez; na Implantação, mensalmente, com teto de R$ 2.500 por negociação. Percentual independente da contingência; não incide no Fornecimento' },
     { key: 'contingencyOpexBp', label: 'Sobre os custos mensais', hint: 'Somada aos custos operacionais (OPEX)' },
   ] },
   { title: 'Margem operacional e líquida', desc: 'Da margem de contribuição saem glosa e inadimplência; do resultado positivo, o IR/CSLL (não entra na nota fiscal: fica coberto pela margem).', fields: [
     { key: 'incomeTaxBp', label: 'IR/CSLL', hint: 'Sobre a margem operacional positiva' },
     { key: 'netMarginMinBp', label: 'Margem líquida mínima (viável acima de)', hint: 'Viabilidade pela margem líquida dos meses 1 a D: viável acima da mínima e abaixo da máxima. Em branco = regra anterior (payback e piso de margem)', optional: true },
     { key: 'netMarginMaxBp', label: 'Margem líquida máxima (viável abaixo de)', hint: 'Acima dela o preço fica fora da faixa (risco de perder a venda)', optional: true },
-    { key: 'netMarginTargetBp', label: 'Margem líquida esperada', hint: 'Determina o preço sugerido do contrato. Deve ficar entre a mínima e a máxima; a contribuição é calculada pelo motor' },
+    { key: 'netMarginTargetBp', label: 'Margem líquida esperada · Público', hint: 'Recomendação para o setor público, dentro da faixa de margem líquida' },
+    { key: 'netMarginTargetPrivateBp', label: 'Margem líquida esperada · Privado', hint: 'Recomendação para o setor privado, dentro da mesma faixa' },
   ] },
   { title: 'Premissas da projeção de caixa', desc: 'Alimentam o fluxo de caixa: VPL, TIR e payback descontado.', fields: [
     { key: 'tmaAnnualBp', label: 'TMA anual', hint: 'Custo de capital; a mensal é (1 + anual)^(1/12) − 1' },
@@ -66,10 +68,6 @@ const GROUPS: { title: string; desc: string; fields: Field[] }[] = [
   { title: 'Comparativo com o modelo histórico', desc: 'Opcional. A memória de cálculo mostra o preço pela regra antiga e a margem real que ela deixa. Não entra na decisão.', fields: [
     { key: 'legacyOneTimeX100', label: 'Fator da venda pontual', hint: 'Sobre o investimento (ex.: 2,5)', factor: true, optional: true },
     { key: 'legacyRecurringX100', label: 'Fator da recorrente', hint: 'Sobre o custo mensal (ex.: 3,2)', factor: true, optional: true },
-  ] },
-  { title: 'Política de aprovação', desc: 'Aprovação automática com VPL positivo, TIR acima da TMA, margem no piso ou acima e payback descontado dentro do teto; senão, alçada superior.', fields: [
-    { key: 'paybackMaxPrivate', label: 'Teto de payback, privado', hint: 'O vendedor escolhe até aqui (ex.: 6)', months: true },
-    { key: 'paybackMaxPublic', label: 'Teto de payback, público', hint: 'O vendedor escolhe até aqui (ex.: 12 a 18)', months: true },
   ] },
 ];
 
@@ -102,7 +100,9 @@ function EconEngine() {
   useEffect(() => {
     if (!q.data) return;
     const c = q.data.current;
-    setE({ ...(Object.fromEntries(ECON_KEYS.map((k) => [k, c?.[k] ?? ({ marginTargetBp: 0, marginSuggestedBp: 0, marginMaxBp: 9999, serviceCostBp: 3500 } as Partial<Record<EconKey, number>>)[k] ?? null])) as Record<EconKey, number | null>), paybackMaxPrivate: c?.paybackMaxPrivate ?? null, paybackMaxPublic: c?.paybackMaxPublic ?? null, horizonMaxMonths: c?.horizonMaxMonths ?? null, paymentTermDays: c?.paymentTermDays ?? null, blockOutsidePolicy: c?.blockOutsidePolicy ?? true, validFrom: q.data.today });
+    const legacyPayback = { private: c?.paybackMaxPrivate ?? null, public: c?.paybackMaxPublic ?? null };
+    const paybackByTerm = c?.paybackByTerm ?? { 12: legacyPayback, 24: legacyPayback, 36: legacyPayback };
+    setE({ paybackByTerm, ...(Object.fromEntries(ECON_KEYS.map((k) => [k, c?.[k] ?? (k === 'netMarginTargetPrivateBp' ? c?.netMarginTargetBp : undefined) ?? ({ marginTargetBp: 0, marginSuggestedBp: 0, marginMaxBp: 9999, serviceCostBp: 3500 } as Partial<Record<EconKey, number>>)[k] ?? null])) as Record<EconKey, number | null>), horizonMaxMonths: c?.horizonMaxMonths ?? null, paymentTermDays: c?.paymentTermDays ?? null, blockOutsidePolicy: c?.blockOutsidePolicy ?? true, validFrom: q.data.today });
     setDirty(false);
   }, [q.data]);
   const m = useMutation({
@@ -113,6 +113,8 @@ function EconEngine() {
   if (!e || !q.data) return <section className="card p-5"><LoadingRows /></section>;
   const set = (v: Partial<EconForm>) => { setE({ ...e, ...v }); setDirty(true); };
   const missing = GROUPS.flatMap((g) => g.fields).filter((f) => !f.optional && e[f.key] == null).map((f) => f.label);
+  const bandValues = PAYBACK_TERMS.flatMap((term) => Object.values(e.paybackByTerm[term]));
+  const invalidPayback = bandValues.some((n) => n == null || !Number.isInteger(n) || n < 1 || n > 120);
   const cur = q.data.current;
   const p2 = (v: number | undefined) => (v == null ? '—' : `${(v / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`);
   return (
@@ -138,18 +140,29 @@ function EconEngine() {
                 <NumInput id={`ec-${f.key}`} label={f.label} int={f.months || f.days} value={e[f.key]} suffix={f.months ? 'meses' : f.days ? 'dias' : f.factor ? '× o custo' : '%'} onChange={(v) => set({ [f.key]: v } as Partial<EconForm>)} />
               </FormField>
             ))}
-            {g.title === 'Política de aprovação' && (
-              <label className="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={e.blockOutsidePolicy} onChange={(ev) => set({ blockOutsidePolicy: ev.target.checked })} />Bloquear o pedido de aprovação quando a venda estiver fora da política ou inviável</label>
-            )}
           </Group>
         ))}
       </div>
 
+      <fieldset className="mt-4 rounded-md border border-line p-4">
+        <legend className="px-1 text-sm font-bold text-ink">Política de aprovação</legend>
+        <p className="mb-3 text-xs text-muted">O teto de payback de Aluguel e Recorrência depende da vigência e do setor. A aprovação automática exige VPL positivo, TIR acima da TMA, margem no piso ou acima e payback descontado dentro do teto.</p>
+        <table className="text-sm">
+          <thead className="text-left text-xs text-muted"><tr><th className="pr-5">Vigência</th><th className="pr-5">Público</th><th>Privado</th></tr></thead>
+          <tbody>{PAYBACK_TERMS.map((term) => <tr key={term}><th className="py-2 pr-5 text-left font-medium">{term} meses</th>
+            {(['public', 'private'] as const).map((sector) => <td key={sector} className="py-2 pr-5">
+              <Input type="number" min={1} max={120} className="h-8 w-20" aria-label={`Teto ${sector === 'public' ? 'público' : 'privado'} de ${term} meses`} value={e.paybackByTerm[term][sector] ?? ''} onChange={(ev) => set({ paybackByTerm: { ...e.paybackByTerm, [term]: { ...e.paybackByTerm[term], [sector]: ev.target.value ? Number(ev.target.value) : null } } })} />
+            </td>)}
+          </tr>)}</tbody>
+        </table>
+        <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={e.blockOutsidePolicy} onChange={(ev) => set({ blockOutsidePolicy: ev.target.checked })} />Bloquear o pedido de aprovação quando a venda estiver fora da política ou inviável</label>
+      </fieldset>
       <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-line pt-4">
         <FormField label="Vale a partir de" htmlFor="ec-from" hint="Hoje ou uma data futura"><Input id="ec-from" type="date" className="w-[170px]" min={q.data.today} value={e.validFrom} onChange={(ev) => set({ validFrom: ev.target.value })} /></FormField>
         <div className="flex flex-wrap items-center gap-3">
           {missing.length > 0 && <span className="max-w-md text-xs text-[#C2610C]">Falta: {missing.join(', ')} (0 é um valor válido).</span>}
-          <Button variant="primary" loading={m.isPending} disabled={!dirty || missing.length > 0} onClick={() => m.mutate(e)}>Publicar parâmetros</Button>
+          {invalidPayback && <span className="max-w-md text-xs text-warning">Preencha os seis tetos de payback com números inteiros de 1 a 120 meses.</span>}
+          <Button variant="primary" loading={m.isPending} disabled={!dirty || missing.length > 0 || invalidPayback} onClick={() => m.mutate(e)}>Publicar parâmetros</Button>
         </div>
       </div>
 
@@ -158,7 +171,7 @@ function EconEngine() {
           <summary className="cursor-pointer font-semibold text-ink">Histórico de publicações ({q.data.versions.length})</summary>
           <div className="mt-2 overflow-x-auto">
             <table className="w-full min-w-[960px] text-xs">
-              <thead className="text-muted"><tr>{['Vigência', 'MC histórica piso/sug./teto', 'TMA', 'Desp. variáveis', 'Glosa priv./púb. · inadimp.', 'Contingência inv./mensal', 'Inferência custo de serviço', 'Desp. fixas históricas', 'IR/CSLL', 'Margem líq. esperada', 'Faixa líq.', 'Payback priv./púb.', 'Publicado por'].map((h) => <th key={h} className="py-1 pr-3 text-left font-medium">{h}</th>)}</tr></thead>
+              <thead className="text-muted"><tr>{['Vigência', 'MC histórica piso/sug./teto', 'TMA', 'Desp. variáveis', 'Glosa priv./púb. · inadimp.', 'Contingência inv./mensal', 'Inferência custo de serviço', 'Desp. fixas históricas', 'IR/CSLL', 'Margem líq. púb./priv.', 'Faixa líq.', 'Payback púb./priv.', 'Publicado por'].map((h) => <th key={h} className="py-1 pr-3 text-left font-medium">{h}</th>)}</tr></thead>
               <tbody>{q.data.versions.map((v) => (
                 <tr key={v.id} className="border-t border-line">
                   <td className="py-1 pr-3">{fmtDate(v.validFrom)}{cur?.id === v.id ? ' (em vigor)' : ''}</td>
@@ -170,9 +183,14 @@ function EconEngine() {
                   <td className="num py-1 pr-3">{p2(v.values.serviceCostBp ?? 3500)}</td>
                   <td className="num py-1 pr-3">{p2(v.values.overheadBp)}</td>
                   <td className="num py-1 pr-3">{p2(v.values.incomeTaxBp)}</td>
-                  <td className="num py-1 pr-3">{p2(v.values.netMarginTargetBp)}</td>
+                  <td className="num py-1 pr-3">{p2(v.values.netMarginTargetBp)} / {p2(v.values.netMarginTargetPrivateBp ?? v.values.netMarginTargetBp)}</td>
                   <td className="num py-1 pr-3">{v.values.netMarginMinBp != null && v.values.netMarginMaxBp != null ? `${p2(v.values.netMarginMinBp)}–${p2(v.values.netMarginMaxBp)}` : '—'}</td>
-                  <td className="num py-1 pr-3">{v.values.paybackMaxPrivate} / {v.values.paybackMaxPublic} meses</td>
+                  <td className="num py-1 pr-3">
+                    {v.values.paybackByTerm ? PAYBACK_TERMS.map((term) => {
+                      const band = v.values.paybackByTerm![term];
+                      return <div key={term}>{term} meses · {band.public} / {band.private}</div>;
+                    }) : `${v.values.paybackMaxPublic} / ${v.values.paybackMaxPrivate} meses`}
+                  </td>
                   <td className="py-1 pr-3">{v.createdByName ?? '—'} · {fmtDateTime(v.createdAt)}</td>
                 </tr>
               ))}</tbody>

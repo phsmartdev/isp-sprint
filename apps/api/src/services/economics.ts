@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm';
-import { econBasketViews, lotOfKind, impactOfCategory, sectionsEngine, type SectionCost, b2gFromEconomics, defaultModel, emptyEconInput, financeEngine, type DealKind, fiscalDocRates, itemTotal, type CostImpact, type CostLine, type EconInput, type EconItem, type EconResult, type EconSettings, type FiscalTax, type FiscalEnvelope, type FiscalEnvelopeValues, docTaxesForYear } from '@isp/domain';
+import { usesScopedBaskets, resolveBasketDoc, econBasketViews, lotOfKind, impactOfCategory, sectionsEngine, type SectionCost, b2gFromEconomics, defaultModel, emptyEconInput, financeEngine, type DealKind, fiscalDocRates, itemTotal, type CostImpact, type CostLine, type EconInput, type EconItem, type EconResult, type EconSettings, type FiscalTax, type FiscalEnvelope, type FiscalEnvelopeValues, docTaxesForYear } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { unprocessable } from '../http/errors';
@@ -86,7 +86,7 @@ export function stableStringify(v: unknown): string {
   return JSON.stringify(v instanceof Date ? v.toISOString() : v);
 }
 
-type Opp = { id: string; tenantId: string; contactId: string; branchId: string | null; saleKind: string | null };
+type Opp = { id: string; tenantId: string; contactId: string; branchId: string | null; saleKind: string | null; referencePricing?: boolean | null };
 
 export async function publicSectorOf(db: DbOrTx, opp: Pick<Opp, 'contactId' | 'saleKind'>) {
   const [contact] = await db.select({ segment: s.contacts.segment, nature: s.contacts.nature }).from(s.contacts).where(eq(s.contacts.id, opp.contactId)).limit(1);
@@ -106,33 +106,52 @@ export async function economicsContext(db: DbOrTx, opp: Opp) {
     opp.branchId ? fiscalEnvelopesOf(db, opp.tenantId, opp.branchId) : Promise.resolve([] as FiscalEnvelope[]),
   ]);
   const publicSector = contact?.nature === 'publica' || (contact?.nature !== 'privada' && contact?.segment === 'governamental') || opp.saleKind === 'licitacao';
+  const scoped = usesScopedBaskets(opp);
+  const branchDocs = docs.filter((d) => d.active && (scoped ? d.branchId === opp.branchId : !opp.branchId || d.branchId === opp.branchId));
+  const fiscalDoc = (d: (typeof docs)[number]) => ({
+    id: d.id, version: d.version ?? undefined, name: `${d.code} · ${d.name}`, percentBp: d.rates.percentBp,
+    fixedCents: d.rates.fixedCents, complete: d.rates.complete, fiscalKind: d.fiscalKind ?? null,
+    raw: { taxes: d.baseTaxes, taxesByYear: d.taxesByYear },
+  });
   const econItems: EconItem[] = items.map((i) => {
     const d = i.fiscalDocTypeId ? docs.find((x) => x.id === i.fiscalDocTypeId) : null;
-    return { section: i.section ?? 0, id: i.id, qtyMilli: i.qtyMilli, unit: i.unit, costProfile: (i.costProfile as 'fornecimento' | 'implantacao' | 'instalacao' | null) ?? null, priceDefined: i.priceDefined, description: i.description, revenueCents: i.priceDefined ? itemTotal(i) : 0, kind: i.dealKind as DealKind, doc: d ? { id: d.id, version: d.version ?? undefined, name: `${d.code} · ${d.name}`, percentBp: d.rates.percentBp, fixedCents: d.rates.fixedCents, complete: d.rates.complete, fiscalKind: d.fiscalKind ?? null, raw: { taxes: d.baseTaxes, taxesByYear: d.taxesByYear } } : null };
+    return { ...(scoped ? { basketKind: (i.basketKind ?? i.dealKind) as DealKind, referenceUnitCents: opp.referencePricing ? i.referenceUnitCents : null } : {}), section: i.section ?? 0, id: i.id, qtyMilli: i.qtyMilli, unit: i.unit, costProfile: (i.costProfile as 'fornecimento' | 'implantacao' | 'instalacao' | null) ?? null, priceDefined: i.priceDefined, description: i.description, revenueCents: i.priceDefined ? itemTotal(i) : 0, kind: i.dealKind as DealKind, doc: d ? fiscalDoc(d) : null };
   });
   const input = saved ? ({ ...emptyEconInput(), ...(saved.input as Partial<EconInput>) } as EconInput) : emptyEconInput();
   return {
     settings: version?.settings ?? null, settingsVersion: version ? { id: version.id, validFrom: version.validFrom } : null,
-    items: econItems, publicSector, input,
+    items: econItems, publicSector, scoped, input: scopedEconomicsInput(input, scoped),
     /** emitente: a filial da venda com CNPJ, regime e município (contexto fiscal) */
     emitter: branch ?? null,
     saved: saved ? { updatedAt: saved.updatedAt, updatedBy: saved.updatedBy } : null, savedResult: saved ? (saved.result as unknown as EconResult) : null,
-    branchDocs: docs.filter((d) => d.active && (!opp.branchId || d.branchId === opp.branchId)),
+    branchDocs,
     /** modelo de fórmulas vigente (Financial Studio): padrão do sistema + fórmulas publicadas */
     model: fm.model, modelOverrides: fm.overrides,
     /** envelope fiscal por vigência (Reforma Tributária): publicações da filial; a chave ativa sai da simulação (ano e município) */
-    fiscal: { envelopes, branchId: opp.branchId, today: today() },
+    fiscal: { envelopes, branchId: opp.branchId, today: today(), ...(scoped ? { basketDocs: branchDocs.map(fiscalDoc) } : {}) },
   };
 }
 export type EconContext = Awaited<ReturnType<typeof economicsContext>>;
 
+export function scopedEconomicsInput(input: EconInput, scoped: boolean): EconInput {
+  const { scopedBaskets, ...rest } = input;
+  return scoped ? { ...rest, scopedBaskets: scopedBaskets ?? {}, sections: null, pricingMode: 'global',
+    priceCents: null, salePriceCents: null, paybackMonths: null, variableBp: rest.variableBp ?? null, fiscalYear: rest.fiscalYear ?? null } : rest;
+}
+
+export function invalidBasketDoc(input: EconInput, ctx: EconContext) {
+  return Object.entries(input.scopedBaskets ?? {}).some(([kind, basket]) =>
+    basket?.fiscalDocId != null && basket.fiscalDocId !== ctx.input.scopedBaskets?.[kind as DealKind]?.fiscalDocId &&
+    !resolveBasketDoc(kind as DealKind, basket.fiscalDocId, ctx.fiscal.basketDocs ?? []));
+}
+
 /** null = sem parâmetros vigentes (a empresa ainda não informou em Configurações → Viabilidade). */
-export const computeEconomics = (ctx: EconContext, input?: EconInput) => {
+export const computeEconomics = (ctx: EconContext, input?: EconInput, scenarioPriceCents?: number) => {
   if (!ctx.settings) return null;
-  const inp = input ?? ctx.input;
+  const inp = input ? scopedEconomicsInput(input, ctx.scoped) : ctx.input;
   // negociação por seções (tipos de negócio): cada seção no motor e a visão geral consolidada
   if (inp.sections?.length && inp.pricingMode !== 'global') return sectionsEngine({ input: inp, items: ctx.items, settings: ctx.settings, publicSector: ctx.publicSector, model: ctx.model, fiscal: ctx.fiscal });
-  const r = financeEngine({ input: inp, items: ctx.items, settings: ctx.settings, publicSector: ctx.publicSector, model: ctx.model, fiscal: ctx.fiscal });
+  const r = financeEngine({ input: inp, items: ctx.items, settings: ctx.settings, publicSector: ctx.publicSector, model: ctx.model, fiscal: ctx.fiscal, scenarioPriceCents });
   return { ...r, b2g: b2gOf(ctx, inp, r) };
 };
 
@@ -148,7 +167,14 @@ export function b2gOf(ctx: EconContext, inp: EconInput, r: EconResult) {
 export function isStale(saved: EconResult, fresh: EconResult | null) {
   if (!fresh) return true;
   const savedKey = saved.model?.key ?? defaultModel().key;
-  return savedKey !== (fresh.model?.key ?? defaultModel().key) || saved.engineVersion !== fresh.engineVersion || saved.verdict !== fresh.verdict || saved.priceCents !== fresh.priceCents || saved.floor?.minCents !== fresh.floor.minCents
+  const basketState = (result: EconResult) => result.deal?.cells.filter((c) => c.basketKind).map((c) => [
+    c.basketKind, c.doc, c.result.lots?.[0]?.docVersion, c.taxPct, c.pending, c.paybackLimit, c.result.term.N,
+    c.result.suggestedCents, c.result.targetNetMarginPct, c.proposedCents, c.referenceCents, c.referenceMarginPct,
+  ]);
+  if (stableStringify(basketState(saved) ?? []) !== stableStringify(basketState(fresh) ?? [])) return true;
+  const sectionCeilings = (result: EconResult) => result.sections?.map((section) => section.paybackMaxMonths) ?? [];
+  if (stableStringify(sectionCeilings(saved)) !== stableStringify(sectionCeilings(fresh))) return true;
+  return savedKey !== (fresh.model?.key ?? defaultModel().key) || saved.engineVersion !== fresh.engineVersion || saved.term.Dalvo !== fresh.term.Dalvo || saved.targetNetMarginPct !== fresh.targetNetMarginPct || saved.verdict !== fresh.verdict || saved.priceCents !== fresh.priceCents || saved.floor?.minCents !== fresh.floor.minCents
     || saved.recommendedCents !== fresh.recommendedCents || (saved.kpi?.contributionCents ?? null) !== (fresh.kpi?.contributionCents ?? null)
     || saved.withReservations !== fresh.withReservations || saved.fixedTaxCents !== fresh.fixedTaxCents
     // 3.0: TMA e reajuste não mudam o preço, só o VPL e o payback (do sugerido e da decisão)
@@ -159,6 +185,21 @@ export function isStale(saved: EconResult, fresh: EconResult | null) {
 /** Guarda entradas e resultado e tira a fotografia auditável (entradas, parâmetros com a versão, tributos e avisos da época). */
 export async function saveEconomics(db: DbOrTx, opp: Opp, input: EconInput, actorId: string | null, reason = 'salvo') {
   const ctx = await economicsContext(db, opp);
+  input = scopedEconomicsInput(input, ctx.scoped);
+  if (input.scopedBaskets) {
+    const baskets = { ...input.scopedBaskets };
+    const kinds = new Set<DealKind>([
+      ...Object.keys(baskets) as DealKind[],
+      ...ctx.items.flatMap((item) => item.basketKind ? [item.basketKind] : []),
+      ...[...input.capex, ...input.opex].flatMap((line) => line.kind ? [line.kind] : []),
+    ]);
+    for (const kind of kinds) {
+      const basket = baskets[kind];
+      const doc = resolveBasketDoc(kind, basket?.fiscalDocId, ctx.fiscal.basketDocs ?? []);
+      if (doc || basket?.fiscalDocId != null) baskets[kind] = { ...basket, fiscalDocId: doc?.id ?? null };
+    }
+    input = { ...input, scopedBaskets: baskets };
+  }
   const result = computeEconomics(ctx, input);
   if (!result) return null;
   const now = new Date();
@@ -199,7 +240,7 @@ export async function backfillOpportunityValues(db: DbOrTx) {
 }
 
 export function valueFromEconomics(ctx: { items: EconItem[]; settings: EconSettings | null }, input: EconInput, result: EconResult): number | null {
-  if (!ctx.items.length || !ctx.settings || ctx.items.every((i) => i.priceDefined !== false)) return null;
+  if (input.scopedBaskets || !ctx.items.length || !ctx.settings || ctx.items.every((i) => i.priceDefined !== false)) return null;
   if (result.sections?.length) return null; // negociação por seções tem a própria visão geral
   try {
     const kindOf = (i: EconItem) => i.kind ?? (input.mode === 'pontual' ? 'venda' : 'recorrencia');

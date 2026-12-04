@@ -14,6 +14,11 @@ const ok = <T extends { statusCode: number; body: string }>(r: T, code = 200) =>
 beforeAll(async () => { ctx = await makeApp(); [carlos, lucas, rafael] = await Promise.all([login(ctx.app, 'carlos@yepnet.test'), login(ctx.app, 'lucas@yepnet.test'), login(ctx.app, 'rafael@yepnet.test')]); });
 afterAll(async () => ctx.close());
 
+// Os cenários anteriores exercitam oportunidades existentes antes da migration 0204.
+const asHistorical = async (id: string) => {
+  await ctx.db.execute(sql`update opportunities set reference_pricing = null where id = ${id}`);
+};
+
 describe('viabilidade econômica', () => {
   it('publica e preserva a inferência de serviço no histórico versionado', async () => {
     const { serviceCostBp: ignored, ...legacy } = ECON;
@@ -53,6 +58,7 @@ describe('viabilidade econômica', () => {
     // oportunidade com 2 itens (50/50) e documentos diferentes
     const corp = lk.pipelines.find((p: { key: string }) => p.key === 'empresarial');
     const o = ok(await carlos.post('/opportunities', { newContact: { name: `Empresa Viab ${Date.now()}`, segment: 'empresarial' }, pipelineId: corp.id, branchId: branch, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     const items = [
       { description: 'Link dedicado', unit: 'un', qtyMilli: 1000, unitCents: 500_000, discountCents: 0, surchargeCents: 0, fiscalDocTypeId: nfcom.id },
       { description: 'Gerenciamento', unit: 'un', qtyMilli: 1000, unitCents: 500_000, discountCents: 0, surchargeCents: 0, fiscalDocTypeId: nfse.id },
@@ -71,18 +77,19 @@ describe('viabilidade econômica', () => {
     expect(saved.result.rates.a).toBeCloseTo(0.2, 8);
     expect(saved.result.lots).toEqual([expect.objectContaining({ lot: 'servico', percentBp: 2000, items: 2 })]);
     expect(saved.result.withReservations).toBe(false);
-    // Investimento 30.000; operação 2.000 + inferência mensal 10.500. O sugerido atende margem e payback.
+    // Investimento 30.000; operação 2.000 + inferência mensal limitada a 2.500. O sugerido atende margem e payback.
     expect(saved.result.engineVersion).toBe(ENGINE_VERSION);
     const parc = 3_000_000 / annuityFactor(saved.result.rates.r, 6);
-    expect(Math.abs(saved.result.suggestedCents - (3_000_000 / 24 + 1_250_000) / (1 - 0.2 - 0.2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(saved.result.suggestedCents - (parc + 450_000) / (1 - 0.2))).toBeLessThanOrEqual(1);
     expect(saved.result.kpi.marginPct).toBeCloseTo(saved.result.rates.m * 100, 4);
     expect(saved.result.recommendation.netTargetPct).toBe(20); // sem margem líquida alvo nos parâmetros
-    // No proposto de 10.000, tributos e custo mensal deixam caixa negativo: o retorno não fecha.
+    // No proposto, o caixa mensal fica em 3.500 e leva mais de seis meses para recuperar o investimento.
     expect(saved.result.decision).toMatchObject({ basis: 'proposto', source: 'itens', priceCents: 1_000_000 });
-    expect(saved.result.decision.marginPct).toBeCloseTo(((-450_000 - parc) / 1_000_000) * 100, 6);
-    expect(saved.result.decision.paybackMonths).toBeNull();
-    expect(saved.result.monthlyCostCents).toBe(1_250_000);
-    expect(saved.result.serviceMonthlyCents).toBe(1_050_000);
+    expect(saved.result.decision.marginPct).toBeCloseTo(((350_000 - parc) / 1_000_000) * 100, 6);
+    expect(saved.result.decision.paybackMonths).toBeCloseTo(3_000_000 / 350_000, 4);
+    expect(saved.result.monthlyCostCents).toBe(450_000);
+    expect(saved.result.serviceMonthlyCents).toBe(250_000);
+    expect(saved.result.serviceMonthlyLimited).toBe(true);
     expect(saved.result.verdict).not.toBe('fora_politica');
     expect(saved.history).toHaveLength(1);
 
@@ -174,6 +181,7 @@ describe('viabilidade econômica', () => {
   it('item sem documento fiscal: calcula com ressalvas', async () => {
     const lk = ok(await carlos.get('/meta/lookups')).json();
     const o = ok(await carlos.post('/opportunities', { newContact: { name: `Órgão Viab ${Date.now()}`, segment: 'governamental' }, pipelineId: lk.pipelines.find((p: { key: string }) => p.key === 'empresarial').id, branchId: lk.branches[0].id, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     ok(await carlos.put(`/opportunities/${o.id}/items`, { rowVersion: o.rowVersion, items: [{ description: 'Link', unit: 'un', qtyMilli: 1000, unitCents: 100_000, discountCents: 0, surchargeCents: 0, fiscalDocTypeId: null }] }));
     ok(await carlos.put(`/opportunities/${o.id}/economics`, { mode: 'recorrente', termMonths: 12, receiveMonth: 0, capex: [], extraInitialCents: 0, opex: [], commissionBp: null, lossBp: null, marginTargetBp: null, priceCents: null }));
     const r = ok(await carlos.get(`/opportunities/${o.id}/economics`)).json();
@@ -192,6 +200,7 @@ describe('viabilidade econômica', () => {
     const branch = lk.branches[0].id;
     const doc = ok(await rafael.get('/fiscal-docs')).json().items.find((d: { branchId: string; code: string }) => d.branchId === branch && d.code === 'NFS-E');
     const o = ok(await rafael.post('/opportunities', { newContact: { name: `Empresa Decisão ${Date.now()}`, segment: 'empresarial' }, pipelineId: lk.pipelines.find((p: { key: string }) => p.key === 'empresarial').id, branchId: branch, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     ok(await rafael.put(`/opportunities/${o.id}/items`, { rowVersion: o.rowVersion, items: [{ description: 'Link dedicado', unit: 'un', qtyMilli: 1000, unitCents: 500_000, discountCents: 0, surchargeCents: 0, fiscalDocTypeId: doc.id }] }));
     const input = { mode: 'recorrente', termMonths: 24, receiveMonth: 0, capex: [{ description: 'Roteador', impact: 'material', qtyMilli: 1000, unitCents: 100_000 }], extraInitialCents: 0, opex: [{ description: 'Trânsito', qtyMilli: 1000, unitCents: 50_000 }], commissionBp: null, lossBp: null, marginTargetBp: null, priceCents: 100_000 };
     ok(await rafael.post(`/opportunities/${o.id}/economics/submit`, {}), 422); // nada salvo
@@ -255,6 +264,7 @@ describe('viabilidade econômica', () => {
     expect(pub.find((c: { id: string }) => c.id === router.id)).toMatchObject({ unitCents: 200_000, kind: 'investimento' });
 
     const o = ok(await carlos.post('/opportunities', { newContact: { name: `Empresa Etapas ${Date.now()}`, segment: 'empresarial' }, pipelineId: lk.pipelines.find((p: { key: string }) => p.key === 'empresarial').id, branchId: br.id, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     ok(await carlos.put(`/opportunities/${o.id}/items`, { rowVersion: o.rowVersion, items: [{ description: 'Link dedicado', unit: 'un', qtyMilli: 1000, unitCents: 600_000, discountCents: 0, surchargeCents: 0, fiscalDocTypeId: nfse0.id }] }));
     const input = { mode: 'recorrente', termMonths: 24, receiveMonth: 0, extraInitialCents: 0, commissionBp: null, lossBp: null, marginTargetBp: null, priceCents: null,
       capex: [{ description: 'Roteador corporativo', qtyMilli: 1000, unitCents: 200_000, unit: 'un', costItemId: router.id }, { description: 'Obra', impact: 'material', qtyMilli: 1000, unitCents: 150_000, costItemId: transit.id }],
@@ -353,6 +363,7 @@ describe('viabilidade econômica', () => {
     const lk = ok(await carlos.get('/meta/lookups')).json();
     const corp = lk.pipelines.find((p: { key: string }) => p.key === 'empresarial');
     const o = ok(await carlos.post('/opportunities', { newContact: { name: `Empresa Envelope ${Date.now()}`, segment: 'empresarial' }, pipelineId: corp.id, branchId: branch, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     ok(await carlos.put(`/opportunities/${o.id}/items`, { rowVersion: o.rowVersion, items: [{ description: 'Link', unit: 'un', qtyMilli: 1000, unitCents: 0, discountCents: 0, surchargeCents: 0, fiscalDocTypeId: doc.id }] }));
     const input = { mode: 'recorrente', termMonths: 12, receiveMonth: 0, paybackMonths: 3, capex: [{ description: 'Implantação', impact: 'material', qtyMilli: 1000, unitCents: 1_000_000 }], extraInitialCents: 0, opex: [], commissionBp: null, lossBp: null, marginTargetBp: null, priceCents: null };
     const r26 = ok(await carlos.put(`/opportunities/${o.id}/economics`, { ...input, fiscalYear: 2026 })).json();
@@ -382,6 +393,7 @@ describe('viabilidade econômica', () => {
     ] }));
     const corp = lk.pipelines.find((p: { key: string }) => p.key === 'empresarial');
     const o = ok(await carlos.post('/opportunities', { newContact: { name: `Órgão B2G ${Date.now()}`, segment: 'empresarial' }, pipelineId: corp.id, branchId: branch, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     // Documento sugerido pela filial; perfil divergente enviado é normalizado pelo tipo.
     ok(await carlos.put(`/opportunities/${o.id}/items`, { rowVersion: o.rowVersion, items: [
       { description: 'Link B2G', unit: 'un', qtyMilli: 1000, unitCents: 300_000, discountCents: 0, surchargeCents: 0, dealKind: 'recorrencia' },
@@ -425,6 +437,7 @@ describe('viabilidade econômica', () => {
       { id: null, fiscalKind: 'servico', code: 'RATEIO-NFSE', name: 'Implantação', active: true, taxes: [{ name: 'Tributo', percentBp: 1500, fixedCents: 0, active: true }] },
     ] })).json().items;
     const o = ok(await carlos.post('/opportunities', { newContact: { name: `Misto perfil ${Date.now()}`, segment: 'empresarial' }, pipelineId: lk.pipelines.find((p: { key: string }) => p.key === 'empresarial').id, branchId: branch, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     const items = [['OTDR', 'venda', 'fornecimento', 200000], ['Link único', 'servico', 'instalacao', 121700], ['Link mensal', 'recorrencia', 'implantacao', 130000]].map(([description, dealKind, costProfile, unitCents]) => ({ description, dealKind, costProfile, unitCents, unit: 'un', qtyMilli: 1000, discountCents: 0, surchargeCents: 0, fiscalDocTypeId: docs.find((d: { fiscalKind: string }) => d.fiscalKind === (costProfile === 'fornecimento' ? 'venda' : 'servico')).id }));
     ok(await carlos.put(`/opportunities/${o.id}/items`, { rowVersion: o.rowVersion, items }));
     const originalItems = ok(await carlos.get(`/opportunities/${o.id}/items`)).json().items;
@@ -448,6 +461,7 @@ describe('viabilidade econômica', () => {
     ok(await carlos.post('/admin/viability/econ', { ...ECON, netMarginTargetBp: 2000, netMarginMinBp: 900 }), 201);
     const lk = ok(await carlos.get('/meta/lookups')).json(), branch = lk.branches[0].id;
     const o = ok(await carlos.post('/opportunities', { newContact: { name: `Cenários ${Date.now()}`, segment: 'empresarial' }, pipelineId: lk.pipelines.find((p: { key: string }) => p.key === 'empresarial').id, branchId: branch, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     const kinds = ['venda', 'servico', 'recorrencia', 'locacao'];
     const items = kinds.map((dealKind, n) => ({ description: `Cenário ${dealKind}`, dealKind, costProfile: 'fornecimento', unit: 'un', qtyMilli: 1000, unitCents: 100000 + n * 10000, priceDefined: true }));
     let opp = ok(await carlos.put(`/opportunities/${o.id}/items`, { rowVersion: o.rowVersion, items })).json();
@@ -490,6 +504,7 @@ describe('viabilidade econômica', () => {
     ok(await carlos.post('/admin/viability/econ', { ...ECON, netMarginTargetBp: null }), 201);
     const lk = ok(await carlos.get('/meta/lookups')).json();
     const o = ok(await carlos.post('/opportunities', { newContact: { name: `Sem alvo ${Date.now()}`, segment: 'empresarial' }, pipelineId: lk.pipelines.find((p: { key: string }) => p.key === 'empresarial').id, branchId: lk.branches[0].id, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     const r = await carlos.put(`/opportunities/${o.id}/economics`, { mode: 'recorrente', termMonths: 12, receiveMonth: 0, capex: [], opex: [], extraInitialCents: 0, commissionBp: null, lossBp: null, marginTargetBp: 3500, priceCents: null });
     ok(r, 422);
     expect(r.json().detail).toMatch(/Configure a margem líquida esperada/);
@@ -500,6 +515,7 @@ describe('viabilidade econômica', () => {
     ok(await carlos.post('/admin/viability/econ', { ...ECON, contingencyCapexBp: 200, contingencyOpexBp: 500 }), 201);
     const lk = ok(await carlos.get('/meta/lookups')).json();
     const o = ok(await carlos.post('/opportunities', { newContact: { name: 'Produtos e custos ' + Date.now(), segment: 'empresarial' }, pipelineId: lk.pipelines.find((p: { key: string }) => p.key === 'empresarial').id, branchId: lk.branches[0].id, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     const docs = ok(await carlos.get('/fiscal-docs')).json().items;
     const doc = docs.find((d: { branchId: string; fiscalKind: string }) => d.branchId === lk.branches[0].id && d.fiscalKind === 'servico');
     const items = ['servico', 'recorrencia'].map((dealKind) => ({ description: 'Produto conjunto ' + dealKind, unit: 'un', qtyMilli: 1000, unitCents: 0, priceDefined: false, fiscalDocTypeId: doc.id, dealKind }));
@@ -508,7 +524,7 @@ describe('viabilidade econômica', () => {
     let saved = ok(await carlos.get('/opportunities/' + o.id + '/economics')).json();
     expect(saved.input).toMatchObject({ paybackMonths: 6, b2g: { netTargetBp: 3000 }, opex: [expect.objectContaining({ category: 'parceiros', kind: 'recorrencia' })] });
     expect(saved.result.targetNetMarginPct).toBe(30);
-    expect(saved.result.b2g.recorrente.monthlyCostCents).toBe(290500);
+    expect(saved.result.b2g.recorrente.monthlyCostCents).toBe(260500);
     const snapshot = ok(await carlos.get('/opportunities/' + o.id + '/economics/runs/ultimo')).json();
     expect(snapshot).toMatchObject({ reason: 'produtos_e_custos', verified: true });
     const initialSuggested = saved.result.suggestedCents;
@@ -558,6 +574,7 @@ describe('viabilidade econômica', () => {
     const docs = ok(await carlos.get('/fiscal-docs')).json().items;
     const doc = docs.find((d: { branchId: string; fiscalKind: string }) => d.branchId === branch && d.fiscalKind === 'servico');
     const o = ok(await carlos.post('/opportunities', { newContact: { name: 'Global por cesta ' + Date.now(), segment: 'empresarial' }, pipelineId: lk.pipelines.find((p: { key: string }) => p.key === 'empresarial').id, branchId: branch, saleKind: 'venda_consultiva' }), 201).json();
+    await asHistorical(o.id);
     const kinds = ['venda', 'servico', 'recorrencia'];
     const products = kinds.map((dealKind, k) => ({ description: 'Global ' + dealKind, dealKind, unit: 'un', qtyMilli: [2000, 1000, 3000][k], unitCents: 0, priceDefined: false, fiscalDocTypeId: doc.id }));
     ok(await carlos.put('/opportunities/' + o.id + '/items', { rowVersion: o.rowVersion, items: products }));
@@ -607,4 +624,105 @@ describe('viabilidade econômica', () => {
     ok(await carlos.post('/admin/viability/econ', ECON), 201);
   });
 
+});
+
+describe('viabilidade com cestas independentes', () => {
+  const base = { mode: 'recorrente', termMonths: 12, receiveMonth: 0, extraInitialCents: 0, opex: [], commissionBp: null, lossBp: null, marginTargetBp: null, paybackMonths: null, priceCents: null };
+  const product = { description: 'Link de teste por cesta', unit: 'un', qtyMilli: 1000, priceDefined: false, unitCents: 0, basketKind: 'recorrencia', dealKind: 'recorrencia' };
+  const cost = { description: 'Implantação da cesta', qtyMilli: 1000, unitCents: 100_000, impact: 'material', kind: 'recorrencia' };
+
+  async function create(referencePricing?: boolean) {
+    const lookups = ok(await carlos.get('/meta/lookups')).json();
+    const branchId = lookups.branches[0].id;
+    const suffix = referencePricing ? '-REF' : '';
+    const docs = ok(await carlos.put(`/admin/fiscal-docs/${branchId}`, { items: [
+      { id: null, fiscalKind: 'servico', code: 'NFS-SCOPE' + suffix, name: 'Serviço teste', active: true, taxes: [{ name: 'ISS', percentBp: 500, fixedCents: 0, active: true }] },
+      { id: null, fiscalKind: 'servico', code: 'NFCOM-SCOPE' + suffix, name: 'Telecom teste', active: true, taxes: [{ name: 'ICMS', percentBp: 1700, fixedCents: 0, active: true }] },
+      { id: null, fiscalKind: 'locacao', code: 'LOC-SCOPE' + suffix, name: 'Aluguel teste', active: true, taxes: [{ name: 'PIS', percentBp: 100, fixedCents: 0, active: true }] },
+    ] })).json().items;
+    const opp = ok(await carlos.post('/opportunities', {
+      newContact: { name: 'Teste de cestas ' + crypto.randomUUID(), segment: 'empresarial' },
+      pipelineId: lookups.pipelines.find((p: { key: string }) => p.key === 'empresarial').id,
+      branchId, saleKind: 'venda_consultiva', referencePricing,
+    }), 201).json();
+    return { opp, serviceId: docs.find((d: { code: string }) => d.code === 'NFS-SCOPE' + suffix).id, rentalId: docs.find((d: { code: string }) => d.code === 'LOC-SCOPE' + suffix).id };
+  }
+
+  it('mantém preços, documentos, prazos e custos independentes e sinaliza rateio pendente após recálculo', async () => {
+    const paybackByTerm = { 12: { private: 6, public: 8 }, 24: { private: 9, public: 12 }, 36: { private: 10, public: 16 } };
+    const { paybackMaxPrivate: _private, paybackMaxPublic: _public, ...terms } = ECON;
+    const policy = ok(await carlos.post('/admin/viability/econ', { ...terms, paybackByTerm }), 201).json();
+    expect(policy).toMatchObject({ paybackByTerm, paybackMaxPrivate: 6, paybackMaxPublic: 8 });
+    const { opp, serviceId, rentalId } = await create();
+    expect(opp.referencePricing).toBe(false);
+    const itemsUrl = `/opportunities/${opp.id}/items`, econUrl = `/opportunities/${opp.id}/economics`;
+    const items = [product, { ...product, description: 'Locação de equipamento da cesta', basketKind: 'locacao', dealKind: 'locacao' }];
+    const capex = [cost, { ...cost, description: 'Equipamento para alugar', kind: 'locacao', unitCents: 200_000 }];
+    const input = { ...base, capex, scopedBaskets: { recorrencia: { termMonths: 12, fiscalDocId: serviceId }, locacao: { termMonths: 24 } } };
+    const version = () => carlos.get(itemsUrl).then((r) => ok(r).json().rowVersion);
+    ok(await carlos.put(itemsUrl, { rowVersion: opp.rowVersion, items, economics: { ...input, scopedBaskets: { ...input.scopedBaskets, recorrencia: { fiscalDocId: rentalId } } } }), 422);
+    ok(await carlos.put(itemsUrl, { rowVersion: await version(), items, economics: { ...input, scopedBaskets: { ...input.scopedBaskets, recorrencia: {} } } }));
+    expect(ok(await carlos.get(econUrl)).json().result.withReservations).toBe(true);
+    const saved = ok(await carlos.put(econUrl, input)).json().result;
+    expect(saved.withReservations).toBe(false);
+    const cells = new Map<string, { suggestedCents: number }>(saved.deal.cells.map((c: { basketKind: string; suggestedCents: number }) => [c.basketKind, c]));
+    expect(cells.get('recorrencia')).toMatchObject({ taxPct: 5, paybackLimit: 6, investmentCents: 100_000, result: { term: { N: 12 } } });
+    expect(cells.get('locacao')).toMatchObject({ taxPct: 1, paybackLimit: 9, investmentCents: 200_000, result: { term: { N: 24 } } });
+    const ceiling = cells.get('recorrencia')!.suggestedCents;
+    const sold = { ...product, dealKind: 'venda', unitCents: ceiling, priceDefined: true };
+    ok(await carlos.put(itemsUrl, { rowVersion: await version(), items: [{ ...sold, unitCents: ceiling + 1 }, items[1]] }), 422);
+    ok(await carlos.put(itemsUrl, { rowVersion: await version(), items: [sold, items[1]] }));
+    const explicit = { ...input, scopedBaskets: { ...input.scopedBaskets, recorrencia: { ...input.scopedBaskets.recorrencia, priceCents: 0 } } };
+    const updated = ok(await carlos.put(econUrl, explicit)).json().result;
+    expect(updated.deal.cells.find((c: { basketKind: string }) => c.basketKind === 'recorrencia')).toMatchObject({ suggestedCents: ceiling, proposedCents: 0, proposedResult: { priceCents: 0 } });
+    const reduced = { ...explicit, capex: [{ ...cost, unitCents: 50_000 }, capex[1]] };
+    ok(await carlos.put(itemsUrl, { rowVersion: await version(), items: [sold, items[1]], economics: reduced }));
+    expect(ok(await carlos.get(econUrl)).json().result.deal.cells.find((c: { basketKind: string }) => c.basketKind === 'recorrencia').allocationPending).toBe(true);
+    expect(ok(await carlos.get(itemsUrl)).json().items[0]).toMatchObject({ unitCents: ceiling, dealKind: 'venda', basketKind: 'recorrencia' });
+  });
+
+  it('requer referência explícita e simula a margem no teto sem alterar o preço sugerido', async () => {
+    const { opp, serviceId } = await create(true);
+    expect(opp.referencePricing).toBe(true);
+    const url = `/opportunities/${opp.id}/items`, econUrl = `/opportunities/${opp.id}/economics`;
+    const input = { ...base, capex: [cost], scopedBaskets: { recorrencia: { fiscalDocId: serviceId } } };
+    ok(await carlos.put(url, { rowVersion: opp.rowVersion, items: [product], economics: input }), 422);
+    const max = 25_000;
+    const item = { ...product, qtyMilli: 2000, referenceUnitCents: max };
+    ok(await carlos.put(url, { rowVersion: opp.rowVersion, items: [{ ...item, priceDefined: true, unitCents: max, surchargeCents: 1 }], economics: input }), 422);
+    ok(await carlos.put(url, { rowVersion: opp.rowVersion, items: [item], economics: input }));
+    const saved = ok(await carlos.get(econUrl)).json().result;
+    const cell = saved.deal.cells[0];
+    expect(saved.decision.basis).toBe('sugerido');
+    expect(cell).toMatchObject({ referenceCents: max * 2, referenceMarginPct: expect.any(Number), proposedCents: null });
+    const proposed = ok(await carlos.put(econUrl, { ...input, scopedBaskets: { recorrencia: { fiscalDocId: serviceId, priceCents: max * 2 } } })).json().result;
+    expect(proposed.deal.cells[0].suggestedCents).toBe(cell.suggestedCents);
+    expect(proposed.decision.contractNetMarginPct).toBeCloseTo(cell.referenceMarginPct, 7);
+    expect(ok(await carlos.get(url)).json().items[0]).toMatchObject({ priceDefined: false, referenceUnitCents: max });
+  });
+
+  it('valida e aplica a margem recomendada de cada setor, preservando o ajuste por cesta', async () => {
+    ok(await carlos.post('/admin/viability/econ', { ...ECON, netMarginTargetPrivateBp: 4100 }), 422);
+    const published = ok(await carlos.post('/admin/viability/econ', { ...ECON, netMarginTargetPrivateBp: 3000 }), 201).json();
+    expect(published).toMatchObject({ netMarginTargetBp: 2000, netMarginTargetPrivateBp: 3000 });
+    const lookups = ok(await carlos.get('/meta/lookups')).json();
+    const branchId = lookups.branches[0].id;
+    const pipelineId = lookups.pipelines.find((p: { key: string }) => p.key === 'empresarial').id;
+    const docs = ok(await carlos.get('/fiscal-docs')).json().items;
+    const serviceId = docs.find((doc: { branchId: string; fiscalKind: string }) => doc.branchId === branchId && doc.fiscalKind === 'servico').id;
+    const input = { ...base, capex: [cost], scopedBaskets: { recorrencia: { fiscalDocId: serviceId, termMonths: 36 } } };
+    for (const [nature, publicSector, margin] of [['publica', true, 20], ['privada', false, 30]] as const) {
+      const opp = ok(await carlos.post('/opportunities', {
+        newContact: { name: 'Margem por setor ' + nature, segment: 'empresarial', nature },
+        pipelineId, branchId, saleKind: 'venda_consultiva',
+      }), 201).json();
+      await carlos.put(`/opportunities/${opp.id}/items`, { rowVersion: opp.rowVersion, items: [product], economics: input }).then((r) => ok(r));
+      const url = `/opportunities/${opp.id}/economics`;
+      const saved = ok(await carlos.get(url)).json();
+      expect(saved.publicSector).toBe(publicSector);
+      expect(saved.result.deal.cells[0].result.targetNetMarginPct).toBe(margin);
+      const override = { ...input, scopedBaskets: { recorrencia: { ...input.scopedBaskets.recorrencia, netTargetBp: 2500 } } };
+      expect(ok(await carlos.put(url, override)).json().result.deal.cells[0].result.targetNetMarginPct).toBe(25);
+    }
+  });
 });

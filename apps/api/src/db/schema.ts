@@ -599,6 +599,7 @@ export const opportunities = pgTable(
     executiveTicket: text('executive_ticket'),
     /** Tipo de venda (opção de formulário do funil): licitacao, adesao_ata, consumo_contrato, venda_consultiva. */
     saleKind: text('sale_kind'),
+    referencePricing: boolean('reference_pricing'),
     /** Filial que vende a oportunidade. */
     branchId: uuid('branch_id').references(() => salesBranches.id),
     /** E-mail (conversa de qualquer caixa do CRM) que deu origem à negociação; a resposta sai por ela. */
@@ -674,6 +675,8 @@ export const opportunityItems = pgTable('opportunity_items', {
   unitCents: bigint('unit_cents', { mode: 'number' }).notNull(),
   /** Distingue valor não informado de zero explícito. */
   priceDefined: boolean('price_defined').notNull().default(true),
+  basketKind: text('basket_kind'),
+  referenceUnitCents: bigint('reference_unit_cents', { mode: 'number' }),
   discountCents: bigint('discount_cents', { mode: 'number' }).notNull().default(0),
   surchargeCents: bigint('surcharge_cents', { mode: 'number' }).notNull().default(0),
   notes: text('notes'),

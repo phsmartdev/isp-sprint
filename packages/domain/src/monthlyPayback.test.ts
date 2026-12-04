@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { b2gFromEconomics } from './b2gViability';
-import { econMemory, econPaybackErrors, emptyEconInput, financeEngine, type DealKind, type EconSettings } from './finance';
+import { econMemory, econPaybackErrors, econPaybackLimit, emptyEconInput, financeEngine, financeEngineDetailed, type DealKind, type EconSettings } from './finance';
 
 const settings: EconSettings = {
   marginTargetBp: 0, marginSuggestedBp: 3500, tmaMonthlyBp: 10,
@@ -21,6 +21,36 @@ function scenario(D = 6, serviceCostBp = 3500, kind: DealKind = 'recorrencia') {
   };
 }
 describe('preço mensal: caixa, inferência e margem negociada', () => {
+  it('usa a margem do setor nas simulações e respeita a recomendação das versões anteriores', () => {
+    const args = scenario();
+    const input = { ...args.input, termMonths: 36, priceCents: null };
+    const configured = { ...args.settings, netMarginTargetPrivateBp: 3000 };
+    const legacy = financeEngine({ ...args, input });
+    const privateCase = financeEngine({ ...args, input, settings: configured });
+    const publicCase = financeEngine({ ...args, input, settings: configured, publicSector: true });
+    expect(legacy.targetNetMarginPct).toBe(20);
+    expect(publicCase.targetNetMarginPct).toBe(20);
+    expect(privateCase.targetNetMarginPct).toBe(30);
+    expect(privateCase.netTargetPriceCents!).toBeGreaterThan(publicCase.netTargetPriceCents!);
+    expect(financeEngineDetailed({ ...args, input, settings: configured }).result.targetNetMarginPct).toBe(30);
+    const override = { ...input, baskets: { implantacao: { netTargetBp: 2500 } } };
+    expect(financeEngine({ ...args, input: override, settings: configured }).targetNetMarginPct).toBe(25);
+  });
+  it('usa a política por vigência no cálculo e na validação das negociações mensais', () => {
+    const base = scenario();
+    const policy: EconSettings = {
+      ...base.settings,
+      paybackByTerm: { 12: { private: 6, public: 8 }, 24: { private: 9, public: 12 }, 36: { private: 10, public: 16 } },
+    };
+    expect([23, 24, 35, 36].map((termMonths) => econPaybackLimit({ termMonths }, policy, true))).toEqual([8, 12, 12, 16]);
+    expect(econPaybackLimit({ termMonths: 4 }, policy, true)).toBe(4);
+    const input = { ...base.input, termMonths: 36, paybackMonths: null };
+    const capped = { ...policy, horizonMaxMonths: 13 };
+    const result = financeEngine({ ...base, input, publicSector: true, settings: capped });
+    expect(result.term).toMatchObject({ N: 13, D: 13, Dalvo: 13 });
+    expect(econPaybackErrors({ ...input, paybackMonths: 14 }, capped, true)).toHaveLength(1);
+    expect(econPaybackErrors({ ...input, paybackMonths: 13 }, capped, true)).toHaveLength(0);
+  });
   it.each([1, 2, 3, 6, 12])('sugerido respeita a margem base e recupera o investimento no teto de %i meses', (D) => {
     const args = scenario(D);
     const result = financeEngine(args);
@@ -48,18 +78,39 @@ describe('preço mensal: caixa, inferência e margem negociada', () => {
     expect(fast.statement!.after!.revenue).toBe(first);
     expect(fast.statement!.total.revenue).toBe(first * fast.term.N);
   });
-  it.each(['recorrencia', 'locacao'] as const)('%s: 35%% da base se repete em todos os meses e não duplica o investimento inicial', (kind) => {
+  it.each(['recorrencia', 'locacao'] as const)('%s: a inferência limitada se repete em todos os meses sem duplicar o investimento inicial', (kind) => {
     const args = scenario(6, 3500, kind), result = financeEngine(args);
     expect(result.initialCents).toBe(816000);
     expect(result.serviceInvestmentCents).toBe(0);
-    expect(result.serviceMonthlyCents).toBe(280000);
-    expect(result.monthlyCostCents).toBe(290500);
+    expect(result.serviceMonthlyCents).toBe(250000);
+    expect(result.serviceMonthlyLimited).toBe(true);
+    expect(result.monthlyCostCents).toBe(260500);
     expect(result.opexContingencyCents).toBe(500);
-    expect(result.statement!.month.opex).toBe(290500);
-    expect(result.statement!.after!.opex).toBe(290500);
-    expect(result.statement!.total.opex).toBe(3486000);
-    expect(b2gFromEconomics(args, undefined, result).global.costCents).toBe(4302000);
-    expect(JSON.stringify(econMemory(result, String))).toContain('280000/mês');
+    expect(result.statement!.month.opex).toBe(260500);
+    expect(result.statement!.after!.opex).toBe(260500);
+    expect(result.statement!.total.opex).toBe(3126000);
+    expect(b2gFromEconomics(args, undefined, result).global.costCents).toBe(3942000);
+    expect(JSON.stringify(econMemory(result, String))).toContain('250000/mês');
+  });
+  it.each([
+    [1_200_000, 2000, 240000, false],
+    [1_000_000, 2500, 250000, false],
+    [600000, 5000, 250000, true],
+  ])('limita pelo valor inferido para base %i e taxa %i', (unitCents, rate, expected, limited) => {
+    const args = scenario(6, rate);
+    const result = financeEngine({ ...args, input: { ...args.input, capex: [{ ...args.input.capex[0]!, unitCents }] } });
+    expect(result.serviceMonthlyCents).toBe(expected);
+    expect(result.serviceMonthlyLimited).toBe(limited);
+  });
+  it('divide o teto mensal entre Aluguel e Recorrência na mesma negociação', () => {
+    const args = scenario(6, 3500);
+    const input = {
+      ...args.input, scopedBaskets: {},
+      capex: [...args.input.capex, { ...args.input.capex[0]!, kind: 'locacao' as const }],
+    };
+    const result = financeEngine({ ...args, input, items: [...args.items, { ...args.items[0]!, kind: 'locacao' }] });
+    expect(result.serviceMonthlyCents).toBe(250000);
+    expect(result.deal?.cells.map((cell) => cell.result.serviceMonthlyCents)).toEqual([125000, 125000]);
   });
   it('Serviço único mantém a inferência uma única vez', () => {
     const result = financeEngine(scenario(6, 3500, 'servico'));
@@ -83,7 +134,7 @@ describe('preço mensal: caixa, inferência e margem negociada', () => {
       const a = scenario(6, serviceCostBp);
       const r = financeEngine(a);
       expect(r.serviceCostBp).toBe(serviceCostBp);
-      expect(r.serviceMonthlyCents).toBe(Math.round(800000 * serviceCostBp / 10000));
+      expect(r.serviceMonthlyCents).toBe(Math.min(Math.round(800000 * serviceCostBp / 10000), 250000));
       expect(r.decision!.netMarginPct!).toBeGreaterThanOrEqual(19.99);
       expect(r.kpi!.paybackMonths!).toBeLessThanOrEqual(6.0001);
       if (!r.paybackAdjusted) expect(r.decision!.netMarginPct!).toBeCloseTo(20, 2);
