@@ -186,8 +186,18 @@ function LinesTable({ d, contractId, view, onOpen }: { d: Data; contractId: stri
   const toggle = (id: string) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const del = useMutation({ mutationFn: () => api<{ deleted: number }>(`/contracts/${contractId}/lines/bulk-delete`, { method: 'POST', body: { ids: [...sel] } }), onSuccess: (r) => { refresh(); setSel(new Set()); setAsk(false); toast({ tone: 'success', message: `${r.deleted} item(ns) excluído(s) do contrato` }); }, onError: (e) => { setAsk(false); toast({ tone: 'error', message: errMsg(e) }); } });
   const chosen = d.lines.filter((l) => sel.has(l.id));
+  // o que falta empenhar no exercício (saldo do item ou item sem NE); muitas linhas: 150 por vez
+  const [onlyLeft, setOnlyLeft] = useState(false);
+  const [limit, setLimit] = useState(150);
+  const leftCount = d.lines.filter((l) => l.balance.toCommit4 > 0).length;
+  const list = onlyLeft ? d.lines.filter((l) => l.balance.toCommit4 > 0) : d.lines;
   return (
     <div className="overflow-x-auto">
+      <div className="sticky left-0 flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+        <Button size="sm" variant={!onlyLeft ? 'primary' : 'ghost'} aria-pressed={!onlyLeft} onClick={() => setOnlyLeft(false)}>Todos ({d.lines.length})</Button>
+        <Button size="sm" variant={onlyLeft ? 'primary' : 'ghost'} aria-pressed={onlyLeft} onClick={() => setOnlyLeft(true)}>Falta empenhar ({leftCount})</Button>
+        <span className="text-xs text-muted">Falta empenhar = contratado − o que as NEs do exercício já cobrem (item sem NE inteiro).</span>
+      </div>
       {d.canManage && sel.size > 0 && (
         <div className="sticky left-0 flex flex-wrap items-center gap-2 border-b border-line bg-primary-soft px-3 py-2 text-sm">
           <b className="text-ink">{sel.size} item(ns) selecionado(s)</b>
@@ -206,7 +216,7 @@ function LinesTable({ d, contractId, view, onOpen }: { d: Data; contractId: stri
           <th className="px-3 py-2 text-right">Contratado</th><th className="px-3 py-2 text-right">Empenhado</th><th className="px-3 py-2 text-right">Medido</th><th className="px-3 py-2 text-right" title="Reservado pelas oportunidades em andamento">Pipeline</th>
           <th className="px-3 py-2 text-right">Saldo do contrato</th><th className="px-3 py-2 text-right">Saldo do empenho</th><th className="px-3 py-2 text-right">Falta empenhar</th><th className="px-3 py-2">Empenhos (exercício)</th>
         </tr></thead>
-        <tbody>{d.lines.map((l) => {
+        <tbody>{list.slice(0, limit).map((l) => {
           const b = l.balance;
           const used = b.executed4 + b.pending4;
           return (
@@ -227,6 +237,7 @@ function LinesTable({ d, contractId, view, onOpen }: { d: Data; contractId: stri
           );
         })}</tbody>
       </table>
+      {list.length > limit && <div className="flex gap-2 px-3 py-2"><Button size="sm" variant="ghost" onClick={() => setLimit((x) => x + 150)}>Mostrar mais {Math.min(150, list.length - limit)}</Button><Button size="sm" variant="ghost" onClick={() => setLimit(list.length)}>Mostrar todos ({list.length})</Button></div>}
       <p className="px-4 py-2 text-xs text-muted">Clique num item para ver o extrato: cada medição, cada empenho e as oportunidades que reservaram saldo.</p>
     </div>
   );

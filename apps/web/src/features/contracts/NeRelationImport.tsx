@@ -26,8 +26,8 @@ export function downloadNeRelationTemplate(d: Data) {
   downloadCsv(`relacao-itens-NE-${d.contract.number ?? d.contract.code}.csv`.replace(/[\\/]/g, '-'), rows);
 }
 
-const norm = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-const num = (v: unknown) => {
+export const norm = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+export const num = (v: unknown) => {
   if (typeof v === 'number') return v;
   const t = String(v ?? '').replace(/R\$\s*/i, '').replace(/\s/g, '');
   // "10.000" é milhar no padrão brasileiro, não decimal

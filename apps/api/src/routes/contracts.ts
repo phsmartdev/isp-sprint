@@ -38,7 +38,8 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data no formato AAAA-MM-DD'
 const optDay = day.nullable().optional();
 const optText = (max: number) => z.string().trim().max(max).nullable().optional().transform((v) => (v ? v : v === '' ? null : v));
 const uuid = z.string().uuid();
-const Item = z.object({ planId: uuid.nullable().default(null), description: z.string().trim().min(2).max(200), qty: z.number().int().min(1).max(100_000), unitCents: z.number().int().min(0).max(1_000_000_000_000), kind: z.enum(CONTRACT_ITEM_KINDS).optional(), recurring: z.boolean().optional() })
+// contratos públicos: especificação longa, quantidade fracionada (metro, hora) e centenas de itens (ADR-093)
+const Item = z.object({ planId: uuid.nullable().default(null), description: z.string().trim().min(2).max(1000), qty: z.number().positive().max(1_000_000_000), unitCents: z.number().int().min(0).max(1_000_000_000_000), kind: z.enum(CONTRACT_ITEM_KINDS).optional(), recurring: z.boolean().optional(), itemNumber: z.string().trim().max(20).nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional(), unit: z.string().trim().max(20).nullable().optional() })
   .transform(({ recurring, ...i }) => ({ ...i, kind: itemKindOf({ kind: i.kind, recurring }) }));
 const Guarantee = z.object({ type: z.string().trim().min(2).max(80), amountCents: z.number().int().min(0).nullable().default(null), insurer: optText(120).default(null), policy: optText(80).default(null), expiresAt: day.nullable().default(null), renewalAt: day.nullable().default(null) }).nullable();
 const PublicTerms = z.object({ agency: optText(200).default(null), processNumber: optText(80).default(null), modality: optText(80).default(null), commitmentNote: optText(80).default(null), budgetLine: optText(200).default(null), extensionMaxMonths: z.number().int().min(1).max(600).nullable().default(null) }).nullable();
@@ -51,7 +52,7 @@ const VersionFields = z.object({
   totalCents: z.number().int().min(0).max(100_000_000_000_000).nullable().optional(),
   billingDay: z.number().int().min(1).max(31).nullable().optional(),
   billingTerms: optText(2000),
-  items: z.array(Item).max(50).default([]),
+  items: z.array(Item).max(2000).default([]),
   guarantee: Guarantee.optional(),
   publicTerms: PublicTerms.optional(),
   reportTerms: z.object({ required: z.boolean(), technical: z.boolean().optional(), measurement: z.boolean().optional(), sector: z.string().regex(SECTOR_KEY).nullable().default(null), validatorId: uuid.nullable().default(null), dueDay: z.number().int().min(1).max(31).nullable().default(null), alertDaysBefore: z.number().int().min(0).max(60).nullable().default(null) }).nullable().optional(),
@@ -290,6 +291,7 @@ export const contractRoutes = [
   defineRoute({
     method: 'POST',
     url: '/contracts',
+    bodyLimit: 3_000_000,
     summary: 'Cadastra contrato (a partir da oportunidade fechada ou de um cliente). Cria a versão 1.',
     tag: 'Contratos',
     module: 'contratos',
@@ -846,6 +848,7 @@ export const contractRoutes = [
   defineRoute({
     method: 'PUT',
     url: '/contracts/:id',
+    bodyLimit: 3_000_000,
     summary: 'Edita o contrato. Mudança nos dados contratuais gera nova versão (INSERT) com motivo; a anterior fica preservada.',
     tag: 'Contratos',
     module: 'contratos',
