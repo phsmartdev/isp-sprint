@@ -5,7 +5,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import {
-  BarChart3, Bell, UsersRound, HandHelping, Eye, EyeOff, Briefcase, FileSignature, ChevronDown, CircleHelp, Home, Lightbulb, LogOut, Megaphone, Menu, Monitor, Moon, Package, Settings, Sun, UserRound, X, HeartHandshake, FolderKanban, Gauge, Mail, Wallet, Star, BookOpen, Presentation } from 'lucide-react';
+  BarChart3, Bell, UsersRound, HandHelping, Eye, EyeOff, Briefcase, FileSignature, ChevronDown, CircleHelp, Home, Lightbulb, LogOut, Megaphone, Menu, Monitor, Moon, Package, Settings, Sun, UserRound, X, HeartHandshake, FolderKanban, Gauge, Mail, Wallet, Star, BookOpen, Presentation, Plug } from 'lucide-react';
 import { CONTRACT_MENU_TABS, type ContractTab, type FeatureKey, type Module } from '@isp/domain';
 import { useApprovalCount } from '../../pages/Approvals';
 import { MentionsMenu, NotificationsMenu } from '../../features/MentionsMenu';
@@ -94,6 +94,7 @@ const NAV: NavEntry[] = [
   ] },
   { to: '/reports', label: 'Relatórios', icon: <BarChart3 className={ICON} />, module: 'relatorios', feature: 'relatorios.comercial' },
   { to: '/intelligence', label: 'Inteligência', icon: <Lightbulb className={ICON} />, module: 'inteligencia' },
+  { to: '/integracao-ia', label: 'API e IA', icon: <Plug className={ICON} />, module: 'inicio' },
   { to: '/settings', label: 'Configuração', icon: <Settings className={ICON} />, module: 'configuracoes' },
 ];
 

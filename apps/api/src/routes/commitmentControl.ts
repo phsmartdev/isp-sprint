@@ -175,6 +175,19 @@ async function reportOf(db: DbOrTx, auth: AuthContext, contractId: string, compe
   };
 }
 
+/** Linhas de uma importação preparada (nomes em português: é o contrato que a IA lê na documentação). */
+const DraftItem = z.object({
+  item: z.string().trim().max(20).optional(), arp: z.string().trim().max(20).optional(), especificacao: z.string().trim().min(2).max(1000), unidade: z.string().trim().max(20).optional(),
+  quantidade: z.number().positive().max(1_000_000_000), valor_unitario: z.number().min(0).max(1_000_000_000), tipo: z.enum(['venda', 'consumo', 'recorrente']).optional(),
+  pagina: z.number().int().min(1).max(5000).optional(), observacao: z.string().trim().max(500).optional(),
+});
+const DraftNe = z.object({
+  numero_ne: z.string().trim().min(4).max(40), codigo_item: z.string().trim().max(40).optional(), item: z.string().trim().max(20).optional(), arp: z.string().trim().max(20).optional(),
+  especificacao: z.string().trim().max(1000).optional(), unidade: z.string().trim().max(20).optional(), valor_unitario: z.number().min(0).max(1_000_000_000).optional(),
+  quantidade: z.number().positive().max(1_000_000_000), saldo: z.number().min(0).max(1_000_000_000).optional(), emissao: z.string().date().optional(), fonte: z.string().trim().max(200).optional(), dotacao: z.string().trim().max(200).optional(),
+  pagina: z.number().int().min(1).max(5000).optional(),
+});
+
 /** Consumo anterior registrado pela importação da relação de itens: sai junto quando a NE é excluída. */
 const IMPORT_CONSUMPTION_NOTE = 'Quantidade empenhada menos o saldo informado na relação de itens importada.';
 
@@ -465,6 +478,43 @@ export const commitmentControlRoutes = [
       const out = await deleteLines(tx, auth, c, body.ids, req);
       return { deleted: out.length };
     }),
+  }),
+  defineRoute({
+    method: 'POST', url: '/contracts/:id/import-drafts', bodyLimit: 3_000_000, mcpProposal: true, summary: 'Prepara uma importação para conferência (ex.: a IA leu um edital, ARP ou NE e mandou os itens). Nada entra no contrato até a pessoa conferir e confirmar na tela', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.discriminatedUnion('alvo', [
+      z.object({ alvo: z.literal('itens_contrato'), documento: z.string().trim().max(200).optional(), observacao: z.string().trim().max(1000).optional(), itens: z.array(DraftItem).min(1).max(2000) }),
+      z.object({ alvo: z.literal('notas_empenho'), documento: z.string().trim().max(200).optional(), observacao: z.string().trim().max(1000).optional(), itens: z.array(DraftNe).min(1).max(2000) }),
+    ]),
+    handler: async ({ app, auth, params, body, req, reply }) => {
+      const c = await manageable(app.db, auth, params.id);
+      const [d] = await app.db.insert(s.importDrafts).values({ tenantId: auth.tenantId, contractId: c.id, target: body.alvo, documentName: body.documento || null, source: req.headers['x-mcp-internal'] ? 'ia_mcp' : 'api', rows: body.itens as Record<string, unknown>[], notes: body.observacao || null, createdBy: auth.userId }).returning({ id: s.importDrafts.id });
+      await addEvent(app.db, auth.tenantId, c.id, auth.userId, 'item', `Importação preparada${req.headers['x-mcp-internal'] ? ' pela IA' : ''}: ${body.itens.length} ${body.alvo === 'itens_contrato' ? 'produto(s)' : 'linha(s) de NE'}${body.documento ? ` de “${body.documento}”` : ''}, aguardando conferência.`);
+      await audit(app.db, req, { action: 'contract.import_draft', entityType: 'contract', entityId: c.id, metadata: { draftId: d!.id, target: body.alvo, rows: body.itens.length } });
+      reply.code(201);
+      return { id: d!.id, linhas: body.itens.length, conferir: `/contracts/${c.id}?aba=${body.alvo === 'itens_contrato' ? 'resumo' : 'empenhos'}&importacao=${d!.id}` };
+    },
+  }),
+  defineRoute({
+    method: 'GET', url: '/contracts/:id/import-drafts', summary: 'Importações preparadas aguardando conferência no contrato', tag: 'Contratos', module: 'contratos', params: IdParams,
+    handler: async ({ app, auth, params }) => {
+      const c = await loadContract(app.db, auth, params.id);
+      const rows = await app.db.select({ id: s.importDrafts.id, target: s.importDrafts.target, documentName: s.importDrafts.documentName, source: s.importDrafts.source, rows: s.importDrafts.rows, notes: s.importDrafts.notes, createdAt: s.importDrafts.createdAt, createdBy: s.users.name })
+        .from(s.importDrafts).leftJoin(s.users, eq(s.users.id, s.importDrafts.createdBy)).where(and(eq(s.importDrafts.contractId, c.id), eq(s.importDrafts.status, 'pendente'))).orderBy(desc(s.importDrafts.createdAt)).limit(20);
+      return { drafts: rows };
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/contracts/:id/import-drafts/:draftId/resolve', summary: 'Fecha a importação preparada: confirmada (depois de gravada pela tela de conferência) ou descartada', tag: 'Contratos', module: 'contratos',
+    params: z.object({ id: z.string().uuid(), draftId: z.string().uuid() }),
+    body: z.object({ status: z.enum(['confirmado', 'descartado']), result: z.record(z.unknown()).optional() }),
+    handler: async ({ app, auth, params, body, req }) => {
+      const c = await manageable(app.db, auth, params.id);
+      const [d] = await app.db.update(s.importDrafts).set({ status: body.status, resolvedAt: new Date(), resolvedBy: auth.userId, result: body.result ?? null }).where(and(eq(s.importDrafts.id, params.draftId), eq(s.importDrafts.contractId, c.id), eq(s.importDrafts.status, 'pendente'))).returning({ id: s.importDrafts.id, rows: s.importDrafts.rows });
+      if (!d) throw notFound('Importação não encontrada ou já resolvida.');
+      await addEvent(app.db, auth.tenantId, c.id, auth.userId, 'item', body.status === 'confirmado' ? `Importação preparada conferida e confirmada (${d.rows.length} linha(s)).` : 'Importação preparada descartada.');
+      await audit(app.db, req, { action: `contract.import_draft_${body.status}`, entityType: 'contract', entityId: c.id, metadata: { draftId: d.id, ...(body.result ?? {}) } });
+      return { ok: true };
+    },
   }),
   defineRoute({
     method: 'POST', url: '/contracts/:id/products/add', bodyLimit: 3_000_000, summary: 'Inclui produtos e serviços no contrato (nova versão do cadastro); nos contratos com Controle de Empenhos, viram itens do controle (os que ainda não existem)', tag: 'Contratos', module: 'contratos', params: IdParams,

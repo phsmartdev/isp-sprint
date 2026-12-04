@@ -8387,3 +8387,30 @@ export const mcpTokens = pgTable('mcp_tokens', {
   usr: index('mcp_tokens_user_idx').on(t.userId),
   fam: index('mcp_tokens_family_idx').on(t.familyId),
 }));
+
+/**
+ * Importação preparada (ADR-094): a IA do usuário (Claude/ChatGPT via MCP) lê o documento do lado dela e manda os itens
+ * estruturados; nada é gravado no contrato até a pessoa conferir e confirmar na tela (Resumo ou Controle de Empenhos).
+ */
+export const importDrafts = pgTable('import_drafts', {
+  id: id(),
+  tenantId: tenantId(),
+  contractId: uuid('contract_id').notNull().references(() => contracts.id),
+  /** itens_contrato (Produtos e serviços do Resumo) · notas_empenho (relação de itens por NE) */
+  target: text('target').notNull(),
+  documentName: text('document_name'),
+  /** de onde veio: ia_mcp, colagem… */
+  source: text('source').notNull().default('ia_mcp'),
+  rows: jsonb('rows').$type<Record<string, unknown>[]>().notNull(),
+  notes: text('notes'),
+  status: text('status').notNull().default('pendente'),
+  createdBy: uuid('created_by').references(() => users.id),
+  createdAt: createdAt(),
+  resolvedAt: ts('resolved_at'),
+  resolvedBy: uuid('resolved_by').references(() => users.id),
+  result: jsonb('result').$type<Record<string, unknown>>(),
+}, (t) => ({
+  ctIdx: index('import_drafts_contract_idx').on(t.contractId, t.status),
+  st: check('import_drafts_status_chk', sql`${t.status} in ('pendente','confirmado','descartado')`),
+  tg: check('import_drafts_target_chk', sql`${t.target} in ('itens_contrato','notas_empenho')`),
+}));
