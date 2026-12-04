@@ -66,6 +66,7 @@ const ProjectsPage = lazy(() => import('./pages/projects/Projects').then((m) => 
 const TasksPage = lazy(() => import('./pages/tasks/Tasks').then((m) => ({ default: m.TasksPage })));
 const MarketingBoardPage = lazy(() => import('./pages/marketing/MarketingBoard').then((m) => ({ default: m.MarketingBoardPage })));
 const BidPlanningPage = lazy(() => import('./pages/bids/BidPlanning').then((m) => ({ default: m.BidPlanningPage })));
+const MyMindPage = lazy(() => import('./pages/MyMind').then((m) => ({ default: m.MyMindPage })));
 const ProjectDetailPage = lazy(() => import('./pages/projects/ProjectDetail').then((m) => ({ default: m.ProjectDetailPage })));
 const ReportsPage = lazy(() => import('./pages/Reports').then((m) => ({ default: m.ReportsPage })));
 const IntelligencePage = lazy(() => import('./pages/Intelligence').then((m) => ({ default: m.IntelligencePage })));
@@ -285,6 +286,7 @@ export function App() {
         <Route path="licitacoes/projetos/:id/planejamento" element={<Gate module="oportunidades"><BidProjectGate><BidPlanningPage /></BidProjectGate></Gate>} />
         <Route path="reports" element={<Gate module="relatorios" feature="relatorios.comercial"><ReportsPage /></Gate>} />
         <Route path="intelligence" element={<Gate module="inteligencia"><IntelligencePage /></Gate>} />
+        <Route path="mymind" element={<Suspense fallback={<LoadingRows rows={6} />}><MyMindPage /></Suspense>} />
         <Route path="integracao-ia" element={<Suspense fallback={<LoadingRows rows={6} />}><ApiAiPage /></Suspense>} />
         <Route path="campaigns" element={<Gate module="campanhas"><CampaignsPage /></Gate>} />
         <Route path="campaigns/:id" element={<Gate module="campanhas"><CampaignDetailPage /></Gate>} />

@@ -44,6 +44,7 @@ import { contractTemplateRoutes } from './routes/contractTemplates';
 import { playbookRoutes } from './routes/playbook';
 import { contractReportRoutes } from './routes/contractReports';
 import { measurementReportRoutes } from './routes/measurementReports';
+import { mymindRoutes } from './routes/mymind';
 import { certificateRoutes } from './routes/certificates';
 import { trainingExamRoutes } from './routes/trainingExams';
 import { marketingBoardRoutes } from './routes/marketingBoard';
@@ -280,6 +281,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...playbookRoutes,
     ...contractReportRoutes,
     ...measurementReportRoutes,
+    ...mymindRoutes,
     ...certificateRoutes,
     ...trainingExamRoutes,
     ...marketingBoardRoutes,

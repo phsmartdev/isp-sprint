@@ -578,3 +578,10 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 ## ADR-095 — Linha do tempo do contrato: assunto "Itens, empenhos e medições" e marca "via IA" (03/12/2026)
 - Nova categoria da Linha do tempo: **Itens, empenhos e medições** (eventos `empenho`, `medicao`, `medicao_vinculada` e `item`): inclusão/exclusão de produtos e itens, lançamento/edição/exclusão de NE, reforço e anulação, virada (anular/seguir), NE original anexada, consumo anterior, importação da relação de itens, importações preparadas (criada, confirmada, descartada) e envio do relatório mensal. Antes, itens e medições caíam em "Contrato e versões" e empenhos em "Financeiro".
 - Evento originado pela IA via MCP leva `payload.via = 'ia'` e aparece com "· via IA (MCP)" ao lado de quem autorizou. O e-mail do relatório mensal aparece em "E-mails" (status de envio).
+
+## ADR-096 — MyMind: memória privada de gestão, liberada pela identidade (03/12/2026)
+- Liberação por e-mail na variável de ambiente `MYMIND_OWNERS` (não por perfil/cargo; nenhum admin se libera pela tela). Só sessão do navegador (token de integração e IA via MCP: 404).
+- Para não-donos, inclusive administradores, `/mymind/*` responde 404 igual a rota inexistente; rotas `hidden` (fora do OpenAPI e do manual). Tudo filtrado por tenant + dono; auditoria privada `mymind_audit`; sem notificação, busca global ou "limpar base".
+- Captura transversal: o servidor lê o registro da tela pelo próprio endpoint do módulo com a sessão de quem captura (`app.inject` + cookie + IP real) e guarda snapshot legível imutável + referência (tipo/id/endereço) para comparar com o estado atual.
+- Ciclo mensal pela data do acontecimento; abertos/acompanhando continuam nos meses seguintes. Visão **Visual** (faixas por categoria × dias do mês, barras até a resolução), Timeline e Lista.
+- Migration não destrutiva `0203_mymind`. Detalhes e padrão de integração: `docs/MYMIND.md`.
