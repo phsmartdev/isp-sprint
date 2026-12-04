@@ -417,7 +417,7 @@ export const commitmentControlRoutes = [
     }),
   }),
   defineRoute({
-    method: 'POST', url: '/contracts/:id/lines', summary: 'Inclui itens do contrato (item do órgão, item da ARP, especificação, unidade, quantidade, valor unitário, classificação)', tag: 'Contratos', module: 'contratos', params: IdParams,
+    method: 'POST', url: '/contracts/:id/lines', bodyLimit: 3_000_000, summary: 'Inclui itens do contrato (item do órgão, item da ARP, especificação, unidade, quantidade, valor unitário, classificação)', tag: 'Contratos', module: 'contratos', params: IdParams,
     body: z.object({ items: z.array(z.object({ itemNumber: z.string().trim().min(1).max(20), arpItemNumber: z.string().trim().max(20).nullable().optional(), description: z.string().trim().min(2).max(500), unit: z.string().trim().min(1).max(20), classification: z.enum(LINE_CLASSES).default('demanda'), qty, price: z.number().min(0).max(1_000_000_000), monthlyQty: qty.nullable().optional() })).min(1).max(500) }),
     handler: async ({ app, auth, params, body, req, reply }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
@@ -467,12 +467,12 @@ export const commitmentControlRoutes = [
     }),
   }),
   defineRoute({
-    method: 'POST', url: '/contracts/:id/products/add', summary: 'Inclui produtos e serviços no contrato (nova versão do cadastro); nos contratos com Controle de Empenhos, viram itens do controle (os que ainda não existem)', tag: 'Contratos', module: 'contratos', params: IdParams,
-    body: z.object({ items: z.array(z.object({ description: z.string().trim().min(2).max(500), kind: z.enum(CONTRACT_ITEM_KINDS), qty: z.number().positive().max(1_000_000_000), unitCents: z.number().int().min(0).max(100_000_000_000) })).min(1).max(500), reason: z.string().trim().max(300).optional() }),
+    method: 'POST', url: '/contracts/:id/products/add', bodyLimit: 3_000_000, summary: 'Inclui produtos e serviços no contrato (nova versão do cadastro); nos contratos com Controle de Empenhos, viram itens do controle (os que ainda não existem)', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.object({ items: z.array(z.object({ description: z.string().trim().min(2).max(1000), kind: z.enum(CONTRACT_ITEM_KINDS), qty: z.number().positive().max(1_000_000_000), unitCents: z.number().int().min(0).max(100_000_000_000), itemNumber: z.string().trim().max(20).nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional(), unit: z.string().trim().max(20).nullable().optional() })).min(1).max(2000), reason: z.string().trim().max(300).optional() }),
     handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
       const cur = await currentVersion(tx, c);
-      const items = [...((cur.items ?? []) as s.ContractItem[]), ...body.items.map((x) => ({ planId: null, description: x.description, qty: x.qty, unitCents: x.unitCents, kind: x.kind }))];
+      const items = [...((cur.items ?? []) as s.ContractItem[]), ...body.items.map((x) => ({ planId: null, description: x.description, qty: x.qty, unitCents: x.unitCents, kind: x.kind, itemNumber: x.itemNumber || null, arpItemNumber: x.arpItemNumber || null, unit: x.unit || null }))];
       await newVersion(tx, c, auth.userId, { items, monthlyCents: contractValuesFromItems(items, null).monthlyCents } as VersionPatch, 'edicao', body.reason || `Inclusão de ${body.items.length} produto(s): ${body.items.map((x) => x.description).join('; ').slice(0, 250)}`);
       await audit(tx, req, { action: 'contract.products_add', entityType: 'contract', entityId: c.id, metadata: { added: body.items.length } });
       return { added: body.items.length };
@@ -480,7 +480,7 @@ export const commitmentControlRoutes = [
   }),
   defineRoute({
     method: 'POST', url: '/contracts/:id/products/remove', summary: 'Tira produtos e serviços do contrato (nova versão do cadastro); opcionalmente exclui também os itens correspondentes do Controle de Empenhos que ainda não têm medição', tag: 'Contratos', module: 'contratos', params: IdParams,
-    body: z.object({ indexes: z.array(z.number().int().min(0)).min(1).max(500), withLines: z.boolean().default(true), reason: z.string().trim().max(300).optional() }),
+    body: z.object({ indexes: z.array(z.number().int().min(0)).min(1).max(2000), withLines: z.boolean().default(true), reason: z.string().trim().max(300).optional() }),
     handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
       const cur = await currentVersion(tx, c);
@@ -633,7 +633,7 @@ export const commitmentControlRoutes = [
     },
   }),
   defineRoute({
-    method: 'POST', url: '/contracts/:id/commitment-control/commitments/import-relation', summary: 'Importa a relação de itens por NE (nº do empenho, código, item do órgão/ARP, especificação, unidade, valor, qtd e saldo): inclui os produtos novos nos itens do contrato, lança as NEs e registra o consumo já feito (qtd − saldo) como medição atestada; tudo ou nada', tag: 'Contratos', module: 'contratos', params: IdParams,
+    method: 'POST', url: '/contracts/:id/commitment-control/commitments/import-relation', bodyLimit: 3_000_000, summary: 'Importa a relação de itens por NE (nº do empenho, código, item do órgão/ARP, especificação, unidade, valor, qtd e saldo): inclui os produtos novos nos itens do contrato, lança as NEs e registra o consumo já feito (qtd − saldo) como medição atestada; tudo ou nada', tag: 'Contratos', module: 'contratos', params: IdParams,
     body: z.object({
       newLines: z.array(z.object({ key: z.string().min(1).max(60), itemNumber: z.string().trim().min(1).max(20), arpItemNumber: z.string().trim().max(20).nullable().optional(), description: z.string().trim().min(2).max(500), unit: z.string().trim().min(1).max(20), classification: z.enum(LINE_CLASSES).default('demanda'), qty, price: z.number().min(0).max(1_000_000_000) })).max(500).default([]),
       commitments: z.array(commitmentBody.extend({ items: z.array(z.object({ lineId: z.string().uuid().optional(), newLineKey: z.string().max(60).optional(), qty: z.number().positive().max(1_000_000_000), code: z.string().trim().max(40).nullable().optional(), itemNumber: z.string().trim().max(20).nullable().optional(), saldo: z.number().min(0).nullable().optional(), price: z.number().min(0).max(1_000_000_000).optional() })).min(1).max(500) })).min(1).max(100),

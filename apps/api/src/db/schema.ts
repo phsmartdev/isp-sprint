@@ -1640,7 +1640,8 @@ export const contracts = pgTable(
 );
 
 /** kind: recorrente (mensal), venda (única) ou consumo (estimado, sob demanda). Itens antigos podem ter só recurring. */
-export type ContractItem = { planId: string | null; description: string; qty: number; unitCents: number; kind?: 'recorrente' | 'venda' | 'consumo'; recurring?: boolean };
+export type ContractItem = { planId: string | null; description: string; qty: number; unitCents: number; kind?: 'recorrente' | 'venda' | 'consumo'; recurring?: boolean;
+  /** item no contrato/edital do órgão (ex.: SEED), item da ARP e unidade — levados ao Controle de Empenhos (ADR-093) */ itemNumber?: string | null; arpItemNumber?: string | null; unit?: string | null };
 export type ContractGuarantee = { type: string; amountCents: number | null; insurer: string | null; policy: string | null; expiresAt: string | null; renewalAt: string | null };
 export type ContractPublicTerms = { agency: string | null; processNumber: string | null; modality: string | null; commitmentNote: string | null; budgetLine: string | null; extensionMaxMonths: number | null };
 

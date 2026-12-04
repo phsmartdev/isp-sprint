@@ -14,7 +14,8 @@ import { fmtBRL, fmtDate } from '../../lib/format';
 import { Button, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { dec, type ContractItem, type Guarantee, type PublicTerms, type Version } from './shared';
 
-type ItemRow = { planId: string; description: string; qty: string; unit: string; kind: ContractItemKind };
+type ItemRow = { planId: string; description: string; qty: string; unit: string; kind: ContractItemKind; /** item/ARP/unidade do órgão: preservados ao editar (ADR-093) */ meta?: { itemNumber?: string | null; arpItemNumber?: string | null; unit?: string | null } };
+const qtyOf = (t: string) => { const n = Number(t.replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : 1; };
 export type FormState = {
   kind: 'privado' | 'publico'; billingType: BillingType; initialBalance: string; legalRegime: LegalRegime; commercialOwnerId: string; operationalOwnerId: string; csmId: string; adminOwnerId: string; legalLimitAt: string; nextAction: string; nextActionAt: string; branchId: string; renewalClause: string;
   number: string; object: string; signedAt: string; startAt: string; termMonths: string; endAt: string; activationAt: string; billingStartAt: string; renewalAt: string;
@@ -33,7 +34,7 @@ export function formFrom(h: Partial<{ kind: 'privado' | 'publico'; billingType: 
   return {
     kind: h.kind ?? 'privado', billingType: h.billingType ?? 'recorrente', initialBalance: '', legalRegime: h.legalRegime ?? 'privado', commercialOwnerId: h.commercialOwnerId ?? '', operationalOwnerId: h.operationalOwnerId ?? '', csmId: h.csmId ?? '', adminOwnerId: h.adminOwnerId ?? '', legalLimitAt: h.legalLimitAt ?? '', nextAction: h.nextAction ?? '', nextActionAt: h.nextActionAt ?? '', branchId: h.branchId ?? '', renewalClause: h.renewalClause ?? '',
     number: v.number ?? '', object: v.object ?? '', signedAt: v.signedAt ?? '', startAt: v.startAt ?? '', termMonths: v.termMonths ? String(v.termMonths) : '', endAt: v.endAt ?? '', activationAt: v.activationAt ?? '', billingStartAt: v.billingStartAt ?? '', renewalAt: v.renewalAt ?? '',
-    items: (v.items ?? []).map((i) => ({ planId: i.planId ?? '', description: i.description, qty: String(i.qty), unit: dec(i.unitCents), kind: itemKindOf(i) })),
+    items: (v.items ?? []).map((i) => ({ planId: i.planId ?? '', description: i.description, qty: String(i.qty).replace('.', ','), unit: dec(i.unitCents), kind: itemKindOf(i), meta: { itemNumber: i.itemNumber ?? null, arpItemNumber: i.arpItemNumber ?? null, unit: i.unit ?? null } })),
     monthly: dec(v.monthlyCents ?? null), total: dec(v.totalCents ?? null),
     // automático quando vazio ou igual ao cálculo pelos itens; valor diferente informado à mão continua manual
     ...(() => { const c = contractValuesFromItems(v.items ?? [], v.termMonths ?? null); return { monthlyAuto: v.monthlyCents == null || v.monthlyCents === c.monthlyCents, totalAuto: v.totalCents == null || v.totalCents === c.totalCents }; })(), billingDay: v.billingDay ? String(v.billingDay) : '', billingTerms: v.billingTerms ?? '',
@@ -49,7 +50,7 @@ export function formFrom(h: Partial<{ kind: 'privado' | 'publico'; billingType: 
 }
 
 const nul = (s: string) => (s.trim() ? s.trim() : null);
-const itemsOf = (rows: ItemRow[]): ContractItem[] => rows.filter((r) => r.description.trim()).map((r) => ({ planId: r.planId || null, description: r.description.trim(), qty: Math.max(1, Number(r.qty) || 1), unitCents: toCents(r.unit) ?? 0, kind: r.kind }));
+const itemsOf = (rows: ItemRow[]): ContractItem[] => rows.filter((r) => r.description.trim()).map((r) => ({ planId: r.planId || null, description: r.description.trim(), qty: qtyOf(r.qty), unitCents: toCents(r.unit) ?? 0, kind: r.kind, ...(r.meta ?? {}) }));
 /** Mensal e global calculados pelos itens (recorrentes × prazo + únicos uma vez). */
 export const autoValues = (f: Pick<FormState, 'items' | 'termMonths'>) => contractValuesFromItems(itemsOf(f.items), f.termMonths ? Number(f.termMonths) : null);
 
@@ -271,7 +272,7 @@ export function ContractForm({ value, onChange, editing, validated, contactId, a
                 </Select>
               </FormField>
               <FormField label="Descrição" htmlFor={`cf-id-${i}`}><Input id={`cf-id-${i}`} value={r.description} onChange={(e) => setItem(i, { description: e.target.value })} /></FormField>
-              <FormField label="Qtd." htmlFor={`cf-iq-${i}`}><Input id={`cf-iq-${i}`} inputMode="numeric" value={r.qty} onChange={(e) => setItem(i, { qty: e.target.value.replace(/\D/g, '') })} /></FormField>
+              <FormField label="Qtd." htmlFor={`cf-iq-${i}`}><Input id={`cf-iq-${i}`} inputMode="decimal" value={r.qty} onChange={(e) => setItem(i, { qty: e.target.value.replace(/[^\d,.]/g, '') })} /></FormField>
               <FormField label="Valor unitário (R$)" htmlFor={`cf-iu-${i}`}><Input id={`cf-iu-${i}`} inputMode="decimal" value={r.unit} onChange={(e) => setItem(i, { unit: e.target.value })} /></FormField>
               <FormField label="Classificação" htmlFor={`cf-ir-${i}`}>
                 <Select id={`cf-ir-${i}`} value={r.kind} title="Recorrente: mensalidade. Venda: pagamento único. Consumo: valor estimado sob demanda/medição." onChange={(e) => setItem(i, { kind: e.target.value as ContractItemKind })}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select>

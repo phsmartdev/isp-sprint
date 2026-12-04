@@ -1,33 +1,41 @@
 /**
- * Resumo do contrato → Produtos e serviços com o empenho de cada produto (ADR-085): quanto foi empenhado no exercício,
- * o saldo da NE e as notas que o cobrem. O produto casa com o item do Controle de Empenhos pela especificação.
+ * Resumo do contrato → Produtos e serviços (100% do contrato) com o que foi empenhado no exercício e o que falta empenhar
+ * (ADR-085/093). Incluir à mão, colando do Excel ou importando planilha; excluir por seleção. O produto casa com o item do
+ * Controle de Empenhos pela especificação.
+ *
+ * Desempenho: os cruzamentos produto × item × NE são montados uma vez (mapas, O(n)), a tabela mostra 100 linhas por vez e
+ * a inclusão em lote vai num pedido só (uma versão nova + uma inserção dos itens no controle).
  */
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { CONTRACT_ITEM_KINDS, CONTRACT_ITEM_KIND_LABELS, itemKindOf, type ContractItemKind } from '@isp/domain';
+import { ClipboardPaste, FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { fmtBRL } from '../../lib/format';
-import { Button, Input, Select } from '../../components/ui/primitives';
+import { Button, Input, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { ConfirmDialog, Modal, useToast } from '../../components/ui/overlay';
-import { Plus, Trash2 } from 'lucide-react';
 import { errMsg } from './shared';
-import { normDesc, parseNum, qty, useRefresh, validUntil, type Data } from './commitmentShared';
+import { normDesc, parseNum, qty, useRefresh, validUntil, type Commitment, type Data, type Line } from './commitmentShared';
+import { norm, num } from './NeRelationImport';
 
-type Item = { description: string; qty: number; unitCents: number; kind?: string | null; recurring?: boolean };
+type Item = { description: string; qty: number; unitCents: number; kind?: string | null; recurring?: boolean; itemNumber?: string | null; arpItemNumber?: string | null; unit?: string | null };
+const PAGE = 100;
 
 export function ContractProducts({ contractId, items, withCommitments, onOpenControl }: { contractId: string; items: Item[]; /** contrato com Controle de Empenhos (público ou por medição) */ withCommitments: boolean; onOpenControl?: () => void }) {
-  const q = useQuery({ queryKey: ['commitment-control', contractId], queryFn: () => api<Data>(`/contracts/${contractId}/commitment-control`), retry: false, enabled: withCommitments });
+  const q = useQuery({ queryKey: ['commitment-control', contractId], queryFn: () => api<Data>(`/contracts/${contractId}/commitment-control`), retry: false, enabled: withCommitments, staleTime: 30_000 });
   const toast = useToast();
   const refresh = useRefresh(contractId);
   const sync = useMutation({ mutationFn: () => api<{ created: number }>(`/contracts/${contractId}/commitment-control/lines/from-products`, { method: 'POST' }), onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.created} produto(s) levados ao Controle de Empenhos` }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const d = q.data;
-  // seleção de produtos para tirar do contrato (nova versão do cadastro)
   const canEdit = withCommitments ? !!d?.canManage : true;
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [ask, setAsk] = useState(false);
   const [adding, setAdding] = useState(false);
   const [withLines, setWithLines] = useState(true);
+  const [view, setView] = useState<'todos' | 'falta' | 'empenhados'>('todos');
+  const [search, setSearch] = useState('');
+  const [limit, setLimit] = useState(PAGE);
   const toggle = (i: number) => setSel((x) => { const n = new Set(x); if (n.has(i)) n.delete(i); else n.add(i); return n; });
   const remove = useMutation({
     mutationFn: () => api<{ removed: number; deletedLines: number; keptLines: string[] }>(`/contracts/${contractId}/products/remove`, { method: 'POST', body: { indexes: [...sel], withLines: withCommitments && withLines } }),
@@ -35,27 +43,52 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
     onError: (e) => { setAsk(false); toast({ tone: 'error', message: errMsg(e) }); },
   });
   const year = d ? Number(d.today.slice(0, 4)) : new Date().getFullYear();
-  const lineOf = (desc: string) => d?.lines.find((l) => normDesc(l.description) === normDesc(desc));
-  // empenhado que vale no exercício (NE do ano ou que seguiu), em quantidade e R$; saldo = empenhado − consumido
-  const nesOf = (lineId: string) => (d?.commitments ?? []).filter((c) => !c.cancelledAt && validUntil(c) >= year && c.fiscalYear <= year).flatMap((c) => c.items.filter((i) => i.lineId === lineId).map((i) => ({ c, i })));
-  const rows = items.map((it) => {
-    const l = lineOf(it.description);
-    const nes = l ? nesOf(l.id) : [];
-    return { it, l, nes, q4: nes.reduce((a, x) => a + x.i.qty4 + x.i.adjust4, 0), v4: nes.reduce((a, x) => a + x.i.valueV4, 0), bal4: nes.reduce((a, x) => a + x.i.balanceV4, 0) };
-  });
+  // cruzamentos montados uma vez: especificação → item do controle; item → NEs válidas no exercício
+  const rows = useMemo(() => {
+    const byDesc = new Map<string, Line>((d?.lines ?? []).map((l) => [normDesc(l.description), l]));
+    const nesBy = new Map<string, { c: Commitment; q4: number; v4: number }[]>();
+    for (const c of d?.commitments ?? []) {
+      if (c.cancelledAt || validUntil(c) < year || c.fiscalYear > year) continue;
+      for (const i of c.items) { const xs = nesBy.get(i.lineId) ?? []; xs.push({ c, q4: i.qty4 + i.adjust4, v4: i.valueV4 }); nesBy.set(i.lineId, xs); }
+    }
+    return items.map((it, k) => {
+      const l = byDesc.get(normDesc(it.description));
+      const nes = l ? nesBy.get(l.id) ?? [] : [];
+      const q4 = nes.reduce((a, x) => a + x.q4, 0);
+      const v4 = nes.reduce((a, x) => a + x.v4, 0);
+      const left4 = l ? Math.max(0, l.balance.toCommit4) : 0;
+      return { k, it, l, nes, q4, v4, left4, leftV4: l ? Math.round((left4 * l.price4) / 10_000) : 0, totalCents: Math.round(it.qty * it.unitCents) };
+    });
+  }, [d, items, year]);
   const hasNe = !!d;
-  const totalCents = items.reduce((a, i) => a + i.qty * i.unitCents, 0);
+  const totalCents = rows.reduce((a, r) => a + r.totalCents, 0);
   const committedCents = Math.round(rows.reduce((a, r) => a + r.v4, 0) / 100);
+  const leftCents = Math.round(rows.reduce((a, r) => a + r.leftV4, 0) / 100);
+  const s = search.trim().toLowerCase();
+  const shown = rows.filter((r) => (view === 'todos' || (view === 'falta' ? r.left4 > 0 || !r.l : r.q4 > 0)) && (!s || `${r.it.itemNumber ?? ''} ${r.it.description}`.toLowerCase().includes(s)));
+  const page = shown.slice(0, limit);
   return (
     <div>
-      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-3"><h2 className="font-bold text-ink">Produtos e serviços</h2>{canEdit && <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Inserir itens</Button>}</span>
-        {hasNe && <p className="text-sm text-muted">Empenhado em {year} (base do faturamento anual): <b className="num text-ink">{fmtBRL(committedCents)}</b> de {fmtBRL(totalCents)}</p>}
+        {hasNe && items.length > 0 && (
+          <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+            <div><dt className="inline text-muted">Contrato: </dt><dd className="num inline font-semibold text-ink">{fmtBRL(totalCents)}</dd></div>
+            <div><dt className="inline text-muted">Empenhado em {year}: </dt><dd className="num inline font-semibold text-ink">{fmtBRL(committedCents)}</dd></div>
+            <div><dt className="inline text-muted">Falta empenhar: </dt><dd className={clsx('num inline font-semibold', leftCents > 0 ? 'text-[#C2610C]' : 'text-ink')}>{fmtBRL(leftCents)}</dd></div>
+          </dl>
+        )}
       </div>
       {!!d?.unsyncedProducts && d.canManage && (
         <p className="mb-2 flex flex-wrap items-center gap-2 text-sm text-[#C2610C]">{d.unsyncedProducts} produto(s) ainda fora do Controle de Empenhos: sem eles não dá para empenhar.
           <Button size="sm" loading={sync.isPending} onClick={() => sync.mutate()}>Levar ao Controle de Empenhos</Button>
         </p>
+      )}
+      {items.length > 0 && (hasNe || items.length > 20) && (
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          {hasNe && (['todos', 'falta', 'empenhados'] as const).map((v) => <Button key={v} size="sm" variant={view === v ? 'primary' : 'ghost'} aria-pressed={view === v} onClick={() => { setView(v); setLimit(PAGE); }}>{v === 'todos' ? `Todos (${rows.length})` : v === 'falta' ? `Falta empenhar (${rows.filter((r) => r.left4 > 0 || !r.l).length})` : `Empenhados (${rows.filter((r) => r.q4 > 0).length})`}</Button>)}
+          {items.length > 20 && <Input aria-label="Buscar produto" className="h-8 max-w-xs" placeholder="Buscar item ou especificação…" value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }} />}
+        </div>
       )}
       {canEdit && sel.size > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-2 bg-primary-soft px-3 py-2 text-sm">
@@ -66,83 +99,159 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
       )}
       <ConfirmDialog open={ask} tone="danger" title={`Excluir ${sel.size} produto(s) do contrato?`} confirmLabel="Excluir produtos" loading={remove.isPending} onConfirm={() => remove.mutate()} onCancel={() => setAsk(false)}>
         <p>Gera uma nova versão do contrato sem estes produtos (a anterior fica no histórico).</p>
-        <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5 text-xs">{[...sel].sort((a, b) => a - b).map((i) => <li key={i}>{items[i]?.description}</li>)}</ul>
+        <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5 text-xs">{[...sel].sort((a, b) => a - b).slice(0, 50).map((i) => <li key={i}>{items[i]?.description}</li>)}{sel.size > 50 && <li>e mais {sel.size - 50}</li>}</ul>
         {withCommitments && <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5" checked={withLines} onChange={(e) => setWithLines(e.target.checked)} /><span>Excluir também do Controle de Empenhos (itens sem medição saem com as quantidades nas NEs)</span></label>}
       </ConfirmDialog>
       {adding && <AddProductsModal contractId={contractId} items={items} d={d} onClose={() => setAdding(false)} />}
-      {!items.length ? <p className="text-sm text-muted">Nenhum item.{canEdit ? ' Use “Inserir itens” para incluir os produtos do contrato.' : ''}</p> : (
-        <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm">
+      {!items.length ? <p className="text-sm text-muted">Nenhum item.{canEdit ? ' Use “Inserir itens” para digitar, colar do Excel ou importar a planilha de itens do contrato.' : ''}</p> : (
+        <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm">
           <thead className="bg-surface-2 text-xs text-muted"><tr>
-            {canEdit && <th className="w-8 px-3 py-2"><input type="checkbox" aria-label="Selecionar todos os produtos" checked={items.length > 0 && sel.size === items.length} onChange={(e) => setSel(e.target.checked ? new Set(items.map((_, i) => i)) : new Set())} /></th>}
-            <th className="px-3 py-2 font-medium">Item</th><th className="px-3 py-2 text-right font-medium">Qtd.</th><th className="px-3 py-2 text-right font-medium">Unitário</th><th className="px-3 py-2 text-right font-medium">Total</th>
-            {hasNe && <><th className="px-3 py-2 text-right font-medium">Empenhado {year}</th><th className="px-3 py-2 text-right font-medium">Saldo do empenho</th><th className="px-3 py-2 font-medium">Notas de empenho</th></>}
+            {canEdit && <th className="w-8 px-3 py-2"><input type="checkbox" aria-label="Selecionar todos os produtos visíveis" checked={shown.length > 0 && shown.every((r) => sel.has(r.k))} onChange={(e) => setSel(e.target.checked ? new Set([...sel, ...shown.map((r) => r.k)]) : new Set([...sel].filter((k) => !shown.some((r) => r.k === k))))} /></th>}
+            <th className="w-14 px-2 py-2 font-medium">Item</th><th className="px-3 py-2 font-medium">Especificação</th><th className="px-2 py-2 font-medium">Und</th><th className="px-3 py-2 text-right font-medium">Qtd.</th><th className="px-3 py-2 text-right font-medium">Unitário</th><th className="px-3 py-2 text-right font-medium">Total</th>
+            {hasNe && <><th className="px-3 py-2 text-right font-medium">Empenhado {year}</th><th className="px-3 py-2 text-right font-medium">Falta empenhar</th><th className="px-3 py-2 font-medium">Notas de empenho</th></>}
           </tr></thead>
-          <tbody>{rows.map(({ it, l, nes, q4, v4, bal4 }, k) => (
+          <tbody>{page.map(({ k, it, l, nes, q4, v4, left4, leftV4, totalCents: t }) => (
             <tr key={k} className={clsx('border-t border-line align-top', sel.has(k) && 'bg-primary-soft')}>
               {canEdit && <td className="px-3 py-2"><input type="checkbox" aria-label={`Selecionar ${it.description}`} checked={sel.has(k)} onChange={() => toggle(k)} /></td>}
-              <td className="px-3 py-2 text-ink">{it.description}<span className="ml-2 rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted">{CONTRACT_ITEM_KIND_LABELS[itemKindOf(it)]}</span></td>
-              <td className="num px-3 py-2 text-right">{it.qty}</td>
+              <td className="px-2 py-2 text-muted">{it.itemNumber ?? l?.itemNumber ?? ''}</td>
+              <td className="px-3 py-2 text-ink"><span className="line-clamp-2" title={it.description}>{it.description}</span><span className="rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted">{CONTRACT_ITEM_KIND_LABELS[itemKindOf(it)]}</span></td>
+              <td className="px-2 py-2 text-xs">{it.unit ?? l?.unit ?? ''}</td>
+              <td className="num px-3 py-2 text-right">{it.qty.toLocaleString('pt-BR', { maximumFractionDigits: 4 })}</td>
               <td className="num px-3 py-2 text-right">{fmtBRL(it.unitCents)}</td>
-              <td className="num px-3 py-2 text-right font-semibold">{fmtBRL(it.qty * it.unitCents)}</td>
-              {hasNe && (!l ? <td colSpan={3} className="px-3 py-2 text-xs text-muted">Fora do Controle de Empenhos</td> : <>
-                <td className={clsx('num px-3 py-2 text-right', q4 ? 'font-semibold text-ink' : 'text-[#C2610C]')}>{q4 ? <>{fmtBRL(Math.round(v4 / 100))}<span className="block text-2xs font-normal text-muted">{qty(q4)} {l.unit}</span></> : 'Sem empenho'}</td>
-                <td className={clsx('num px-3 py-2 text-right', bal4 < 0 && 'text-danger')}>{q4 ? fmtBRL(Math.round(bal4 / 100)) : '—'}</td>
-                <td className="px-3 py-2 text-xs">{nes.length ? nes.map(({ c, i }) => <span key={i.id} className="block whitespace-nowrap"><b>{c.number}</b> · {c.fiscalYear}{c.carriedToYear ? `→${c.carriedToYear}` : ''} · {qty(i.qty4 + i.adjust4)}</span>) : <span className="text-muted">—</span>}</td>
+              <td className="num px-3 py-2 text-right font-semibold">{fmtBRL(t)}</td>
+              {hasNe && (!l ? <td colSpan={3} className="px-3 py-2 text-xs text-[#C2610C]">Fora do Controle de Empenhos</td> : <>
+                <td className={clsx('num px-3 py-2 text-right', q4 ? 'font-semibold text-ink' : 'text-muted')}>{q4 ? <>{fmtBRL(Math.round(v4 / 100))}<span className="block text-2xs font-normal text-muted">{qty(q4)} {l.unit}</span></> : '—'}</td>
+                <td className={clsx('num px-3 py-2 text-right', left4 > 0 ? 'text-[#C2610C]' : 'text-muted')}>{left4 > 0 ? <>{fmtBRL(Math.round(leftV4 / 100))}<span className="block text-2xs">{qty(left4)} {l.unit}</span></> : 'Empenhado'}</td>
+                <td className="px-3 py-2 text-xs">{nes.length ? nes.map(({ c, q4: nq }) => <span key={c.id} className="block whitespace-nowrap"><b>{c.number}</b> · {c.fiscalYear}{c.carriedToYear ? `→${c.carriedToYear}` : ''} · {qty(nq)}</span>) : <span className="text-muted">—</span>}</td>
               </>)}
             </tr>
           ))}</tbody>
         </table></div>
       )}
+      {shown.length > page.length && <div className="mt-2 flex gap-2"><Button size="sm" variant="ghost" onClick={() => setLimit((x) => x + PAGE)}>Mostrar mais {Math.min(PAGE, shown.length - page.length)}</Button><Button size="sm" variant="ghost" onClick={() => setLimit(shown.length)}>Mostrar todos ({shown.length})</Button></div>}
       {hasNe && onOpenControl && <button type="button" className="mt-2 text-xs font-semibold text-primary hover:underline" onClick={onOpenControl}>Lançar ou reforçar empenho no Controle de Empenhos</button>}
     </div>
   );
 }
 
-type Draft = { description: string; kind: ContractItemKind; qty: string; unit: string };
+type Draft = { on: boolean; itemNumber: string; arp: string; description: string; unit: string; kind: ContractItemKind; qty: string; price: string };
 const KIND_OF_CLASS = { recorrente: 'recorrente', fornecimento: 'venda', demanda: 'consumo' } as const;
+const br = (n: number | null | undefined) => (n == null ? '' : String(n).replace('.', ','));
+const kindOf = (t: string, fallback: ContractItemKind): ContractItemKind => { const x = norm(t); return x.startsWith('rec') ? 'recorrente' : x.startsWith('vend') || x.startsWith('forn') || x === 'capex' ? 'venda' : x.startsWith('cons') || x.startsWith('serv') || x.startsWith('dem') || x === 'opex' ? 'consumo' : fallback; };
 
-/** Inserir produtos e serviços no contrato: à mão ou trazendo os itens que já estão no Controle de Empenhos. Gera nova versão. */
+/**
+ * Lê linhas coladas do Excel (tabulação) ou de uma planilha: com cabeçalho, as colunas são achadas pelo nome
+ * (item/SEED/órgão, ARP, especificação/descrição, und, qtd, valor unitário, tipo); sem cabeçalho, na ordem
+ * Item · Especificação · Und · Qtd · Valor unitário · Tipo. Linha sem especificação ou sem quantidade é ignorada.
+ */
+function parseRows(raw: unknown[][], fallback: ContractItemKind): Draft[] {
+  const rows = raw.filter((r) => r.some((c) => String(c ?? '').trim()));
+  const hi = rows.findIndex((r) => r.some((c) => /^(especificac|descric|produto|servico)/.test(norm(c))));
+  const head = hi >= 0 ? rows[hi]!.map(norm) : null;
+  const find = (p: (h: string) => boolean) => (head ? head.findIndex(p) : -1);
+  const col = head ? {
+    item: find((h) => h.includes('seed') || h.includes('orgao') || h === 'item' || h.startsWith('item do') || h === 'n' || h === 'nº' || h === 'no'), arp: find((h) => h.includes('arp')),
+    desc: find((h) => /^(especificac|descric|produto|servico)/.test(h)), unit: find((h) => h === 'und' || h === 'un' || h.startsWith('unidade')),
+    qty: find((h) => h === 'qtd' || h.startsWith('qtde') || h.startsWith('quant')), price: find((h) => h.startsWith('valor unit') || h.includes('unitario') || h === 'preco' || h.startsWith('preco unit')), kind: find((h) => h.startsWith('tipo') || h.startsWith('natureza') || h.includes('capex')),
+  } : { item: 0, arp: -1, desc: 1, unit: 2, qty: 3, price: 4, kind: 5 };
+  const cell = (r: unknown[], i: number) => (i >= 0 ? r[i] : undefined);
+  const txt = (r: unknown[], i: number) => String(cell(r, i) ?? '').replace(/\s+/g, ' ').trim();
+  return rows.slice(hi + 1).flatMap((r) => {
+    const description = txt(r, col.desc);
+    const q = num(cell(r, col.qty));
+    if (description.length < 2 || !q || q <= 0) return [];
+    return [{ on: true, itemNumber: txt(r, col.item), arp: txt(r, col.arp), description, unit: txt(r, col.unit), kind: kindOf(txt(r, col.kind), fallback), qty: br(q), price: br(num(cell(r, col.price)) ?? null) }];
+  });
+}
+
+/** Inserir produtos e serviços: digitar, colar do Excel, importar planilha ou trazer do Controle de Empenhos. Gera uma versão nova. */
 function AddProductsModal({ contractId, items, d, onClose }: { contractId: string; items: Item[]; d: Data | undefined; onClose: () => void }) {
   const toast = useToast();
   const refresh = useRefresh(contractId);
-  const blank = (): Draft => ({ description: '', kind: 'consumo', qty: '1', unit: '' });
+  const blank = (): Draft => ({ on: true, itemNumber: '', arp: '', description: '', unit: '', kind: 'consumo', qty: '1', price: '' });
   const [rows, setRows] = useState<Draft[]>([blank()]);
-  const have = new Set([...items.map((i) => normDesc(i.description)), ...rows.map((r) => normDesc(r.description))]);
-  const fromControl = (d?.lines ?? []).filter((l) => !have.has(normDesc(l.description)));
-  const bring = () => setRows((xs) => [...xs.filter((r) => r.description.trim()), ...fromControl.map((l) => ({ description: l.description, kind: KIND_OF_CLASS[l.classification] as ContractItemKind, qty: String((l.classification === 'recorrente' && l.monthlyQty4 ? l.monthlyQty4 : l.balance.contracted4) / 10_000).replace('.', ','), unit: String(l.price4 / 10_000).replace('.', ',') }))]);
+  const [mode, setMode] = useState<'grid' | 'paste'>('grid');
+  const [pasted, setPasted] = useState('');
+  const [defKind, setDefKind] = useState<ContractItemKind>('consumo');
+  const [limit, setLimit] = useState(PAGE);
+  const file = useRef<HTMLInputElement>(null);
+  const existing = useMemo(() => new Set(items.map((i) => normDesc(i.description))), [items]);
+  const add = (xs: Draft[], from: string) => {
+    if (!xs.length) { toast({ tone: 'error', message: `Nenhuma linha com especificação e quantidade em ${from}.` }); return; }
+    // duplicado com o contrato ou dentro do lote: entra desmarcado, para conferir
+    const seen = new Set(existing);
+    const marked = xs.map((x) => { const k = normDesc(x.description); const dup = seen.has(k); seen.add(k); return { ...x, on: !dup }; });
+    setRows((cur) => [...cur.filter((r) => r.description.trim()), ...marked]);
+    setMode('grid');
+    toast({ tone: 'success', message: `${xs.length} linha(s) lidas de ${from}${marked.some((x) => !x.on) ? ` (${marked.filter((x) => !x.on).length} repetida(s) desmarcada(s))` : ''}` });
+  };
+  const fromPaste = () => add(parseRows(pasted.split(/\r?\n/).map((l) => (l.includes('\t') ? l.split('\t') : l.split(';'))), defKind), 'o texto colado');
+  const fromFile = async (f: File) => {
+    try {
+      let raw: unknown[][];
+      if (/\.xlsx$/i.test(f.name)) { const { default: readXlsxFile } = await import('read-excel-file'); raw = (await readXlsxFile(f)) as unknown[][]; }
+      else { const t = (await f.text()).replace(/^﻿/, ''); const sep = (t.split(/\r?\n/)[0] ?? '').includes(';') ? ';' : t.includes('\t') ? '\t' : ','; raw = t.split(/\r?\n/).map((l) => l.split(sep).map((c) => c.replace(/^"|"$/g, ''))); }
+      add(parseRows(raw, defKind), f.name);
+    } catch (e) { toast({ tone: 'error', message: errMsg(e) }); }
+  };
+  const fromControl = (d?.lines ?? []).filter((l) => !existing.has(normDesc(l.description)) && !rows.some((r) => normDesc(r.description) === normDesc(l.description)));
+  const bring = () => add(fromControl.map((l) => ({ on: true, itemNumber: l.itemNumber, arp: l.arpItemNumber ?? '', description: l.description, unit: l.unit, kind: KIND_OF_CLASS[l.classification] as ContractItemKind, qty: br((l.classification === 'recorrente' && l.monthlyQty4 ? l.monthlyQty4 : l.balance.contracted4) / 10_000), price: br(l.price4 / 10_000) })), 'Controle de Empenhos');
   const set = (i: number, p: Partial<Draft>) => setRows((xs) => xs.map((x, k) => (k === i ? { ...x, ...p } : x)));
-  const valid = rows.filter((r) => r.description.trim().length >= 2);
-  const bad = valid.filter((r) => !(parseNum(r.qty) ?? 0) || parseNum(r.unit) == null);
-  const total = valid.reduce((a, r) => a + Math.round((parseNum(r.qty) ?? 0) * (parseNum(r.unit) ?? 0) * 100), 0);
+  const valid = rows.filter((r) => r.on && r.description.trim().length >= 2);
+  const bad = valid.filter((r) => !(parseNum(r.qty) ?? 0) || parseNum(r.price) == null);
+  const total = valid.reduce((a, r) => a + Math.round((parseNum(r.qty) ?? 0) * (parseNum(r.price) ?? 0) * 100), 0);
   const save = useMutation({
-    mutationFn: () => api<{ added: number }>(`/contracts/${contractId}/products/add`, { method: 'POST', body: { items: valid.map((r) => ({ description: r.description.trim(), kind: r.kind, qty: parseNum(r.qty)!, unitCents: Math.round(parseNum(r.unit)! * 100) })) } }),
+    mutationFn: () => api<{ added: number }>(`/contracts/${contractId}/products/add`, { method: 'POST', body: { items: valid.map((r) => ({ description: r.description.trim(), kind: r.kind, qty: parseNum(r.qty)!, unitCents: Math.round(parseNum(r.price)! * 100), itemNumber: r.itemNumber.trim() || null, arpItemNumber: r.arp.trim() || null, unit: r.unit.trim() || null })) } }),
     onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.added} produto(s) incluído(s) no contrato` }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
+  const ci = 'h-8 px-1.5 text-xs';
   return (
     <Modal open onClose={onClose} size="xl" title="Inserir itens do contrato"
-      footer={<><span className="mr-auto text-sm">{valid.length} item(ns) · <b className="num">{fmtBRL(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!valid.length || bad.length > 0} loading={save.isPending} onClick={() => save.mutate()}>Inserir {valid.length || ''} item(ns)</Button></>}>
+      footer={<><span className="mr-auto text-sm">{valid.length} item(ns) · <b className="num">{fmtBRL(total)}</b>{bad.length ? <span className="ml-2 text-danger">{bad.length} sem quantidade ou valor</span> : null}</span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!valid.length || bad.length > 0} loading={save.isPending} onClick={() => save.mutate()}>Inserir {valid.length || ''} item(ns)</Button></>}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <p className="mr-auto text-sm text-muted">Gera uma nova versão do contrato com estes produtos. {d ? 'No Controle de Empenhos, os que ainda não existem viram itens para empenhar.' : ''}</p>
-        {fromControl.length > 0 && <Button size="sm" onClick={bring}>Trazer {fromControl.length} item(ns) do Controle de Empenhos</Button>}
+        <Button size="sm" variant={mode === 'grid' ? 'primary' : 'ghost'} onClick={() => setMode('grid')}>Digitar</Button>
+        <Button size="sm" variant={mode === 'paste' ? 'primary' : 'ghost'} icon={<ClipboardPaste className="h-4 w-4" />} onClick={() => setMode('paste')}>Colar do Excel</Button>
+        <Button size="sm" variant="ghost" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => file.current?.click()}>Importar planilha</Button>
+        <input ref={file} type="file" accept=".xlsx,.csv,.txt" className="hidden" aria-label="Planilha de itens" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void fromFile(f); }} />
+        {fromControl.length > 0 && <Button size="sm" variant="ghost" onClick={bring}>Trazer {fromControl.length} do Controle de Empenhos</Button>}
+        <span className="ml-auto flex items-center gap-1.5 text-xs text-muted">Tipo quando não vier na planilha <Select aria-label="Tipo padrão" className="h-8 w-36" value={defKind} onChange={(e) => setDefKind(e.target.value as ContractItemKind)}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select></span>
       </div>
-      <div className="max-h-[55vh] overflow-auto border border-line">
-        <table className="w-full min-w-[760px] text-sm">
-          <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="px-2 py-1.5">Especificação</th><th className="w-40 px-2 py-1.5">Tipo</th><th className="w-28 px-2 py-1.5 text-right">Qtd</th><th className="w-36 px-2 py-1.5 text-right">Unitário (R$)</th><th className="w-32 px-2 py-1.5 text-right">Total</th><th className="w-10" /></tr></thead>
-          <tbody>{rows.map((r, i) => (
-            <tr key={i} className="border-t border-line">
-              <td className="px-2 py-1"><Input aria-label={`Especificação ${i + 1}`} className="h-8" value={r.description} onChange={(e) => set(i, { description: e.target.value })} placeholder="Ex.: Instalação e Configuração de ONU" /></td>
-              <td className="px-2 py-1"><Select aria-label={`Tipo ${i + 1}`} className="h-8" value={r.kind} onChange={(e) => set(i, { kind: e.target.value as ContractItemKind })}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select></td>
-              <td className="px-2 py-1"><Input aria-label={`Qtd ${i + 1}`} inputMode="decimal" className="num h-8 text-right" value={r.qty} onChange={(e) => set(i, { qty: e.target.value })} title={r.kind === 'recorrente' ? 'Quantidade mensal' : undefined} /></td>
-              <td className="px-2 py-1"><Input aria-label={`Unitário ${i + 1}`} inputMode="decimal" className="num h-8 text-right" value={r.unit} onChange={(e) => set(i, { unit: e.target.value })} placeholder="0,00" /></td>
-              <td className="num px-2 py-1 text-right">{fmtBRL(Math.round((parseNum(r.qty) ?? 0) * (parseNum(r.unit) ?? 0) * 100))}</td>
-              <td className="px-1 py-1"><button type="button" className="p-1 text-muted hover:text-danger" aria-label={`Tirar linha ${i + 1}`} onClick={() => setRows((xs) => (xs.length > 1 ? xs.filter((_, k) => k !== i) : [blank()]))}><Trash2 className="h-4 w-4" /></button></td>
-            </tr>
-          ))}</tbody>
-        </table>
-      </div>
-      <Button className="mt-2" size="sm" variant="ghost" icon={<Plus className="h-4 w-4" />} onClick={() => setRows((xs) => [...xs, blank()])}>Adicionar linha</Button>
-      <p className="mt-2 text-xs text-muted">Recorrente: informe a quantidade mensal e o valor mensal. Venda e consumo: a quantidade contratada e o valor unitário.</p>
+      {mode === 'paste' ? (
+        <div>
+          <p className="mb-1 text-sm text-muted">Copie as linhas no Excel (com o cabeçalho, se tiver) e cole aqui. Sem cabeçalho, a ordem é: <b>Item · Especificação · Und · Qtd · Valor unitário · Tipo</b>.</p>
+          <Textarea aria-label="Linhas coladas" rows={12} className="font-mono text-xs" value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder={'ITEM\tESPECIFICAÇÃO\tUND\tQTD\tVALOR UNITÁRIO\n30\tServiço de Manutenção…\tUNIDADE\t12\t344,07'} />
+          <div className="mt-2 flex justify-end"><Button variant="primary" disabled={!pasted.trim()} onClick={fromPaste}>Ler linhas coladas</Button></div>
+        </div>
+      ) : (
+        <>
+          {rows.some((r) => !r.on) && <div className="mb-2"><Notice tone="warning">Linhas desmarcadas já estão no contrato (ou repetidas no lote). Marque se quiser incluir mesmo assim.</Notice></div>}
+          <div className="max-h-[52vh] overflow-auto border border-line">
+            <table className="w-full min-w-[980px] text-sm">
+              <thead className="sticky top-0 z-10 bg-surface-2 text-left text-xs text-muted"><tr><th className="w-8 px-2 py-1.5" /><th className="w-16 px-1 py-1.5">Item</th><th className="w-14 px-1 py-1.5">ARP</th><th className="px-1 py-1.5">Especificação</th><th className="w-20 px-1 py-1.5">Und</th><th className="w-32 px-1 py-1.5">Tipo</th><th className="w-24 px-1 py-1.5 text-right">Qtd</th><th className="w-28 px-1 py-1.5 text-right">Unitário (R$)</th><th className="w-28 px-1 py-1.5 text-right">Total</th><th className="w-8" /></tr></thead>
+              <tbody>{rows.slice(0, limit).map((r, i) => (
+                <tr key={i} className={clsx('border-t border-line', !r.on && 'opacity-60')}>
+                  <td className="px-2 py-1"><input type="checkbox" aria-label={`Incluir linha ${i + 1}`} checked={r.on} onChange={(e) => set(i, { on: e.target.checked })} /></td>
+                  <td className="px-1 py-1"><Input aria-label={`Item ${i + 1}`} className={ci} value={r.itemNumber} onChange={(e) => set(i, { itemNumber: e.target.value })} /></td>
+                  <td className="px-1 py-1"><Input aria-label={`ARP ${i + 1}`} className={ci} value={r.arp} onChange={(e) => set(i, { arp: e.target.value })} /></td>
+                  <td className="px-1 py-1"><Input aria-label={`Especificação ${i + 1}`} className={ci} value={r.description} onChange={(e) => set(i, { description: e.target.value })} placeholder="Ex.: Instalação e Configuração de ONU" title={r.description} /></td>
+                  <td className="px-1 py-1"><Input aria-label={`Und ${i + 1}`} className={ci} value={r.unit} onChange={(e) => set(i, { unit: e.target.value })} placeholder="UN" /></td>
+                  <td className="px-1 py-1"><Select aria-label={`Tipo ${i + 1}`} className={ci} value={r.kind} onChange={(e) => set(i, { kind: e.target.value as ContractItemKind })}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select></td>
+                  <td className="px-1 py-1"><Input aria-label={`Qtd ${i + 1}`} inputMode="decimal" className={clsx(ci, 'num text-right', r.on && !(parseNum(r.qty) ?? 0) && 'border-danger')} value={r.qty} onChange={(e) => set(i, { qty: e.target.value })} title={r.kind === 'recorrente' ? 'Quantidade mensal' : undefined} /></td>
+                  <td className="px-1 py-1"><Input aria-label={`Unitário ${i + 1}`} inputMode="decimal" className={clsx(ci, 'num text-right', r.on && r.description.trim() && parseNum(r.price) == null && 'border-danger')} value={r.price} onChange={(e) => set(i, { price: e.target.value })} placeholder="0,00" /></td>
+                  <td className="num px-1 py-1 text-right text-xs">{fmtBRL(Math.round((parseNum(r.qty) ?? 0) * (parseNum(r.price) ?? 0) * 100))}</td>
+                  <td className="px-1 py-1"><button type="button" className="p-1 text-muted hover:text-danger" aria-label={`Tirar linha ${i + 1}`} onClick={() => setRows((xs) => (xs.length > 1 ? xs.filter((_, k) => k !== i) : [blank()]))}><Trash2 className="h-4 w-4" /></button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" icon={<Plus className="h-4 w-4" />} onClick={() => setRows((xs) => [...xs, blank()])}>Adicionar linha</Button>
+            {rows.length > limit && <Button size="sm" variant="ghost" onClick={() => setLimit((x) => x + PAGE)}>Mostrar mais {Math.min(PAGE, rows.length - limit)} de {rows.length}</Button>}
+          </div>
+          <p className="mt-2 text-xs text-muted">Recorrente: quantidade e valor mensais. Venda e consumo: quantidade contratada e valor unitário. Item e ARP são os números do órgão; eles vão para o Controle de Empenhos.</p>
+        </>
+      )}
     </Modal>
   );
 }

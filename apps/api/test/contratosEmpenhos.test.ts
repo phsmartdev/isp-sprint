@@ -357,3 +357,21 @@ describe('relatório mensal de medição por empenho (ADR-092)', () => {
     await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: false });
   });
 });
+
+describe('produtos em lote com numeração do órgão (ADR-093)', () => {
+  it('600 produtos num pedido só; item/ARP/unidade vão ao controle; falta empenhar por item', async () => {
+    const acc = ok(await carlos.post('/contacts', { name: `Órgão Lote ${stamp}`, segment: 'governamental' }), 201).json();
+    const c = ok(await carlos.post('/contracts', { contactId: acc.id, billingType: 'medicao', kind: 'publico', legalRegime: 'lei_14133', commercialOwnerId: carlos.me.user.id, initialBalanceCents: 1_000_000_000,
+      version: { number: `CT-LOTE-${stamp}`, object: 'Lote (teste)', signedAt: `${year}-01-10`, startAt: `${year}-01-10`, endAt: `${year + 1}-01-09`, termMonths: 12, monthlyCents: 0, totalCents: 1_000_000_000, items: [], serviceType: 'outro' } }), 201).json();
+    const items = Array.from({ length: 600 }, (_, i) => ({ description: `Serviço ${i + 1} — especificação longa ${'x'.repeat(300)}`, kind: 'consumo', qty: 10.5, unitCents: 34_407, itemNumber: String(i + 30), arpItemNumber: String(i + 1), unit: 'METRO' }));
+    const t0 = Date.now();
+    ok(await carlos.post(`/contracts/${c.id}/products/add`, { items }));
+    const g = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json();
+    const ms = Date.now() - t0;
+    expect(g.lines).toHaveLength(600);
+    const l = g.lines.find((x: { itemNumber: string }) => x.itemNumber === '30');
+    expect(l).toMatchObject({ arpItemNumber: '1', unit: 'METRO', qty4: 105_000, price4: 3_440_700 });
+    expect(l.balance.toCommit4).toBe(105_000);
+    expect(ms).toBeLessThan(8000);
+  });
+});

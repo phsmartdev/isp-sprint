@@ -132,15 +132,24 @@ export async function productsToLines(db: DbOrTx, tenantId: string, actorId: str
   const have = new Set(lines.map((l) => normDesc(l.description)));
   const missing = ((row.items ?? []) as s.ContractItem[]).filter((i) => i.qty > 0 && i.description?.trim()).filter((i) => { const k = normDesc(i.description); if (have.has(k)) return false; have.add(k); return true; });
   if (dry || !missing.length) return missing.length;
-  const used = new Set(lines.map((l) => l.itemNumber));
+  const lineKeys = await db.select({ itemNumber: s.contractLines.itemNumber, arp: s.contractLines.arpItemNumber }).from(s.contractLines).where(eq(s.contractLines.contractId, contractId));
+  const used = new Set(lineKeys.map((l) => `${l.itemNumber.toLowerCase()}|${(l.arp ?? '').toLowerCase()}`));
   let n = Math.max(0, ...lines.map((l) => Number(l.itemNumber) || 0));
   let pos = Math.max(0, ...lines.map((l) => l.position));
   const months = row.termMonths && row.termMonths > 0 ? row.termMonths : 12;
   const q4 = (x: number) => Math.round(x * 10_000);
+  // numeração do órgão quando o produto traz (e não colide); senão a próxima livre
+  const numberOf = (i: s.ContractItem) => {
+    const own = i.itemNumber?.trim();
+    if (own && !used.has(`${own.toLowerCase()}|${(i.arpItemNumber ?? '').toLowerCase()}`)) { used.add(`${own.toLowerCase()}|${(i.arpItemNumber ?? '').toLowerCase()}`); return own; }
+    while (used.has(`${String(++n)}|`));
+    used.add(`${String(n)}|`);
+    return String(n);
+  };
   await db.insert(s.contractLines).values(missing.map((i) => {
-    while (used.has(String(++n)));
     const kind = itemKindOf(i);
-    return { tenantId, contractId, position: ++pos, itemNumber: String(n), description: i.description.trim().slice(0, 500), unit: 'UN', classification: kind === 'recorrente' ? 'recorrente' : kind === 'venda' ? 'fornecimento' : 'demanda', qty4: q4(kind === 'recorrente' ? i.qty * months : i.qty), price4: Math.max(0, i.unitCents) * 100, monthlyQty4: kind === 'recorrente' ? q4(i.qty) : null, createdBy: actorId };
+    const itemNumber = numberOf(i);
+    return { tenantId, contractId, position: ++pos, itemNumber, arpItemNumber: itemNumber === i.itemNumber?.trim() ? i.arpItemNumber?.trim() || null : null, description: i.description.trim().slice(0, 500), unit: i.unit?.trim().slice(0, 20) || 'UN', classification: kind === 'recorrente' ? 'recorrente' : kind === 'venda' ? 'fornecimento' : 'demanda', qty4: q4(kind === 'recorrente' ? i.qty * months : i.qty), price4: Math.max(0, i.unitCents) * 100, monthlyQty4: kind === 'recorrente' ? q4(i.qty) : null, createdBy: actorId };
   }));
   await addEvent(db, tenantId, contractId, actorId, 'empenho', `${missing.length} produto(s) do contrato incluído(s) no controle de empenhos.`);
   return missing.length;
