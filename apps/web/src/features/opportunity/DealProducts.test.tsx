@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { emptyEconInput, type EconInput } from '@isp/domain';
@@ -17,7 +17,7 @@ afterEach(() => { cleanup(); clients.splice(0).forEach((c) => c.clear()); vi.moc
 const kinds = ['venda', 'servico', 'recorrencia', 'locacao'] as const;
 const initial: EconInput = { ...emptyEconInput(), paybackMonths: 6, b2g: { netTargetBp: 3000 }, capex: kinds.map((kind) => ({ description: 'Investimento ' + kind, qtyMilli: 1000, unitCents: 800000, kind, impact: 'material' })), opex: [{ description: 'Operação recorrente', qtyMilli: 1000, unitCents: 10000, kind: 'recorrencia', impact: 'operacional' }] };
 function setup(hidden = false, onlyMonthly = false, bid = false) {
-  const requests: { items: { dealKind: string; priceDefined: boolean; unitCents: number }[]; economics?: EconInput; bidMode?: string; bidGlobalCents?: number }[] = [];
+  const requests: { items: { dealKind: string; priceDefined: boolean; unitCents: number }[]; economics?: EconInput; economicsUpdatedAt?: string | null; rowVersion: number; bidMode?: string; bidGlobalCents?: number }[] = [];
   const selected = onlyMonthly ? kinds.filter((k) => k === 'recorrencia') : kinds;
   const items = selected.map((dealKind, position) => ({ id: String(position), description: 'Produto ' + dealKind, unit: 'un', qtyMilli: 1000, unitCents: 0, priceDefined: false, discountCents: 0, surchargeCents: 0, notes: null, bidUnitCents: null, fiscalDocTypeId: 'doc', dealKind }));
   const input = { ...initial, capex: initial.capex.filter((c) => selected.includes(c.kind as never)) };
@@ -109,6 +109,18 @@ describe('produtos e custos por tipo de negócio', () => {
     expect(requests[0]!.economics).toMatchObject({ paybackMonths: 6, b2g: { netTargetBp: 3000 } });
     expect(requests[0]!.items.every((i) => !i.priceDefined && i.unitCents === 0)).toBe(true);
     expect(requests[0]!.items.map((i) => i.dealKind)).toEqual(kinds);
+  });
+  it('envia a versão que deu origem ao formulário após uma atualização em outra tela', async () => {
+    const requests = setup(false, true);
+    const recurrence = await screen.findByRole('region', { name: 'Negociação Recorrência' });
+    fireEvent.change(within(recurrence).getByLabelText('Valor unitário do custo 2'), { target: { value: '540,00' } });
+    const client = clients.at(-1)!;
+    act(() => {
+      client.setQueryData<object>(['opp-items', 'opp'], (data) => ({ ...data, rowVersion: 2 }));
+      client.setQueryData<object>(['economics', 'opp'], (data) => ({ ...data, saved: { updatedAt: '2026-12-04T12:00:00.000Z' } }));
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar produtos e custos' })[0]!);
+    await waitFor(() => expect(requests[0]).toMatchObject({ rowVersion: 1, economicsUpdatedAt: null, economics: { paybackMonths: 6, opex: [expect.objectContaining({ kind: 'recorrencia', unitCents: 54000 })] } }));
   });
   it('cola custos únicos e mensais na mesma negociação sem reclassificar produtos', async () => {
     const requests = setup();

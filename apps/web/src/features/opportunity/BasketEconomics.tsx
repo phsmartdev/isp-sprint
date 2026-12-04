@@ -34,8 +34,16 @@ export function BasketPanel({ view, form, input, settings, index, disabled, pend
     {proposed && <div className="flex justify-between gap-3 border-b border-line px-4 py-2 text-xs font-semibold text-primary"><span>As métricas abaixo vêm do preço da venda</span><span className="num">{fmtBRL(e.priceCents)}{monthly ? '/mês' : ''}</span></div>}
     {!proposed && <p className="px-4 py-2 text-2xs text-muted">As métricas abaixo vêm do preço sugerido.</p>}
     {row('(−) Tributos', s?.tax)}
-    {(monthly ? ['parceiros', 'despesas_operacionais', 'inferencia'] as Category[] : (Object.keys(CATEGORY_LABELS) as Category[]).filter((c) => c !== 'inferencia' || costs[c] !== 0)).map((c) => row('(−) ' + CATEGORY_LABELS[c], costs[c] / N, false, c === 'inferencia'))}
+    {(Object.keys(CATEGORY_LABELS) as Category[]).filter((c) => monthly ? costs[c] !== 0 || c === 'inferencia' || c === 'despesas_operacionais' || c === 'parceiros' : c !== 'inferencia' || costs[c] !== 0).map((c) => row('(−) ' + CATEGORY_LABELS[c], costs[c] / N, false, c === 'inferencia'))}
     <div className="grid gap-2 bg-surface-2 px-4 py-3 text-xs sm:grid-cols-2"><div><span className="text-muted">Margem líquida do contrato</span><b className={clsx('num mt-1 block', (net ?? 0) < 0 ? 'text-danger' : 'text-success')}>{pct(net != null && revenue > 0 ? net / revenue * 100 : null)} · {fmtBRL(net)}</b></div>{monthly && <div><span className="text-muted">Investimento inicial · payback real</span><b className="num mt-1 block">{fmtBRL(e.investmentCents ?? e.initialCents)} · {months(e.kpi?.paybackMonths)}</b><span className="mt-1 block text-2xs text-muted">{proposed ? 'No preço da venda' : 'No preço sugerido'}{proposed && e.priceCents !== r.suggestedCents ? ' · no sugerido: ' + months(r.kpi?.paybackMonths) : ''}</span></div>}</div>
+    {r.paybackComparison && <dl className="space-y-2 px-4 py-2 text-xs">
+      {([['Preço pela margem líquida alvo', r.paybackComparison.target], ['Preço ajustado ao payback', r.paybackComparison.adjusted]] as const).map(([label, scenario]) => (
+        <div key={label}>
+          <dt className="font-semibold text-ink">{label}</dt>
+          <dd className="num">{fmtBRL(scenario.priceCents)}/mês · margem {pct(scenario.netMarginPct)} · payback {months(scenario.paybackMonths)}</dd>
+        </div>
+      ))}
+    </dl>}
     {r.warnings.filter((w) => w.includes('teto de payback')).map((w) => <p key={w} className="px-4 py-2 text-xs text-[#9A4F08]">{w}</p>)}
     </>}
     <div className="flex flex-wrap gap-2 px-4 py-3"><Button size="sm" disabled={invalid} onClick={onAdvanced}>Cálculo avançado</Button></div>

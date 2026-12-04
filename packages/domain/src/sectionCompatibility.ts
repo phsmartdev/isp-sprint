@@ -32,8 +32,9 @@ export function globalInputFromSections(input: EconInput, items: Pick<EconItem, 
     if (!matching.length) continue;
     // Preço parcial não é misturado com uma sugestão: preserva o editor original.
     if (matching.some((s) => s.priceCents != null) && matching.some((s) => s.priceCents == null)) return null;
+    const sectionPaybacks = matching.flatMap((s) => s.paybackMonths == null ? [] : [s.paybackMonths]);
     baskets[profile] = { ...baskets[profile], priceCents: matching.every((s) => s.priceCents != null) ? matching.reduce((sum, s) => sum + s.priceCents!, 0) : null,
-      paybackMonths: profile === 'implantacao' && matching.some((s) => s.paybackMonths != null) ? Math.min(...matching.flatMap((s) => s.paybackMonths == null ? [] : [s.paybackMonths])) : null };
+      paybackMonths: profile === 'implantacao' ? sectionPaybacks.length ? Math.min(...sectionPaybacks) : baskets[profile]?.paybackMonths ?? input.paybackMonths ?? null : null };
   }
   return { ...emptyEconInput(), ...input, pricingMode: 'global', mode: monthly.length ? 'recorrente' : 'pontual', termMonths: monthly[0]?.termMonths ?? input.termMonths,
     receiveMonth: unique[0]?.receiveMonth ?? input.receiveMonth, capex, opex, extraInitialCents: 0, baskets, priceCents: null, salePriceCents: null, paybackMonths: null,

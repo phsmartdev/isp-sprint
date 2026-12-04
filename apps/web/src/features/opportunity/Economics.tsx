@@ -349,8 +349,8 @@ function Dre({ r }: { r: EconResult }) {
       {k.npvCents != null && <p className="mt-1 text-xs text-muted">Em valor de hoje, descontando a TMA de {pct(r.rates.r * 100, 2)} ao mês, o resultado é <b className="num text-ink">{money(k.npvCents)}</b> (VPL).</p>}
       {rec && after && (r.investmentCents ?? 0) > 0 && (
         <p className="mt-1 text-xs text-muted">
-          O investimento é devolvido com a TMA em {D} {D === 1 ? 'mês' : 'meses'} (parcela da anuidade). O payback de caixa
-          {k.paybackMonths == null ? ' não fecha no prazo' : <> é <b className="num text-ink">{k.paybackMonths.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} meses</b></>}: sai antes de {D} porque a margem de contribuição também entra no caixa.
+          {D > 0 && <>A parcela de recuperação pela TMA é distribuída em {D} {D === 1 ? 'mês' : 'meses'}. </>}
+          O payback de caixa{k.paybackMonths == null ? ' não ocorre na vigência projetada.' : <> é <b className="num text-ink">{k.paybackMonths.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} meses</b> no preço avaliado.</>}
         </p>
       )}
     </div>
@@ -410,7 +410,7 @@ function AdvancedCalculation({ r, settings, open, onClose, title = 'Cálculo ava
       <CalculationBanner r={r} />
       <Memory r={r} settings={settings} />
       {r.kpi && r.priceCents != null && <Disclosure title="Desdobramento financeiro" defaultOpen><Dre r={r} /></Disclosure>}
-      {r.recommendation && <Disclosure title="Faixa de preço viável"><TargetSeek r={r} per={r.mode === 'recorrente' ? '/mês' : ''} /></Disclosure>}
+      {r.recommendation && (r.recommendation.range || !r.paybackComparison) && <Disclosure title={r.recommendation.range ? 'Faixa de preço viável' : 'Preço pela margem líquida alvo'}><TargetSeek r={r} per={r.mode === 'recorrente' ? '/mês' : ''} /></Disclosure>}
       {r.deal?.cells && <Disclosure title="Preço por cesta"><CellsTable r={r} /></Disclosure>}
       <Disclosure title="Documentos fiscais e avisos">
           <p className="text-2xs text-muted">Motor {r.engineVersion ?? 'anterior'}. Tributo fixo contado uma vez por documento fiscal (fatura).</p>

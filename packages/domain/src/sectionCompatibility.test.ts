@@ -22,6 +22,11 @@ describe('integração das seções já existentes', () => {
    const converted = globalInputFromSections({ ...input, sections: [section('venda', 's1')] }, [{ kind: 'servico', section: 0 }])!;
    expect(converted.capex[0]!.kind).toBe('servico'); expect(converted.mode).toBe('pontual');
  });
+ it('preserva o payback já escolhido quando a seção mensal não tem uma escolha própria', () => {
+   const legacy = { ...input, paybackMonths: 5, sections: [input.sections![0]!, { ...input.sections![1]!, paybackMonths: null }] };
+   expect(globalInputFromSections(legacy, items)?.baskets?.implantacao?.paybackMonths).toBe(5);
+   expect(globalInputFromSections({ ...legacy, baskets: { implantacao: { paybackMonths: 4 } } }, items)?.baskets?.implantacao?.paybackMonths).toBe(4);
+ });
  it('preços legados parcialmente preenchidos permanecem no editor anterior', () => {
    expect(globalInputFromSections(input, [{ ...items[0]!, priceDefined: true }, { ...items[1]!, priceDefined: false }])).toBeNull();
  });

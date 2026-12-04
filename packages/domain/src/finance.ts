@@ -1,6 +1,6 @@
 import type { DealSection, SectionOutcome, SectionsOverview } from './dealSections';
 import { annuityFactor, irr as irrOf, npv as npvOf, paybackMonths as paybackOf, type FValue } from './formula';
-import { buildModel, runModel, type FinBase, type FinModel, type ModelRun } from './financeModel';
+import { buildModel, runModel, traceOf, type FinBase, type FinModel, type ModelRun } from './financeModel';
 import { docTaxesForYear, ENVELOPE_RETENTIONS, pickFiscalEnvelope, regimeOfYear, type EnvelopeRetention, type FiscalContextInfo, type FiscalEnvelope } from './fiscalEnvelope';
 /**
  * Motor financeiro da viabilidade econômica (especificação FINANCE-1.0 a 1.3, "ENT_MotorFinanceiroViabilidade").
@@ -48,7 +48,7 @@ export function fiscalDocErrors(d: { code: string; name: string; taxes: FiscalTa
 
 // ------------------------------------------------------------------ parâmetros e entradas
 /** Versão do motor gravada em cada cálculo salvo (muda quando uma regra de cálculo muda). */
-export const ENGINE_VERSION = 'FINANCE-3.11.0';
+export const ENGINE_VERSION = 'FINANCE-3.11.1';
 /** Acréscimo de investimento dos serviços; independente de contingência, margem e despesas fixas. */
 export const SERVICE_INVESTMENT_BP = 3500;
 export const serviceInvestmentExtra = (baseCents: number, serviceCostBp?: number | null) => Math.round(baseCents * (serviceCostBp ?? SERVICE_INVESTMENT_BP) / 10_000);
@@ -250,6 +250,8 @@ export type EconDecision = {
   investmentPaybackMonths?: number | null;
 };
 
+type EconPriceScenario = { priceCents: number; netMarginPct: number | null; paybackMonths: number | null };
+
 export type EconResult = {
   /** Resultado no preço proposto; sem referência circular, contém apenas o cálculo avaliado. */ proposedResult?: EconResult | null;
   /** viabilidade B2G (produtos do edital × planilha da engenharia), calculada junto e guardada na fotografia */
@@ -257,6 +259,8 @@ export type EconResult = {
   engineVersion: string;
   pricingBasis?: 'net_margin'; targetNetMarginPct?: number;
   /** Preço base pela margem contratual, antes da restrição de retorno. */ netTargetPriceCents?: number | null; paybackAdjusted?: boolean;
+  paybackComparison?: { target: EconPriceScenario; adjusted: EconPriceScenario };
+  firstCashCalculation?: string;
   /** negociação com venda e itens mensais juntos (um resultado só) */
   deal?: DealSummary;
   /** (seções) resultado de cada tipo de negócio e a visão geral consolidada */
@@ -547,10 +551,14 @@ function financeEngineCore(args0: EngineArgs): EconResult {
 
   // sem produtos: uma parte só, com todos os custos
   if (!cells.length) {
-    const a = { ...args, input: { ...inp0, salePriceCents: null } };
+    const costLots = new Set([...inp0.capex, ...inp0.opex].flatMap((line) => line.kind ? [lotOfKind(line.kind)] : []));
+    const lot = costLots.size === 1 ? [...costLots][0]! : null;
+    const basket = lot ? inp0.baskets?.[profileOfLot(lot)] : undefined;
+    const a = { ...args, settings: { ...st, netMarginTargetBp: basket?.netTargetBp ?? st.netMarginTargetBp }, input: { ...inp0, paybackMonths: basket?.paybackMonths ?? inp0.paybackMonths, salePriceCents: null } };
     const sug = evalAt(a, null).suggestedCents ?? null;
     const S = evalAt(a, sug);
-    const P = inp0.priceCents != null ? evalAt(a, inp0.priceCents) : null;
+    const price = basket?.priceCents ?? inp0.priceCents;
+    const P = price != null ? evalAt(a, price) : null;
     return finalize(S, P, P ? 'informado' : 'motor', extraWarnings);
   }
 
@@ -602,8 +610,9 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   const revR = (r: 'unico' | 'mensal') => cells.filter((c) => c.ritmo === r).reduce((t, c) => t + rev(c), 0);
   const askU = hasU ? (hasM ? inp0.salePriceCents ?? null : inp0.priceCents) : null;
   const askM = hasM ? inp0.priceCents : null;
-  const propU = askU ?? (hasU && cells.some((c) => c.ritmo === 'unico' && c.items.some((i) => i.priceDefined ?? i.revenueCents > 0)) ? revR('unico') : null);
-  const propM = askM ?? (hasM && cells.some((c) => c.ritmo === 'mensal' && c.items.some((i) => i.priceDefined ?? i.revenueCents > 0)) ? revR('mensal') : null);
+  // Zero nas linhas comerciais não define o preço da viabilidade. Zero informado na cesta continua explícito.
+  const propU = askU ?? (revR('unico') || null);
+  const propM = askM ?? (revR('mensal') || null);
   const proposedCell = (c: Cell) => basketOf(c)?.priceCents != null || (c.ritmo === 'unico' ? propU : propM) != null;
   const anyProposed = cells.some(proposedCell);
   const source: EconDecision['source'] = askU != null || askM != null || cells.some((c) => basketOf(c)?.priceCents != null) ? 'informado' : anyProposed ? 'itens' : 'motor';
@@ -670,7 +679,7 @@ export function econBasketViews(input: EconInput, items: EconItem[], settings: E
     const suggested = cell?.result ?? result;
     const proposed = cell ? cell.proposedResult ?? null : result.proposedResult ?? null;
     const view = applyNetMarginRule(finalize(suggested, proposed, proposed ? 'informado' : 'motor', []), settings);
-    return [{ profile: profileOfLot(lot), lot, costInput: cell?.costInput ?? input, kinds: DEAL_KINDS.filter((k) => items.some((i) => (i.kind ?? (input.mode === 'pontual' ? 'venda' : 'recorrencia')) === k) && lotOfKind(k) === lot), result: view, evaluation: proposed ? { ...proposed, decision: view.decision, verdict: view.verdict, withinPolicy: view.withinPolicy, suggestedCents: suggested.suggestedCents } : view }];
+    return [{ profile: profileOfLot(lot), lot, costInput: cell?.costInput ?? input, kinds: DEAL_KINDS.filter((k) => items.some((i) => (i.kind ?? (input.mode === 'pontual' ? 'venda' : 'recorrencia')) === k) && lotOfKind(k) === lot), result: view, evaluation: proposed ? { ...proposed, decision: view.decision, verdict: view.verdict, withinPolicy: view.withinPolicy, suggestedCents: suggested.suggestedCents, paybackComparison: suggested.paybackComparison } : view }];
   });
 }
 
@@ -754,6 +763,8 @@ function combineParts(cells: { ritmo: 'unico' | 'mensal' }[], parts: EconResult[
   const op = add('operating'), net = add('net');
   return {
     ...base,
+    firstCashCalculation: undefined,
+    paybackComparison: undefined,
     ...(parts.some((p) => p.pricingBasis === 'net_margin') ? { netTargetPriceCents: basePrices.every((p) => p != null) ? basePrices.reduce<number>((sum, p) => sum + p!, 0) : null, paybackAdjusted: parts.some((p) => p.paybackAdjusted === true) } : {}),
     mode: hasM ? 'recorrente' : 'pontual',
     revenueCents: parts.reduce((t, p) => t + p.revenueCents, 0),
@@ -1011,11 +1022,17 @@ export function financeEngineDetailed(args: EngineArgs, pricing?: NetPricingPlan
     if (mc == null) warnings.push('Margem líquida alvo informada, mas faltam despesas fixas ou IR/CSLL em Configurações → Viabilidade: sem margem de contribuição recomendada.');
     else if (pr == null) warnings.push(`A margem de contribuição recomendada (${(mc * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%) não cabe no markup com os tributos e despesas variáveis: a margem líquida alvo não é alcançável por preço.`);
   }
-  if (targetPricing && rec && targetPricing.priceCents != null && st.netMarginTargetBp != null) {
-    const rr = runModel(fm, { ...base, preco: targetPricing.priceCents });
-    const total = statementOfPeriods(rr.periods, N).total;
-    const actualNet = total.net != null && total.revenue > 0 ? total.net / total.revenue * 100 : null;
-    if (targetPricing.netTargetPriceCents != null && targetPricing.priceCents > targetPricing.netTargetPriceCents && actualNet != null) warnings.push(`Para cumprir o teto de payback de ${D} meses, o sugerido foi elevado acima do preço base da margem líquida. A margem líquida do contrato no sugerido é ${actualNet.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% (alvo ${((st.netMarginTargetBp ?? 0) / 100).toLocaleString('pt-BR')}%). A mensalidade permanece constante durante a vigência.`);
+  let paybackComparison: EconResult['paybackComparison'];
+  if (rec && targetPricing?.netTargetPriceCents != null && targetPricing.priceCents != null && targetPricing.priceCents > targetPricing.netTargetPriceCents) {
+    const scenario = (priceCents: number): EconPriceScenario => {
+      const evaluated = priceCents === P && run ? run : runModel(fm, { ...base, preco: priceCents });
+      const total = statementOfPeriods(evaluated.periods, N).total;
+      return { priceCents, netMarginPct: total.net != null && total.revenue > 0 ? total.net / total.revenue * 100 : null, paybackMonths: numv(evaluated.values.payback_descontado) };
+    };
+    paybackComparison = { target: scenario(targetPricing.netTargetPriceCents), adjusted: scenario(targetPricing.priceCents) };
+    const actualNet = paybackComparison.adjusted.netMarginPct;
+    const revenueNote = inflM !== 0 && N > 12 ? 'A receita projetada inclui reajuste a partir do 13º mês.' : 'A mensalidade permanece constante durante a vigência.';
+    if (actualNet != null) warnings.push(`Para cumprir o teto de payback de ${D} meses, o sugerido foi elevado acima do preço base da margem líquida. A margem líquida do contrato no sugerido é ${actualNet.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}% (alvo ${((st.netMarginTargetBp ?? 0) / 100).toLocaleString('pt-BR')}%). ${revenueNote}`);
   }
   if (targetPricing && targetPricing.priceCents == null) warnings.push('A margem líquida esperada não é alcançável com os custos e tributos configurados.');
   if (st.overheadBp == null || st.incomeTaxBp == null) warnings.push('Despesas fixas e IR/CSLL não informados em Configurações → Viabilidade: margem operacional e líquida não calculadas.');
@@ -1045,9 +1062,13 @@ export function financeEngineDetailed(args: EngineArgs, pricing?: NetPricingPlan
   ];
   const versions: Record<string, number> = {};
   for (const f of fm.formulas.values()) if (f.version !== 0) versions[f.code] = f.version ?? -1;
+  const cashTrace = run ? traceOf(fm, { ...base, preco: P }, run, 'fluxo_caixa', 0) : undefined;
+  const firstCashCalculation = cashTrace?.expression && cashTrace.memory ? `${cashTrace.expression} = ${cashTrace.memory}` : undefined;
 
   const result: EconResult = {
     engineVersion: ENGINE_VERSION, ...(targetPricing ? { pricingBasis: 'net_margin' as const, netTargetPriceCents: targetPricing.netTargetPriceCents, paybackAdjusted: targetPricing.netTargetPriceCents != null && targetPricing.priceCents != null && targetPricing.priceCents > targetPricing.netTargetPriceCents, targetNetMarginPct: (st.netMarginTargetBp ?? 0) / 100 } : {}),
+    ...(paybackComparison ? { paybackComparison } : {}),
+    ...(firstCashCalculation ? { firstCashCalculation } : {}),
     mode: inp.mode, publicSector, revenueCents: revenue, priceCents: round(P), priceSource,
     rates: { a, c, g, m, r, b, glosa, badDebt, bMarkup: bMk, mMin, mMax, inflationMonthly: inflM, tmaAnnual: st.tmaAnnualBp != null ? bp(st.tmaAnnualBp) : null },
     fixedTaxCents: F, initialCents: Math.round(I), monthlyCostCents: Math.round(O),
@@ -1299,7 +1320,9 @@ function marginAt(r: EconResult, P: number) {
  */
 /** Memória de cálculo (FINANCE-2.0): passos com fórmula e números; cálculos anteriores usam a memória da época. */
 export function econMemory(r: EconResult, fmt: (c: number) => string, opts: MemoryOpts = {}): MemoryStep[] {
-  if (!r.statement) return econMemoryV1(r, fmt, opts);
+  const [, major = '0', minor = '0'] = /^FINANCE-(\d+)(?:\.(\d+))?/.exec(r.engineVersion ?? '') ?? [];
+  const annuity = Number(major) > 3 || (Number(major) === 3 && Number(minor) >= 1);
+  if (!annuity && !r.statement) return econMemoryV1(r, fmt, opts);
   const pc = (v: number, d = 2) => `${v.toLocaleString('pt-BR', { maximumFractionDigits: d })}%`;
   const num = (v: number, d = 2) => v.toLocaleString('pt-BR', { maximumFractionDigits: d });
   const money = (c: number | null | undefined) => (c == null ? '—' : c < 0 ? `-${fmt(-c)}` : fmt(c));
@@ -1325,40 +1348,46 @@ export function econMemory(r: EconResult, fmt: (c: number) => string, opts: Memo
       ] : []),
       ...(F ? [{ label: 'Tributo fixo por fatura (F)', value: money(F) }] : []),
       { label: 'Despesas variáveis (dv)', formula: 'sobre o preço; sem comissão', value: pc(c * 100) },
-      { label: `Glosa, setor ${r.publicSector ? 'público' : 'privado'}`, formula: 'só no fluxo de caixa, fora do preço', value: pc(glosa * 100) },
-      { label: 'Inadimplência', formula: 'só no fluxo de caixa, fora do preço', value: pc(bad * 100) },
+       { label: `Glosa, setor ${r.publicSector ? 'público' : 'privado'}`, formula: 'sobre a receita, na margem operacional e no caixa', value: pc(glosa * 100) },
+       { label: 'Inadimplência', formula: 'sobre a receita, na margem operacional e no caixa', value: pc(bad * 100) },
       { label: 'Margem de contribuição (m)', formula: `escolhida entre o piso ${pc(mMin * 100)}${r.rates.mMax != null ? ` e o teto ${pc(r.rates.mMax * 100)}` : ''}`, value: pc(m * 100) },
       { label: 'TMA (k)', formula: r.rates.tmaAnnual != null ? `(1 + ${pc(r.rates.tmaAnnual * 100)})^(1/12) - 1` : 'mensal informada', value: `${pc(rt * 100, 3)} a.m.` },
       ...(rec && r.rates.inflationMonthly ? [{ label: 'Reajuste (inflação)', formula: `${pc(((1 + r.rates.inflationMonthly) ** 12 - 1) * 100)} ao ano, aplicado a partir do 13º mês`, value: `${pc(r.rates.inflationMonthly * 100, 3)} a.m.` }] : []),
-      rec ? { label: 'Prazos', formula: `vigência ${r.term.termMonths ?? N} meses${r.term.horizon != null ? `, prazo máximo de previsão ${r.term.horizon}` : ''} · payback ${r.term.paybackAsked ?? 'no teto'} (teto ${Dalvo})`, value: `N = ${N} · D = ${D}` }
+       rec ? { label: 'Prazos', formula: `vigência ${r.term.termMonths ?? N} meses${r.term.horizon != null ? `, prazo máximo de previsão ${r.term.horizon}` : ''} · payback escolhido: ${r.term.paybackAsked == null ? 'usar teto' : `${r.term.paybackAsked} meses`} · teto permitido: ${Dalvo} meses`, value: `N = ${N} · D = ${D}` }
         : { label: 'Recebimento', value: d ? `mês ${d}` : 'à vista' },
     ],
   });
   // 3.1: o investimento entra pela parcela da anuidade da TMA no payback; cálculos salvos antes usam (I + E) ÷ D
-  const annuity = !/^FINANCE-(1|2|3\.0)/.test(r.engineVersion ?? '') && !!r.statement && 'afterFrom' in r.statement;
   const parc = rec ? (annuity ? (Inv > 0 && D > 0 ? Inv / annuityFactor(rt, D) : 0) : Inv / Math.max(1, D)) : 0;
-  const factor = rec && D > 0 ? (rt === 0 ? 1 / D : (rt * (1 + rt) ** D) / ((1 + rt) ** D - 1)) : 0;
   const costTxt = rec ? `P_inv + O + F = ${money(Math.round(parc))} + ${money(O)} + ${money(F)}` : `I + E + F = ${money(Inv)} + ${money(F)}`;
   const prices: MemoryRow[] = [
-    ...(rec && annuity ? [{ label: 'Parcela do investimento (P_inv)', formula: `I × [k(1+k)^D ÷ ((1+k)^D - 1)] = ${money(Inv)} × [${pc(rt * 100, 3)} × (1+${pc(rt * 100, 3)})^${D} ÷ ((1+${pc(rt * 100, 3)})^${D} - 1)] = ${money(Inv)} × ${num(factor, 6)}`, value: `${money(Math.round(parc))}/mês nos meses 1–${D}`, strong: true }] : []),
+    ...(rec && annuity && D > 0 ? [{ label: 'Parcela do investimento (P_inv)', formula: rt === 0 ? `${money(Inv)} ÷ ${D} meses (TMA zero)` : `${money(Inv)} ÷ fator de anuidade ${num(annuityFactor(rt, D), 6)} (${D} meses, TMA de ${pc(rt * 100, 3)} a.m.)`, value: `${money(Math.round(parc))}/mês nos meses 1–${D}`, strong: true }] : []),
     ...(rec ? [{ label: 'Custo mensal consolidado (C)', formula: annuity ? `parcela do investimento + custo mensal protegido O = ${money(Math.round(parc))} + ${money(O)}` : `investimento amortizado (I + E) ÷ payback + custo mensal protegido O = ${money(Inv)} ÷ ${D} + ${money(O)}`, value: money(Math.round(parc) + O) }] : []),
     { label: 'Divisor do markup (D)', formula: `1 - (tributos da cesta + despesas variáveis + margem) = 1 - (${pc(a * 100)} + ${pc(c * 100)} + ${pc(m * 100)})`, value: pc((bMk - m) * 100) },
-    { label: 'Preço sugerido', formula: `(${costTxt}) ÷ D`, value: `${money(r.suggestedCents ?? r.markupPriceCents)}${rec ? '/mês' : ''}`, strong: true },
-    { label: 'Preço mínimo (margem no piso)', formula: `mesmo numerador ÷ (1 - ${pc(a * 100)} - ${pc(c * 100)} - ${pc(mMin * 100)})`, value: money(r.suggestedMinCents ?? r.marginPriceCents) },
+    { label: 'Preço sugerido', formula: rec && r.pricingBasis === 'net_margin' ? 'Busca pela margem líquida na vigência, com ajuste quando necessário para cumprir o prazo de retorno.' : `(${costTxt}) ÷ divisor do markup`, value: `${money(r.suggestedCents ?? r.markupPriceCents)}${rec ? '/mês' : ''}`, strong: true },
+    { label: 'Preço mínimo (margem no piso)', formula: `(${costTxt}) ÷ (1 - ${pc(a * 100)} - ${pc(c * 100)} - ${pc(mMin * 100)})`, value: money(r.suggestedMinCents ?? r.marginPriceCents) },
     ...(r.decision?.basis === 'proposto' ? [{ label: 'Preço proposto (base da aprovação)', formula: r.decision.source === 'itens' ? 'total dos produtos' : 'informado na negociação', value: `${money(r.decision.priceCents)}${rec ? '/mês' : ''}`, strong: true }] : []),
   ];
+  if (r.paybackComparison) {
+    for (const [label, scenario] of [['Preço pela margem líquida alvo', r.paybackComparison.target], ['Preço ajustado ao payback', r.paybackComparison.adjusted]] as const) {
+      const margin = scenario.netMarginPct == null ? 'indisponível' : pc(scenario.netMarginPct);
+      const payback = scenario.paybackMonths == null ? 'sem retorno na vigência' : `${num(scenario.paybackMonths, 2)} meses`;
+      prices.push({ label, formula: `Margem líquida na vigência: ${margin} · Payback de caixa descontado: ${payback}`, value: `${money(scenario.priceCents)}/mês`, strong: true });
+    }
+  }
+  if (!k) prices.push({ label: 'Indicadores do preço avaliado', value: 'Disponíveis com preço de avaliação positivo.' });
   void b;
   const rc = r.recommendation;
   if (rc) prices.push(
     { label: 'Margem operacional necessária', formula: `margem líquida alvo ÷ (1 - IR/CSLL) = ${pc(rc.netTargetPct)} ÷ (1 - ${rc.params.incomeTaxPct == null ? '—' : pc(rc.params.incomeTaxPct)})`, value: rc.operatingNeededPct == null ? '—' : pc(rc.operatingNeededPct) },
     { label: 'Margem de contribuição recomendada', formula: r.pricingBasis === 'net_margin' ? 'Resultado do preço que entrega a margem líquida esperada; na recorrência, contribuição do primeiro mês.' : `MO + despesas fixas + glosa + inadimplência = ${rc.operatingNeededPct == null ? '—' : pc(rc.operatingNeededPct)} + ${rc.params.overheadPct == null ? '—' : pc(rc.params.overheadPct)} + ${pc(rc.params.glosaPct)} + ${pc(rc.params.badDebtPct)}`, value: rc.contributionPct == null ? '—' : pc(rc.contributionPct), strong: true },
-    { label: 'Preço com a margem recomendada', formula: rc.contributionPct == null ? 'sem margem recomendada' : `(${costTxt}) ÷ (1 - ${pc(a * 100)} - ${pc(c * 100)} - ${pc(rc.contributionPct)})`, value: rc.priceCents == null ? 'a margem não cabe no divisor' : `${money(rc.priceCents)}${rec ? '/mês' : ''}`, ok: rc.feasible },
+    { label: 'Preço com a margem recomendada', formula: rc.contributionPct == null ? 'sem margem recomendada' : rec ? 'Busca pela margem líquida considerando a DRE da vigência.' : `(${costTxt}) ÷ (1 - ${pc(a * 100)} - ${pc(c * 100)} - ${pc(rc.contributionPct)})`, value: rc.priceCents == null ? 'a margem não cabe no divisor' : `${money(rc.priceCents)}${rec ? '/mês' : ''}`, ok: rc.feasible },
   );
   if (rc?.range) for (const [lab, pt] of [['mínima', rc.range.min], ['máxima', rc.range.max]] as const) prices.push({
-    label: `Preço da margem líquida ${lab} (${pc(pt.netPct)})`, formula: pt.contributionPct == null ? 'faltam despesas fixas ou IR/CSLL' : `(${costTxt}) ÷ (1 - ${pc(a * 100)} - ${pc(c * 100)} - MC ${pc(pt.contributionPct, 2)}); MC = ${pc(pt.netPct)} ÷ (1 - IR/CSLL) + fixas + glosa + inadimplência`,
+    label: `Preço da margem líquida ${lab} (${pc(pt.netPct)})`, formula: pt.contributionPct == null ? 'faltam despesas fixas ou IR/CSLL' : rec ? 'Busca pela margem líquida considerando a DRE da vigência.' : `(${costTxt}) ÷ (1 - ${pc(a * 100)} - ${pc(c * 100)} - MC ${pc(pt.contributionPct, 2)})`,
     value: pt.priceCents == null ? 'não cabe no divisor' : `${money(pt.priceCents)}${rec ? '/mês' : ''}`, strong: true,
   });
-  const pbNote = rec && annuity && k ? `Payback do investimento na precificação = ${D} ${D === 1 ? 'mês' : 'meses'} (a parcela pela TMA devolve I com juros em exatamente D meses). O payback de caixa (${k.paybackMonths == null ? 'não se paga' : `${num(k.paybackMonths, 1)} meses`}) sai menor porque a margem de contribuição também entra no caixa; ele só é igual a D com margem zero.` : undefined;
+  const pbNote = rec && annuity && k && D > 0 ? `A parcela de recuperação pela TMA é distribuída em ${D} meses. O payback de caixa é calculado pelo fluxo descontado do preço avaliado.` : undefined;
   steps.push({ key: 'preco', title: `Precificação (markup divisor, ${annuity ? 'FINANCE-3.1' : 'FINANCE-3.0'})`, desc: r.pricingBasis === 'net_margin' ? 'Preço que cobre os custos e entrega a margem líquida alvo, considerando tributos, perdas, despesas fixas e IR/CSLL. Na mensalidade, busca primeiro a margem líquida do contrato inteiro; se necessário, eleva a mensalidade constante para cumprir o teto de retorno, mostrando a margem final maior.' : 'Custos em R$ no numerador; no divisor só o que sai da nota: tributos da cesta, despesas variáveis e margem. Glosa, inadimplência e despesas fixas ficam fora do preço e entram no fluxo de caixa e nas margens operacional e líquida.', rows: prices, note: pbNote });
 
   const fx = (rec ? opts.legacy?.recurringX100 : opts.legacy?.oneTimeX100) ?? null;
@@ -1378,17 +1407,17 @@ export function econMemory(r: EconResult, fmt: (c: number) => string, opts: Memo
   }
 
   if (k && r.priceCents != null) {
-    const P = r.priceCents, flows = r.cashflow;
+    const flows = r.cashflow;
     const inflow = flows.slice(1).reduce((s, x) => s + x, 0);
     steps.push({
       key: 'fluxo', title: 'Fluxo de caixa projetado e indicadores', desc: rec ? `Mês 0 = investimento; meses 1 a ${N} = receita (reajustada após o 12º mês) menos glosa, inadimplência, tributos, comissão e custos.` : `Mês 0 = investimento; o preço entra no mês ${d}.`,
       rows: [
         { label: 'Mês 0 (FC0)', formula: '- (I + E)', value: money(-Inv) },
-        { label: rec ? '1º mês (FC1)' : `Mês ${d}`, formula: `P - glosa e inadimplência - tributos - comissão${rec ? ' - custos' : ''} = ${money(P)} - ${money(k.lossCents)} - ${money(k.taxCents)} - ${money(k.commissionCents)}${rec ? ` - ${money(O)}` : ''}`, value: money(k.cashMonthlyCents ?? null), strong: true },
+        { label: rec ? '1º mês (FC1)' : `Recebimento no mês ${d}`, formula: r.firstCashCalculation ?? 'Valor registrado no fluxo do cálculo salvo; consulte o desdobramento financeiro.', value: money(k.cashMonthlyCents ?? null), strong: true },
         { label: 'VPL', formula: `FC0 + soma de FCt ÷ (1 + ${pc(rt * 100, 3)})^t`, value: money(k.npvCents), ok: k.npvCents > 0 },
         { label: 'TIR', formula: 'taxa que zera o VPL (comparada à TMA)', value: k.irrMonthly == null ? 'não se aplica' : `${pc(k.irrMonthly * 100, 1)} a.m. · ${k.irrAnnual! > 10 ? 'acima de 1.000%' : pc(k.irrAnnual! * 100, 1)} a.a.`, ok: k.irrMonthly == null ? null : k.irrMonthly > rt },
         ...(rec && k.investmentPaybackMonths !== undefined ? [{ label: 'Payback do investimento', formula: `mês (a partir do 1º faturamento) em que (receita - tributos - despesas variáveis - custo mensal - margem desejada de ${pc(m * 100, 1)}), descontado pela TMA, devolve o investimento`, value: k.investmentPaybackMonths == null ? 'não se paga' : `${num(k.investmentPaybackMonths, 1)} meses`, strong: true }] : []),
-        { label: 'Payback de caixa (descontado)', formula: `(p - 1) + saldo a recuperar ÷ FCp descontado; inclui toda a margem, por isso fica antes do payback do investimento (simples: ${k.simplePaybackMonths == null ? 'não se paga' : `${num(k.simplePaybackMonths, 1)} meses`})`, value: k.paybackMonths == null ? 'não se paga' : `${num(k.paybackMonths, 1)} meses` },
+        { label: 'Payback de caixa (descontado)', formula: `(p - 1) + saldo a recuperar ÷ FCp descontado (simples: ${k.simplePaybackMonths == null ? 'não se paga' : `${num(k.simplePaybackMonths, 1)} meses`})`, value: k.paybackMonths == null ? 'não se paga' : `${num(k.paybackMonths, 1)} meses` },
         ...(k.roiPct != null ? [{ label: 'ROI', formula: `(soma dos fluxos - investimento) ÷ investimento = (${money(inflow)} - ${money(Inv)}) ÷ ${money(Inv)}`, value: pc(k.roiPct, 1), ok: k.roiPct >= 0 }] : []),
       ],
     });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { econCompare, financeEngineDetailed, parseCostTable, shiftMonth, consolidateCashflow, econDre, econHeadline, econMemory, emptyEconInput, financeEngine, fiscalDocRates, type EconItem, type EconSettings, applyNetMarginRule } from './finance';
+import { econBasketViews, econCompare, financeEngineDetailed, parseCostTable, shiftMonth, consolidateCashflow, econDre, econHeadline, econMemory, emptyEconInput, financeEngine, fiscalDocRates, type EconItem, type EconSettings, applyNetMarginRule } from './finance';
 import { npv as npvF } from './formula';
 import { annuityFactor, irr, npv, paybackMonths } from './formula';
 
@@ -487,6 +487,56 @@ describe('comparativo com o modelo antigo', () => {
 describe('FINANCE-3.1: payback pela anuidade, DRE temporal e margem líquida alvo', () => {
   const st: EconSettings = { ...S, tmaMonthlyBp: 150, marginTargetBp: 2000, marginSuggestedBp: 3000, marginMaxBp: 9000, variableExpenseBp: 0, lossPrivateBp: 300, badDebtBp: 100, overheadBp: 2000, incomeTaxBp: 1500 };
   const input = { ...emptyEconInput(), termMonths: 12, paybackMonths: 3, capex: [{ description: 'Implantação', qtyMilli: 1000, unitCents: 5_847_700 }] };
+  it.each([0, 54_000, 88_000])('preserva o custo mensal de %i centavos e usa a memória vigente até no preço zero', (unitCents) => {
+    const dealItems: EconItem[] = [{ ...items([0, 2515])[0]!, kind: 'recorrencia', priceDefined: true }];
+    const settings = { ...st, netMarginTargetBp: 2000, tmaAnnualBp: 120, contingencyOpexBp: 400, serviceCostBp: 3000, paybackMaxPrivate: 9 };
+    const basketInput = {
+      ...emptyEconInput(), pricingMode: 'global' as const, termMonths: 36,
+      capex: [{ description: 'Implantação', qtyMilli: 1000, unitCents: 785218, kind: 'recorrencia' as const }],
+      opex: [{ description: 'Operação', qtyMilli: 1000, unitCents, kind: 'recorrencia' as const }],
+      baskets: { implantacao: { paybackMonths: 6, priceCents: null as number | null } },
+    };
+    const calculate = (priceCents: number | null) => {
+      const current = { ...basketInput, baskets: { implantacao: { ...basketInput.baskets.implantacao, priceCents } } };
+      const result = financeEngine({ input: current, items: dealItems, settings, publicSector: false });
+      return econBasketViews(current, dealItems, settings, result)[0]!.evaluation;
+    };
+    const suggestion = calculate(null);
+    expect(suggestion.decision?.basis).toBe('sugerido');
+    expect(suggestion.priceCents).toBeGreaterThan(0);
+    expect(suggestion.firstCashCalculation).toContain('despesas_fixas');
+    expect(suggestion.firstCashCalculation).toContain('ir_csll');
+    const zero = calculate(0);
+    expect(zero.priceCents).toBe(0);
+    expect(zero.kpi).toBeNull();
+    expect(zero.term).toMatchObject({ N: 36, D: 6, Dalvo: 9, paybackAsked: 6 });
+    expect(zero.opexBaseCents).toBe(unitCents);
+    expect(zero.monthlyCostCents).toBe(Math.round(unitCents * 1.04) + 235565);
+    expect(econMemory(zero, String)[1]).toMatchObject({ title: 'Precificação (markup divisor, FINANCE-3.1)' });
+    expect(econMemory({ ...zero, engineVersion: 'FINANCE-2.0' }, String)[1]!.title).toBe('Preço (markup divisor)');
+    const withoutProducts = financeEngine({ input: basketInput, items: [], settings, publicSector: false });
+    expect(withoutProducts.term.D).toBe(6);
+    expect(withoutProducts.monthlyCostCents).toBe(zero.monthlyCostCents);
+  });
+  it('distingue o preço-alvo do preço elevado pelo payback e mantém a comparação no preço proposto', () => {
+    const current = {
+      ...input, termMonths: 36, paybackMonths: 6,
+      capex: [{ description: 'Implantação', qtyMilli: 1000, unitCents: 1_672_800 }],
+      opex: [{ description: 'Mão de obra', qtyMilli: 1000, unitCents: 88_000 }],
+      baskets: { implantacao: { priceCents: 0 } },
+    };
+    const settings = { ...st, netMarginTargetBp: 2000, serviceCostBp: 0 };
+    const dealItems = items([0, 2515]);
+    const result = financeEngine({ input: current, items: dealItems, settings, publicSector: false });
+    const { evaluation } = econBasketViews(current, dealItems, settings, result)[0]!;
+    const comparison = evaluation.paybackComparison!;
+    expect(evaluation.priceCents).toBe(0);
+    expect(comparison.target.netMarginPct).toBeCloseTo(20, 2);
+    expect(comparison.target.paybackMonths!).toBeGreaterThan(6);
+    expect(comparison.adjusted.priceCents).toBeGreaterThan(comparison.target.priceCents);
+    expect(comparison.adjusted.netMarginPct!).toBeGreaterThan(20);
+    expect(comparison.adjusted.paybackMonths!).toBeLessThanOrEqual(6.00001);
+  });
   it('parcela do investimento = I × k(1+k)^D ÷ ((1+k)^D − 1); com margem zero o payback descontado fecha em D', () => {
     const r = financeEngine({ input: { ...input, marginTargetBp: 0 }, items: items([0, 0]), settings: { ...st, marginTargetBp: 0, marginSuggestedBp: 0, lossPrivateBp: 0, badDebtBp: 0 }, publicSector: false });
     const k = 0.015, P = (7_894_395 * k * (1 + k) ** 3) / ((1 + k) ** 3 - 1);

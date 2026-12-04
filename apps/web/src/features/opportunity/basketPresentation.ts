@@ -28,7 +28,7 @@ export function categoryCosts(view: EconBasketView, input: EconInput, settings: 
   // inferência custo de serviço (% das Configurações de viabilidade): linha própria, com o valor que o motor calculou
   if (monthly) weights.inferencia = e.serviceMonthlyCents ?? 0;
   else { weights.inferencia = view.profile === 'fornecimento' ? 0 : e.serviceInvestmentCents ?? 0; weights.despesas_operacionais += Math.max(0, source.extraInitialCents); }
-  const total = monthly ? e.statement?.total.opex ?? 0 : e.statement?.total.amortization ?? 0;
+  const total = monthly ? e.statement?.total.opex ?? e.monthlyCostCents * Math.max(1, e.term.N) : e.statement?.total.amortization ?? 0;
   const sum = Object.values(weights).reduce((a, b) => a + b, 0);
   if (!sum) { weights.despesas_operacionais = total; return weights; }
   const keys = (Object.keys(weights) as Category[]).filter((k) => weights[k] > 0);

@@ -27,8 +27,8 @@ type Doc = { version?: number | null; baseTaxes?: FiscalTax[]; taxesByYear?: Rec
 type Product = { id: string; description: string; unit: ItemUnit; lastUnitCents: number; lastPriceDefined?: boolean; fiscalDocTypeId: string | null; dealKind: DealKind };
 type CostCatalog = { id: string; name: string; kind: 'investimento' | 'mensal'; unit: string; unitCents: number | null; impact?: CostImpact | null };
 type EconData = { saved?: { updatedAt: string } | null; settings: EconSettings | null; input: EconInput | null; editable: boolean; publicSector: boolean; financeHidden: boolean; modelOverrides?: FinOverride[]; fiscal?: FiscalArgs };
-type SaveDraft = { form: Form; rowVersion: number; canSaveCosts: boolean; economicsUpdatedAt: string | null; bid: boolean };
-type Form = { extra: string; kinds: DealKind[]; items: ItemRow[]; costs: CostDraft[]; input: EconInput; bidMode: BidMode; bidGlobal: string };
+type SaveDraft = { form: Form; canSaveCosts: boolean; bid: boolean };
+type Form = { extra: string; kinds: DealKind[]; items: ItemRow[]; costs: CostDraft[]; input: EconInput; bidMode: BidMode; bidGlobal: string; rowVersion: number; economicsUpdatedAt: string | null };
 const categoryOptions = [['materia_prima', 'Matéria-prima'], ['mao_de_obra', 'Mão de obra'], ['parceiros', 'Parceiros'], ['despesas_operacionais', 'Desp. operacional']] as const;
 const toRow = (i: SavedItem): ItemRow => ({ section: i.section ?? 0, key: rowKey(), description: i.description, unit: i.unit, quantity: quantityText(i.qtyMilli), value: i.priceDefined === false ? '' : moneyText(i.unitCents), discount: moneyText(i.discountCents), surcharge: moneyText(i.surchargeCents), notes: i.notes ?? '', bid: moneyText(i.bidUnitCents), doc: i.fiscalDocTypeId ?? '', kind: i.dealKind ?? 'recorrencia', address: i.deliveryAddressId ?? '' });
 const blankItem = (kind: DealKind, doc: string): ItemRow => ({ key: rowKey(), kind, doc, description: '', unit: 'un', quantity: '1', value: '', discount: '', surcharge: '', notes: '', bid: '', address: '' });
@@ -65,7 +65,7 @@ export function DealProducts({ opp }: { opp: Opportunity }) {
     const original = econQ.data.input ?? emptyEconInput();
     const input = globalInputFromSections(original, itemsQ.data.items.map((i) => ({ kind: i.dealKind, section: i.section, priceDefined: i.priceDefined }))) ?? original;
     const kinds = BUSINESS_KINDS.filter((k) => itemsQ.data!.items.some((i) => (i.dealKind ?? 'recorrencia') === k) || [...input.capex, ...input.opex].some((c) => c.kind === k));
-    const initial: Form = { extra: moneyText(input.extraInitialCents), kinds, items: itemsQ.data.items.map(toRow), costs: costDrafts(input, kinds), input, bidMode: itemsQ.data.bidMode ?? 'item', bidGlobal: moneyText(itemsQ.data.bidGlobalCents) };
+    const initial: Form = { extra: moneyText(input.extraInitialCents), kinds, items: itemsQ.data.items.map(toRow), costs: costDrafts(input, kinds), input, bidMode: itemsQ.data.bidMode ?? 'item', bidGlobal: moneyText(itemsQ.data.bidGlobalCents), rowVersion: itemsQ.data.rowVersion, economicsUpdatedAt: econQ.data.saved?.updatedAt ?? null };
     setForm(initial); setBase(formKey(initial));
   }, [itemsQ.data, econQ.data, form]);
   const [saving, setSaving] = useState(false);
@@ -79,7 +79,7 @@ export function DealProducts({ opp }: { opp: Opportunity }) {
     if (!finance || !form) return;
     const handle = setTimeout(() => setCalculation({ input, items: parsed.map((i) => {
       const d = docsQ.data?.items.find((x) => x.id === i.fiscalDocTypeId);
-      return { description: i.description, kind: i.dealKind, priceDefined: i.priceDefined, revenueCents: itemTotal(i), doc: d ? { id: d.id, version: d.version ?? undefined, raw: d.baseTaxes ? { taxes: d.baseTaxes, taxesByYear: d.taxesByYear } : undefined, name: d.code + ' · ' + d.name, percentBp: d.rates.percentBp, fixedCents: d.rates.fixedCents, complete: d.rates.complete, fiscalKind: d.fiscalKind } : null };
+      return { description: i.description, kind: i.dealKind, priceDefined: i.priceDefined, revenueCents: i.priceDefined ? itemTotal(i) : 0, doc: d ? { id: d.id, version: d.version ?? undefined, raw: d.baseTaxes ? { taxes: d.baseTaxes, taxesByYear: d.taxesByYear } : undefined, name: d.code + ' · ' + d.name, percentBp: d.rates.percentBp, fixedCents: d.rates.fixedCents, complete: d.rates.complete, fiscalKind: d.fiscalKind } : null };
     }) }), 500);
     return () => clearTimeout(handle);
   }, [finance, form, input, parsed, docsQ.data]);
@@ -99,7 +99,7 @@ export function DealProducts({ opp }: { opp: Opportunity }) {
       if (form.items.some((r) => !r.description.trim()) || parsed.some((i) => i.description.length < 2 || i.qtyMilli <= 0 || i.unitCents < 0 || i.discountCents < 0 || i.surchargeCents < 0)) throw Error('Confira descrição, quantidade e valores dos produtos.');
       if (parsed.some((i) => i.priceDefined) && parsed.some((i) => !i.priceDefined)) throw Error('Informe o valor de todos os produtos ou deixe todos em branco para usar o sugerido.');
       if (input.capex.concat(input.opex).some((c) => c.description.length < 2 || c.qtyMilli <= 0 || c.unitCents < 0)) throw Error('Confira descrição, quantidade e valor dos custos.');
-      return api<Opportunity>('/opportunities/' + opp.id + '/items', { method: 'PUT', body: { rowVersion: draft.rowVersion, items: parsed, ...(draft.bid ? { bidMode: form.bidMode, bidGlobalCents: form.bidMode === 'global' ? parseMoney(form.bidGlobal) : null } : {}), ...(draft.canSaveCosts ? { economics: input, economicsUpdatedAt: draft.economicsUpdatedAt } : {}) } });
+      return api<Opportunity>('/opportunities/' + opp.id + '/items', { method: 'PUT', body: { rowVersion: form.rowVersion, items: parsed, ...(draft.bid ? { bidMode: form.bidMode, bidGlobalCents: form.bidMode === 'global' ? parseMoney(form.bidGlobal) : null } : {}), ...(draft.canSaveCosts ? { economics: input, economicsUpdatedAt: form.economicsUpdatedAt } : {}) } });
     },
     onSuccess: async (o, draft) => {
       qc.setQueryData(['opportunity', o.id], o); setBase(formKey(draft.form));
@@ -125,7 +125,7 @@ export function DealProducts({ opp }: { opp: Opportunity }) {
     patch({ items: [...form.items, ...result.items.map((i) => ({ ...toRow(i as SavedItem), kind, doc: suggestDoc(kind) }))] });
     setMessage(result.items.length + ' produto(s) incluído(s).' + (result.errors.length ? ' Linhas ignoradas: ' + result.errors.map((e) => e.row + ': ' + e.message).join('; ') : '') + ' Confira e salve.');
   };
-  const saveButton = <Button variant="primary" disabled={!dirty || (finance && costsEditable && !econQ.data.settings)} loading={save.isPending} onClick={() => save.mutate({ form, rowVersion: itemsQ.data!.rowVersion, canSaveCosts: finance && !!econQ.data?.settings && !!econQ.data.editable && !!itemsQ.data?.editable, economicsUpdatedAt: econQ.data?.saved?.updatedAt ?? null, bid: itemsQ.data!.bid })}>Salvar produtos e custos</Button>;
+  const saveButton = <Button variant="primary" disabled={!dirty || (finance && costsEditable && !econQ.data.settings)} loading={save.isPending} onClick={() => save.mutate({ form, canSaveCosts: finance && !!econQ.data?.settings && !!econQ.data.editable && !!itemsQ.data?.editable, bid: itemsQ.data!.bid })}>Salvar produtos e custos</Button>;
   return <section aria-label="Produtos e serviços" className="space-y-4">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-md font-bold text-ink">Produtos e serviços</h2><p className="max-w-2xl text-sm text-muted">Separe a negociação por tipo de negócio. Em cada um, os produtos e os custos usados na viabilidade econômica.</p></div>{editable && saveButton}</div>
     {message && <Notice tone="info">{message}</Notice>}
