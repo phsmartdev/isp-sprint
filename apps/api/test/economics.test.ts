@@ -703,15 +703,17 @@ describe('viabilidade com cestas independentes', () => {
 
   it('valida e aplica a margem recomendada de cada setor, preservando o ajuste por cesta', async () => {
     ok(await carlos.post('/admin/viability/econ', { ...ECON, netMarginTargetPrivateBp: 4100 }), 422);
-    const published = ok(await carlos.post('/admin/viability/econ', { ...ECON, netMarginTargetPrivateBp: 3000 }), 201).json();
-    expect(published).toMatchObject({ netMarginTargetBp: 2000, netMarginTargetPrivateBp: 3000 });
+    ok(await carlos.post('/admin/viability/econ', { ...ECON, netMarginTargetPrivateBp: 600, netMarginMinPrivateBp: 400 }), 422);
+    ok(await carlos.post('/admin/viability/econ', { ...ECON, netMarginTargetPrivateBp: 900, netMarginMinPrivateBp: 400, netMarginMaxPrivateBp: 900 }), 422);
+    const published = ok(await carlos.post('/admin/viability/econ', { ...ECON, netMarginTargetPrivateBp: 600, netMarginMinPrivateBp: 400, netMarginMaxPrivateBp: 900 }), 201).json();
+    expect(published).toMatchObject({ netMarginTargetBp: 2000, netMarginTargetPrivateBp: 600, netMarginMinPrivateBp: 400, netMarginMaxPrivateBp: 900 });
     const lookups = ok(await carlos.get('/meta/lookups')).json();
     const branchId = lookups.branches[0].id;
     const pipelineId = lookups.pipelines.find((p: { key: string }) => p.key === 'empresarial').id;
     const docs = ok(await carlos.get('/fiscal-docs')).json().items;
     const serviceId = docs.find((doc: { branchId: string; fiscalKind: string }) => doc.branchId === branchId && doc.fiscalKind === 'servico').id;
     const input = { ...base, capex: [cost], scopedBaskets: { recorrencia: { fiscalDocId: serviceId, termMonths: 36 } } };
-    for (const [nature, publicSector, margin] of [['publica', true, 20], ['privada', false, 30]] as const) {
+    for (const [nature, publicSector, margin] of [['publica', true, 20], ['privada', false, 6]] as const) {
       const opp = ok(await carlos.post('/opportunities', {
         newContact: { name: 'Margem por setor ' + nature, segment: 'empresarial', nature },
         pipelineId, branchId, saleKind: 'venda_consultiva',
@@ -721,8 +723,16 @@ describe('viabilidade com cestas independentes', () => {
       const saved = ok(await carlos.get(url)).json();
       expect(saved.publicSector).toBe(publicSector);
       expect(saved.result.deal.cells[0].result.targetNetMarginPct).toBe(margin);
+      expect(saved.result.decision.netMarginRange).toEqual(publicSector ? { minPct: 9, maxPct: 41 } : { minPct: 4, maxPct: 9 });
       const override = { ...input, scopedBaskets: { recorrencia: { ...input.scopedBaskets.recorrencia, netTargetBp: 2500 } } };
-      expect(ok(await carlos.put(url, override)).json().result.deal.cells[0].result.targetNetMarginPct).toBe(25);
+      if (publicSector) {
+        expect(ok(await carlos.put(url, override)).json().result.deal.cells[0].result.targetNetMarginPct).toBe(25);
+      } else {
+        ok(await carlos.put(url, override), 422);
+        const shifted = ok(await carlos.post('/admin/viability/econ', { ...ECON, netMarginTargetPrivateBp: 600, netMarginMinPrivateBp: 300, netMarginMaxPrivateBp: 900 }), 201).json();
+        expect(shifted.netMarginMinPrivateBp).toBe(300);
+        expect(ok(await carlos.get(url)).json()).toMatchObject({ stale: true, result: { decision: { netMarginRange: { minPct: 4, maxPct: 9 } } } });
+      }
     }
   });
 });

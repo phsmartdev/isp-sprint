@@ -31,12 +31,19 @@ it('edita a inferência de serviço e publica despesas fixas em zero, sem exibir
     expect(screen.queryByLabelText('Despesas fixas rateadas')).toBeNull();
     const privateTarget = screen.getByLabelText('Margem líquida esperada · Privado') as HTMLInputElement;
     expect(privateTarget.value).toBe('20');
-    fireEvent.change(privateTarget, { target: { value: '25' } });
+    fireEvent.change(privateTarget, { target: { value: '6' } });
     fireEvent.blur(privateTarget);
+    const privateMin = screen.getByLabelText('Margem líquida mínima (viável acima de) · Privado');
+    const privateMax = screen.getByLabelText('Margem líquida máxima (viável abaixo de) · Privado');
+    fireEvent.change(privateMin, { target: { value: '4' } });
+    fireEvent.blur(privateMin);
+    expect((screen.getByRole('button', { name: 'Publicar parâmetros' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(privateMax, { target: { value: '9' } });
+    fireEvent.blur(privateMax);
     fireEvent.change(field, { target: { value: '20,5' } });
     fireEvent.blur(field);
     fireEvent.click(screen.getByRole('button', { name: 'Publicar parâmetros' }));
     await waitFor(() => expect(published).toHaveLength(1));
-    expect(published[0]).toMatchObject({ serviceCostBp: 2050, overheadBp: 0, contingencyCapexBp: 200, netMarginTargetBp: 2000, netMarginTargetPrivateBp: 2500 });
+    expect(published[0]).toMatchObject({ serviceCostBp: 2050, overheadBp: 0, contingencyCapexBp: 200, netMarginTargetBp: 2000, netMarginTargetPrivateBp: 600, netMarginMinPrivateBp: 400, netMarginMaxPrivateBp: 900 });
   } finally { client.clear(); }
 });

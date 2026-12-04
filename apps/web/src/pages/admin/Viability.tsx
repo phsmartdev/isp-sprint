@@ -29,7 +29,7 @@ function NumInput({ id, value, onChange, label, suffix, int }: { id: string; val
   );
 }
 
-const ECON_KEYS = ['marginTargetBp', 'marginSuggestedBp', 'marginMaxBp', 'tmaAnnualBp', 'inflationAnnualBp', 'badDebtBp', 'commissionBp', 'variableExpenseBp', 'lossPrivateBp', 'lossPublicBp', 'contingencyCapexBp', 'contingencyOpexBp', 'serviceCostBp', 'overheadBp', 'incomeTaxBp', 'netMarginTargetBp', 'netMarginTargetPrivateBp', 'netMarginMinBp', 'netMarginMaxBp', 'legacyOneTimeX100', 'legacyRecurringX100'] as const;
+const ECON_KEYS = ['marginTargetBp', 'marginSuggestedBp', 'marginMaxBp', 'tmaAnnualBp', 'inflationAnnualBp', 'badDebtBp', 'commissionBp', 'variableExpenseBp', 'lossPrivateBp', 'lossPublicBp', 'contingencyCapexBp', 'contingencyOpexBp', 'serviceCostBp', 'overheadBp', 'incomeTaxBp', 'netMarginTargetBp', 'netMarginTargetPrivateBp', 'netMarginMinBp', 'netMarginMaxBp', 'netMarginMinPrivateBp', 'netMarginMaxPrivateBp', 'legacyOneTimeX100', 'legacyRecurringX100'] as const;
 type EconKey = (typeof ECON_KEYS)[number];
 type PaybackDraft = Record<(typeof PAYBACK_TERMS)[number], { private: number | null; public: number | null }>;
 type EconForm = Record<EconKey, number | null> & { paybackByTerm: PaybackDraft; horizonMaxMonths: number | null; paymentTermDays: number | null; blockOutsidePolicy: boolean; validFrom: string };
@@ -54,8 +54,10 @@ const GROUPS: { title: string; desc: string; fields: Field[] }[] = [
   ] },
   { title: 'Margem operacional e líquida', desc: 'Da margem de contribuição saem glosa e inadimplência; do resultado positivo, o IR/CSLL (não entra na nota fiscal: fica coberto pela margem).', fields: [
     { key: 'incomeTaxBp', label: 'IR/CSLL', hint: 'Sobre a margem operacional positiva' },
-    { key: 'netMarginMinBp', label: 'Margem líquida mínima (viável acima de)', hint: 'Viabilidade pela margem líquida dos meses 1 a D: viável acima da mínima e abaixo da máxima. Em branco = regra anterior (payback e piso de margem)', optional: true },
-    { key: 'netMarginMaxBp', label: 'Margem líquida máxima (viável abaixo de)', hint: 'Acima dela o preço fica fora da faixa (risco de perder a venda)', optional: true },
+    { key: 'netMarginMinBp', label: 'Margem líquida mínima (viável acima de) · Público', hint: 'Limite inferior da margem líquida do contrato', optional: true },
+    { key: 'netMarginMaxBp', label: 'Margem líquida máxima (viável abaixo de) · Público', hint: 'Limite superior da margem líquida do contrato', optional: true },
+    { key: 'netMarginMinPrivateBp', label: 'Margem líquida mínima (viável acima de) · Privado', hint: 'Preencha os dois limites privados. Com ambos em branco, vale a faixa pública.', optional: true },
+    { key: 'netMarginMaxPrivateBp', label: 'Margem líquida máxima (viável abaixo de) · Privado', hint: 'Limite superior da margem líquida do contrato privado', optional: true },
     { key: 'netMarginTargetBp', label: 'Margem líquida esperada · Público', hint: 'Recomendação para o setor público, dentro da faixa de margem líquida' },
     { key: 'netMarginTargetPrivateBp', label: 'Margem líquida esperada · Privado', hint: 'Recomendação para o setor privado, dentro da mesma faixa' },
   ] },
@@ -115,8 +117,14 @@ function EconEngine() {
   const missing = GROUPS.flatMap((g) => g.fields).filter((f) => !f.optional && e[f.key] == null).map((f) => f.label);
   const bandValues = PAYBACK_TERMS.flatMap((term) => Object.values(e.paybackByTerm[term]));
   const invalidPayback = bandValues.some((n) => n == null || !Number.isInteger(n) || n < 1 || n > 120);
+  const privateMin = e.netMarginMinPrivateBp;
+  const privateMax = e.netMarginMaxPrivateBp;
+  const privateTarget = e.netMarginTargetPrivateBp;
+  const incompletePrivateRange = (privateMin == null) !== (privateMax == null);
+  const invalidPrivateRange = privateMin != null && privateMax != null && (privateTarget == null || privateMin >= privateTarget || privateTarget >= privateMax);
   const cur = q.data.current;
-  const p2 = (v: number | undefined) => (v == null ? '—' : `${(v / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`);
+  const p2 = (v: number | null | undefined) => (v == null ? '—' : `${(v / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 })}%`);
+  const formatRange = (min?: number, max?: number) => min != null && max != null ? `${p2(min)}–${p2(max)}` : '—';
   return (
     <section className="card p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -162,7 +170,9 @@ function EconEngine() {
         <div className="flex flex-wrap items-center gap-3">
           {missing.length > 0 && <span className="max-w-md text-xs text-[#C2610C]">Falta: {missing.join(', ')} (0 é um valor válido).</span>}
           {invalidPayback && <span className="max-w-md text-xs text-warning">Preencha os seis tetos de payback com números inteiros de 1 a 120 meses.</span>}
-          <Button variant="primary" loading={m.isPending} disabled={!dirty || missing.length > 0 || invalidPayback} onClick={() => m.mutate(e)}>Publicar parâmetros</Button>
+          {incompletePrivateRange && <span className="max-w-md text-xs text-warning">Preencha os dois limites privados ou deixe ambos em branco.</span>}
+          {invalidPrivateRange && <span className="max-w-md text-xs text-warning">A margem esperada do setor privado deve ficar acima da mínima e abaixo da máxima.</span>}
+          <Button variant="primary" loading={m.isPending} disabled={!dirty || missing.length > 0 || invalidPayback || incompletePrivateRange || invalidPrivateRange} onClick={() => m.mutate(e)}>Publicar parâmetros</Button>
         </div>
       </div>
 
@@ -171,7 +181,7 @@ function EconEngine() {
           <summary className="cursor-pointer font-semibold text-ink">Histórico de publicações ({q.data.versions.length})</summary>
           <div className="mt-2 overflow-x-auto">
             <table className="w-full min-w-[960px] text-xs">
-              <thead className="text-muted"><tr>{['Vigência', 'MC histórica piso/sug./teto', 'TMA', 'Desp. variáveis', 'Glosa priv./púb. · inadimp.', 'Contingência inv./mensal', 'Inferência custo de serviço', 'Desp. fixas históricas', 'IR/CSLL', 'Margem líq. púb./priv.', 'Faixa líq.', 'Payback púb./priv.', 'Publicado por'].map((h) => <th key={h} className="py-1 pr-3 text-left font-medium">{h}</th>)}</tr></thead>
+              <thead className="text-muted"><tr>{['Vigência', 'MC histórica piso/sug./teto', 'TMA', 'Desp. variáveis', 'Glosa priv./púb. · inadimp.', 'Contingência inv./mensal', 'Inferência custo de serviço', 'Desp. fixas históricas', 'IR/CSLL', 'Margem líq. púb./priv.', 'Faixa líq. púb./priv.', 'Payback púb./priv.', 'Publicado por'].map((h) => <th key={h} className="py-1 pr-3 text-left font-medium">{h}</th>)}</tr></thead>
               <tbody>{q.data.versions.map((v) => (
                 <tr key={v.id} className="border-t border-line">
                   <td className="py-1 pr-3">{fmtDate(v.validFrom)}{cur?.id === v.id ? ' (em vigor)' : ''}</td>
@@ -184,7 +194,11 @@ function EconEngine() {
                   <td className="num py-1 pr-3">{p2(v.values.overheadBp)}</td>
                   <td className="num py-1 pr-3">{p2(v.values.incomeTaxBp)}</td>
                   <td className="num py-1 pr-3">{p2(v.values.netMarginTargetBp)} / {p2(v.values.netMarginTargetPrivateBp ?? v.values.netMarginTargetBp)}</td>
-                  <td className="num py-1 pr-3">{v.values.netMarginMinBp != null && v.values.netMarginMaxBp != null ? `${p2(v.values.netMarginMinBp)}–${p2(v.values.netMarginMaxBp)}` : '—'}</td>
+                  <td className="num py-1 pr-3">
+                    {formatRange(v.values.netMarginMinBp, v.values.netMarginMaxBp)} / {v.values.netMarginMinPrivateBp != null && v.values.netMarginMaxPrivateBp != null
+                      ? formatRange(v.values.netMarginMinPrivateBp, v.values.netMarginMaxPrivateBp)
+                      : formatRange(v.values.netMarginMinBp, v.values.netMarginMaxBp)}
+                  </td>
                   <td className="num py-1 pr-3">
                     {v.values.paybackByTerm ? PAYBACK_TERMS.map((term) => {
                       const band = v.values.paybackByTerm![term];

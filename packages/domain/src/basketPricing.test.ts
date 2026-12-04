@@ -1,12 +1,37 @@
 import { describe, expect, it } from 'vitest';
 import { b2gFromEconomics } from './b2gViability';
-import { econBasketViews, econTargetErrors, emptyEconInput, financeEngine, type DealKind, type EconInput, type EconSettings } from './finance';
+import { econBasketViews, econSettingsErrors, econTargetErrors, netMarginRangeForSector, emptyEconInput, financeEngine, type DealKind, type EconInput, type EconSettings } from './finance';
 const settings: EconSettings = { marginTargetBp: 0, tmaMonthlyBp: 0, commissionBp: 0, lossPrivateBp: 0, lossPublicBp: 0, badDebtBp: 0, contingencyCapexBp: 0, contingencyOpexBp: 0, serviceCostBp: 3500, overheadBp: 0, incomeTaxBp: 0, paybackMaxPrivate: 6, paybackMaxPublic: 12, blockOutsidePolicy: true, netMarginTargetBp: 2000, netMarginMinBp: 900, netMarginMaxBp: 9900 };
 const kinds: DealKind[] = ['venda', 'servico', 'recorrencia', 'locacao'];
 const input: EconInput = { ...emptyEconInput(), pricingMode: 'global', termMonths: 12, paybackMonths: 6, capex: kinds.slice(0, 3).map((kind) => ({ description: 'Investimento ' + kind, kind, qtyMilli: 1000, unitCents: 1000000, impact: 'material' })), opex: [] };
 const items = kinds.map((kind, index) => ({ id: String(index), qtyMilli: index === 2 ? 3000 : 1000, unit: 'un', description: 'Produto ' + kind, kind, priceDefined: false, revenueCents: 0, doc: { name: 'Nota', percentBp: 0, fixedCents: 0, complete: true } }));
 const run = (i = input) => financeEngine({ input: i, items, settings, publicSector: false });
 describe('precificação global por cesta', () => {
+  it('usa a faixa líquida do setor na publicação, na recomendação e no veredito', () => {
+    const policy = { ...settings, netMarginTargetPrivateBp: 600, netMarginMinPrivateBp: 400, netMarginMaxPrivateBp: 900 };
+    expect(econSettingsErrors(policy)).toEqual([]);
+    expect(econSettingsErrors({ ...policy, netMarginMaxPrivateBp: null })).toContain('Informe a margem líquida mínima e máxima do setor privado.');
+    expect(econSettingsErrors({ ...policy, netMarginTargetPrivateBp: 900 })).toContain('A margem líquida esperada do setor privado precisa estar acima da mínima e abaixo da máxima.');
+    expect(netMarginRangeForSector(settings, false)).toEqual(netMarginRangeForSector(settings, true));
+    const sale: EconInput = {
+      ...emptyEconInput(), mode: 'pontual', pricingMode: 'global', priceCents: 10000,
+      capex: [{ ...input.capex[0]!, unitCents: 9100 }],
+    };
+    const goods = items.filter((item) => item.kind === 'venda');
+    const calculate = (publicSector: boolean, costCents: number) => financeEngine({
+      input: { ...sale, capex: [{ ...sale.capex[0]!, unitCents: costCents }] }, items: goods, settings: policy, publicSector,
+    });
+    const atCeiling = calculate(false, 9100);
+    expect(atCeiling.decision).toMatchObject({ netMarginPct: 9, netMarginRange: { minPct: 4, maxPct: 9 }, verdict: 'acima_faixa' });
+    expect(atCeiling.recommendation?.range?.max.netPct).toBe(9);
+    expect(econBasketViews(sale, goods, policy, atCeiling)[0]?.result.verdict).toBe('acima_faixa');
+    expect(calculate(false, 9600).verdict).toBe('abaixo_faixa');
+    expect(calculate(false, 9400).verdict).toBe('viavel');
+    expect(calculate(true, 9000).decision).toMatchObject({ netMarginRange: { minPct: 9, maxPct: 99 }, verdict: 'viavel' });
+    const adjusted = { ...sale, baskets: { fornecimento: { netTargetBp: 600 } } };
+    expect(econTargetErrors(adjusted, policy, false)).toEqual([]);
+    expect(econTargetErrors(adjusted, policy, true)).toHaveLength(1);
+  });
   it('margens líquidas diferentes por cesta não alteram os preços das demais', () => {
     const base = run();
     const next = run({ ...input, baskets: { fornecimento: { netTargetBp: 3000 }, instalacao: { netTargetBp: 2500 }, implantacao: { netTargetBp: 2000 } } });

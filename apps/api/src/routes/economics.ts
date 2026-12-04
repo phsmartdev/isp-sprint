@@ -33,7 +33,7 @@ export const economicsRoutes = [
   defineRoute({
     method: 'POST', url: '/admin/viability/econ', summary: 'Publica uma versão dos parâmetros com data de vigência (hoje ou futura; versões anteriores ficam no histórico)', tag: 'Viabilidade', ...ADMIN,
     body: z.object({
-      marginTargetBp: bp, marginSuggestedBp: bp, marginMaxBp: bp, tmaAnnualBp: z.number().int().min(0).max(99_999), inflationAnnualBp: bp, horizonMaxMonths: z.number().int().min(1).max(240), badDebtBp: bp, commissionBp: bp, lossPrivateBp: bp, lossPublicBp: bp, contingencyCapexBp: bp, contingencyOpexBp: bp, serviceCostBp: bp.optional(), overheadBp: bp, incomeTaxBp: bp, netMarginTargetBp: bp.nullable().optional(), netMarginTargetPrivateBp: bp.optional(), netMarginMinBp: bp.nullable().optional(), netMarginMaxBp: bp.nullable().optional(),
+      marginTargetBp: bp, marginSuggestedBp: bp, marginMaxBp: bp, tmaAnnualBp: z.number().int().min(0).max(99_999), inflationAnnualBp: bp, horizonMaxMonths: z.number().int().min(1).max(240), badDebtBp: bp, commissionBp: bp, lossPrivateBp: bp, lossPublicBp: bp, contingencyCapexBp: bp, contingencyOpexBp: bp, serviceCostBp: bp.optional(), overheadBp: bp, incomeTaxBp: bp, netMarginTargetBp: bp.nullable().optional(), netMarginTargetPrivateBp: bp.optional(), netMarginMinBp: bp.nullable().optional(), netMarginMaxBp: bp.nullable().optional(), netMarginMinPrivateBp: bp.nullable().optional(), netMarginMaxPrivateBp: bp.nullable().optional(),
       legacyOneTimeX100: z.number().int().min(100).max(2000).nullable().optional(), legacyRecurringX100: z.number().int().min(100).max(2000).nullable().optional(),
       variableExpenseBp: bp.nullable().optional(),
       /** prazo médio de pagamento do órgão (dias): payback de caixa informativo na viabilidade B2G */ paymentTermDays: z.number().int().min(0).max(720).nullable().optional(),
@@ -50,7 +50,9 @@ export const economicsRoutes = [
       const paybackMaxPublic = paybackByTerm?.[12].public ?? rest.paybackMaxPublic;
       if (paybackMaxPrivate == null || paybackMaxPublic == null) throw unprocessable('Preencha os tetos de payback por vigência e setor.');
       const netMarginTargetPrivateBp = rest.netMarginTargetPrivateBp ?? before?.settings.netMarginTargetPrivateBp;
-      const values = { ...rest, netMarginTargetPrivateBp, paybackByTerm, paybackMaxPrivate, paybackMaxPublic, serviceCostBp: rest.serviceCostBp ?? before?.settings.serviceCostBp ?? 3500, tmaMonthlyBp: Math.round(((1 + rest.tmaAnnualBp / 10_000) ** (1 / 12) - 1) * 10_000) };
+      const netMarginMinPrivateBp = rest.netMarginMinPrivateBp === undefined ? before?.settings.netMarginMinPrivateBp : rest.netMarginMinPrivateBp;
+      const netMarginMaxPrivateBp = rest.netMarginMaxPrivateBp === undefined ? before?.settings.netMarginMaxPrivateBp : rest.netMarginMaxPrivateBp;
+      const values = { ...rest, netMarginTargetPrivateBp, netMarginMinPrivateBp, netMarginMaxPrivateBp, paybackByTerm, paybackMaxPrivate, paybackMaxPublic, serviceCostBp: rest.serviceCostBp ?? before?.settings.serviceCostBp ?? 3500, tmaMonthlyBp: Math.round(((1 + rest.tmaAnnualBp / 10_000) ** (1 / 12) - 1) * 10_000) };
       const e = econSettingsErrors(values);
       if (e.length) throw unprocessable(e.join(' '));
       if (validFrom < today()) throw unprocessable('A vigência começa hoje ou numa data futura: cálculos já salvos não mudam de regra.');
@@ -247,9 +249,9 @@ export const economicsRoutes = [
       const ctx = await economicsContext(app.db, { ...opp, tenantId: auth.tenantId });
       const { savedResult, model: _model, ...rest } = ctx;
       // "stale" só avisa que itens, tributos, parâmetros ou o motor mudaram desde o salvo; nada é gravado
-      const stale = savedResult ? isStale(savedResult, computeEconomics(ctx)) : false;
-      const [history, st] = await Promise.all([economicsHistory(app.db, auth.tenantId, opp.id), econStatus(app.db, auth.tenantId, opp.id)]);
       const open = !TERMINAL_STAGES.includes(opp.stage as (typeof TERMINAL_STAGES)[number]);
+      const stale = open && savedResult != null && isStale(savedResult, computeEconomics(ctx));
+      const [history, st] = await Promise.all([economicsHistory(app.db, auth.tenantId, opp.id), econStatus(app.db, auth.tenantId, opp.id)]);
       const decision = { status: st.status, decisions: st.decisions.map(({ actorId: _a, ...d }) => d), canDecide: st.status === 'em_decisao' && auth.actions.aprovar_viabilidade && st.submittedBy !== auth.userId };
       if (!auth.actions.ver_financeiro) {
         // sem "ver financeiro": só o veredito; nada de custos, fluxo, TIR, payback, pesos ou taxas
@@ -276,9 +278,9 @@ export const economicsRoutes = [
       const e = [...econInputErrors(body), ...(body.pricingMode !== 'global' ? sectionErrors((body.sections ?? []) as never) : [])];
       if (e.length) throw unprocessable(e.join(' '));
       const pricingSettings = await econSettingsOf(tx, auth.tenantId);
-      const targetErrors = pricingSettings ? econTargetErrors(body as EconInput, pricingSettings.settings) : [];
-      if (targetErrors.length) throw unprocessable(targetErrors.join(' '));
       const publicSector = await publicSectorOf(tx, opp);
+      const targetErrors = pricingSettings ? econTargetErrors(body, pricingSettings.settings, publicSector) : [];
+      if (targetErrors.length) throw unprocessable(targetErrors.join(' '));
       const paybackErrors = pricingSettings ? econPaybackErrors(body as EconInput, pricingSettings.settings, publicSector) : [];
       if (paybackErrors.length) throw unprocessable(paybackErrors.join(' '));
       if (netMarginTargetForSector(pricingSettings?.settings, publicSector) == null && !(body.sections?.length && body.pricingMode !== 'global')) throw unprocessable('Configure a margem líquida esperada em Configurações → Viabilidade para calcular o preço.');

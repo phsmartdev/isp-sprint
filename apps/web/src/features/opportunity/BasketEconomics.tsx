@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { CATEGORY_LABELS, basketName, businessCash, businessStatement, categoryCosts, rateText, type BasketForm, type Category } from './basketPresentation';
-import { ECON_VERDICT_LABELS, netMarginTargetForSector, SERVICE_MONTHLY_CAP_CENTS, econPaybackLimit, paybackMonths, type B2gResult, type EconBasketView, type EconInput, type EconItem, type EconResult, type EconSettings, type EconStatement } from '@isp/domain';
+import { ECON_VERDICT_LABELS, netMarginRangeForSector, netMarginTargetForSector, SERVICE_MONTHLY_CAP_CENTS, econPaybackLimit, paybackMonths, type B2gResult, type EconBasketView, type EconInput, type EconItem, type EconResult, type EconSettings, type EconStatement } from '@isp/domain';
 import { fmtBRL } from '../../lib/format';
 import { Button, Chip, FormField, Input, Notice } from '../../components/ui/primitives';
 import { Modal } from '../../components/ui/overlay';
@@ -15,6 +15,7 @@ export function BasketPanel({ view, form, input, settings, index, disabled, pend
   const r = view.result, e = view.evaluation, s = e.statement?.month;
   const monthly = e.mode === 'recorrente', name = basketName(view), proposed = r.decision?.basis === 'proposto';
   const key = view.cell?.basketKind ?? view.profile;
+  const { minBp, maxBp } = netMarginRangeForSector(settings, r.publicSector);
   const paybackLimit = view.cell?.paybackLimit ?? econPaybackLimit(input, settings, r.publicSector);
   const costs = categoryCosts(view, input, settings), N = monthly ? Math.max(1, e.term.N) : 1;
   const net = e.statement?.total.net, revenue = e.statement?.total.revenue ?? 0;
@@ -25,7 +26,7 @@ export function BasketPanel({ view, form, input, settings, index, disabled, pend
       {view.cell.pending ? 'Pendência fiscal. Confira o documento e os tributos na aba Produtos.' : `${view.cell.doc ?? 'Documento fiscal'} · ${pct(view.cell.taxPct)}`}
     </div>}
     <div className="grid gap-3 px-4 py-3 sm:grid-cols-2">
-      <FormField label="Margem líquida esperada (%)" htmlFor={'margin-' + key} hint={'No contrato desta cesta. Faixa: ' + rateText(settings.netMarginMinBp) + '% a ' + rateText(settings.netMarginMaxBp) + '% · recomendação ' + rateText(netMarginTargetForSector(settings, r.publicSector)) + '%.'}>
+      <FormField label="Margem líquida esperada (%)" htmlFor={'margin-' + key} hint={'No contrato desta cesta. Faixa: ' + rateText(minBp) + '% a ' + rateText(maxBp) + '% · recomendação ' + rateText(netMarginTargetForSector(settings, r.publicSector)) + '%.'}>
         <Input id={'margin-' + key} aria-label={'Margem líquida de ' + name} inputMode="decimal" value={form.margin} disabled={disabled} invalid={targetInvalid} onChange={(ev) => onChange({ margin: ev.target.value.replace(/[^\d,.]/g, '').slice(0, 6) })} />
       </FormField>
       {monthly ? <FormField label="Payback máximo (meses)" htmlFor={'payback-' + key} hint={'Teto do retorno real. Se exigir preço maior, a margem final poderá subir. Máximo permitido: ' + paybackLimit + ' meses.'}><Input id={'payback-' + key} aria-label={'Payback de ' + name} type="number" min={1} max={paybackLimit} step={1} inputMode="numeric" value={form.payback} disabled={disabled} onChange={(ev) => onChange({ payback: ev.target.value === '' ? '' : String(Math.max(1, Math.min(paybackLimit, Number(ev.target.value)))) })} /></FormField>

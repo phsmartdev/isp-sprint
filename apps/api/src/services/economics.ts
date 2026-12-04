@@ -166,6 +166,9 @@ export function b2gOf(ctx: EconContext, inp: EconInput, r: EconResult) {
  */
 export function isStale(saved: EconResult, fresh: EconResult | null) {
   if (!fresh) return true;
+  const savedRange = saved.decision?.netMarginRange;
+  const freshRange = fresh.decision?.netMarginRange;
+  if (savedRange?.minPct !== freshRange?.minPct || savedRange?.maxPct !== freshRange?.maxPct) return true;
   const savedKey = saved.model?.key ?? defaultModel().key;
   const basketState = (result: EconResult) => result.deal?.cells.filter((c) => c.basketKind).map((c) => [
     c.basketKind, c.doc, c.result.lots?.[0]?.docVersion, c.taxPct, c.pending, c.paybackLimit, c.result.term.N,

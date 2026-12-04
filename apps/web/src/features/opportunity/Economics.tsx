@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Calculator, ChevronDown, Eye, EyeOff, Maximize2 } from 'lucide-react';
 import {
-  globalInputFromSections, netMarginTargetForSector, econInputErrors, econPaybackErrors, econPaybackLimit, econTargetErrors, econBasketViews, type EconBasketView, type EconCostProfile, type EconScopedBasket, defaultCostProfile, type CostProfile, DEAL_KINDS, DEAL_KIND_LABELS, ECON_LOT_LABELS, ECON_VERDICT_LABELS, econCompare, isMonthlyKind, isOneTimeKind, lotOfKind, type EconLot, type DealKind, costQty, econDre, econMemory, econHeadline, emptyEconInput, financeEngine, parseMoney,
+  globalInputFromSections, netMarginRangeForSector, netMarginTargetForSector, econInputErrors, econPaybackErrors, econPaybackLimit, econTargetErrors, econBasketViews, type EconBasketView, type EconCostProfile, type EconScopedBasket, defaultCostProfile, type CostProfile, DEAL_KINDS, DEAL_KIND_LABELS, ECON_LOT_LABELS, ECON_VERDICT_LABELS, econCompare, isMonthlyKind, isOneTimeKind, lotOfKind, type EconLot, type DealKind, costQty, econDre, econMemory, econHeadline, emptyEconInput, financeEngine, parseMoney,
   buildModel, b2gFromEconomics, contractMargins, type FinOverride, type FiscalArgs, type CostImpact, type EconInput, type EconItem, type EconResult, type EconSettings, type EconVerdict, type B2gResult,
 } from '@isp/domain';
 import { TAX_REGIME_LABELS, type TaxRegime } from '@isp/shared';
@@ -661,20 +661,33 @@ function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?:
     }
     return { ...common, baskets };
   }, [form, profiles, scopedKinds, q.data?.settings, q.data?.publicSector, recommendedMargin]);
-  const errors = useMemo(() => input ? [...econInputErrors(input), ...(q.data?.settings ?  [...econTargetErrors(input, q.data.settings), ...econPaybackErrors(input, q.data.settings, q.data.publicSector)] : []), ...(form?.year && (form.year.length !== 4 || Number(form.year) < 2020 || Number(form.year) > 2100) ? ['Confira a vigência fiscal.'] : [])] : [], [input, q.data?.settings, q.data?.publicSector, form?.year]);
+  const errors = useMemo(() => input ? [...econInputErrors(input), ...(q.data?.settings ?  [...econTargetErrors(input, q.data.settings, q.data.publicSector), ...econPaybackErrors(input, q.data.settings, q.data.publicSector)] : []), ...(form?.year && (form.year.length !== 4 || Number(form.year) < 2020 || Number(form.year) > 2100) ? ['Confira a vigência fiscal.'] : [])] : [], [input, q.data?.settings, q.data?.publicSector, form?.year]);
   const [debounced, setDebounced] = useState<EconInput | null>(null);
   useEffect(() => { const timer = setTimeout(() => setDebounced(input), 400); return () => clearTimeout(timer); }, [input]);
   const pending = JSON.stringify(debounced) !== JSON.stringify(input);
   const live = useMemo(() => {
-    if (!debounced || !q.data?.settings || recommendedMargin == null || errors.length || !model) return null;
+    if (!debounced || !q.data?.settings || !q.data.editable || recommendedMargin == null || errors.length || !model) return null;
     try { return financeEngine({ input: debounced, items: q.data.items, settings: q.data.settings, publicSector: q.data.publicSector, fiscal: q.data.fiscal, model }); } catch { return null; }
   }, [debounced, q.data, model, errors, recommendedMargin]);
   const [lastValid, setLastValid] = useState<EconResult | null>(null);
   useEffect(() => { if (live) setLastValid(live); }, [live]);
   const inputKey = (value: unknown) => JSON.stringify(value, (_, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v);
   const official = !!q.data?.saved && q.data.input?.pricingMode === 'global' && !q.data.stale && inputKey(input) === inputKey(q.data.input);
-  const result = q.data?.input?.scopedBaskets && !q.data.editable ? q.data.result : official ? q.data?.result ?? live : live ?? lastValid;
-  const views = useMemo(() => result && input && q.data?.settings ? econBasketViews(input, q.data.items, q.data.settings, result) : [], [result, input, q.data]);
+  const closed = q.data?.editable === false && !q.data.financeHidden;
+  const result = closed ? q.data?.result : official ? q.data?.result ?? live : live ?? lastValid;
+  const viewSettings = useMemo(() => {
+    const current = q.data?.settings;
+    if (!current || !closed) return current;
+    const savedRange = q.data?.result?.decision?.netMarginRange;
+    return {
+      ...current,
+      netMarginMinBp: savedRange ? Math.round(savedRange.minPct * 100) : null,
+      netMarginMaxBp: savedRange ? Math.round(savedRange.maxPct * 100) : null,
+      netMarginMinPrivateBp: null,
+      netMarginMaxPrivateBp: null,
+    };
+  }, [q.data, closed]);
+  const views = useMemo(() => result && input && viewSettings && q.data ? econBasketViews(input, q.data.items, viewSettings, result) : [], [result, input, viewSettings, q.data]);
   const b2g = useMemo(() => {
     if (!result || !input || !q.data?.settings || errors.length) return null;
     try { return b2gFromEconomics({ input, items: q.data.items, settings: q.data.settings, publicSector: q.data.publicSector, fiscal: q.data.fiscal }, result.fiscal?.profitTaxBp ?? null, result); } catch { return null; }
@@ -687,7 +700,7 @@ function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?:
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   if (q.data?.financeHidden) return <HiddenEconomics d={q.data} />;
   if (!q.data || !form || !input) return <LoadingRows rows={5} />;
-  const d = q.data, st = d.settings;
+  const d = q.data, st = viewSettings;
   if (!st) return <Notice tone="warning">Configure os parâmetros em Configurações → Viabilidade para calcular a negociação.</Notice>;
   const editable = d.editable && !save.isPending;
   const outdated = form.version !== (d.saved?.updatedAt ?? null);
@@ -697,26 +710,27 @@ function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?:
   const activeAdvanced = views.find((v) => keyOf(v) === advancedProfile);
   const activeItems = views.find((v) => keyOf(v) === itemsProfile) ?? null;
   const targetOf = (key: BasketKey) => (scopedKinds ? input.scopedBaskets?.[key as DealKind] : input.baskets?.[key as EconCostProfile])?.netTargetBp ?? recommendedMargin;
+  const { minBp, maxBp } = netMarginRangeForSector(st, d.publicSector);
   const targetInvalid = (profile: BasketKey) => {
     const n = targetOf(profile);
-    return n != null && (!Number.isFinite(n) || (st.netMarginMinBp != null && n < st.netMarginMinBp) || (st.netMarginMaxBp != null && n > st.netMarginMaxBp));
+    return n != null && (!Number.isFinite(n) || (minBp != null && n < minBp) || (maxBp != null && n > maxBp));
   };
   return <div className="space-y-4" aria-label="Viabilidade global">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="flex items-center gap-2 text-md font-bold text-ink"><Calculator className="h-5 w-5 text-primary" />Viabilidade econômica</h2><p className="mt-1 text-sm text-muted">Precificação global por cesta. Os custos vêm de Produtos e serviços; ajuste a margem líquida e o payback de cada cesta.</p></div><div className="flex flex-wrap gap-2"><Chip tone={official ? 'green' : 'yellow'}>{official ? 'Salvo' : pending ? 'Recalculando…' : 'Simulação — ainda não salva'}</Chip>{result && !errors.length && <Chip tone={TONE[result.verdict].chip}>{ECON_VERDICT_LABELS[result.verdict]}</Chip>}</div></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="flex items-center gap-2 text-md font-bold text-ink"><Calculator className="h-5 w-5 text-primary" />Viabilidade econômica</h2><p className="mt-1 text-sm text-muted">Precificação global por cesta. Os custos vêm de Produtos e serviços; ajuste a margem líquida e o payback de cada cesta.</p></div><div className="flex flex-wrap gap-2"><Chip tone={official ? 'green' : 'yellow'}>{official || (closed && result) ? 'Salvo' : pending ? 'Recalculando…' : 'Simulação — ainda não salva'}</Chip>{result && !errors.length && <Chip tone={TONE[result.verdict].chip}>{ECON_VERDICT_LABELS[result.verdict]}</Chip>}</div></div>
     {scopedKinds && <label className="flex flex-wrap items-center gap-2 text-sm text-muted">Ano fiscal
       <Input className="h-8 w-24" type="number" min={2020} max={2100} placeholder={d.fiscal?.today.slice(0, 4)} value={form.year} disabled={!editable} onChange={(e) => setForm({ ...form, year: e.target.value })} />
     </label>}
     {onProducts && <button type="button" className="text-xs font-semibold text-primary hover:underline" onClick={onProducts}>Editar produtos e custos</button>}
-    {d.stale && (!scopedKinds || d.editable) && <Notice tone="warning">Produtos, tributos ou parâmetros mudaram desde o último cálculo salvo. Confira e salve novamente antes de pedir aprovação.</Notice>}
+    {d.stale && d.editable && <Notice tone="warning">Produtos, tributos ou parâmetros mudaram desde o último cálculo salvo. Confira e salve novamente antes de pedir aprovação.</Notice>}
     {outdated && <Notice tone="warning"><p>Outro cálculo foi salvo depois que esta tela foi aberta. Recarregue os valores para preservar as alterações recentes.</p><Button size="sm" onClick={() => setForm(null)}>Recarregar cálculo</Button></Notice>}
     <DecisionBar oppId={oppId} d={d} canSubmit={official && !d.stale && d.editable && !errors.length && views.length > 0 && views.every((v) => v.result.decision?.basis === 'proposto') && !result?.withReservations} />
     {!!d.history.length && <details className="text-xs"><summary className="cursor-pointer font-semibold text-ink">Histórico de cálculos ({d.history.length})</summary><ul className="mt-2 divide-y divide-line">{d.history.map((h) => <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span>{fmtDateTime(h.createdAt)} · {h.actorName ?? 'sistema'} · {ECON_VERDICT_LABELS[h.verdict]}</span><span className="flex gap-3"><a className="text-primary" href={exportHref(oppId, h.id, 'pdf')}>PDF</a><a className="text-primary" href={exportHref(oppId, h.id, 'csv')}>CSV</a>{h.sha256 && <span className="text-success" title={h.sha256}>assinado {h.sha256.slice(0, 8)}</span>}</span></li>)}</ul></details>}
     {recommendedMargin == null && <Notice tone="warning">Configure a margem líquida esperada em Configurações → Viabilidade para calcular os preços.</Notice>}
     {!basketCount && <Notice tone="info">Adicione os produtos e custos em Produtos e serviços. Os blocos aparecem conforme os perfis dos itens.</Notice>}
-    <div className="grid items-start gap-4 lg:grid-cols-2">{views.map((view, index) => <BasketPanel key={keyOf(view)} view={view} form={form.baskets[keyOf(view)]!} input={input} settings={st} index={index} disabled={!editable} pending={pending} invalid={errors.length > 0} targetInvalid={targetInvalid(keyOf(view))} onChange={(p) => setBasket(keyOf(view), p)} onUse={() => setBasket(keyOf(view), { price: money(view.result.suggestedCents ?? null) })} onAdvanced={() => setAdvancedProfile(keyOf(view))} onItems={() => setItemsProfile(keyOf(view))} />)}</div>
+    <div className="grid items-start gap-4 lg:grid-cols-2">{views.map((view, index) => <BasketPanel key={keyOf(view)} view={view} form={form.baskets[keyOf(view)]!} input={input} settings={st} index={index} disabled={!editable} pending={pending} invalid={!closed && errors.length > 0} targetInvalid={!closed && targetInvalid(keyOf(view))} onChange={(p) => setBasket(keyOf(view), p)} onUse={() => setBasket(keyOf(view), { price: money(view.result.suggestedCents ?? null) })} onAdvanced={() => setAdvancedProfile(keyOf(view))} onItems={() => setItemsProfile(keyOf(view))} />)}</div>
     {!views.length && basketCount > 0 && recommendedMargin != null && !errors.length && <p className="text-sm text-muted">Calculando os preços das cestas…</p>}
-    {!!errors.length && <Notice tone="warning"><p>Confira os parâmetros para calcular e salvar:</p><ul className="list-disc pl-4">{errors.map((e) => <li key={e}>{e}</li>)}</ul></Notice>}
-    {!errors.length && views.length > 0 && views.every((v) => v.evaluation.statement) && <BusinessOverview views={views} input={input} settings={st} />}
+    {!closed && !!errors.length && <Notice tone="warning"><p>Confira os parâmetros para calcular e salvar:</p><ul className="list-disc pl-4">{errors.map((e) => <li key={e}>{e}</li>)}</ul></Notice>}
+    {(closed || !errors.length) && views.length > 0 && views.every((v) => v.evaluation.statement) && <BusinessOverview views={views} input={input} settings={st} />}
     {activeAdvanced && <AdvancedCalculation r={activeAdvanced.evaluation} settings={{ ...st, netMarginTargetBp: targetOf(keyOf(activeAdvanced)) }} open title={'Cálculo avançado — ' + basketName(activeAdvanced)} onClose={() => setAdvancedProfile(null)} />}
     <ItemValuesModal view={activeItems} items={d.items} result={b2g} onClose={() => setItemsProfile(null)} />
     {d.editable && <div className="flex justify-end"><Button variant="primary" disabled={!canSave} loading={save.isPending} onClick={() => save.mutate({ input, version: form.version })}>Salvar viabilidade</Button></div>}

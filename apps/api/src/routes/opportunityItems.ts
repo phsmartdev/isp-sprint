@@ -145,7 +145,7 @@ export const opportunityItemRoutes = [
           const version = await econSettingsOf(tx, auth.tenantId);
           const publicSector = ctx?.publicSector ?? await publicSectorOf(tx, opp);
           if (!version || netMarginTargetForSector(version.settings, publicSector) == null) throw unprocessable('Configure a margem líquida esperada em Configurações → Viabilidade para salvar os custos.');
-          const targetErrors = econTargetErrors(economics, version.settings);
+          const targetErrors = econTargetErrors(economics, version.settings, publicSector);
           if (targetErrors.length) throw unprocessable(targetErrors.join(' '));
           const paybackErrors = econPaybackErrors(economics, version.settings, publicSector);
           if (paybackErrors.length) throw unprocessable(paybackErrors.join(' '));

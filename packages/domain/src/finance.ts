@@ -94,6 +94,8 @@ export type EconSettings = {
   /** (3.2) faixa de margem líquida que torna a venda viável (meses 1..D): acima do mínimo e abaixo do máximo */
   netMarginMinBp?: number | null;
   netMarginMaxBp?: number | null;
+  netMarginMinPrivateBp?: number | null;
+  netMarginMaxPrivateBp?: number | null;
   /** prazo médio de pagamento do órgão (dias): só informa o payback de caixa (B2G) */
   paymentTermDays?: number | null;
 };
@@ -102,14 +104,32 @@ export function netMarginTargetForSector(settings: EconSettings | null | undefin
   return publicSector ? publicTarget : settings?.netMarginTargetPrivateBp ?? publicTarget;
 }
 
+export function netMarginRangeForSector(settings: EconSettings, publicSector: boolean) {
+  if (!publicSector && settings.netMarginMinPrivateBp != null && settings.netMarginMaxPrivateBp != null) {
+    return { minBp: settings.netMarginMinPrivateBp, maxBp: settings.netMarginMaxPrivateBp };
+  }
+  return { minBp: settings.netMarginMinBp ?? null, maxBp: settings.netMarginMaxBp ?? null };
+}
+
 export function econSettingsErrors(s: EconSettings) {
   const e: string[] = [];
   for (const [k, v] of [['Margem mínima', s.marginTargetBp], ['TMA', s.tmaMonthlyBp], ['Comissão', s.commissionBp], ['Glosa do setor privado', s.lossPrivateBp], ['Glosa do setor público', s.lossPublicBp], ['Contingência de investimento', s.contingencyCapexBp], ['Contingência de custo mensal', s.contingencyOpexBp], ...(s.serviceCostBp != null ? [['Inferência custo de serviço', s.serviceCostBp] as const] : []), ...(s.variableExpenseBp != null ? [['Despesas variáveis', s.variableExpenseBp] as const] : []), ...(s.overheadBp != null ? [['Despesas fixas', s.overheadBp] as const] : []), ...(s.incomeTaxBp != null ? [['IR/CSLL', s.incomeTaxBp] as const] : []), ...(s.netMarginTargetBp != null ? [['Margem líquida alvo', s.netMarginTargetBp] as const] : []), ...(s.netMarginTargetPrivateBp != null ? [['Margem líquida alvo do setor privado', s.netMarginTargetPrivateBp] as const] : []), ...(s.netMarginMinBp != null ? [['Margem líquida mínima', s.netMarginMinBp] as const] : []), ...(s.netMarginMaxBp != null ? [['Margem líquida máxima', s.netMarginMaxBp] as const] : [])] as const) if (!Number.isInteger(v) || v < 0 || v >= 10_000) e.push(`${k} inválida.`);
   for (const [k, v] of [['Teto da margem', s.marginMaxBp], ['Sugestão de margem', s.marginSuggestedBp], ['TMA anual', s.tmaAnnualBp], ['Inflação anual', s.inflationAnnualBp], ['Inadimplência', s.badDebtBp]] as const) if (v != null && (!Number.isInteger(v) || v < 0 || v >= 100_000)) e.push(`${k} inválida.`);
   if (s.marginMaxBp != null && s.marginMaxBp < s.marginTargetBp) e.push('O teto da margem precisa ser maior ou igual ao piso.');
   if (s.netMarginMinBp != null && s.netMarginMaxBp != null && s.netMarginMaxBp <= s.netMarginMinBp) e.push('A margem líquida máxima precisa ser maior que a mínima.');
-  for (const [target, sector] of [[s.netMarginTargetBp, 'público'], [s.netMarginTargetPrivateBp, 'privado']] as const) {
-    if (target != null && ((s.netMarginMinBp != null && target <= s.netMarginMinBp) || (s.netMarginMaxBp != null && target >= s.netMarginMaxBp))) {
+  const privateMin = s.netMarginMinPrivateBp;
+  const privateMax = s.netMarginMaxPrivateBp;
+  if ((privateMin == null) !== (privateMax == null)) e.push('Informe a margem líquida mínima e máxima do setor privado.');
+  for (const [label, value] of [['mínima', privateMin], ['máxima', privateMax]] as const) {
+    if (value != null && (!Number.isInteger(value) || value < 0 || value >= 10_000)) e.push(`Margem líquida ${label} do setor privado inválida.`);
+  }
+  if (privateMin != null && privateMax != null && privateMin >= privateMax) e.push('A margem líquida máxima do setor privado precisa ser maior que a mínima.');
+  for (const publicSector of [true, false]) {
+    const sector = publicSector ? 'público' : 'privado';
+    const target = netMarginTargetForSector(s, publicSector);
+    const { minBp, maxBp } = netMarginRangeForSector(s, publicSector);
+    if (!publicSector && privateMin != null && privateMax != null && target == null) e.push('Informe a margem líquida esperada do setor privado.');
+    if (target != null && ((minBp != null && target <= minBp) || (maxBp != null && target >= maxBp))) {
       e.push(`A margem líquida esperada do setor ${sector} precisa estar acima da mínima e abaixo da máxima.`);
     }
   }
@@ -210,9 +230,10 @@ export function econInputErrors(i: EconInput) {
 }
 
 /** Limites da empresa valem para o alvo geral e para cada cesta. */
-export function econTargetErrors(input: EconInput, settings: EconSettings): string[] {
+export function econTargetErrors(input: EconInput, settings: EconSettings, publicSector = true): string[] {
+  const { minBp, maxBp } = netMarginRangeForSector(settings, publicSector);
   const values = [['negociação', input.b2g?.netTargetBp], ...Object.entries({ ...input.baskets, ...input.scopedBaskets }).map(([k, v]) => [k, v?.netTargetBp])] as [string, number | null | undefined][];
-  return values.filter(([, value]) => value != null && (!Number.isInteger(value) || value < 0 || value >= 10000 || (settings.netMarginMinBp != null && value < settings.netMarginMinBp) || (settings.netMarginMaxBp != null && value > settings.netMarginMaxBp))).map(([name]) => 'A margem líquida esperada de ' + name + ' deve ficar dentro da faixa das Configurações.');
+  return values.filter(([, value]) => value != null && (!Number.isInteger(value) || value < 0 || value >= 10000 || (minBp != null && value < minBp) || (maxBp != null && value > maxBp))).map(([name]) => 'A margem líquida esperada de ' + name + ' deve ficar dentro da faixa das Configurações.');
 }
 
 /** Prazo de recuperação solicitado, limitado ao setor e à projeção. */
@@ -552,7 +573,7 @@ export function financeEngine(args: EngineArgs): EconResult {
  * Sem faixa configurada, vale a regra anterior.
  */
 export function applyNetMarginRule(r: EconResult, st: EconSettings): EconResult {
-  const lo = st.netMarginMinBp, hi = st.netMarginMaxBp;
+  const { minBp: lo, maxBp: hi } = netMarginRangeForSector(st, r.publicSector);
   if (lo == null || hi == null || !r.decision) return r;
   const range = { minPct: lo / 100, maxPct: hi / 100 };
   const d = r.decision;
@@ -1127,7 +1148,9 @@ function financeEngineDetailedCore(args: EngineArgs, pricing?: NetPricingPlan | 
     }
     return { netPct: t * 100, operatingPct: mo * 100, contributionPct: mc * 100, priceCents: cp != null && bm != null && bm - mc > 0 ? roundUp(cp / (bm - mc)) : null };
   };
-  const range = inp.skipRecommendation ? null : targetPricing ? targetPricing.recommendation?.range ?? null : st.netMarginMinBp != null && st.netMarginMaxBp != null ? { min: recAt(bp(st.netMarginMinBp)), max: recAt(bp(st.netMarginMaxBp)) } : null;
+  const { minBp, maxBp } = netMarginRangeForSector(st, publicSector);
+  const range = inp.skipRecommendation ? null : targetPricing ? targetPricing.recommendation?.range ?? null
+    : minBp != null && maxBp != null ? { min: recAt(bp(minBp)), max: recAt(bp(maxBp)) } : null;
   if (!targetPricing && st.netMarginTargetBp == null && range) {
     const p = range.min;
     recommendation = { netTargetPct: p.netPct, operatingNeededPct: p.operatingPct, contributionPct: p.contributionPct, priceCents: p.priceCents, params: { overheadPct: st.overheadBp != null ? bp(st.overheadBp) * 100 : null, glosaPct: glosa * 100, badDebtPct: badDebt * 100, incomeTaxPct: st.incomeTaxBp != null ? bp(st.incomeTaxBp) * 100 : null }, feasible: p.priceCents != null, range };
