@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# =====================================================================================================
+#  RevOps — instalação e atualização numa VM própria (Ubuntu/Debian) com PostgreSQL já existente.
+#
+#  Uso (na VM, como root ou com sudo):
+#     sudo bash instalar-revops.sh            # primeira instalação (faz perguntas)
+#     sudo bash instalar-revops.sh atualizar  # baixa a versão nova do GitHub, migra o banco e reinicia
+#
+#  O que faz: Node 22 + pnpm, código em /opt/revops, configuração em /opt/revops/.env (só root lê),
+#  migrations no banco, serviço "revops-api" (systemd), Nginx com HTTPS servindo a tela e a API,
+#  rotina diária de alertas e firewall (80/443). Pode rodar de novo quantas vezes quiser: não apaga dados.
+#  Senhas são digitadas na hora (não ficam neste arquivo).
+# =====================================================================================================
+set -euo pipefail
+
+APP_DIR=/opt/revops
+ENV_FILE=$APP_DIR/.env
+REPO=phsmartdev/isp-sprint
+BRANCH=main
+SVC=revops-api
+NODE_MAJOR=22
+PNPM_VERSION=10.28.0
+
+azul() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+ok()   { printf '\033[1;32m✔ %s\033[0m\n' "$*"; }
+aviso(){ printf '\033[1;33m! %s\033[0m\n' "$*"; }
+erro() { printf '\033[1;31m✘ %s\033[0m\n' "$*" >&2; exit 1; }
+pergunta() { # pergunta "texto" "padrão" -> valor (aceita variável de ambiente já definida)
+  local txt=$1 def=${2:-} v; read -r -p "$txt${def:+ [$def]}: " v </dev/tty || true; echo "${v:-$def}"; }
+segredo() { local txt=$1 v; read -r -s -p "$txt: " v </dev/tty || true; echo >&2; echo "$v"; }
+gera() { openssl rand -hex 32; }
+envget() { [ -f "$ENV_FILE" ] && grep -E "^$1=" "$ENV_FILE" | tail -1 | cut -d= -f2- || true; }
+
+[ "$(id -u)" -eq 0 ] || erro "Rode como root: sudo bash $0 ${1:-}"
+command -v apt-get >/dev/null || erro "Este script é para Ubuntu/Debian (apt)."
+MODO=${1:-instalar}
+
+# ----------------------------------------------------------------------------------------------- pacotes
+instalar_pacotes() {
+  azul "Pacotes do sistema"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y -qq ca-certificates curl git gnupg openssl nginx postgresql-client >/dev/null
+  if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt "$NODE_MAJOR" ]; then
+    curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - >/dev/null
+    apt-get install -y -qq nodejs >/dev/null
+  fi
+  corepack enable >/dev/null 2>&1 || npm i -g corepack >/dev/null
+  corepack prepare "pnpm@$PNPM_VERSION" --activate >/dev/null
+  id revops >/dev/null 2>&1 || useradd --system --home "$APP_DIR" --shell /usr/sbin/nologin revops
+  ok "Node $(node -v), pnpm $(pnpm -v), Nginx e cliente PostgreSQL prontos"
+}
+
+# ----------------------------------------------------------------------------------------------- código
+baixar_codigo() {
+  azul "Código do RevOps ($REPO, branch $BRANCH)"
+  git config --global --add safe.directory "$APP_DIR" 2>/dev/null || true
+  if [ -d "$APP_DIR/.git" ]; then
+    git -C "$APP_DIR" fetch -q origin "$BRANCH"
+    git -C "$APP_DIR" reset -q --hard "origin/$BRANCH"
+  else
+    echo "O repositório é privado. Crie um token no GitHub (Settings › Developer settings › Fine-grained tokens),"
+    echo "só com acesso de LEITURA a $REPO (Contents: Read-only), e cole abaixo. Ele não fica salvo."
+    local tk; tk=$(segredo "Token do GitHub")
+    [ -n "$tk" ] || erro "Token não informado."
+    mkdir -p "$APP_DIR"
+    git clone -q --branch "$BRANCH" "https://x-access-token:${tk}@github.com/${REPO}.git" "$APP_DIR.tmp"
+    git -C "$APP_DIR.tmp" remote set-url origin "https://github.com/${REPO}.git"
+    # guarda o token só para as atualizações (arquivo de credencial do git, legível só pelo root)
+    git -C "$APP_DIR.tmp" config credential.helper "store --file=/root/.revops-git-cred"
+    printf 'https://x-access-token:%s@github.com\n' "$tk" > /root/.revops-git-cred; chmod 600 /root/.revops-git-cred
+    [ -f "$ENV_FILE" ] && cp "$ENV_FILE" "$APP_DIR.tmp/.env"
+    rm -rf "$APP_DIR"; mv "$APP_DIR.tmp" "$APP_DIR"
+  fi
+  ok "Versão $(git -C "$APP_DIR" log -1 --format='%h · %s' | cut -c1-90)"
+}
+
+# ----------------------------------------------------------------------------------------------- configuração
+configurar() {
+  azul "Configuração"
+  local dominio dbhost dbport dbname dbuser dbpass url origem seed owners adm
+  dominio=$(pergunta "Domínio do sistema (ex.: revops.suaempresa.com.br). Deixe vazio para usar o IP" "$(envget REVOPS_DOMAIN)")
+  dbhost=$(pergunta "Servidor do PostgreSQL" "127.0.0.1")
+  dbport=$(pergunta "Porta do PostgreSQL" "5432")
+  dbname=$(pergunta "Banco" "projeto_paulo")
+  dbuser=$(pergunta "Usuário do banco" "paulo")
+  dbpass=$(segredo "Senha do usuário do banco (não aparece ao digitar)")
+  [ -n "$dbpass" ] || erro "Senha do banco não informada."
+  url="postgres://${dbuser}:$(node -p 'encodeURIComponent(process.argv[1])' "$dbpass")@${dbhost}:${dbport}/${dbname}"
+  PGPASSWORD=$dbpass psql -h "$dbhost" -p "$dbport" -U "$dbuser" -d "$dbname" -tAc 'select version()' >/tmp/revops-pg.txt 2>&1 \
+    || { cat /tmp/revops-pg.txt; erro "Não conectou no banco. Confira host, porta, usuário e senha (e o pg_hba.conf)."; }
+  ok "Banco conectado: $(cut -c1-40 /tmp/revops-pg.txt)"
+  PGPASSWORD=$dbpass psql -h "$dbhost" -p "$dbport" -U "$dbuser" -d "$dbname" -tAc "select has_database_privilege(current_user, current_database(), 'CREATE')" | grep -q t \
+    || aviso "O usuário $dbuser não tem permissão CREATE no banco: as migrations vão falhar. Rode como superusuário: GRANT ALL ON DATABASE $dbname TO $dbuser; GRANT ALL ON SCHEMA public TO $dbuser;"
+  local ip; ip=$(curl -fsS4 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')
+  origem="https://${dominio:-$ip}"
+  owners=$(pergunta "E-mails liberados no MyMind (separe por vírgula)" "$(envget MYMIND_OWNERS)")
+  echo
+  echo "Dados iniciais (só se o banco estiver vazio):"
+  echo "  1) Empresa de demonstração (dados fictícios para testar)"
+  echo "  2) Banco vazio — vou copiar os dados atuais depois (veja o guia, seção 'Trazer os dados')"
+  seed=$(pergunta "Escolha 1 ou 2" "2")
+  adm=$(pergunta "E-mail do administrador para o primeiro acesso" "")
+
+  local cookie cron; cookie=$(envget COOKIE_SECRET); cron=$(envget CRON_SECRET)
+  umask 077
+  cat > "$ENV_FILE" <<EOF
+# RevOps — gerado por instalar-revops.sh em $(date -Is). Só root lê. Não versionar.
+NODE_ENV=production
+REVOPS_DOMAIN=${dominio}
+PUBLIC_URL=${origem}
+WEB_ORIGIN=${origem}
+API_HOST=127.0.0.1
+API_PORT=3333
+TRUST_PROXY=true
+COOKIE_SECURE=true
+COOKIE_SECRET=${cookie:-$(gera)}
+CRON_SECRET=${cron:-$(gera)}
+DATABASE_URL=${url}
+DB_POOL_MAX=10
+$( [ "$dbhost" = 127.0.0.1 ] || [ "$dbhost" = localhost ] || echo "DB_SSL=disable" )
+SEED_DEMO=$( [ "$seed" = 1 ] && echo true || echo false )
+MYMIND_OWNERS=${owners}
+EOF
+  chmod 600 "$ENV_FILE"
+  if [ -n "$adm" ]; then
+    local p1 p2
+    p1=$(segredo "Senha para $adm (mín. 10 caracteres)"); p2=$(segredo "Repita a senha")
+    [ "$p1" = "$p2" ] && [ ${#p1} -ge 10 ] || erro "Senhas diferentes ou curtas."
+    printf 'ADMIN_RESET_EMAIL=%s\nADMIN_RESET_PASSWORD=%s\n' "$adm" "$p1" >> "$ENV_FILE"
+  fi
+  ok "Configuração salva em $ENV_FILE"
+}
+
+# ----------------------------------------------------------------------------------------------- build + banco
+construir() {
+  azul "Instalando dependências e gerando a versão de produção (alguns minutos)"
+  cd "$APP_DIR"
+  pnpm install --frozen-lockfile --reporter=silent
+  pnpm --filter @isp/api build >/dev/null
+  azul "Banco: migrations (nunca apaga dados)"
+  ( set -a; . "$ENV_FILE"; set +a; cd apps/api && node dist/vercel-setup.js ) || erro "Falha ao preparar o banco (veja a mensagem acima)."
+  # a senha inicial do admin só precisa ser aplicada uma vez
+  sed -i '/^ADMIN_RESET_\(EMAIL\|PASSWORD\)=/d' "$ENV_FILE"
+  pnpm --filter @isp/web build >/dev/null
+  chown -R revops:revops "$APP_DIR"; chown root:revops "$ENV_FILE"; chmod 640 "$ENV_FILE"
+  ok "Versão construída e banco atualizado"
+}
+
+# ----------------------------------------------------------------------------------------------- serviço
+servico() {
+  azul "Serviço da API (systemd: $SVC)"
+  cat > /etc/systemd/system/$SVC.service <<EOF
+[Unit]
+Description=RevOps API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=revops
+WorkingDirectory=$APP_DIR/apps/api
+EnvironmentFile=$ENV_FILE
+ExecStart=/usr/bin/node dist/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  # rotina diária de alertas (equivale ao cron da Vercel: 10:00 UTC = 07:00 Brasília)
+  cat > /etc/systemd/system/revops-alertas.service <<EOF
+[Unit]
+Description=RevOps — rotina diária de alertas
+[Service]
+Type=oneshot
+EnvironmentFile=$ENV_FILE
+ExecStart=/bin/sh -c 'curl -fsS -H "Authorization: Bearer \$CRON_SECRET" http://127.0.0.1:3333/api/v1/cron/alerts'
+EOF
+  cat > /etc/systemd/system/revops-alertas.timer <<EOF
+[Unit]
+Description=RevOps — alertas diários
+[Timer]
+OnCalendar=*-*-* 10:00:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  systemctl enable -q --now revops-alertas.timer
+  systemctl enable -q $SVC
+  systemctl restart $SVC
+  for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:3333/health/live >/dev/null 2>&1 && break; sleep 1; done
+  curl -fsS http://127.0.0.1:3333/health/live >/dev/null || { journalctl -u $SVC -n 40 --no-pager; erro "A API não subiu (log acima)."; }
+  ok "API no ar (porta 3333, só local)"
+}
+
+# ----------------------------------------------------------------------------------------------- nginx + https
+web() {
+  azul "Nginx + HTTPS"
+  local dominio; dominio=$(envget REVOPS_DOMAIN)
+  local cert=/etc/ssl/revops/fullchain.pem key=/etc/ssl/revops/privkey.pem
+  if [ -n "$dominio" ]; then cert=/etc/letsencrypt/live/$dominio/fullchain.pem; key=/etc/letsencrypt/live/$dominio/privkey.pem; fi
+  if [ -z "$dominio" ] && [ ! -f "$cert" ]; then
+    mkdir -p /etc/ssl/revops
+    openssl req -x509 -nodes -newkey rsa:2048 -days 825 -subj "/CN=revops" -keyout "$key" -out "$cert" >/dev/null 2>&1
+    aviso "Sem domínio: certificado próprio (o navegador vai avisar 'não seguro' — use um domínio para certificado válido)."
+  fi
+  cat > /etc/nginx/sites-available/revops <<EOF
+server {
+  listen 80;
+  server_name ${dominio:-_};
+  location /.well-known/acme-challenge/ { root /var/www/html; }
+  location / { return 301 https://\$host\$request_uri; }
+}
+server {
+  listen 443 ssl http2;
+  server_name ${dominio:-_};
+  ssl_certificate     $cert;
+  ssl_certificate_key $key;
+  client_max_body_size 10m;
+  root $APP_DIR/apps/web/dist;
+  add_header X-Content-Type-Options nosniff always;
+
+  location ~ ^/(api|health|\.well-known)/ {
+    proxy_pass http://127.0.0.1:3333;
+    proxy_http_version 1.1;
+    proxy_set_header Host \$host;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_read_timeout 120s;
+  }
+  location /assets/ { expires 1y; add_header Cache-Control "public, immutable"; try_files \$uri =404; }
+  location / { add_header Cache-Control "no-cache"; try_files \$uri /index.html; }
+}
+EOF
+  ln -sf /etc/nginx/sites-available/revops /etc/nginx/sites-enabled/revops
+  rm -f /etc/nginx/sites-enabled/default
+  if [ -n "$dominio" ] && [ ! -f "/etc/letsencrypt/live/$dominio/fullchain.pem" ]; then
+    apt-get install -y -qq certbot >/dev/null
+    # primeiro só HTTP para o desafio do Let's Encrypt
+    rm -f /etc/nginx/sites-enabled/revops
+    sed -n '1,6p' /etc/nginx/sites-available/revops > /etc/nginx/sites-enabled/revops-http
+    systemctl reload nginx || systemctl restart nginx
+    certbot certonly --webroot -w /var/www/html -d "$dominio" --agree-tos --register-unsafely-without-email -n \
+      || erro "Certificado não emitido. O DNS de $dominio aponta para este IP e as portas 80/443 estão abertas?"
+    rm -f /etc/nginx/sites-enabled/revops-http
+    ln -sf /etc/nginx/sites-available/revops /etc/nginx/sites-enabled/revops
+    grep -q '^post_hook' /etc/letsencrypt/cli.ini 2>/dev/null || echo 'post_hook = systemctl reload nginx' >> /etc/letsencrypt/cli.ini
+  fi
+  nginx -t -q && systemctl reload nginx
+  if command -v ufw >/dev/null && ufw status | grep -q active; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
+  ok "Site publicado"
+}
+
+# ----------------------------------------------------------------------------------------------- execução
+case "$MODO" in
+  instalar)
+    instalar_pacotes; baixar_codigo; configurar; construir; servico; web ;;
+  atualizar)
+    [ -f "$ENV_FILE" ] || erro "Ainda não instalado. Rode sem argumentos."
+    cp "$ENV_FILE" /root/revops.env.bak
+    baixar_codigo; cp /root/revops.env.bak "$ENV_FILE"; construir; servico; web ;;
+  *) erro "Uso: sudo bash $0 [atualizar]" ;;
+esac
+
+azul "Pronto"
+echo "Endereço: $(envget PUBLIC_URL)"
+echo "Logs da API:     journalctl -u $SVC -f"
+echo "Reiniciar:       systemctl restart $SVC"
+echo "Atualizar:       sudo bash $APP_DIR/deploy/vm/instalar-revops.sh atualizar"
