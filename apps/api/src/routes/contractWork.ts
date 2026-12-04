@@ -475,7 +475,7 @@ export const contractWorkRoutes = [
       const tasks = await app.db.select({ id: s.activities.id, title: s.activities.title, dueAt: s.activities.dueAt, completedAt: s.activities.completedAt, createdAt: s.activities.createdAt, owner: s.users.name }).from(s.activities).leftJoin(s.users, eq(s.users.id, s.activities.ownerId)).where(and(eq(s.activities.tenantId, T), eq(s.activities.contractId, c.id), isNull(s.activities.deletedAt))).orderBy(desc(s.activities.createdAt)).limit(300);
       const iso = (d: Date | string | null) => (d ? (typeof d === 'string' ? d : d.toISOString()) : null);
       const items = [
-        ...events.map((e) => ({ id: `ev-${e.id}`, at: iso(e.at)!, category: timelineCategory(e.type), type: e.type, title: e.summary, sub: e.actor ?? 'Sistema', critical: timelineCritical(e.type, e.payload) })),
+        ...events.map((e) => ({ id: `ev-${e.id}`, at: iso(e.at)!, category: timelineCategory(e.type), type: e.type, title: e.summary, sub: `${e.actor ?? 'Sistema'}${(e.payload as { via?: string } | null)?.via === 'ia' ? ' · via IA (MCP)' : ''}`, critical: timelineCritical(e.type, e.payload) })),
         ...emails.map((e) => ({ id: `em-${e.id}`, at: iso(e.at)!, category: 'emails' as const, type: 'email', title: `E-mail “${e.subject}” para ${e.to}${e.cc ? ` (cópia ${e.cc})` : ''}`, sub: e.status === 'enviado' ? 'Enviado' : e.status === 'ignorado' ? 'Não enviado: SMTP não configurado' : `Falhou: ${e.error ?? ''}`, critical: e.status === 'erro' })),
         ...tasks.map((t) => {
           const late = !t.completedAt && !!t.dueAt && iso(t.dueAt)!.slice(0, 10) < today;

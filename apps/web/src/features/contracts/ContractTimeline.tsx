@@ -16,7 +16,7 @@ type Timeline = { items: Item[]; counts: Record<TimelineCategory, number>; upcom
 const UP_LABELS: Record<UpcomingKind, string> = { termino: 'Vigência', renovacao: 'Renovação', alerta: 'Alerta', processo: 'Processo', clausula: 'Cláusula', ocorrencia: 'Ocorrência', tarefa: 'Tarefa' };
 /** Cor do marcador por assunto: azuis e grafites da marca; vermelho só para o que é crítico. */
 const DOT: Record<TimelineCategory, string> = {
-  contrato: 'bg-primary', aditivos: 'bg-primary', financeiro: 'bg-sky', processos: 'bg-sky',
+  contrato: 'bg-primary', empenhos: 'bg-[#0E7490]', aditivos: 'bg-primary', financeiro: 'bg-sky', processos: 'bg-sky',
   execucao: 'bg-ink', documentos: 'bg-purple', alertas: 'bg-warning', emails: 'bg-purple', tarefas: 'bg-line-strong',
 };
 const monthLabel = (iso: string) => new Date(iso).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });

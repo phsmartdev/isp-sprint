@@ -2,16 +2,18 @@
  * Linha do tempo única do contrato: tudo o que aconteceu (eventos, e-mails, tarefas) numa só lista,
  * separado por assunto, com o que é crítico em destaque e os próximos prazos no topo.
  */
-export const TIMELINE_CATEGORIES = ['contrato', 'aditivos', 'financeiro', 'processos', 'execucao', 'documentos', 'alertas', 'emails', 'tarefas'] as const;
+export const TIMELINE_CATEGORIES = ['contrato', 'empenhos', 'aditivos', 'financeiro', 'processos', 'execucao', 'documentos', 'alertas', 'emails', 'tarefas'] as const;
 export type TimelineCategory = (typeof TIMELINE_CATEGORIES)[number];
 export const TIMELINE_CATEGORY_LABELS: Record<TimelineCategory, string> = {
-  contrato: 'Contrato e versões', aditivos: 'Aditivos', financeiro: 'Financeiro', processos: 'Processos',
+  contrato: 'Contrato e versões', empenhos: 'Itens, empenhos e medições', aditivos: 'Aditivos', financeiro: 'Financeiro', processos: 'Processos',
   execucao: 'Execução', documentos: 'Documentos', alertas: 'Alertas', emails: 'E-mails', tarefas: 'Tarefas',
 };
 
 const BY_TYPE: Record<string, TimelineCategory> = {
   aditivo: 'aditivos',
-  consumo: 'financeiro', estorno: 'financeiro', credito: 'financeiro', faturamento: 'financeiro', empenho: 'financeiro', medicao_vinculada: 'financeiro',
+  consumo: 'financeiro', estorno: 'financeiro', credito: 'financeiro', faturamento: 'financeiro',
+  // produtos/itens do contrato, NEs, virada, medições, relatório mensal e importações (inclusive as preparadas pela IA)
+  empenho: 'empenhos', medicao: 'empenhos', medicao_vinculada: 'empenhos', item: 'empenhos',
   processo_aberto: 'processos', processo_encerrado: 'processos', etapa_processo: 'processos',
   sla: 'execucao', sla_medicao: 'execucao', ocorrencia: 'execucao', fiscal: 'execucao', clausula: 'execucao', atestado: 'execucao',
   documento: 'documentos', assinatura: 'documentos',

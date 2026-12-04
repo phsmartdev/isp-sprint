@@ -488,7 +488,7 @@ export const commitmentControlRoutes = [
     handler: async ({ app, auth, params, body, req, reply }) => {
       const c = await manageable(app.db, auth, params.id);
       const [d] = await app.db.insert(s.importDrafts).values({ tenantId: auth.tenantId, contractId: c.id, target: body.alvo, documentName: body.documento || null, source: req.headers['x-mcp-internal'] ? 'ia_mcp' : 'api', rows: body.itens as Record<string, unknown>[], notes: body.observacao || null, createdBy: auth.userId }).returning({ id: s.importDrafts.id });
-      await addEvent(app.db, auth.tenantId, c.id, auth.userId, 'item', `Importação preparada${req.headers['x-mcp-internal'] ? ' pela IA' : ''}: ${body.itens.length} ${body.alvo === 'itens_contrato' ? 'produto(s)' : 'linha(s) de NE'}${body.documento ? ` de “${body.documento}”` : ''}, aguardando conferência.`);
+      await addEvent(app.db, auth.tenantId, c.id, auth.userId, 'item', `Importação preparada${req.headers['x-mcp-internal'] ? ' pela IA' : ''}: ${body.itens.length} ${body.alvo === 'itens_contrato' ? 'produto(s)' : 'linha(s) de NE'}${body.documento ? ` de “${body.documento}”` : ''}, aguardando conferência.`, { draftId: d!.id, ...(req.headers['x-mcp-internal'] ? { via: 'ia' } : {}) });
       await audit(app.db, req, { action: 'contract.import_draft', entityType: 'contract', entityId: c.id, metadata: { draftId: d!.id, target: body.alvo, rows: body.itens.length } });
       reply.code(201);
       return { id: d!.id, linhas: body.itens.length, conferir: `/contracts/${c.id}?aba=${body.alvo === 'itens_contrato' ? 'resumo' : 'empenhos'}&importacao=${d!.id}` };
@@ -511,7 +511,7 @@ export const commitmentControlRoutes = [
       const c = await manageable(app.db, auth, params.id);
       const [d] = await app.db.update(s.importDrafts).set({ status: body.status, resolvedAt: new Date(), resolvedBy: auth.userId, result: body.result ?? null }).where(and(eq(s.importDrafts.id, params.draftId), eq(s.importDrafts.contractId, c.id), eq(s.importDrafts.status, 'pendente'))).returning({ id: s.importDrafts.id, rows: s.importDrafts.rows });
       if (!d) throw notFound('Importação não encontrada ou já resolvida.');
-      await addEvent(app.db, auth.tenantId, c.id, auth.userId, 'item', body.status === 'confirmado' ? `Importação preparada conferida e confirmada (${d.rows.length} linha(s)).` : 'Importação preparada descartada.');
+      await addEvent(app.db, auth.tenantId, c.id, auth.userId, 'item', body.status === 'confirmado' ? `Importação preparada conferida e confirmada (${d.rows.length} linha(s)).` : 'Importação preparada descartada.', { draftId: d.id });
       await audit(app.db, req, { action: `contract.import_draft_${body.status}`, entityType: 'contract', entityId: c.id, metadata: { draftId: d.id, ...(body.result ?? {}) } });
       return { ok: true };
     },

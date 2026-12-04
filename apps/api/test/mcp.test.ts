@@ -109,6 +109,11 @@ describe('acesso por IA (MCP)', () => {
     expect((await carlos.get(`/contracts/${ct.id}`)).json().current.items).toEqual([]);
     expect((await carlos.post(`/contracts/${ct.id}/import-drafts/${drafts[0].id}/resolve`, { status: 'descartado' })).statusCode).toBe(200);
     expect((await carlos.post(`/contracts/${ct.id}/import-drafts/${drafts[0].id}/resolve`, { status: 'descartado' })).statusCode).toBe(404);
+    // linha do tempo do contrato: importação preparada pela IA aparece em "Itens, empenhos e medições", marcada como via IA
+    const tl = (await carlos.get(`/contracts/${ct.id}/timeline`)).json();
+    const ev = tl.items.find((x: { title: string }) => x.title.startsWith('Importação preparada pela IA'));
+    expect(ev).toMatchObject({ category: 'empenhos', sub: expect.stringContaining('via IA') });
+    expect(tl.counts.empenhos).toBeGreaterThanOrEqual(3);
     const cat = (await carlos.get('/mcp/tools')).json();
     expect(cat.tools.find((t: { name: string }) => t.name === 'preparar_itens_contrato').kind).toBe('conferencia');
     // o token da IA não abre a API direto (só o servidor MCP usa)
