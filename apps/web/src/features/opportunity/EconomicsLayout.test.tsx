@@ -147,6 +147,11 @@ describe('viabilidade global por cesta', () => {
     const overview = screen.getByRole('region', { name: 'Visão geral do negócio' });
     const metric = within(overview).getByText('Resultado líquido (DRE)').nextElementSibling;
     expect(metric?.classList.contains(color)).toBe(true);
+    const card = within(panel('Recorrência'));
+    const notice = card.queryByText('Validar se o cliente é estratégico para manter o contrato');
+    if (color === 'text-danger') expect(notice?.closest('[role="status"]')).toBeTruthy();
+    else expect(notice).toBeNull();
+    expect(card.queryByRole('button', { name: /Simular manutenç/i })).toBeNull();
   });
   it('mudar payback preserva o preço da venda e identifica a base do caixa', async () => {
     setup(['recorrencia'], { priceCents: 750000 });

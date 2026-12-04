@@ -46,6 +46,9 @@ export function BasketPanel({ view, form, input, settings, index, disabled, pend
     {row('(−) Tributos', s?.tax)}
     {(Object.keys(CATEGORY_LABELS) as Category[]).filter((c) => monthly ? costs[c] !== 0 || c === 'inferencia' || c === 'despesas_operacionais' || c === 'parceiros' : c !== 'inferencia' || costs[c] !== 0).map((c) => row('(−) ' + CATEGORY_LABELS[c], monthly && c === 'inferencia' ? e.serviceMonthlyCents ?? 0 : costs[c] / N, false, c === 'inferencia'))}
     <div className="grid gap-2 bg-surface-2 px-4 py-3 text-xs sm:grid-cols-2"><div><span className="text-muted">Margem líquida do contrato</span><b className={clsx('num mt-1 block', (net ?? 0) < 0 ? 'text-danger' : 'text-success')}>{pct(net != null && revenue > 0 ? net / revenue * 100 : null)} · {fmtBRL(net)}</b></div>{monthly && <div><span className="text-muted">Investimento inicial · payback real</span><b className="num mt-1 block">{fmtBRL(e.investmentCents ?? e.initialCents)} · {months(e.kpi?.paybackMonths)}</b><span className="mt-1 block text-2xs text-muted">{proposed ? 'No preço da venda' : 'No preço sugerido'}{proposed && e.priceCents !== r.suggestedCents ? ' · no sugerido: ' + months(r.kpi?.paybackMonths) : ''}</span></div>}</div>
+    {monthly && revenue > 0 && net != null && net < 0 && <div className="border-t border-line px-4 py-3" role="status">
+      <Notice tone="warning">Validar se o cliente é estratégico para manter o contrato</Notice>
+    </div>}
     {r.paybackComparison && <dl className="space-y-2 px-4 py-2 text-xs">
       {([['Preço pela margem líquida alvo', r.paybackComparison.target], ['Preço ajustado ao payback', r.paybackComparison.adjusted]] as const).map(([label, scenario]) => (
         <div key={label}>
