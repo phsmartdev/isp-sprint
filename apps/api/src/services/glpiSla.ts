@@ -22,6 +22,7 @@ import { sendAlert, smtpConfig } from './email';
 import { publicLink } from './alerts';
 import { zapiCfg } from './contractNotify';
 import { sendZapiText, waPhone } from './whatsapp';
+import { waTemplateOn } from './waTemplateOn';
 
 type Row = typeof s.glpiQueueTickets.$inferSelect;
 type Ref = { id?: number; name?: string | null; completename?: string | null } | number | null | undefined;
@@ -269,6 +270,8 @@ ${row('Chamado', `#${r.glpiId} · ${esc(r.title)}`)}${row('Cliente', esc(r.entit
 }
 
 async function deliver(db: DbOrTx, tenantId: string, key: string, stage: string, ticketId: string | null, p: Person, ch: 'email' | 'whatsapp', msg: { subject: string; text: string; html: string; wa: string }, zapi: Awaited<ReturnType<typeof zapiCfg>>) {
+  // WhatsApp pelos modelos por nível (Configurações → Modelos de WhatsApp): o texto fixo daqui não sai
+  if (ch === 'whatsapp' && await waTemplateOn(db, tenantId, 'glpi_chamado')) return 0;
   // reserva antes de enviar: com duas rotinas ao mesmo tempo, só uma envia
   const [claim] = await db.insert(s.glpiSlaAlerts).values({ tenantId, ticketId, alertKey: key, stage, userId: p.id, channel: ch, ok: false }).onConflictDoNothing().returning({ id: s.glpiSlaAlerts.id });
   if (!claim) return 0;

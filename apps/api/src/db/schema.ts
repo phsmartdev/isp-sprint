@@ -8665,3 +8665,41 @@ export const objectJourneyEvents = pgTable(
   },
   (t) => ({ pendingIdx: index('object_journey_events_pending_idx').on(t.tenantId, t.processedAt, t.createdAt) }),
 );
+
+/** Modelos de WhatsApp com escalonamento por nível (05/12/2026): um por empresa e tipo de aviso; configuração validada no domínio. */
+export const waTemplates = pgTable(
+  'wa_templates',
+  {
+    tenantId: tenantId(),
+    event: text('event').notNull(),
+    config: jsonb('config').$type<Record<string, unknown>>().notNull().default({}),
+    updatedBy: uuid('updated_by').references(() => users.id),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.event] }), eventCk: check('wa_templates_event_ck', inList('event', ['glpi_chamado', 'contrato_alerta', 'contrato_atividade', 'aprovacao'])) }),
+);
+
+/** Envios do escalonamento: um por pendência, nível e pessoa (reservado antes de enviar: nunca repete). Append-only. */
+export const waEscalationSends = pgTable(
+  'wa_escalation_sends',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    event: text('event').notNull(),
+    subjectId: text('subject_id').notNull(),
+    subjectLabel: text('subject_label'),
+    level: text('level').notNull(),
+    userId: uuid('user_id').notNull().references(() => users.id),
+    phone: text('phone'),
+    status: text('status').notNull().default('reservado'),
+    error: text('error'),
+    message: text('message'),
+    sentAt: createdAt(),
+  },
+  (t) => ({
+    uq: uniqueIndex('wa_escalation_sends_uq').on(t.tenantId, t.event, t.subjectId, t.level, t.userId),
+    recentIdx: index('wa_escalation_sends_recent_idx').on(t.tenantId, t.sentAt),
+    statusCk: check('wa_escalation_sends_status_ck', inList('status', ['reservado', 'enviado', 'falhou', 'sem_contato', 'nao_configurado'])),
+    levelCk: check('wa_escalation_sends_level_ck', inList('level', ['operador', 'lideranca', 'gestao', 'diretoria'])),
+  }),
+);

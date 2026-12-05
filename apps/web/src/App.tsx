@@ -126,6 +126,7 @@ const AdminAbmSettings = lazy(() => import('./pages/admin/AbmSettings').then((m)
 const AdminPerformanceSettings = lazy(() => import('./pages/admin/PerformanceSettings').then((m) => ({ default: m.AdminPerformanceSettings })));
 const AdminContractComms = lazy(() => import('./pages/admin/ContractComms').then((m) => ({ default: m.AdminContractComms })));
 const AdminContractResponsibilities = lazy(() => import('./pages/admin/ContractResponsibilities').then((m) => ({ default: m.AdminContractResponsibilities })));
+const AdminWaTemplates = lazy(() => import('./pages/admin/WaTemplates').then((m) => ({ default: m.AdminWaTemplates })));
 const AdminApprovalSettings = lazy(() => import('./pages/admin/ApprovalSettings').then((m) => ({ default: m.AdminApprovalSettings })));
 const AdminOverview = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminOverview })));
 const AdminUsers = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminUsers })));
@@ -324,6 +325,7 @@ export function App() {
           <Route path="fields" element={<AdminCustomFields />} />
           <Route path="contracts" element={<Navigate to="/settings/modulos?cfg=contratos" replace />} />
           <Route path="approvals" element={<AdminApprovalSettings />} />
+          <Route path="whatsapp" element={<AdminWaTemplates />} />
           <Route path="contratos-responsabilidades" element={<AdminContractResponsibilities />} />
           <Route path="contratos-comunicacao" element={<AdminContractComms />} />
           <Route path="customer-success" element={<AdminCsSettings />} />

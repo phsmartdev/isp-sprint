@@ -29,6 +29,7 @@ import { accessEmailHtml } from '../services/accessEmail';
 import { signatureHtml, signatureOf } from '../services/mailSignature';
 import { runIdleAutomations } from '../services/automations';
 import { runObjectJourneyRoutine } from '../services/objectJourneys';
+import { runWaEscalationsAll } from '../services/waEscalation';
 import { runContractAlerts } from '../services/contractAlerts';
 import { runContractTaskNotices } from '../services/contractNotify';
 import { runCommFlows } from '../services/commFlow';
@@ -435,7 +436,8 @@ export const settingsRoutes = [
         catch (e) { automations[t.id] = { error: (e as Error).message }; }
       }
       const objectJourneys = await runObjectJourneyRoutine(app.db, app.config).catch((e) => ({ error: (e as Error).message }));
-      return { ...digests, ...idle, ...contracts, objectJourneys, contractDigests, contractNotices, commFlows, customerSuccess: cs, businessEvents: events, results, glpi, measurement, marketing, budget, automations, badges, domainEvents: domainEventsRun };
+      const waEscalations = await runWaEscalationsAll(app.db, app.config).catch((e) => ({ error: (e as Error).message }));
+      return { ...digests, ...idle, ...contracts, objectJourneys, waEscalations, contractDigests, contractNotices, commFlows, customerSuccess: cs, businessEvents: events, results, glpi, measurement, marketing, budget, automations, badges, domainEvents: domainEventsRun };
     },
   }),
 ];

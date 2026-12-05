@@ -1457,6 +1457,13 @@
       "when": 1796504753219,
       "tag": "0207_cs_funil_playbook",
       "breakpoints": true
+    },
+    {
+      "idx": 208,
+      "version": "7",
+      "when": 1796507264261,
+      "tag": "0208_wa_escalation",
+      "breakpoints": true
     }
   ]
 }
