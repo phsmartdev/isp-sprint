@@ -135,6 +135,8 @@ import { metaRoutes } from './routes/meta';
 import { sprintRoutes } from './routes/sprint';
 import { settingsRoutes } from './routes/settings';
 import { businessRoutes } from './routes/business';
+import { objectJourneyRoutes } from './routes/objectJourneys';
+import { drainObjectEvents, registerObjectJourneyDrainer, scheduleObjectDrain } from './services/objectJourneys';
 
 export const API_PREFIX = '/api/v1';
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -160,6 +162,10 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
 
   app.decorate('db', db);
   app.decorate('config', config);
+  // jornadas de objetos: a fila é processada logo depois do commit (e a cada 5 minutos pela rotina de coleta)
+  registerObjectJourneyDrainer((tenantId) => drainObjectEvents(db, config, tenantId));
+  app.addHook('onClose', async () => registerObjectJourneyDrainer(null));
+  app.addHook('onResponse', async (req) => { if (req.method !== 'GET' && req.auth) scheduleObjectDrain(req.auth.tenantId); });
   app.decorateRequest('auth', null);
   // corpo cru guardado para conferir assinatura de webhook (GLPI assina o corpo exato); JSON segue o parser padrão
   app.decorateRequest('rawBody', null);
@@ -252,6 +258,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...sprintRoutes,
     ...settingsRoutes,
     ...businessRoutes,
+    ...objectJourneyRoutes,
     ...homeRoutes,
     ...leadRoutes,
     ...opportunityRoutes,

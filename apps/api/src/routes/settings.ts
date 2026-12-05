@@ -28,6 +28,7 @@ import { publicLink, sendActivityDigests } from '../services/alerts';
 import { accessEmailHtml } from '../services/accessEmail';
 import { signatureHtml, signatureOf } from '../services/mailSignature';
 import { runIdleAutomations } from '../services/automations';
+import { runObjectJourneyRoutine } from '../services/objectJourneys';
 import { runContractAlerts } from '../services/contractAlerts';
 import { runContractTaskNotices } from '../services/contractNotify';
 import { runCommFlows } from '../services/commFlow';
@@ -433,7 +434,8 @@ export const settingsRoutes = [
         try { automations[t.id] = { ixc: await pollIxcReturns(app.db, t.id), fila: await drainAutomationQueue(app.db, app.config, t.id, 200) }; }
         catch (e) { automations[t.id] = { error: (e as Error).message }; }
       }
-      return { ...digests, ...idle, ...contracts, contractDigests, contractNotices, commFlows, customerSuccess: cs, businessEvents: events, results, glpi, measurement, marketing, budget, automations, badges, domainEvents: domainEventsRun };
+      const objectJourneys = await runObjectJourneyRoutine(app.db, app.config).catch((e) => ({ error: (e as Error).message }));
+      return { ...digests, ...idle, ...contracts, objectJourneys, contractDigests, contractNotices, commFlows, customerSuccess: cs, businessEvents: events, results, glpi, measurement, marketing, budget, automations, badges, domainEvents: domainEventsRun };
     },
   }),
 ];

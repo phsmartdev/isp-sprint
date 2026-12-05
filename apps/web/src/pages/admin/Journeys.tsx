@@ -16,6 +16,7 @@ import { Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, No
 import { Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { stageColor } from '../../components/badges';
 import { FieldDefsEditor, type FieldDef } from '../../features/FieldDefsEditor';
+import { ObjectJourneysAdmin } from './ObjectJourneys';
 
 type Req = { proposta?: boolean; plano?: boolean; proximaAcao?: boolean; respostasObrigatorias?: boolean };
 type JStage = { id?: string; key?: string; name: string; kind: 'open' | 'won' | 'lost'; color: string | null; requirements: Req; count?: number };
@@ -95,6 +96,8 @@ export function AdminJourneys() {
           </ul>
         )}
       </section>
+
+      <ObjectJourneysAdmin />
 
       <section className="card p-5">
         <h2 className="mb-1 text-lg font-bold text-ink">Últimas execuções de automações</h2>
@@ -199,6 +202,11 @@ function GeneralTab({ journey, onClose }: { journey: Journey; onClose: () => voi
     onSuccess: (_r, body) => { invalidate(); toast({ tone: 'success', message: body.active === false ? 'Jornada desativada' : 'Jornada salva' }); if (body.active === false) onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
+  const remove = useMutation({
+    mutationFn: () => api(`/admin/journeys/${journey.id}`, { method: 'DELETE' }),
+    onSuccess: () => { invalidate(); toast({ tone: 'success', message: 'Jornada excluída' }); onClose(); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
   const users = (lookups.data?.users ?? []).filter((u) => u.name.toLowerCase().includes(filter.toLowerCase()));
   return (
     <div className="space-y-4">
@@ -223,7 +231,12 @@ function GeneralTab({ journey, onClose }: { journey: Journey; onClose: () => voi
         {form.memberIds.length > 0 && <Button size="sm" variant="ghost" className="mt-2" onClick={() => setForm({ ...form, memberIds: [] })}>Liberar para todos</Button>}
       </fieldset>
       <div className="flex flex-wrap justify-between gap-2 border-t border-line pt-4">
-        <Button variant="danger" disabled={journey.isDefault || save.isPending} onClick={() => { if (confirm(`Desativar a jornada ${journey.name}? Ela some dos formulários; o histórico fica.`)) save.mutate({ active: false }); }}>Desativar jornada</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="danger" disabled={journey.isDefault || save.isPending} onClick={() => { if (confirm(`Desativar a jornada ${journey.name}? Ela some dos formulários; o histórico fica.`)) save.mutate({ active: false }); }}>Desativar jornada</Button>
+          <Button variant="ghost" icon={<Trash2 className="h-4 w-4" />} disabled={journey.isDefault || journey.key === 'sucesso_cliente' || remove.isPending}
+            title="Só jornada que nunca teve oportunidades nem execuções de automação"
+            onClick={() => { if (confirm(`Excluir de vez a jornada ${journey.name}? Só é possível se ela nunca teve oportunidades.`)) remove.mutate(); }}>Excluir jornada</Button>
+        </div>
         <Button variant="primary" loading={save.isPending} onClick={() => save.mutate({ name: form.name, description: form.description || null, segments: form.segments, isDefault: form.isDefault || undefined, memberIds: form.memberIds })}>Salvar</Button>
       </div>
     </div>

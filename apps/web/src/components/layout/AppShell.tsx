@@ -5,7 +5,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import {
-  BarChart3, Bell, UsersRound, HandHelping, Eye, EyeOff, Briefcase, FileSignature, ChevronDown, CircleHelp, Home, Lightbulb, LogOut, Megaphone, Menu, Monitor, Moon, Package, Settings, Sun, UserRound, X, HeartHandshake, FolderKanban, Gauge, Mail, Wallet, Star, BookOpen, Presentation, Plug } from 'lucide-react';
+  BarChart3, Bell, UsersRound, HandHelping, Eye, EyeOff, Briefcase, FileSignature, ChevronDown, CircleHelp, Home, Lightbulb, LogOut, Megaphone, Menu, Monitor, Moon, Package, Settings, Sun, UserRound, X, HeartHandshake, FolderKanban, KanbanSquare, Gauge, Mail, Wallet, Star, BookOpen, Presentation, Plug } from 'lucide-react';
 import { MyMindButton } from '../../features/mymind/MyMindButton';
 import { CONTRACT_MENU_TABS, type ContractTab, type FeatureKey, type Module } from '@isp/domain';
 import { useApprovalCount } from '../../pages/Approvals';
@@ -41,6 +41,8 @@ const isGroup = (n: NavEntry): n is NavGroup => 'children' in n;
 export const NAV: NavEntry[] = [
   { to: '/', label: 'Início', icon: <Home className={ICON} />, module: 'inicio' },
   { to: '/dados-planejados', label: 'Dados Planejados', icon: <Gauge className={ICON} />, module: 'inicio' },
+  // jornadas de objetos: o quadro mostra só as dos módulos a que a pessoa tem acesso
+  { to: '/jornadas', label: 'Jornadas', icon: <KanbanSquare className={ICON} />, module: 'inicio' },
   { key: 'comercial', label: 'Comercial', icon: <Briefcase className={ICON} />, children: [
     { to: '/opportunities', label: 'Oportunidades', module: 'oportunidades', feature: 'crm.oportunidades' },
     { to: '/customers', label: 'Contas', module: 'clientes', feature: 'crm.contas' },

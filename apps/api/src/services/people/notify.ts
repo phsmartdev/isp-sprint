@@ -112,7 +112,7 @@ export async function myPeopleNotifications(db: DbOrTx, tenantId: string, userId
   return db.select({ id: s.userNotifications.id, module: s.userNotifications.module, event: s.userNotifications.event, title: s.userNotifications.title, body: s.userNotifications.body, link: s.userNotifications.link, at: s.userNotifications.createdAt, readAt: s.userNotifications.readAt, author: s.users.name })
     .from(s.userNotifications).leftJoin(s.users, eq(s.users.id, s.userNotifications.actorId))
     // o sino mostra marcações e comunicação institucional de Pessoas e os avisos da Gestão de Contratos (canal "Aviso no sistema")
-    .where(and(eq(s.userNotifications.tenantId, tenantId), eq(s.userNotifications.userId, userId), onlyBell ? or(inArray(s.userNotifications.event, BELL_EVENTS), and(eq(s.userNotifications.module, 'oportunidades'), eq(s.userNotifications.event, 'automacao')), eq(s.userNotifications.module, 'contratos')) : undefined))
+    .where(and(eq(s.userNotifications.tenantId, tenantId), eq(s.userNotifications.userId, userId), onlyBell ? or(inArray(s.userNotifications.event, BELL_EVENTS), and(inArray(s.userNotifications.module, ['oportunidades', 'jornadas']), eq(s.userNotifications.event, 'automacao')), eq(s.userNotifications.module, 'contratos')) : undefined))
     .orderBy(sql`${s.userNotifications.createdAt} desc`).limit(limit);
 }
 

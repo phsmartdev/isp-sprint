@@ -393,6 +393,7 @@ export type Problem = {
   currentRowVersion?: number;
 };
 export * from './instruction';
+export * from './objectJourneys';
 
 // ------------------------------------------------------------------ roteiro, anexos e e-mail da oportunidade
 export const AnswersPut = z.object({

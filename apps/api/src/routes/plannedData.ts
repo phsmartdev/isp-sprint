@@ -1,5 +1,6 @@
 /** Dados Planejados: painel de SLA dos chamados do GLPI atribuídos ao Comercial, configuração da régua e rotina. */
 import { timingSafeEqual } from 'node:crypto';
+import { runObjectJourneyRoutine } from '../services/objectJourneys';
 import { and, desc, eq, gte, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { DEFAULT_SLA_SETTINGS, SITUATION_LABELS, dueText, isOpenStatus, localParts, serviceLevel, ticketDue, ticketSituation, type Situation } from '@isp/domain';
@@ -220,7 +221,10 @@ export const plannedDataRoutes = [
       if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw unauthorized();
       // aproveita a rotina frequente para escalar aprovações paradas há 24h (fluxo padrão)
       const approvalEscalations = await runApprovalEscalations(app).catch(() => 0);
-      return { ...(await runGlpiSlaAll(app.db, app.config)), approvalEscalations };
+      const glpi = await runGlpiSlaAll(app.db, app.config);
+      // jornadas de objetos: fila de eventos e gatilhos por tempo (parado, vencendo, atrasada, SLA estourado)
+      const objectJourneys = await runObjectJourneyRoutine(app.db, app.config).catch((e) => ({ error: (e as Error).message }));
+      return { ...glpi, approvalEscalations, objectJourneys };
     },
   }),
 ];

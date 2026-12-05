@@ -54,6 +54,7 @@ const LeadsPage = lazy(() => import('./pages/Leads').then((m) => ({ default: m.L
 const OpportunitiesPage = lazy(() => import('./pages/Opportunities').then((m) => ({ default: m.OpportunitiesPage })));
 const NewOpportunityPage = lazy(() => import('./pages/OpportunityWorkspace').then((m) => ({ default: m.NewOpportunityPage })));
 const PlannedDataPage = lazy(() => import('./pages/PlannedData').then((m) => ({ default: m.PlannedDataPage })));
+const ObjectJourneysPage = lazy(() => import('./pages/ObjectJourneyBoard').then((m) => ({ default: m.ObjectJourneysPage })));
 const OpportunityWorkspacePage = lazy(() => import('./pages/OpportunityWorkspace').then((m) => ({ default: m.OpportunityWorkspacePage })));
 const BudgetPlanningPage = lazy(() => import('./pages/budget/Planning').then((m) => ({ default: m.BudgetPlanningPage })));
 const BudgetPurchasesPage = lazy(() => import('./pages/budget/Resources').then((m) => ({ default: m.BudgetPurchasesPage })));
@@ -195,6 +196,8 @@ export function App() {
       <Route element={<RequireAuth><AppShell /></RequireAuth>}>
         <Route index element={<Gate module="inicio"><HomePage /></Gate>} />
         <Route path="dados-planejados" element={<Gate module="inicio"><PlannedDataPage /></Gate>} />
+        <Route path="jornadas" element={<Gate module="inicio"><ObjectJourneysPage /></Gate>} />
+        <Route path="jornadas/:id" element={<Gate module="inicio"><ObjectJourneysPage /></Gate>} />
         <Route path="pessoas" element={<Gate module="pessoas" feature="pessoas_cultura.experiencia"><PeopleLayout /></Gate>}>
           <Route index element={<PeopleFeedHome />} />
           <Route path="meu-espaco" element={<MySpacePage />} />

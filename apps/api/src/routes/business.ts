@@ -139,6 +139,37 @@ export const businessRoutes = [
   }),
 
   defineRoute({
+    method: 'DELETE',
+    url: '/admin/journeys/:id',
+    summary: 'Exclui a jornada de vez: só se nunca teve oportunidades nem execuções de automação (senão, desative)',
+    tag: 'Jornadas',
+    ...ADMIN,
+    params: IdParams,
+    handler: async ({ app, auth, params, req, reply }) => {
+      const p = await pipelineOr404(app.db, auth.tenantId, params.id);
+      if (p.isDefault) throw unprocessable('A jornada padrão não pode ser excluída. Marque outra como padrão antes.');
+      if (p.key === 'sucesso_cliente') throw unprocessable('A jornada do Sucesso do Cliente é usada pelo módulo de CS e não pode ser excluída.');
+      await app.db.transaction(async (tx) => {
+        const [{ n } = { n: 0 }] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.opportunities).where(eq(s.opportunities.pipelineId, p.id));
+        if (n) throw unprocessable(`A jornada já teve ${n} oportunidade(s), inclusive excluídas ou encerradas. Só jornada vazia pode ser excluída; use “Desativar”.`);
+        const [{ r } = { r: 0 }] = await tx.select({ r: sql<number>`count(*)::int` }).from(s.automationRuns).innerJoin(s.pipelineAutomations, eq(s.pipelineAutomations.id, s.automationRuns.automationId)).where(eq(s.pipelineAutomations.pipelineId, p.id));
+        if (r) throw unprocessable('As automações desta jornada já rodaram: o histórico fica guardado. Use “Desativar”.');
+        const refs = await tx.select({ name: s.pipelineAutomations.name, pipeline: s.pipelines.name }).from(s.pipelineAutomations)
+          .innerJoin(s.pipelines, eq(s.pipelines.id, s.pipelineAutomations.pipelineId))
+          .where(and(eq(s.pipelines.tenantId, auth.tenantId), sql`${s.pipelines.id} <> ${p.id}`, eq(s.pipelineAutomations.active, true), sql`${s.pipelineAutomations.actions} @> ${JSON.stringify([{ tipo: 'duplicar', jornada: p.key }])}::jsonb`));
+        if (refs.length) throw unprocessable(`A automação “${refs[0]!.name}” (jornada ${refs[0]!.pipeline}) duplica oportunidades para esta jornada. Ajuste-a antes de excluir.`);
+        await tx.delete(s.pipelineAutomations).where(eq(s.pipelineAutomations.pipelineId, p.id));
+        await tx.delete(s.pipelineFields).where(eq(s.pipelineFields.pipelineId, p.id));
+        await tx.delete(s.pipelineMembers).where(eq(s.pipelineMembers.pipelineId, p.id));
+        await tx.delete(s.pipelineStages).where(eq(s.pipelineStages.pipelineId, p.id));
+        await tx.delete(s.pipelines).where(eq(s.pipelines.id, p.id));
+      });
+      await audit(app.db, req, { action: 'journey.delete', entityType: 'pipeline', entityId: p.id, metadata: { name: p.name, key: p.key } });
+      return reply.code(204).send();
+    },
+  }),
+
+  defineRoute({
     method: 'PUT',
     url: '/admin/journeys/:id/stages',
     summary: 'Define as etapas da jornada (ordem, nome, cor, tipo e exigências)',

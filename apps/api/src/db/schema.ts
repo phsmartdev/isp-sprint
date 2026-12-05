@@ -8518,3 +8518,150 @@ export const mymindAudit = pgTable('mymind_audit', {
   targetId: uuid('target_id'),
   at: ts('at').notNull().defaultNow(),
 });
+
+// --------------------------------------------------------------- jornadas de qualquer objeto (05/12/2026)
+// Leads, contratos, atividades, contas do Sucesso do Cliente e chamados do GLPI. As jornadas de venda (oportunidades)
+// continuam em `pipelines`; estas têm tabelas próprias para não mudar nada nas telas de oportunidade.
+
+export const objectJourneys = pgTable(
+  'object_journeys',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    object: text('object').notNull(),
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    description: text('description'),
+    /** todo objeto novo entra na primeira etapa */
+    autoEnter: boolean('auto_enter').notNull().default(false),
+    active: boolean('active').notNull().default(true),
+    position: integer('position').notNull().default(0),
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({
+    uq: uniqueIndex('object_journeys_uq').on(t.tenantId, t.key),
+    objectIdx: index('object_journeys_object_idx').on(t.tenantId, t.object),
+    objectCk: check('object_journeys_object_ck', inList('object', ['lead', 'contrato', 'atividade', 'conta', 'chamado'])),
+  }),
+);
+
+export const objectJourneyStages = pgTable(
+  'object_journey_stages',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    journeyId: uuid('journey_id').notNull().references(() => objectJourneys.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    name: text('name').notNull(),
+    /** open | done | canceled */
+    kind: text('kind').notNull().default('open'),
+    color: text('color'),
+    position: integer('position').notNull(),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => ({
+    uq: uniqueIndex('object_journey_stages_uq').on(t.journeyId, t.key),
+    kindCk: check('object_journey_stages_kind_ck', inList('kind', ['open', 'done', 'canceled'])),
+  }),
+);
+
+export const objectJourneyAutomations = pgTable(
+  'object_journey_automations',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    journeyId: uuid('journey_id').notNull().references(() => objectJourneys.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    active: boolean('active').notNull().default(true),
+    trigger: jsonb('trigger').$type<Record<string, unknown>>().notNull(),
+    actions: jsonb('actions').$type<Record<string, unknown>[]>().notNull(),
+    position: integer('position').notNull().default(0),
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({ journeyIdx: index('object_journey_automations_journey_idx').on(t.journeyId) }),
+);
+
+/** Cada objeto dentro de uma jornada: em que etapa está e desde quando. */
+export const objectJourneyItems = pgTable(
+  'object_journey_items',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    journeyId: uuid('journey_id').notNull().references(() => objectJourneys.id),
+    object: text('object').notNull(),
+    objectId: uuid('object_id').notNull(),
+    stageKey: text('stage_key').notNull(),
+    stageChangedAt: ts('stage_changed_at').notNull().defaultNow(),
+    addedBy: uuid('added_by').references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    removedAt: ts('removed_at'),
+  },
+  (t) => ({
+    uq: uniqueIndex('object_journey_items_uq').on(t.journeyId, t.objectId),
+    objIdx: index('object_journey_items_obj_idx').on(t.tenantId, t.object, t.objectId),
+  }),
+);
+
+/** Histórico de etapas de cada item (quem moveu, de onde para onde, por quê). */
+export const objectJourneyItemEvents = pgTable(
+  'object_journey_item_events',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    itemId: uuid('item_id').notNull().references(() => objectJourneyItems.id),
+    fromStage: text('from_stage'),
+    toStage: text('to_stage'),
+    actorId: uuid('actor_id').references(() => users.id),
+    reason: text('reason'),
+    createdAt: createdAt(),
+  },
+  (t) => ({ itemIdx: index('object_journey_item_events_item_idx').on(t.itemId, t.createdAt) }),
+);
+
+/** Execuções das automações (o que cada uma fez e se deu certo). */
+export const objectJourneyRuns = pgTable(
+  'object_journey_runs',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    automationId: uuid('automation_id').notNull().references(() => objectJourneyAutomations.id),
+    object: text('object').notNull(),
+    objectId: uuid('object_id').notNull(),
+    status: text('status').notNull(),
+    /** gatilhos agendados: evita disparar duas vezes pela mesma condição (ex.: "vencendo:2026-12-31") */
+    dedupeKey: text('dedupe_key'),
+    detail: jsonb('detail').$type<Record<string, unknown>>(),
+    createdAt: createdAt(),
+  },
+  (t) => ({
+    autoIdx: index('object_journey_runs_auto_idx').on(t.automationId, t.objectId),
+    dedupeUq: uniqueIndex('object_journey_runs_dedupe_uq').on(t.automationId, t.objectId, t.dedupeKey),
+    statusCk: check('object_journey_runs_status_ck', inList('status', ['ok', 'erro', 'ignorado'])),
+  }),
+);
+
+/**
+ * Fila de eventos (outbox): os módulos gravam o evento na mesma transação da mudança; o processamento roda logo
+ * depois da resposta e também a cada 5 minutos. Assim um rollback nunca dispara e-mail ou tarefa.
+ */
+export const objectJourneyEvents = pgTable(
+  'object_journey_events',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    object: text('object').notNull(),
+    objectId: uuid('object_id').notNull(),
+    type: text('type').notNull(),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull().default({}),
+    actorId: uuid('actor_id').references(() => users.id),
+    createdAt: createdAt(),
+    processedAt: ts('processed_at'),
+    error: text('error'),
+  },
+  (t) => ({ pendingIdx: index('object_journey_events_pending_idx').on(t.tenantId, t.processedAt, t.createdAt) }),
+);
