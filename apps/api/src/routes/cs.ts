@@ -2,6 +2,7 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { completeIpcReview, csmUsers } from '../services/cs';
+import { ensureCustomerSuccessPipeline } from '../services/customerSuccess';
 import {
   CS_ACTIVITY_KINDS, CS_LEVELS, IPC_CRITERIA, coverage, distributeAccounts, levelRank, validateCsConfig, type CsConfig, type CsLevel,
 } from '@isp/domain';
@@ -79,8 +80,10 @@ export const csRoutes = [
     method: 'GET', url: '/cs/funnel', summary: 'Funil do Sucesso do Cliente: um card por conta (contratos, oportunidades, saúde e próximos passos) e os KPIs da carteira', tag: 'Sucesso do Cliente', module: 'clientes',
     query: z.object({ csmId: z.string().uuid().optional(), q: z.string().trim().max(100).optional() }),
     handler: async ({ app, auth, query }) => {
-      const [pipe] = await app.db.select().from(s.pipelines).where(and(eq(s.pipelines.tenantId, auth.tenantId), eq(s.pipelines.key, 'sucesso_cliente'))).limit(1);
-      if (!pipe) return { pipeline: null, stages: [], kpis: null };
+      // o funil existe desde a primeira abertura (antes só nascia com a primeira conta); inativo → não aparece
+      const [found] = await app.db.select().from(s.pipelines).where(and(eq(s.pipelines.tenantId, auth.tenantId), eq(s.pipelines.key, 'sucesso_cliente'))).limit(1);
+      const pipe = found ?? await ensureCustomerSuccessPipeline(app.db, auth.tenantId);
+      if (!pipe.active) return { pipeline: null, stages: [], kpis: null };
       const stages = await app.db.select({ key: s.pipelineStages.key, name: s.pipelineStages.name, color: s.pipelineStages.color, kind: s.pipelineStages.kind }).from(s.pipelineStages)
         .where(and(eq(s.pipelineStages.pipelineId, pipe.id), eq(s.pipelineStages.active, true))).orderBy(asc(s.pipelineStages.position));
       const own = level(auth, 'clientes') === 'proprio';

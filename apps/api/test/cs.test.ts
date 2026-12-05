@@ -206,6 +206,7 @@ describe('funil de contas do Sucesso do Cliente (30/11/2026)', () => {
   it('etapas da jornada do playbook, um card por conta com contratos e oportunidades, e KPIs de CS', async () => {
     const f = ok(await carlos.get('/cs/funnel')).json();
     expect(f.stages.map((s: { key: string }) => s.key)).toEqual(['analise_demanda', 'planejamento', 'entrega', 'acompanhamento_inicial', 'adocao_engajamento', 'consolidacao_valor', 'expansao']);
+    expect(f.stages.find((s: { key: string }) => s.key === 'acompanhamento_inicial').name).toBe('Alinhamento CS');
     const card = f.cards.find((c: { contactId: string }) => c.contactId === contactId);
     expect(card).toMatchObject({ id: csOppId, stage: 'planejamento' });
     expect(card.contracts).toBeGreaterThanOrEqual(2);

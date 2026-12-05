@@ -1450,6 +1450,13 @@
       "when": 1796495288139,
       "tag": "0206_remove_residencial",
       "breakpoints": true
+    },
+    {
+      "idx": 207,
+      "version": "7",
+      "when": 1796504753219,
+      "tag": "0207_cs_funil_playbook",
+      "breakpoints": true
     }
   ]
 }

@@ -8,12 +8,12 @@ import * as s from '../db/schema';
 import { unprocessable } from '../http/errors';
 
 export const CS_KEY = 'sucesso_cliente';
-/** Etapas da jornada do cliente (playbook de CS, 30/11/2026). Cards = contas. */
+/** Etapas da jornada do cliente (playbook de CS; "Alinhamento CS" desde 05/12/2026). Cards = contas. */
 export const CS_STAGES = [
   { key: 'analise_demanda', name: 'Análise da Demanda', kind: 'open', color: '#3B82F6' },
   { key: 'planejamento', name: 'Planejamento', kind: 'open', color: '#2F5986' },
   { key: 'entrega', name: 'Entrega', kind: 'open', color: '#6B7280' },
-  { key: 'acompanhamento_inicial', name: 'Acompanhamento Inicial', kind: 'open', color: '#1E3A5F' },
+  { key: 'acompanhamento_inicial', name: 'Alinhamento CS', kind: 'open', color: '#1E3A5F' },
   { key: 'adocao_engajamento', name: 'Adoção e Engajamento', kind: 'open', color: '#06B6D4' },
   { key: 'consolidacao_valor', name: 'Consolidação de Valor', kind: 'open', color: '#16A34A' },
   { key: 'expansao', name: 'Expansão', kind: 'open', color: '#84CC16' },
@@ -33,9 +33,10 @@ export async function ensureCustomerSuccessPipeline(db: DbOrTx, tenantId: string
     return p;
   }
   const [{ n } = { n: 0 }] = await db.select({ n: sql<number>`count(*)::int` }).from(s.pipelines).where(eq(s.pipelines.tenantId, tenantId));
-  const [created] = await db.insert(s.pipelines).values({ tenantId, key: CS_KEY, name: 'Sucesso do Cliente', description: 'Clientes da base acionados pelo comercial (criado automaticamente).', segments: [], isDefault: false, position: n }).returning();
-  await db.insert(s.pipelineStages).values(STAGES.map((st, i) => ({ tenantId, pipelineId: created!.id, key: st.key, name: st.name, kind: st.kind, color: st.color, requirements: {}, position: i, isTerminal: st.kind !== 'open' })));
-  return created!;
+  const [created] = await db.insert(s.pipelines).values({ tenantId, key: CS_KEY, name: 'Sucesso do Cliente', description: 'Contas da carteira acompanhadas pelo Sucesso do Cliente (funil do módulo Sucesso do Cliente).', segments: [], isDefault: false, position: n }).onConflictDoNothing().returning();
+  if (!created) return (await db.select().from(s.pipelines).where(and(eq(s.pipelines.tenantId, tenantId), eq(s.pipelines.key, CS_KEY))).limit(1))[0]!;
+  await db.insert(s.pipelineStages).values(STAGES.map((st, i) => ({ tenantId, pipelineId: created.id, key: st.key, name: st.name, kind: st.kind, color: st.color, requirements: {}, position: i, isTerminal: st.kind !== 'open' })));
+  return created;
 }
 
 /** Cliente da base = tem cadastro de cliente que não é só prospecção. */

@@ -10,7 +10,7 @@ export const MICRO = [
   { key: 'analise', name: 'Análise da Demanda', macro: 0, goal: 'Entender a necessidade do cliente e o escopo contratado.', match: /an[aá]lise.*demanda/i },
   { key: 'planejamento', name: 'Planejamento', macro: 0, goal: 'Planejar a implantação, prazos, responsáveis e expectativas.', match: /planejamento/i },
   { key: 'entrega', name: 'Entrega', macro: 0, goal: 'Acompanhar a entrega do serviço até a operação.', match: /entrega/i },
-  { key: 'alinhamento', name: 'Acompanhamento Inicial', macro: 0, goal: 'Consolidar a primeira experiência e alinhar o acompanhamento.', match: /acompanhamento inicial|alinhamento/i },
+  { key: 'alinhamento', name: 'Alinhamento CS', macro: 0, goal: 'Acompanhar de perto as primeiras experiências após a entrega e encerrar o onboarding.', match: /acompanhamento inicial|alinhamento/i },
   { key: 'adocao', name: 'Adoção e Engajamento', macro: 1, goal: 'Garantir o uso da solução e o engajamento do cliente.', match: /ado[cç][aã]o|engajamento/i },
   { key: 'consolidacao', name: 'Consolidação de Valor', macro: 1, goal: 'Evidenciar o valor entregue e fortalecer a relação.', match: /consolida/i },
   { key: 'expansao', name: 'Expansão', macro: 2, goal: 'Avaliar continuidade, renovação e oportunidades de crescimento.', match: /expans/i },

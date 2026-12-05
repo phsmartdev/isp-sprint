@@ -32,6 +32,13 @@ const KPI_ICON: Record<string, JSX.Element> = {
 const KPI_TONE: Record<string, string> = { contas: 'bg-primary-soft text-primary', saudaveis: 'bg-success-soft text-success', mrr: 'bg-primary-soft text-primary', risco: 'bg-danger-soft text-danger', renovacoes: 'bg-warning-soft text-[#9A4F08]', expansao: 'bg-success-soft text-success' };
 const kpiText = (k: Kpi) => k.value === null ? '—' : k.unit === '%' ? `${k.value}%` : k.unit === 'brl' || k.unit === 'brl_mes' ? fmtBRL(k.value) : k.value.toLocaleString('pt-BR');
 const healthTone = (h: number | null) => h === null ? 'bg-surface-2 text-muted' : h >= 75 ? 'bg-success-soft text-success' : h >= 50 ? 'bg-warning-soft text-[#9A4F08]' : 'bg-danger-soft text-danger';
+/** Macro etapas do playbook de CS: cada etapa do funil pertence a uma (rótulo e prazo de referência no topo da coluna). */
+const MACRO_OF: Record<string, { name: string; ref: string; tone: string }> = (() => {
+  const on = { name: 'Onboarding', ref: '90 dias', tone: 'bg-primary-soft text-primary' };
+  const go = { name: 'Ongoing', ref: '180 dias', tone: 'bg-success-soft text-success' };
+  const ex = { name: 'Expansão', ref: '90 dias antes da renovação', tone: 'bg-warning-soft text-[#9A4F08]' };
+  return { analise_demanda: on, planejamento: on, entrega: on, acompanhamento_inicial: on, adocao_engajamento: go, consolidacao_valor: go, expansao: ex };
+})();
 const daysSince = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
 
 export function CsFunnelPage() {
@@ -94,7 +101,7 @@ export function CsFunnelPage() {
         <Link to="/quadro/sucesso_cliente" className="ml-auto inline-flex h-12 items-center gap-2 border border-line-strong bg-surface px-4 font-semibold text-ink hover:bg-surface-2"><FileSignature className="h-5 w-5" />Quadro de tarefas</Link>
       </div>
       {f.isError ? <ErrorState error={f.error} onRetry={() => f.refetch()} /> : f.isLoading ? <LoadingRows rows={6} /> : !f.data?.pipeline ? (
-        <EmptyState title="Funil ainda não criado" description="O funil nasce quando a primeira conta entra no Sucesso do Cliente (contrato validado ou acionamento pelo Comercial)." />
+        <EmptyState title="Funil inativo" description="A jornada Sucesso do Cliente está inativa. Reative em Configurações → Jornadas." />
       ) : (
         <div className="scroll-thin flex gap-3 overflow-x-auto pb-3" aria-label="Funil do Sucesso do Cliente">
           {f.data.stages.map((st) => {
@@ -106,6 +113,7 @@ export function CsFunnelPage() {
                 onDragOver={(e) => { if (dragging) { e.preventDefault(); setOver(st.key); } }} onDragLeave={() => setOver((o) => (o === st.key ? null : o))}
                 onDrop={(e) => { e.preventDefault(); setOver(null); const card = f.data!.cards.find((c) => c.id === dragging); setDragging(null); if (card && card.stage !== st.key) move.mutate({ card, to: st.key }); }}>
                 <header className="border-b-4 bg-surface px-3 py-2" style={{ borderColor: st.color ?? '#2F5986' }}>
+                  {MACRO_OF[st.key] && <p className={clsx('mb-1 inline-block px-1.5 text-2xs font-semibold', MACRO_OF[st.key]!.tone)} title={`Referência do playbook: ${MACRO_OF[st.key]!.ref}`}>{MACRO_OF[st.key]!.name} · {MACRO_OF[st.key]!.ref}</p>}
                   <p className="flex items-center justify-between gap-2 text-sm font-bold text-ink">{st.name}<span className="num bg-ink px-1.5 text-xs text-white">{cards.length}</span></p>
                   <p className="num text-xs text-muted">{fmtBRL(mrr)}/mês</p>
                 </header>
