@@ -6,7 +6,7 @@ const leaves: NavLeaf[] = NAV.flatMap((n) => ('children' in n ? n.children : [n]
 const featuresOf = (l: NavLeaf): FeatureKey[] => (!l.feature ? [] : typeof l.feature === 'string' ? [l.feature] : [...l.feature]);
 
 /** Itens da fundação, que existem com qualquer combinação de módulos ligados. */
-const FUNDACAO = ['/', '/dados-planejados', '/jornadas', '/times/organograma', '/integracao-ia', '/settings'];
+const FUNDACAO = ['/', '/dados-planejados', '/times/organograma', '/integracao-ia', '/settings'];
 
 describe('menu e liberação de módulos', () => {
   it('todo item de módulo de negócio declara a funcionalidade que o libera', () => {
