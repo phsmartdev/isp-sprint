@@ -19,6 +19,7 @@ import { decryptSecret, sendAlert } from './email';
 import { publicLink } from './alerts';
 import { integrationRow } from './integrations';
 import { sendZapiText, waPhone } from './whatsapp';
+import { waTemplateOn } from './waTemplateOn';
 import { contractCommOf } from './contracts';
 
 export async function notifyRulesOf(db: DbOrTx, tenantId: string): Promise<NotifyRules> {
@@ -123,7 +124,9 @@ export async function notifyTask(db: DbOrTx, config: Config, taskId: string, eve
     const rules = await notifyRulesOf(db, task.tenantId);
     // canais deste evento para os usuários (Configurações → Contratos → Comunicação); atores externos seguem o cadastro deles
     const allowed = (await contractCommOf(db, task.tenantId))[`tarefa_${event}` as const] ?? [];
-    const userChannels = allowed.filter((c): c is 'email' | 'whatsapp' => c === 'email' || c === 'whatsapp');
+    // com o modelo por nível ligado, o WhatsApp dos usuários sai pelo escalonamento (atores externos seguem aqui)
+    const waByTemplate = await waTemplateOn(db, task.tenantId, 'contrato_atividade');
+    const userChannels = allowed.filter((c): c is 'email' | 'whatsapp' => c === 'email' || (c === 'whatsapp' && !waByTemplate));
     let recipients: Recipient[];
     if (event === 'escalada') recipients = opts.escalationRole ? await holdersOf(db, task.tenantId, [opts.escalationRole], null) : [];
     else recipients = await recipientsFor(db, task, opts.letters ?? rules.events[event]);

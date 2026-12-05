@@ -8,6 +8,7 @@ import { ALERT_LABELS, addDays, daysBetween, dueAlerts, fillSubject, reportKinds
 import { publicLink } from './alerts';
 import { zapiCfg } from './contractNotify';
 import { sendZapiText, waPhone } from './whatsapp';
+import { waTemplateOn } from './waTemplateOn';
 import type { Config } from '../config';
 import { brl as brlOf } from './email';
 import type { DbOrTx } from '../db/client';
@@ -230,7 +231,7 @@ async function deliver(db: DbOrTx, config: Config, c: ContractRow, a: DueAlert, 
       body: `Contrato ${o.number} · ${o.detail}`.slice(0, 300), link: `/contracts/${c.id}`, dedupeKey: `ct:${c.id}:${a.kind}:${a.cycleKey}`,
     }))).onConflictDoNothing();
   }
-  if (o.ch.has('whatsapp')) {
+  if (o.ch.has('whatsapp') && !(await waTemplateOn(db, c.tenantId, 'contrato_alerta'))) {
     const zapi = await zapiCfg(db, c.tenantId);
     for (const p of people) {
       const to = waPhone(p.phone);

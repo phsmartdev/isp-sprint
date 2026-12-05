@@ -20,6 +20,7 @@ import { decryptSecret, sendAlert, smtpConfig } from '../services/email';
 import { integrationRow, logEvent } from '../services/integrations';
 import { publicLink } from '../services/alerts';
 import { sendZapiText, waPhone } from '../services/whatsapp';
+import { waTemplateOn } from '../services/waTemplateOn';
 import { level, ownerScope } from '../services/scope';
 import { chatOf } from '../services/negotiation';
 import { loadOpportunity } from '../services/opportunities';
@@ -62,7 +63,7 @@ const postSystem = (db: DbOrTx, tenantId: string, oppId: string, body: string, r
   db.insert(s.negotiationMessages).values({ tenantId, opportunityId: oppId, kind: 'sistema', body: body.slice(0, 4000), requestId, authorId });
 
 /** Usuários ativos com alçada para decidir (menos quem pediu). */
-async function approversFor(db: DbOrTx, tenantId: string, required: ApprovalLevel, exceptId: string) {
+export async function approversFor(db: DbOrTx, tenantId: string, required: ApprovalLevel, exceptId: string) {
   const rows = await db.select({ id: s.users.id, name: s.users.name, email: s.users.email, phone: s.users.phone, sectors: sql<string[]>`case when ${s.users.sectorViewer} then '{}'::text[] else ${s.users.sectors} end`, sectorRole: s.users.sectorRole, role: s.roles.key }).from(s.users).leftJoin(s.userRoles, eq(s.userRoles.userId, s.users.id)).leftJoin(s.roles, eq(s.roles.id, s.userRoles.roleId)).where(and(eq(s.users.tenantId, tenantId), eq(s.users.active, true)));
   const byUser = new Map<string, { id: string; name: string; email: string; phone: string | null; sectors: string[]; profiles: string[] }>();
   for (const r of rows) {
@@ -87,7 +88,9 @@ async function notify(app: FastifyInstance, tenantId: string, oppId: string, req
       report.push(r && 'ok' in r && r.ok ? `E-mail para ${u.name}.` : `E-mail para ${u.name} falhou.`);
     }
   }
-  if (st.notifyWhatsapp) {
+  const waByTemplate = st.notifyWhatsapp && await waTemplateOn(app.db, tenantId, 'aprovacao');
+  if (waByTemplate) report.push('WhatsApp pelos modelos por nível (Configurações → Modelos de WhatsApp).');
+  else if (st.notifyWhatsapp) {
     const z = await integrationRow(app.db, tenantId, 'zapi');
     const tok = z.secrets.instanceToken ? decryptSecret(z.secrets.instanceToken) : null;
     if (!z.enabled || !z.config.instanceId || !tok) report.push('WhatsApp não enviado: Z-API não configurada.');

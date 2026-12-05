@@ -136,6 +136,7 @@ import { sprintRoutes } from './routes/sprint';
 import { settingsRoutes } from './routes/settings';
 import { businessRoutes } from './routes/business';
 import { objectJourneyRoutes } from './routes/objectJourneys';
+import { waTemplateRoutes } from './routes/waTemplates';
 import { drainObjectEvents, registerObjectJourneyDrainer, scheduleObjectDrain } from './services/objectJourneys';
 
 export const API_PREFIX = '/api/v1';
@@ -259,6 +260,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...settingsRoutes,
     ...businessRoutes,
     ...objectJourneyRoutes,
+    ...waTemplateRoutes,
     ...homeRoutes,
     ...leadRoutes,
     ...opportunityRoutes,
