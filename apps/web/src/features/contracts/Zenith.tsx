@@ -1,15 +1,18 @@
 /**
  * Zenith no contrato: campos do cadastro Zenith (o que o CRM não tinha, obrigatórios) e o espelho das telas do Zenith
- * com a origem de cada valor e as pendências. O envio aguarda a API do Zenith.
+ * com a origem de cada valor e as pendências, e o envio (ou atualização) pela API do Zenith com o histórico.
  */
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CheckCircle2, CircleAlert } from 'lucide-react';
+import { CheckCircle2, CircleAlert, Send } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { ZENITH_MODALITIES, ZENITH_MODALITY_HINTS, ZENITH_MODALITY_LABELS, ZENITH_NO_SLA, slaDefined, type ZenithContact, type ZenithContract, type ZenithField, type ZenithLists } from '@isp/domain';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
+import { fmtDateTime } from '../../lib/format';
+import { useToast } from '../../components/ui/overlay';
 import { useLookups } from '../../lib/hooks';
-import { ErrorState, FormField, Input, LoadingRows, Notice, Select } from '../../components/ui/primitives';
+import { Button, Chip, ErrorState, FormField, Input, LoadingRows, Notice, Select } from '../../components/ui/primitives';
 
 /** Informação abaixo de cada campo que só existe por causa do Zenith. */
 const ZEN = 'Cadastro Zenith';
@@ -111,16 +114,38 @@ export function ZenithFieldset({ z, set }: { z: ZenithContract; set: (z: ZenithC
 
 const GROUPS: [ZenithField['group'], string][] = [['cliente', 'Novo cliente'], ['contrato', 'Modelagem do contrato'], ['sla', 'Diretriz de SLA'], ['contatos', 'Contatos']];
 
-/** Aba do contrato: o que vai para cada campo do Zenith e de onde vem. */
+type Sync = { id: string; status: 'ok' | 'erro'; action: string | null; message: string; zenithClienteId: number | null; zenithContratoId: number | null; createdAt: string; actorName: string | null };
+type Mirror = { fields: ZenithField[]; missing: string[]; ready: boolean; sending: 'pronto' | 'desligado'; number?: string | null; link: Sync | null; history: Sync[]; notSent: string[] };
+
+/** Aba do contrato: o que vai para cada campo do Zenith, de onde vem, e o envio. */
 export function ZenithPanel({ contractId }: { contractId: string }) {
-  const q = useQuery({ queryKey: ['contracts', contractId, 'zenith'], queryFn: () => api<{ fields: ZenithField[]; missing: string[]; ready: boolean }>(`/contracts/${contractId}/zenith`) });
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ['contracts', contractId, 'zenith'], queryFn: () => api<Mirror>(`/contracts/${contractId}/zenith`) });
+  const send = useMutation({
+    mutationFn: () => api<{ ok: boolean; message: string }>(`/contracts/${contractId}/zenith/send`, { method: 'POST' }),
+    onSuccess: (r) => { toast({ tone: r.ok ? 'success' : 'error', message: r.message }); qc.invalidateQueries({ queryKey: ['contracts', contractId] }); },
+    onError: (e) => toast({ tone: 'error', message: e instanceof ApiError ? e.problem.detail ?? e.message : (e as Error).message }),
+  });
   if (q.isLoading) return <LoadingRows rows={6} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const d = q.data!;
+  const last = d.history[0];
   return (
     <div className="space-y-5">
-      {d.ready ? <Notice tone="info">Todos os campos do Zenith estão preenchidos. O envio automático começa quando a API do Zenith for conectada em Integrações.</Notice>
-        : <Notice tone="warning">Falta para o Zenith: {d.missing.join(', ')}.</Notice>}
+      <section className="card flex flex-wrap items-center gap-3 p-4" aria-label="Envio ao Zenith">
+        <div className="min-w-0 flex-1">
+          <p className="font-bold text-ink">{d.link ? `No Zenith · contrato ${d.number ?? ''}` : 'Ainda não enviado ao Zenith'}</p>
+          <p className="text-sm text-muted">
+            {d.link ? `Último envio com sucesso em ${fmtDateTime(d.link.createdAt)}${d.link.actorName ? ` por ${d.link.actorName}` : ''}. Mudou algo aqui? Envie de novo para atualizar.`
+              : d.sending === 'desligado' ? <>A integração está desligada ou incompleta. Configure em <Link className="text-primary underline" to="/settings/integrations">Configurações → Integrações → Zenith</Link>.</>
+                : d.ready ? 'Tudo preenchido: o envio cria (ou encontra) o cliente pelo CNPJ e o contrato pelo número.' : 'Complete as pendências abaixo para liberar o envio.'}
+          </p>
+          {last?.status === 'erro' && <p className="mt-1 text-sm font-semibold text-danger">Último envio falhou: {last.message}</p>}
+        </div>
+        <Button variant="primary" icon={<Send className="h-4 w-4" />} loading={send.isPending} disabled={!d.ready || d.sending !== 'pronto'} onClick={() => send.mutate()}>{d.link ? 'Atualizar no Zenith' : 'Enviar ao Zenith'}</Button>
+      </section>
+      {!d.ready && <Notice tone="warning">Falta para o Zenith: {d.missing.join(', ')}.</Notice>}
       {GROUPS.map(([g, title]) => {
         const rows = d.fields.filter((f) => f.group === g);
         return (
@@ -139,6 +164,19 @@ export function ZenithPanel({ contractId }: { contractId: string }) {
           </section>
         );
       })}
+      {d.notSent.length > 0 && <Notice tone="info">A API do Zenith não recebe: {d.notSent.join('; ')}. Esses dados ficam registrados aqui no RevOps.</Notice>}
+      {d.history.length > 0 && (
+        <section aria-label="Histórico de envios">
+          <h2 className="mb-2 font-bold text-ink">Histórico de envios</h2>
+          <ul className="divide-y divide-line border border-line">{d.history.map((h) => (
+            <li key={h.id} className="flex flex-wrap items-start gap-2 px-3 py-2 text-sm">
+              <Chip tone={h.status === 'ok' ? 'green' : 'red'}>{h.status === 'ok' ? (h.action === 'criado' ? 'Criado' : h.action === 'vinculado' ? 'Vinculado' : 'Atualizado') : 'Erro'}</Chip>
+              <span className="min-w-0 flex-1 text-text">{h.message}</span>
+              <span className="text-xs text-muted">{fmtDateTime(h.createdAt)}{h.actorName ? ` · ${h.actorName}` : ''}</span>
+            </li>
+          ))}</ul>
+        </section>
+      )}
     </div>
   );
 }

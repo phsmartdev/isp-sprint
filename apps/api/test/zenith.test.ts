@@ -39,7 +39,7 @@ describe('Zenith', () => {
     const id = ok(await carlos.post('/contracts', { opportunityId: won, billingType: 'recorrente', commercialOwnerId: lucas.me.user.id, version: { ...version, serviceType: 'telecom', zenith: { ...zenith, availabilityPct: 99.5, packetLossPct: 3 } } }), 201).json().id;
     let m = ok(await carlos.get(`/contracts/${id}/zenith`)).json();
     expect(m.ready).toBe(false);
-    expect(m.sending).toBe('aguardando_api');
+    expect(['desligado', 'pronto']).toContain(m.sending);
     // faltam no CRM: CNPJ e IPC da conta; SLA definido exige disponibilidade e perda de pacotes cadastradas
     expect(m.missing).toEqual(['CNPJ', 'ICP (Ideal Customer Profile)']);
     expect(m.fields.find((f: { label: string }) => f.label === 'Número do contrato')).toMatchObject({ value: `ZEN-${stamp}`, source: 'crm' });

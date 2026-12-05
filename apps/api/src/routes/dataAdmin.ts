@@ -126,7 +126,7 @@ export const dataAdminRoutes = [
           await tx.delete(s.contractAlerts).where(sc(s.contractAlerts));
           await tx.delete(s.contractLedger).where(sc(s.contractLedger));
           // controle de empenhos (depende de contratos, oportunidades e NEs)
-          for (const tbl of [s.importDrafts, s.contractOpportunityLines, s.contractAdjustmentRetros, s.contractLinePrices, s.contractMeasurementItems, s.contractMeasurements, s.contractAdjustments, s.contractCommitmentMoves, s.contractCommitmentItems, s.contractLineMoves]) await tx.delete(tbl).where(sc(tbl));
+          for (const tbl of [s.zenithSyncs, s.importDrafts, s.contractOpportunityLines, s.contractAdjustmentRetros, s.contractLinePrices, s.contractMeasurementItems, s.contractMeasurements, s.contractAdjustments, s.contractCommitmentMoves, s.contractCommitmentItems, s.contractLineMoves]) await tx.delete(tbl).where(sc(tbl));
           await tx.delete(s.contractCommitments).where(sc(s.contractCommitments));
           for (const tbl of [s.contractSourceShares, s.contractRevenueSources, s.contractLines]) await tx.delete(tbl).where(sc(tbl));
           await tx.delete(s.contractAmendments).where(sc(s.contractAmendments));
