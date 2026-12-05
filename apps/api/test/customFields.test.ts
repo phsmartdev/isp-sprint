@@ -18,7 +18,7 @@ it('campos de cliente: define, valida, grava na ficha e entra no modelo de impor
   expect((await lucas.put('/admin/customer-fields', { fields: [] })).statusCode).toBe(403);
   expect((await lucas.get('/customer-fields')).json().items).toHaveLength(3);
 
-  const c = (await carlos.post('/contacts', { name: 'Cliente Campos Fictício', phone: '79 98888-1111', segment: 'residencial' })).json();
+  const c = (await carlos.post('/contacts', { name: 'Cliente Campos Fictício', phone: '79 98888-1111', segment: 'empresarial' })).json();
   expect((await carlos.patch(`/contacts/${c.id}/custom`, { custom: { melhor_horario: 'Noite' } })).statusCode).toBe(422);
   expect((await carlos.patch(`/contacts/${c.id}/custom`, { custom: { inexistente: 'x' } })).statusCode).toBe(422);
   const ok = await carlos.patch(`/contacts/${c.id}/custom`, { custom: { melhor_horario: 'Tarde', qtd_de_pontos: 3 } });

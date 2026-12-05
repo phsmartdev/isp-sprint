@@ -1443,6 +1443,13 @@
       "when": 1796493433721,
       "tag": "0205_object_journeys",
       "breakpoints": true
+    },
+    {
+      "idx": 206,
+      "version": "7",
+      "when": 1796495288139,
+      "tag": "0206_remove_residencial",
+      "breakpoints": true
     }
   ]
 }

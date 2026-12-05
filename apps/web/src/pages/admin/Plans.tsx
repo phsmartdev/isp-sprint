@@ -45,7 +45,7 @@ export function AdminPlans() {
   /** Mesmo código em várias filiais/tipos de venda: o item usa o documento daquele código na filial da oportunidade. */
   const docCodes = [...new Map((docsQ.data?.items ?? []).filter((d) => d.active).map((d) => [d.code, d.name])).entries()];
   const [editing, setEditing] = useState<Plan | 'new' | null>(() => (new URLSearchParams(location.search).get('novo') ? 'new' : null));
-  const empty = { name: '', line: '', segment: 'residencial' as Segment, price: '', speed: '', invoice: '', doc: '', active: true, products: [] as ProductRow[] };
+  const empty = { name: '', line: '', segment: 'empresarial' as Segment, price: '', speed: '', invoice: '', doc: '', active: true, products: [] as ProductRow[] };
   const [form, setForm] = useState(empty);
   const open = (p: Plan | 'new') => {
     setEditing(p);

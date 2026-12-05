@@ -10,7 +10,7 @@ afterAll(async () => ctx.close());
 
 it('colega do time vê a negociação sem poder alterar; fora do time não vê; supervisão troca o responsável', async () => {
   const lk = ok(await ana.get('/meta/lookups')).json();
-  const o = ok(await ana.post('/opportunities', { newContact: { name: `Cliente Time Fictício ${Date.now().toString(36)}`, segment: 'residencial' }, planId: lk.plans[0].id }), 201).json();
+  const o = ok(await ana.post('/opportunities', { newContact: { name: `Cliente Time Fictício ${Date.now().toString(36)}`, segment: 'empresarial' }, planId: lk.plans[0].id }), 201).json();
   expect(o.ownerId).toBe(ana.me.user.id);
   const seen = ok(await lucas.get(`/opportunities/${o.id}`)).json();
   expect(seen.canEdit).toBe(false);

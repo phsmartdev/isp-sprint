@@ -28,7 +28,7 @@ const S = (key: string, label: string, type: FieldType, extra: Partial<TargetFie
 export const TARGET_FIELDS: Record<TargetEntity, TargetField[]> = {
   conta: [
     S('name', 'Nome / razão social', 'text', { required: true }), S('document', 'CPF/CNPJ', 'document'), S('phone', 'Telefone', 'phone'), S('email', 'E-mail', 'email'),
-    S('segment', 'Segmento', 'enum', { required: true, values: ['residencial', 'empresarial', 'governamental', 'institucional'] }),
+    S('segment', 'Segmento', 'enum', { required: true, values: ['empresarial', 'governamental', 'institucional'] }),
     S('nature', 'Natureza', 'enum', { values: ['publica', 'privada'] }), S('city', 'Cidade', 'text'), S('owner', 'Responsável pela carteira', 'ref', { ref: 'usuario' }),
   ],
   pessoa: [

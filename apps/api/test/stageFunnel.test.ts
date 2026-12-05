@@ -17,7 +17,7 @@ afterAll(async () => ctx.close());
 describe('tempo por etapa e conversão do funil', () => {
   it('soma as passagens (inclusive concluídas), e a coorte do período entra na conversão', async () => {
     const plan = (await lucas.get('/meta/lookups')).json().plans[0];
-    const o = ok(await lucas.post('/opportunities', { newContact: { name: 'Conta Funil Fictícia', segment: 'residencial' }, planId: plan.id }), 201).json();
+    const o = ok(await lucas.post('/opportunities', { newContact: { name: 'Conta Funil Fictícia', segment: 'empresarial' }, planId: plan.id }), 201).json();
     const first = ok(await lucas.get(`/opportunities/${o.id}/stage-times`)).json();
     expect(first.stages).toHaveLength(1);
     expect(first.stages[0]).toMatchObject({ visits: 1, current: true });

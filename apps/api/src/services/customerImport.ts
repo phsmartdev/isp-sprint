@@ -11,7 +11,7 @@ import { customerFieldList } from './customFields';
 export const IMPORT_COLUMNS = [
   ['codigo_cliente', 'Código do cliente no seu sistema (IXC). Repetido = atualiza.', '1001'],
   ['nome', 'Nome completo ou razão social (obrigatório)', 'Maria Exemplo da Silva'],
-  ['tipo', 'residencial, empresarial, governamental ou institucional', 'residencial'],
+  ['tipo', 'empresarial, governamental ou institucional', 'empresarial'],
   ['cpf_cnpj', 'Opcional', ''],
   ['telefone', 'Com DDD', '(79) 99999-0000'],
   ['email', '', 'maria@exemplo.com'],
@@ -120,7 +120,7 @@ export async function validateImport(db: DbOrTx, tenantId: string, csv: string) 
     if (/^exemplo\b/i.test(name)) return;
     const errs: string[] = [];
     if (name.length < 2) errs.push('nome obrigatório');
-    const seg = norm(get('tipo') || 'residencial');
+    const seg = norm(get('tipo') || 'empresarial');
     if (!(SEGMENTS as readonly string[]).includes(seg)) errs.push(`tipo "${get('tipo')}" inválido`);
     const life = norm(get('situacao') || 'ativo').replace(/\s+/g, '_');
     if (!(LIFE as readonly string[]).includes(life)) errs.push(`situação "${get('situacao')}" inválida`);

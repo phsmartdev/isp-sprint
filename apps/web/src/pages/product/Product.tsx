@@ -11,7 +11,7 @@ import { PageHeader } from '../../components/layout/PageHeader';
 import { FitText } from '../../components/ui/FitText';
 
 type Plan = { id: string; name: string; line: string | null; segment: string; priceCents: number; speedMbps: number | null; products: { name: string; qty: number; unitPriceCents: number }[]; active: boolean; sourceSystem: string };
-const SEG: Record<string, string> = { residencial: 'Residencial', empresarial: 'Empresarial', condominio: 'Condomínio', governo: 'Governo' };
+const SEG: Record<string, string> = { empresarial: 'Empresarial', condominio: 'Condomínio', governo: 'Governo' };
 
 export function ProductPage() {
   const { can } = useAuth();

@@ -47,7 +47,7 @@ describe('distribuir carteira', () => {
     expect(['small', 'middle', 'large']).toContain(c.strategic.tier);
     expect(typeof c.strategic.acvCents).toBe('number');
     const plan = (await lucas.get('/meta/lookups')).json().plans[0];
-    const o = ok(await lucas.post('/opportunities', { newContact: { name: `Prospect Tier ${Date.now()}`, segment: 'residencial' }, planId: plan.id }), 201).json();
+    const o = ok(await lucas.post('/opportunities', { newContact: { name: `Prospect Tier ${Date.now()}`, segment: 'empresarial' }, planId: plan.id }), 201).json();
     expect(ok(await carlos.get(`/contacts/${o.contactId}`)).json().strategic).toBeNull();
   });
 

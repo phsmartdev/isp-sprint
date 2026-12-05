@@ -137,7 +137,7 @@ export const abmRoutes = [
   defineRoute({
     method: 'POST', url: '/abm/new-account', summary: 'Nova organização para prospecção: confere duplicidades, cria a conta (cadastro único) e já a coloca no ABM', tag: 'Marketing', module: 'clientes',
     body: AbmFields.extend({
-      name: z.string().trim().min(3).max(200), nature: z.enum(['publica', 'privada']).nullable().default(null), segment: z.enum(['empresarial', 'governamental', 'institucional', 'residencial']).default('empresarial'),
+      name: z.string().trim().min(3).max(200), nature: z.enum(['publica', 'privada']).nullable().default(null), segment: z.enum(['empresarial', 'governamental', 'institucional']).default('empresarial'),
       city: z.string().trim().max(120).nullable().default(null), document: z.string().trim().max(30).nullable().default(null), reason: z.string().trim().min(5).max(1000),
       /** duplicidades vistas e descartadas por quem cadastra (com justificativa) */
       ignoreDuplicates: z.object({ ids: z.array(z.string().uuid()).max(20), justification: z.string().trim().min(10).max(500) }).optional(),

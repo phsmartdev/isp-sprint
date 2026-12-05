@@ -101,8 +101,8 @@ export function NewOpportunityPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const dq = useDebounced(search.trim(), 250);
   const hits = useQuery({ queryKey: ['contacts', dq], enabled: mode === 'existente' && dq.length >= 2, queryFn: () => api<{ items: ContactHit[] }>(`/contacts${qs({ q: dq })}`) });
-  const seg = mode === 'existente' ? contact?.segment ?? 'residencial' : segment;
-  // abertura por tipo de venda: só as jornadas de tipo de venda (a residencial saiu da abertura em 23/10)
+  const seg = mode === 'existente' ? contact?.segment ?? 'empresarial' : segment;
+  // abertura por tipo de venda: só as jornadas de tipo de venda
   // tipo de venda é opção do formulário; o funil é o de vendas Corporativo (pedido do Paulo, 23/10)
   const journey = (lookups.data?.pipelines ?? []).find((p) => p.key === 'empresarial' && p.allowed);
   const kindFields = (journey?.fields ?? []).filter((f) => !f.saleKinds?.length || (!!saleKind && f.saleKinds.includes(saleKind)));
@@ -111,7 +111,7 @@ export function NewOpportunityPage() {
     if (path.startsWith('deliveryAddresses.')) return `Endereço ${Number(path.split('.')[1]) + 2} de entrega`;
     return ({ title: 'Nome do deal', installCep: 'CEP de entrega', installStreet: 'Logradouro de entrega', installNumber: 'Número de entrega', installDistrict: 'Bairro de entrega', installCity: 'Cidade de entrega', 'newContact.name': 'Nome do cliente', 'newContact.document': 'CNPJ', 'newContact.phone': 'Telefone', 'newContact.email': 'E-mail', 'newContact.address.postalCode': 'CEP do cliente', contactId: 'Cliente', branchId: 'Filial', saleKind: 'Tipo de venda', stage: 'Etapa' } as Record<string, string>)[path] ?? path;
   };
-  const plans = (lookups.data?.plans ?? []).filter((p) => p.segment === seg || (seg !== 'residencial' && p.segment !== 'residencial'));
+  const plans = lookups.data?.plans ?? [];
   const assign = level('oportunidades') !== 'proprio';
 
   const isBase = mode === 'existente' && !!contact?.lifecycle && contact.lifecycle !== 'prospect';
@@ -697,7 +697,7 @@ export function OpportunityWorkspacePage() {
   const editable = !isClosed(opp.stage) && !readOnly;
   const set = <K extends keyof Fields>(k: K, v: Fields[K]) => a.setFields((x) => (x ? { ...x, [k]: v } : x));
   const running = editable && !!opp.sprintStartedAt && Date.now() - new Date(opp.sprintStartedAt).getTime() < 12 * 3_600_000;
-  const plans = (lookups.data?.plans ?? []).filter((p) => p.segment === opp.contactSegment || p.id === f.planId || (opp.contactSegment !== 'residencial' && p.segment !== 'residencial'));
+  const plans = lookups.data?.plans ?? [];
   const selectedPlan = lookups.data?.plans.find((p) => p.id === f.planId);
   const pipeline = lookups.data?.pipelines.find((p) => p.id === opp.pipelineId);
   const stages = pipeline?.stages ?? [];

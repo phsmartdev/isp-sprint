@@ -78,7 +78,7 @@ describe('telas de configuração (gerência)', () => {
   });
 
   it('plano com velocidade e canal de entrada', async () => {
-    const pl = await carlos.post('/admin/plans', { name: 'Plano E2E', line: null, segment: 'residencial', priceCents: 1, speedMbps: 300, invoiceServiceName: 'SCM - Internet 300M', products: [{ name: 'Internet 300M', qty: 1, unitPriceCents: 7990, commissionAtiva: { kind: 'percent', value: 5000 }, commissionReceptiva: { kind: 'fixo', value: 1000 } }, { name: 'Ponto extra', qty: 2, unitPriceCents: 1000, commissionAtiva: null, commissionReceptiva: null }], active: true });
+    const pl = await carlos.post('/admin/plans', { name: 'Plano E2E', line: null, segment: 'empresarial', priceCents: 1, speedMbps: 300, invoiceServiceName: 'SCM - Internet 300M', products: [{ name: 'Internet 300M', qty: 1, unitPriceCents: 7990, commissionAtiva: { kind: 'percent', value: 5000 }, commissionReceptiva: { kind: 'fixo', value: 1000 } }, { name: 'Ponto extra', qty: 2, unitPriceCents: 1000, commissionAtiva: null, commissionReceptiva: null }], active: true });
     ok(pl, 201);
     expect(pl.json().priceCents).toBe(9990);
     ok(await carlos.post('/admin/sources', { name: 'Instagram E2E' }), 201);
@@ -90,7 +90,7 @@ describe('operação, integrações e cadastros', () => {
     const r = (await carlos.post('/admin/regions', { name: 'Região Portas' })).json();
     const c = (await carlos.post('/admin/condominiums', { regionId: r.id, name: 'Cond Portas', ctoPorts: 2, blocks: [], hasNetwork: true, active: true })).json();
     const plan = (await carlos.get('/meta/lookups')).json().plans[0];
-    const mk = (name: string) => carlos.post('/opportunities', { newContact: { name, segment: 'residencial' }, planId: plan.id, condominiumId: c.id });
+    const mk = (name: string) => carlos.post('/opportunities', { newContact: { name, segment: 'empresarial' }, planId: plan.id, condominiumId: c.id });
     const a = (await mk('Cliente Porta A')).json();
     const b = (await mk('Cliente Porta B')).json();
     let rep = (await carlos.get('/reports/ports')).json().items.find((x: { id: string }) => x.id === c.id);
@@ -101,14 +101,9 @@ describe('operação, integrações e cadastros', () => {
     expect(full.json().detail).toContain('sem portas livres');
     ok(await carlos.post(`/opportunities/${a.id}/transition`, { toStage: 'ganha', confirm: true, rowVersion: a.rowVersion }));
     ok(await carlos.post(`/opportunities/${b.id}/transition`, { toStage: 'perdida', confirm: true, lossReason: 'preco', rowVersion: b.rowVersion }));
-    // a automação "perdeu → Recuperação" cria uma cópia aberta no mesmo condomínio: ela mantém a reserva
+    // venda ocupa a porta; a perda libera a reserva
     rep = (await carlos.get('/reports/ports')).json().items.find((x: { id: string }) => x.id === c.id);
     expect(rep.used).toBe(1);
-    expect(rep.reserved).toBe(1);
-    const copy = rep.reservations[0];
-    const copyOpp = (await carlos.get(`/opportunities/${copy.opportunityId}`)).json();
-    ok(await carlos.patch(`/opportunities/${copyOpp.id}`, { condominiumId: null, rowVersion: copyOpp.rowVersion }));
-    rep = (await carlos.get('/reports/ports')).json().items.find((x: { id: string }) => x.id === c.id);
     expect(rep.reserved).toBe(0);
     expect(rep.clients[0].contactName).toBe('Cliente Porta A');
     const cc = (await mk('Cliente Porta C')).json();
@@ -168,7 +163,7 @@ describe('operação, integrações e cadastros', () => {
     expect((await carlos.post('/campaigns', { name: 'X', startsOn: '2026-10-10', endsOn: '2026-10-01' })).statusCode).toBe(422);
     ok(await carlos.post(`/campaigns/${id}/costs`, { spentOn: '2026-10-05', category: 'Mídia paga', description: 'Impulsionamento', amountCents: 50000 }), 201);
     const plan = (await carlos.get('/meta/lookups')).json().plans[0];
-    const o = (await carlos.post('/opportunities', { newContact: { name: 'Cliente Campanha', segment: 'residencial' }, planId: plan.id, campaignId: id })).json();
+    const o = (await carlos.post('/opportunities', { newContact: { name: 'Cliente Campanha', segment: 'empresarial' }, planId: plan.id, campaignId: id })).json();
     ok(await carlos.post(`/opportunities/${o.id}/transition`, { toStage: 'ganha', confirm: true, rowVersion: o.rowVersion }));
     const d = (await carlos.get(`/campaigns/${id}`)).json();
     expect(d.metrics.won).toBe(1);
@@ -212,10 +207,10 @@ describe('operação, integrações e cadastros', () => {
     expect(tpl.body).toContain('codigo_cliente;nome;tipo');
     const plan = (await carlos.get('/meta/lookups')).json().plans[0];
     const csv = ['codigo_cliente;nome;tipo;telefone;plano;situacao;data_inicio;data_cancelamento;motivo_cancelamento;bairro;cidade',
-      'EX1;EXEMPLO - apague esta linha;residencial;;;;;;;;',
-      `IMP-1;Cliente Importado Um;residencial;(79) 90000-0001;${plan.name};ativo;10/01/2025;;;Centro;Aracaju`,
-      `IMP-2;Cliente Importado Dois;residencial;;${plan.name};cancelado;10/01/2024;05/06/2025;Mudança;Atalaia;Aracaju`,
-      'IMP-3;;residencial;;Plano Que Não Existe;ativo;31/02/2025;;;;'].join('\n');
+      'EX1;EXEMPLO - apague esta linha;empresarial;;;;;;;;',
+      `IMP-1;Cliente Importado Um;empresarial;(79) 90000-0001;${plan.name};ativo;10/01/2025;;;Centro;Aracaju`,
+      `IMP-2;Cliente Importado Dois;empresarial;;${plan.name};cancelado;10/01/2024;05/06/2025;Mudança;Atalaia;Aracaju`,
+      'IMP-3;;empresarial;;Plano Que Não Existe;ativo;31/02/2025;;;;'].join('\n');
     const dry = (await carlos.post('/admin/customers/import', { csv, dryRun: true })).json();
     expect(dry.valid).toBe(2);
     expect(dry.errorCount).toBe(1);

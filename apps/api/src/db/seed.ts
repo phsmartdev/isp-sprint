@@ -124,20 +124,19 @@ export async function seedTenant(
   const planRows = await db
     .insert(s.plans)
     .values([
-      { tenantId: tenant.id, name: '350 Mega', speedMbps: 350, line: 'Yep Mais', segment: 'residencial', priceCents: 9990 },
-      { tenantId: tenant.id, name: '450 Mega', speedMbps: 450, line: 'Yep Mais', segment: 'residencial', priceCents: 11990 },
-      { tenantId: tenant.id, name: '500 Mega', speedMbps: 500, line: 'Yep Família', segment: 'residencial', priceCents: 13990 },
-      { tenantId: tenant.id, name: '800 Mega', speedMbps: 800, line: 'Yep Ultra', segment: 'residencial', priceCents: 16990 },
+      { tenantId: tenant.id, name: 'Fibra Empresa 350', speedMbps: 350, line: 'Empresas', segment: 'empresarial', priceCents: 9990 },
+      { tenantId: tenant.id, name: 'Fibra Empresa 450', speedMbps: 450, line: 'Empresas', segment: 'empresarial', priceCents: 11990 },
+      { tenantId: tenant.id, name: 'Fibra Empresa 500', speedMbps: 500, line: 'Empresas', segment: 'empresarial', priceCents: 13990 },
+      { tenantId: tenant.id, name: 'Fibra Empresa 800', speedMbps: 800, line: 'Empresas', segment: 'empresarial', priceCents: 16990 },
       { tenantId: tenant.id, name: 'Link Dedicado', speedMbps: 1000, line: 'Empresas', segment: 'empresarial', priceCents: 24990 },
       { tenantId: tenant.id, name: 'Solução Educ+', speedMbps: 600, line: 'Institucional', segment: 'institucional', priceCents: 49990 },
     ])
     .returning();
   const planWeights: [typeof planRows[number], number][] = [[planRows[0]!, 17], [planRows[1]!, 8], [planRows[2]!, 25], [planRows[3]!, 42], [planRows[4]!, 12], [planRows[5]!, 4]];
 
-  // jornadas vêm do modelo de instrução inicial (Residencial e Empresarial)
+  // jornadas vêm do modelo de instrução inicial (Corporativo e Recuperação)
   await getActiveInstruction(db, tenant.id);
   const pipes = await db.select().from(s.pipelines).where(eq(s.pipelines.tenantId, tenant.id));
-  const pipeRes = pipes.find((p) => p.key === 'residencial')!;
 
   // ---------- viabilidade (parâmetros fictícios de demonstração; a gerência ajusta em Configurações)
   await db.insert(s.viabilityDeductions).values([
@@ -182,8 +181,8 @@ export async function seedTenant(
   const pipeEmp = pipes.find((p) => p.key === 'empresarial')!;
   const EMP_STAGE: Record<string, string> = { qualificacao: 'diagnostico', cobertura: 'visita_tecnica', fechamento: 'negociacao' };
 
-  const makeContact = async (ownerId: string | null, segment?: 'residencial' | 'empresarial' | 'governamental' | 'institucional') => {
-    const seg = segment ?? (r() < 0.78 ? 'residencial' : 'empresarial');
+  const makeContact = async (ownerId: string | null, segment?: 'empresarial' | 'governamental' | 'institucional') => {
+    const seg = segment ?? (r() < 0.7 ? 'empresarial' : 'governamental');
     const name = seg === 'governamental' || seg === 'institucional' ? pick(ORGS) : `${pick(FIRST)} ${pick(LAST)}`;
     const digits = String(Math.floor(r() * 90_000_000) + 10_000_000);
     const [c] = await db
@@ -236,10 +235,9 @@ export async function seedTenant(
   for (let i = 0; i < opts.volume * 2; i++) {
     const ownerId = weighted(sellerWeights);
     const plan = weighted(planWeights);
-    const c = await makeContact(ownerId, plan.segment === 'institucional' ? 'institucional' : plan.segment === 'empresarial' ? (r() > 0.7 ? 'governamental' : 'empresarial') : 'residencial');
+    const c = await makeContact(ownerId, plan.segment === 'institucional' ? 'institucional' : r() > 0.7 ? 'governamental' : 'empresarial');
     const baseStage = weighted(stageW);
-    const business = c.segment !== 'residencial';
-    const stage = business ? (EMP_STAGE[baseStage] ?? baseStage) : baseStage;
+    const stage = EMP_STAGE[baseStage] ?? baseStage;
     const terminal = stage === 'ganha' || stage === 'perdida';
     const created = terminal ? at(-recentDay() - 3, 9 + Math.floor(r() * 8), Math.floor(r() * 60)) : at(-Math.floor(Math.pow(r(), 1.3) * 50), 8 + Math.floor(r() * 9), Math.floor(r() * 60));
     const changed = new Date(Math.min(now - 3_600_000, created.getTime() + (1 + r() * 12) * DAY));
@@ -249,13 +247,13 @@ export async function seedTenant(
         tenantId: tenant.id,
         contactId: c.id,
         ownerId,
-        title: `${plan.name} — ${c.segment === 'residencial' ? 'Internet residencial' : 'Internet corporativa'}`,
-        pipelineId: business ? pipeEmp.id : pipeRes.id,
+        title: `${plan.name} — Internet corporativa`,
+        pipelineId: pipeEmp.id,
         stage,
         saleType: r() < 0.45 ? 'ativa' : 'receptiva',
-        cableMeters: business ? 120 + Math.floor(r() * 380) : 20 + Math.floor(r() * 150),
-        activationFeeCents: business ? 15000 : r() < 0.3 ? 0 : 5000,
-        ...(business || r() > 0.88 ? { installStreet: 'Rua Fictícia', installNumber: String(10 + i), installCity: c.city } : (() => { const cd = pick(condoRows); return { condominiumId: cd.id, installBlock: pick(cd.blocks), installUnit: String(100 + Math.floor(r() * 20) * 10 + Math.floor(r() * 4)), installCep: cd.cep, installStreet: cd.street, installNumber: cd.number, installCity: cd.city }; })()),
+        cableMeters: 120 + Math.floor(r() * 380),
+        activationFeeCents: 15000,
+        ...(r() > 0.25 ? { installStreet: 'Rua Fictícia', installNumber: String(10 + i), installCity: c.city } : (() => { const cd = pick(condoRows); return { condominiumId: cd.id, installBlock: pick(cd.blocks), installUnit: String(100 + Math.floor(r() * 20) * 10 + Math.floor(r() * 4)), installCep: cd.cep, installStreet: cd.street, installNumber: cd.number, installCity: cd.city }; })()),
         planId: plan.id,
         reasons: [pick(['oferta', 'comparacao', 'nova_instalacao', 'satisfeito_aberto', 'problema'] as const)],
         channel: pick(CHANNELS),
@@ -304,7 +302,7 @@ export async function seedTenant(
   for (let i = 0; i < Math.round(opts.volume * 6.6); i++) {
     const ownerId = weighted(sellerWeights);
     const plan = weighted(planWeights);
-    const seg = plan.segment === 'institucional' ? 'institucional' : plan.segment === 'empresarial' ? (r() > 0.75 ? 'governamental' : 'empresarial') : 'residencial';
+    const seg = plan.segment === 'institucional' ? 'institucional' : r() > 0.75 ? 'governamental' : 'empresarial';
     const c = await makeContact(ownerId, seg);
     const start = at(-30 - Math.floor(r() * 600), 0);
     const anniversary = new Date(start);
@@ -323,7 +321,7 @@ export async function seedTenant(
         contractStart: iso(start),
         nextDueOn: iso(anniversary),
         contractEnd: life === 'cancelado' ? iso(new Date(start.getTime() + r() * (now - start.getTime()))) : null,
-        condominiumId: seg === 'residencial' && r() < 0.75 ? pick(condoRows).id : null,
+        condominiumId: r() < 0.25 ? pick(condoRows).id : null,
         cancelReason: life === 'cancelado' ? pick(['Mudança de endereço', 'Preço', 'Instabilidade na conexão', 'Foi para a concorrência', 'Atendimento', 'Questões financeiras']) : null,
         sourceSystem: 'seed_ficticio',
         externalId: ext,

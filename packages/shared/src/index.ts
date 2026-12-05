@@ -44,7 +44,7 @@ export const ContactCreate = z.object({
   name: trimmed(160).min(2, 'Informe ao menos 2 caracteres'),
   phone,
   email,
-  segment: z.enum(SEGMENTS).default('residencial'),
+  segment: z.enum(SEGMENTS).default('empresarial'),
   city: optText(80),
   ownerId: uuid.optional().nullable(),
   /** CNPJ (ou CPF) da conta nova; se já existir na empresa, a criação é recusada para não duplicar. */
@@ -73,7 +73,7 @@ export const LeadCreate = z.object({
   name: trimmed(160).min(2, 'Informe ao menos 2 caracteres'),
   phone,
   email,
-  segment: z.enum(SEGMENTS).default('residencial'),
+  segment: z.enum(SEGMENTS).default('empresarial'),
   /** natureza da conta do lead (pública ou privada); sem ela, governamental = pública */
   nature: z.enum(['publica', 'privada']).optional().nullable(),
   city: optText(80),
@@ -465,7 +465,7 @@ const optInt = z.number().int().min(0).max(10_000_000).optional().nullable();
 export const DeductionItem = z.object({
   id: uuid.optional(),
   name: z.string().trim().min(2).max(80),
-  /** per_plan: só parceiros; o valor vem do cadastro de cada plano residencial. */
+  /** per_plan: só parceiros; o valor vem do cadastro de cada plano. */
   kind: z.enum(['percent', 'fixed', 'per_plan']),
   percentBp: z.number().int().min(0).max(10_000).default(0),
   amountCents: cents.default(0),

@@ -217,7 +217,7 @@ export function CustomerDetailPage() {
             { key: 'evolucao', label: 'Evolução' },
             ...(feature('crm.conta_financeiro') ? [{ key: 'financeiro', label: 'Financeiro' }] : []),
             { key: 'atendimentos', label: 'Atendimentos/OS' },
-            ...(c.segment !== 'residencial' ? [{ key: 'stakeholders', label: 'Stakeholders' }, { key: 'relacoes', label: 'Contas relacionadas' }] : []),
+            { key: 'stakeholders', label: 'Stakeholders' }, { key: 'relacoes', label: 'Contas relacionadas' },
             ...(feature('crm.conta_brindes') ? [{ key: 'brindes', label: 'Brindes' }] : []),
             { key: 'apoio', label: 'Comentários e apoio' },
           ]} />

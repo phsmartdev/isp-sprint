@@ -555,7 +555,7 @@ export const giftComplianceRoutes = [
       name: z.string().trim().min(3).max(160), description: z.string().trim().max(2000).nullable().optional(), param: z.enum(RULE_PARAMS), controlType: z.enum(CONTROL_TYPES), approverLevel: z.enum(['gerencia', 'diretoria']).default('gerencia'),
       limitValue: z.number().int().min(0).nullable().optional(), windowDays: z.number().int().min(1).max(3650).nullable().optional(),
       allowedKitIds: z.array(uuid).max(100).default([]), allowedItemIds: z.array(uuid).max(200).default([]),
-      kinds: z.array(z.enum(CONCESSION_KINDS)).default([]), natures: z.array(z.enum(['publica', 'privada'])).default([]), segments: z.array(z.enum(['residencial', 'empresarial', 'governamental', 'institucional'])).default([]), purposes: z.array(z.enum(CONCESSION_PURPOSES)).default([]), kitCategories: z.array(z.enum(KIT_CATEGORIES)).default([]),
+      kinds: z.array(z.enum(CONCESSION_KINDS)).default([]), natures: z.array(z.enum(['publica', 'privada'])).default([]), segments: z.array(z.enum(['empresarial', 'governamental', 'institucional'])).default([]), purposes: z.array(z.enum(CONCESSION_PURPOSES)).default([]), kitCategories: z.array(z.enum(KIT_CATEGORIES)).default([]),
       validFrom: isoDate, validTo: isoDate.nullable().optional(), active: z.boolean().default(true), changeNote: z.string().trim().min(5, 'Registre o motivo da alteração').max(500),
     }),
     handler: async ({ app, auth, body, reply, req }) => {

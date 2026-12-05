@@ -110,7 +110,7 @@ describe('Gamificação colaborativa', () => {
 // ---------------------------------------------------------------- jornadas (mesmo arquivo: a regra é uma só, os testes não podem rodar em paralelo)
 const newOpp = async () => {
   const plan = (await carlos.get('/meta/lookups')).json().plans[0];
-  const c = ok(await lucas.post('/contacts', { name: `Cliente Jornada ${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, segment: 'residencial', phone: '79999990000' }), 201).json();
+  const c = ok(await lucas.post('/contacts', { name: `Cliente Jornada ${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`, segment: 'empresarial', phone: '79999990000' }), 201).json();
   return ok(await lucas.post('/opportunities', { contactId: c.id, planId: plan.id, cableMeters: 30, saleType: 'ativa', customerSuccess: false }), 201).json();
 };
 const tasksOf = async (oppId: string) => (await ctx.app.db.execute<{ id: string; title: string; score_component: string; row_version: number }>(sql`select id, title, score_component, row_version from activities where opportunity_id = ${oppId} and score_component is not null and deleted_at is null order by created_at`)).rows;
@@ -125,14 +125,14 @@ describe('Jornadas de pontuação', () => {
     const probe = await newOpp();
     const st = ok(await carlos.get('/times/gamificacao/settings')).json();
     const pipe = st.pipelines.find((p: { id: string }) => p.id === probe.pipelineId);
-    expect(pipe.stages.map((x: { key: string }) => x.key)).toContain('qualificacao');
+    expect(pipe.stages.map((x: { key: string }) => x.key)).toContain('diagnostico');
     const JK = `res_${Date.now().toString(36)}`;
-    const journeys = [{ key: JK, name: 'Jornada residencial', pipelineId: pipe.id, wonPoints: 36, components: [
+    const journeys = [{ key: JK, name: 'Jornada corporativa', pipelineId: pipe.id, wonPoints: 36, components: [
       { key: 'cadastro', name: 'Conferir cadastro', stageKey: null, points: 8, dueDays: 1 },
-      { key: 'qualificar', name: 'Qualificar necessidade', stageKey: 'qualificacao', points: 10, dueDays: 2 },
+      { key: 'qualificar', name: 'Qualificar necessidade', stageKey: 'diagnostico', points: 10, dueDays: 2 },
     ] }];
     expect((await carlos.post('/times/gamificacao/settings', { ...st.proposal.settings, journeys: [{ ...journeys[0], components: [{ ...journeys[0]!.components[1], stageKey: 'inexistente' }] }], note: 'teste' })).json().detail).toMatch(/etapa inexistente/);
-    const v = ok(await carlos.post('/times/gamificacao/settings', { ...st.proposal.settings, journeys, note: 'Jornada residencial' }), 201).json();
+    const v = ok(await carlos.post('/times/gamificacao/settings', { ...st.proposal.settings, journeys, note: 'Jornada corporativa' }), 201).json();
     // ainda proposta: nenhuma tarefa nasce
     const before = await newOpp();
     expect(await tasksOf(before.id)).toEqual([]);
@@ -144,7 +144,7 @@ describe('Jornadas de pontuação', () => {
     let ts = await tasksOf(o.id);
     expect(ts.map((t) => [t.title, t.score_component])).toEqual([['Conferir cadastro', `${JK}:cadastro`]]);
     const cur = ok(await lucas.get(`/opportunities/${o.id}`)).json();
-    ok(await lucas.post(`/opportunities/${o.id}/transition`, { toStage: 'qualificacao', rowVersion: cur.rowVersion }));
+    ok(await lucas.post(`/opportunities/${o.id}/transition`, { toStage: 'diagnostico', rowVersion: cur.rowVersion }));
     ts = await tasksOf(o.id);
     expect(ts.map((t) => t.score_component)).toEqual([`${JK}:cadastro`, `${JK}:qualificar`]);
     // voltar e entrar de novo não duplica
@@ -152,7 +152,7 @@ describe('Jornadas de pontuação', () => {
     await complete(lucas, ts[0]!.id);
     await complete(carlos, ts[1]!.id);
     let sc = ok(await lucas.get(`/opportunities/${o.id}/score`)).json();
-    expect(sc.journey).toMatchObject({ name: 'Jornada residencial', wonPoints: 36 });
+    expect(sc.journey).toMatchObject({ name: 'Jornada corporativa', wonPoints: 36 });
     expect(sc.components.map((c: { points: number; task: { done: boolean } }) => [c.points, c.task.done])).toEqual([[8, true], [10, true]]);
     // concluídas no prazo: +20% (8 → 9,6; 10 → 12)
     expect(sc.earned).toBeCloseTo(21.6, 5);

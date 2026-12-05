@@ -72,7 +72,7 @@ export const abm360Routes = [
   // ------------------------------------------------------------ dados da organização (cadastro único, com histórico)
   defineRoute({
     method: 'PATCH', url: '/abm/:id/organization', summary: 'Completa os dados da organização aos poucos (nome, CNPJ, natureza, segmento, cidade, contatos institucionais); CNPJ duplicado é recusado', tag: 'Marketing', module: 'clientes', params: IdParams,
-    body: z.object({ rowVersion: z.number().int(), name: z.string().trim().min(3).max(200).optional(), document: z.string().trim().max(30).nullable().optional(), nature: z.enum(['publica', 'privada']).nullable().optional(), segment: z.enum(['empresarial', 'governamental', 'institucional', 'residencial']).optional(), city: z.string().trim().max(120).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), email: z.string().trim().email().max(200).nullable().optional().or(z.literal('').transform(() => null)) }),
+    body: z.object({ rowVersion: z.number().int(), name: z.string().trim().min(3).max(200).optional(), document: z.string().trim().max(30).nullable().optional(), nature: z.enum(['publica', 'privada']).nullable().optional(), segment: z.enum(['empresarial', 'governamental', 'institucional']).optional(), city: z.string().trim().max(120).nullable().optional(), phone: z.string().trim().max(40).nullable().optional(), email: z.string().trim().email().max(200).nullable().optional().or(z.literal('').transform(() => null)) }),
     handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
       const a = await loadAbm(tx, auth, params.id);
       const [c] = await tx.select().from(s.contacts).where(eq(s.contacts.id, a.contactId)).limit(1).for('update');

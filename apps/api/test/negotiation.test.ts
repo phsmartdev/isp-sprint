@@ -15,7 +15,7 @@ beforeAll(async () => {
   setTransportFactory(() => ({ sendMail: async (m: { to: string; subject: string; text: string }) => { sent.push(m); return { messageId: `m${sent.length}` }; } }) as never);
   ok(await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: true }));
   const plan = (await lucas.get('/meta/lookups')).json().plans[0];
-  oppId = ok(await lucas.post('/opportunities', { newContact: { name: 'Cliente Chat Fictício', segment: 'residencial' }, planId: plan.id }), 201).json().id;
+  oppId = ok(await lucas.post('/opportunities', { newContact: { name: 'Cliente Chat Fictício', segment: 'empresarial' }, planId: plan.id }), 201).json().id;
 });
 afterAll(async () => {
   await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: false });

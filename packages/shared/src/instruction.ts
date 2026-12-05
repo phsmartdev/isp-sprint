@@ -14,7 +14,7 @@ import { z } from 'zod';
 
 export const INSTRUCTION_SCHEMA_ID = 'isp-sprint/instrucao@1';
 
-const SEGMENTS = ['residencial', 'empresarial', 'governamental', 'institucional'] as const;
+const SEGMENTS = ['empresarial', 'governamental', 'institucional'] as const;
 const slug = z.string().trim().regex(/^[a-z][a-z0-9_]{1,39}$/, 'Use letras minúsculas, números e _ (2 a 40 caracteres, começando por letra)');
 const text = (max: number) => z.string().trim().min(1, 'Não pode ficar vazio').max(max);
 const color = z.string().regex(/^#[0-9A-Fa-f]{6}$/, 'Cor no formato #RRGGBB').optional();
@@ -387,7 +387,7 @@ export const LEGACY_SALE_TYPE_JOURNEYS = SALE_TYPE_KEYS;
 
 const t = (assunto: string, corpo: string) => ({ assunto, corpo });
 
-/** Modelo inicial: jornada Residencial (funil Yepnet) e jornada Empresarial com visita técnica. */
+/** Modelo inicial: jornada Corporativa (padrão, com visita técnica) e Recuperação. */
 export function defaultInstruction(): Instruction {
   const fim = [
     { chave: 'ganha', nome: 'Venda fechada', tipo: 'ganha' as const, cor: '#22C55E', exige: { proposta: false, plano: true, proximaAcao: false, respostasObrigatorias: false }, perguntas: [], dicas: ['Venda fechada é ganho comercial; o contrato só conta depois da confirmação no IXC.'] },
@@ -400,46 +400,10 @@ export function defaultInstruction(): Instruction {
     descricao: 'Modelo inicial do RevOps',
     jornadas: [
       {
-        chave: 'residencial',
-        nome: 'Residencial',
-        descricao: 'Venda de internet para casa, decisão em uma conversa.',
-        padrao: true,
-        segmentos: ['residencial'],
-        membros: [],
-        campos: [
-          { chave: 'melhor_horario', rotulo: 'Melhor horário para contato', tipo: 'lista', opcoes: ['Manhã', 'Tarde', 'Noite'], obrigatorio: false, tiposVenda: [] },
-          { chave: 'provedor_atual', rotulo: 'Provedor atual', tipo: 'texto', opcoes: [], obrigatorio: false, tiposVenda: [] },
-        ],
-        automacoes: [
-          { nome: 'Perdida vai para Recuperação', ativo: true, gatilho: { tipo: 'perdida' }, acoes: [{ tipo: 'duplicar', jornada: 'recuperacao', etapa: null, responsavel: 'mesmo' }] },
-          { nome: 'Venda fechada: agendar instalação', ativo: true, gatilho: { tipo: 'ganha' }, acoes: [{ tipo: 'criar_tarefa', titulo: 'Agendar instalação com o cliente', tipoAtividade: 'ligacao', prazoDias: 1, responsavel: 'dono' }] },
-          { nome: 'Fechamento: conferir documentos', ativo: true, gatilho: { tipo: 'entrou_na_etapa', etapa: 'fechamento' }, acoes: [{ tipo: 'criar_tarefa', titulo: 'Conferir documentos para o contrato', tipoAtividade: 'tarefa', prazoDias: 0, responsavel: 'dono' }] },
-        ],
-        etapas: [
-          { chave: 'novo_lead', nome: 'Novo lead', tipo: 'aberta', cor: '#3B82F6', exige: none, perguntas: [
-            { id: 'motivo', texto: 'O que fez você procurar a gente hoje?', tipo: 'texto', obrigatoria: true, ajuda: 'Curiosidade e comparação também contam. Não presuma problema.' },
-            { id: 'quem_usa', texto: 'Quantas pessoas usam a internet em casa?', tipo: 'opcoes', opcoes: ['1', '2 a 3', '4 a 5', '6 ou mais'], obrigatoria: false },
-          ], dicas: ['Escute antes de oferecer plano.'] },
-          { chave: 'qualificacao', nome: 'Qualificação', tipo: 'aberta', cor: '#F59E0B', exige: none, perguntas: [
-            { id: 'uso_principal', texto: 'Para que vocês mais usam a internet?', tipo: 'opcoes', opcoes: ['Streaming', 'Jogos', 'Trabalho remoto', 'Estudo', 'Uso básico'], obrigatoria: true },
-            { id: 'provedor_atual', texto: 'Tem internet hoje? Com qual provedor?', tipo: 'texto', obrigatoria: false, ajuda: 'Registre só o que o cliente disser.' },
-            { id: 'fidelidade', texto: 'Tem fidelidade no contrato atual?', tipo: 'sim_nao', obrigatoria: false },
-          ], dicas: ['Anote o que o cliente valoriza: preço, estabilidade, atendimento.'] },
-          { chave: 'cobertura', nome: 'Cobertura', tipo: 'aberta', cor: '#8B5CF6', exige: { ...none, respostasObrigatorias: true }, perguntas: [
-            { id: 'endereco_confirmado', texto: 'Endereço de instalação confirmado?', tipo: 'sim_nao', obrigatoria: true },
-          ], dicas: ['Sem cobertura confirmada, não prometa plano nem data de instalação.'] },
-          { chave: 'proposta', nome: 'Proposta', tipo: 'aberta', cor: '#60A5FA', exige: { ...none, plano: true }, perguntas: [], dicas: ['Compare situação atual × proposta só com dados que o cliente informou.'] },
-          { chave: 'fechamento', nome: 'Fechamento', tipo: 'aberta', cor: '#4ADE80', exige: { ...none, proposta: true, plano: true, proximaAcao: true }, perguntas: [
-            { id: 'decisor', texto: 'Quem decide a contratação?', tipo: 'texto', obrigatoria: false },
-          ], dicas: ['Combine o próximo passo com data e hora.'] },
-          ...fim,
-        ],
-      },
-      {
         chave: 'empresarial',
         nome: 'Corporativo',
         descricao: 'Venda consultiva para empresas, governo e instituições, com visita técnica.',
-        padrao: false,
+        padrao: true,
         segmentos: ['empresarial', 'governamental', 'institucional'],
         membros: [],
         // CNPJ fica no cadastro da conta; os campos variam pelo tipo de venda

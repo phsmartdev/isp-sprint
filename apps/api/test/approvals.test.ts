@@ -30,7 +30,7 @@ describe('novo cliente', () => {
   let oppId: string;
   it('mostra potencial e viabilidade, sem histórico financeiro', async () => {
     const p = await plan();
-    oppId = ok(await lucas.post('/opportunities', { newContact: { name: 'Prospect Aprovação Fictício', phone: '(79) 97777-1111', segment: 'residencial' }, planId: p.id, cableMeters: 80, saleType: 'ativa' }), 201).json().id;
+    oppId = ok(await lucas.post('/opportunities', { newContact: { name: 'Prospect Aprovação Fictício', phone: '(79) 97777-1111', segment: 'empresarial' }, planId: p.id, cableMeters: 80, saleType: 'ativa' }), 201).json().id;
     const a = ok(await lucas.get(`/opportunities/${oppId}/approval`)).json();
     expect(a.kind.kind).toBe('novo');
     expect(a.intelligence).toBeNull();
@@ -178,7 +178,7 @@ describe('configurações e WhatsApp', () => {
     ok(await carlos.patch(`/admin/users/${users.find((u) => u.email === 'carlos@yepnet.test')!.id}`, { phone: '(79) 99999-0000' }));
 
     const p = await plan();
-    const o = ok(await lucas.post('/opportunities', { newContact: { name: 'Cliente WhatsApp Aprovação Fictício', segment: 'residencial' }, planId: p.id }), 201).json();
+    const o = ok(await lucas.post('/opportunities', { newContact: { name: 'Cliente WhatsApp Aprovação Fictício', segment: 'empresarial' }, planId: p.id }), 201).json();
     ok(await carlos.post(`/contacts/${o.contactId}/classification`, { classKey: 'Expansão' }), 201);
     const calls: { url: string; body: { phone: string; message: string } }[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => { calls.push({ url: String(url), body: JSON.parse(String(init!.body)) }); return new Response(JSON.stringify({ messageId: 'w1' }), { status: 200 }); });

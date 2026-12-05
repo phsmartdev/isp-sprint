@@ -8,7 +8,7 @@ beforeAll(async () => { ctx = await makeApp(); [carlos, lucas, rafael] = (await 
 afterAll(async () => ctx.close());
 
 it('conta criada por um consultor é lida por outro, que pode abrir oportunidade nela, mas não editar', async () => {
-  const c = (await lucas.post('/contacts', { name: 'Prefeitura Fictícia de Teste', phone: '79 98888-2222', segment: 'residencial' })).json();
+  const c = (await lucas.post('/contacts', { name: 'Prefeitura Fictícia de Teste', phone: '79 98888-2222', segment: 'empresarial' })).json();
   expect(c.id).toBeTruthy();
   expect((await rafael.get(`/contacts/${c.id}`)).statusCode).toBe(200);
   expect((await rafael.patch(`/contacts/${c.id}`, { name: 'Outro nome' })).statusCode).not.toBe(200);
@@ -28,7 +28,7 @@ it('conta criada por um consultor é lida por outro, que pode abrir oportunidade
 });
 
 it('conta sem vínculos: só o dono (no nível próprio) exclui; depois some da lista e não aceita oportunidade', async () => {
-  const c = (await lucas.post('/contacts', { name: 'Conta Descartável Fictícia', phone: '79 98888-3333', segment: 'residencial' })).json();
+  const c = (await lucas.post('/contacts', { name: 'Conta Descartável Fictícia', phone: '79 98888-3333', segment: 'empresarial' })).json();
   expect((await rafael.del(`/contacts/${c.id}`)).statusCode).not.toBe(200);
   expect((await lucas.del(`/contacts/${c.id}`)).statusCode).toBe(200);
   expect((await lucas.get(`/contacts/${c.id}`)).statusCode).toBe(404);

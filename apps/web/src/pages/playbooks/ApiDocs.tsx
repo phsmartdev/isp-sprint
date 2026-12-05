@@ -186,7 +186,7 @@ export function ApiDocsPage() {
             <H2 id="inserir">Inserir dados</H2>
             <div className="space-y-2">
               <h3 className="text-md font-bold text-ink">Criar um lead</h3>
-              <P>Cria o lead e o contato. Sem <C>ownerId</C>, o lead fica com o usuário de webservice e pode ser distribuído depois pela equipe. <C>segment</C>: residencial, empresarial, governamental ou institucional.</P>
+              <P>Cria o lead e o contato. Sem <C>ownerId</C>, o lead fica com o usuário de webservice e pode ser distribuído depois pela equipe. <C>segment</C>: empresarial, governamental ou institucional.</P>
               <Example method="POST" path="/leads" body={{ name: 'Prefeitura de Exemplo', phone: '79999990000', email: 'contato@exemplo.gov.br', segment: 'governamental', city: 'Aracaju', channel: 'site', notes: 'Pediu proposta de link dedicado' }} response={{ id: 'af6f5fa4-…', status: 'novo', name: 'Prefeitura de Exemplo', phone: '79999990000', segment: 'governamental', city: 'Aracaju', channel: 'site', contactId: '8a8a9834-…', ownerId: '1247e394-…', ownerName: 'Integração ERP', createdAt: '2026-11-14T17:55:46.378Z', rowVersion: 1, '…': '…' }} {...ex} />
             </div>
             <div className="space-y-2">

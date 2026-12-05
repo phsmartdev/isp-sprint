@@ -16,7 +16,7 @@ afterAll(async () => { await ctx.close(); });
 
 const newOpp = async (name: string) => {
   const p = (await lucas.get('/meta/lookups')).json().plans[0] as { id: string; priceCents: number };
-  const id = ok(await lucas.post('/opportunities', { newContact: { name, phone: '(79) 97777-2222', segment: 'residencial' }, planId: p.id, cableMeters: 80, saleType: 'ativa' }), 201).json().id as string;
+  const id = ok(await lucas.post('/opportunities', { newContact: { name, phone: '(79) 97777-2222', segment: 'empresarial' }, planId: p.id, cableMeters: 80, saleType: 'ativa' }), 201).json().id as string;
   return { id, price: p.priceCents };
 };
 

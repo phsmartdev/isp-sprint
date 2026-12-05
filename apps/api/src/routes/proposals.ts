@@ -23,7 +23,7 @@ const Field = z.object({
 const Variable = z.object({ key: z.string().regex(/^[a-z][a-z0-9_]{1,39}$/, 'Use letras minúsculas, números e _'), label: z.string().trim().min(2).max(60), type: z.enum(['texto', 'texto_longo', 'moeda']), default: z.string().max(2000).default('') });
 const TemplateBody = z.object({
   name: z.string().trim().min(2).max(80),
-  segments: z.array(z.enum(['residencial', 'empresarial', 'governamental', 'institucional'])).default([]),
+  segments: z.array(z.enum(['empresarial', 'governamental', 'institucional'])).default([]),
   fields: z.array(Field).max(80).default([]),
   variables: z.array(Variable).max(40).default([]),
   active: z.boolean().default(true),

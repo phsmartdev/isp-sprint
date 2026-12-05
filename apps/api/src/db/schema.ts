@@ -151,7 +151,7 @@ export const plans = pgTable(
     tenantId: tenantId(),
     name: text('name').notNull(),
     line: text('line'),
-    segment: text('segment').notNull().default('residencial'),
+    segment: text('segment').notNull().default('empresarial'),
     priceCents: integer('price_cents').notNull(),
     /** Banda do plano (Mbps), usada nas regras de caminho de entrega. */
     speedMbps: integer('speed_mbps'),
@@ -159,7 +159,7 @@ export const plans = pgTable(
     invoiceServiceName: text('invoice_service_name'),
     /** Documento fiscal padrão do produto (código, ex.: NFS-e); cada filial define os tributos do seu documento com esse código. */
     fiscalDocCode: text('fiscal_doc_code'),
-    /** Custo mensal de parceiros cobrados por plano (ex.: PlayHub), por id do parceiro, em centavos. Só residencial. */
+    /** Custo mensal de parceiros cobrados por plano (ex.: PlayHub), por id do parceiro, em centavos. */
     partnerCosts: jsonb('partner_costs').$type<Record<string, number>>().notNull().default({}),
     /** Produtos que compõem o plano: nome, quantidade, valor unitário e comissão por tipo de venda. */
     products: jsonb('products').$type<{ name: string; qty: number; unitPriceCents: number; commissionAtiva: { kind: 'percent' | 'fixo'; value: number } | null; commissionReceptiva: { kind: 'percent' | 'fixo'; value: number } | null }[]>().notNull().default([]),
@@ -323,7 +323,7 @@ export const contacts = pgTable(
     isProvisional: boolean('is_provisional').notNull().default(false),
     /** Responsável pela carteira: define o que o vendedor (nível Próprio) enxerga em Clientes. */
     ownerId: uuid('owner_id').references(() => users.id),
-    segment: text('segment').notNull().default('residencial'),
+    segment: text('segment').notNull().default('empresarial'),
     city: text('city'),
     /** natureza da organização (pública/privada); preenchida aos poucos, sem obrigar */
     nature: text('nature'),
@@ -337,7 +337,7 @@ export const contacts = pgTable(
     rowVersion: rowVersion(),
   },
   (t) => ({
-    segmentCk: check('contacts_segment_ck', inList('segment', ['residencial', 'empresarial', 'governamental', 'institucional'])),
+    segmentCk: check('contacts_segment_ck', inList('segment', ['empresarial', 'governamental', 'institucional'])),
     natureCk: check('contacts_nature_ck', sql`nature is null or nature in ('publica', 'privada')`),
     ownerIdx: index('contacts_tenant_owner_idx').on(t.tenantId, t.ownerId),
     tenantIdx: index('contacts_tenant_name_idx').on(t.tenantId, t.name),

@@ -22,7 +22,7 @@ afterAll(async () => ctx.close());
 
 const P = '?from=2026-01-01&to=2026-12-31';
 const newOpp = (c: Client, extra: Record<string, unknown> = {}) =>
-  c.post('/opportunities', { newContact: { name: 'Cliente Teste Fictício', phone: '(00) 91234-5678', segment: 'residencial' }, reasons: ['oferta'], channel: 'WhatsApp', ...extra });
+  c.post('/opportunities', { newContact: { name: 'Cliente Teste Fictício', phone: '(00) 91234-5678', segment: 'empresarial' }, reasons: ['oferta'], channel: 'WhatsApp', ...extra });
 const ids = (r: { json: () => { items: { id: string }[] } }) => new Set(r.json().items.map((x) => x.id));
 
 describe('autenticação', () => {
@@ -337,7 +337,7 @@ describe('oportunidade: criação, plano, edição concorrente e etapas', () => 
 
   it('pipeline traz só etapas abertas, com contagem e valor da carteira do usuário', async () => {
     const p = (await lucas.get('/pipeline')).json();
-    expect(p.stages.map((s: { key: string }) => s.key)).toEqual(['novo_lead', 'qualificacao', 'cobertura', 'proposta', 'fechamento']);
+    expect(p.stages.map((s: { key: string }) => s.key)).toEqual(['novo_lead', 'diagnostico', 'visita_tecnica', 'proposta', 'negociacao']);
     for (const st of p.stages) {
       expect(st.count).toBe(st.cards.length);
       expect(st.valueCents).toBe(st.cards.reduce((a: number, c: { valueCents: number | null }) => a + (c.valueCents ?? 0), 0));

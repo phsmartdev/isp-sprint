@@ -37,7 +37,7 @@ function LeadForm({ lead, onDone }: { lead?: Lead; onDone: () => void }) {
     name: lead?.name ?? '',
     phone: lead?.phone ?? '',
     email: lead?.email ?? '',
-    segment: (lead?.segment ?? 'residencial') as Segment,
+    segment: (lead?.segment ?? 'empresarial') as Segment,
     city: lead?.city ?? '',
     channel: lead?.channel ?? '',
     sourceId: lead?.sourceId ?? '',
