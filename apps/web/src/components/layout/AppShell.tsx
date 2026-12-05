@@ -22,39 +22,42 @@ import { GlobalSearch } from './GlobalSearch';
 import { AppErrorBoundary } from '../AppErrorBoundary';
 import { HeaderSelo } from '../../features/gamification/Gamification';
 
-type NavLeaf = {
-  to: string; label: string; icon?: ReactNode; module: Module; feature?: FeatureKey; badge?: 'approvals'; also?: string[];
+export type NavLeaf = {
+  to: string; label: string; icon?: ReactNode; module: Module;
+  /** funcionalidade(s) da liberação de módulos: com várias, basta uma ligada; desligada(s) = o item some do menu */ feature?: FeatureKey | readonly FeatureKey[]; badge?: 'approvals'; also?: string[];
   /** aba da Gestão de Contratos que o item abre (segue a permissão da aba por perfil) */ contractTab?: ContractTab;
   /** só para quem pode ver o organograma */ orgChart?: true;
 };
-type NavGroup = { key: string; label: string; icon: ReactNode; children: NavLeaf[] };
-type NavEntry = NavLeaf | NavGroup;
+export type NavGroup = { key: string; label: string; icon: ReactNode; children: NavLeaf[] };
+export type NavEntry = NavLeaf | NavGroup;
+/** Funcionalidade(s) do item ligada(s) na liberação de módulos: sem funcionalidade, vale só o módulo técnico; com várias, basta uma. */
+export const navFeatureOn = (f: NavLeaf['feature'], featureOn: (k: FeatureKey) => boolean) => !f || (typeof f === 'string' ? [f] : f).some((k) => featureOn(k));
 const ICON = 'h-[18px] w-[18px] shrink-0';
 /** Item do menu lateral: texto 14px numa linha, ícone fino; ativo = fundo sutil e filete na lateral (sem bloco cheio). */
 const NAV_ITEM = 'relative flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left text-sm font-medium leading-tight tracking-[0.005em] transition-colors [&>svg]:stroke-[1.75]';
 const NAV_ON = 'bg-white/[0.07] before:absolute before:inset-y-2 before:left-0 before:w-[2px] before:bg-lime';
 const isGroup = (n: NavEntry): n is NavGroup => 'children' in n;
 /** Menu na ordem combinada com o Paulo (21/10/2026). Grupos abrem e fecham; abrem sozinhos quando a página atual está dentro. */
-const NAV: NavEntry[] = [
+export const NAV: NavEntry[] = [
   { to: '/', label: 'Início', icon: <Home className={ICON} />, module: 'inicio' },
   { to: '/dados-planejados', label: 'Dados Planejados', icon: <Gauge className={ICON} />, module: 'inicio' },
   { key: 'comercial', label: 'Comercial', icon: <Briefcase className={ICON} />, children: [
-    { to: '/opportunities', label: 'Oportunidades', module: 'oportunidades' },
+    { to: '/opportunities', label: 'Oportunidades', module: 'oportunidades', feature: 'crm.oportunidades' },
     { to: '/customers', label: 'Contas', module: 'clientes', feature: 'crm.contas' },
-    { to: '/aprovacoes', label: 'Aprovações', module: 'oportunidades', badge: 'approvals' },
+    { to: '/aprovacoes', label: 'Aprovações', module: 'oportunidades', feature: 'crm.oportunidades', badge: 'approvals' },
     { to: '/activities', label: 'Atividades', module: 'atividades', feature: 'crm.atividades' },
     { to: '/quadro/comercial', label: 'Quadro de Tarefas', module: 'atividades', feature: 'crm.quadro_tarefas' },
-    { to: '/brindes?t=compliance', label: 'Solicitar brindes e apoios', module: 'oportunidades' },
+    { to: '/brindes?t=compliance', label: 'Solicitar brindes e apoios', module: 'oportunidades', feature: 'crm.oportunidades' },
   ] },
   { key: 'contratos', label: 'Gestão de Contratos', icon: <FileSignature className={ICON} />, children: [
-    { to: '/contracts?t=painel', label: 'Painel', module: 'contratos', contractTab: 'painel' },
-    { to: '/contracts?t=atencao', label: 'Central de atenção', module: 'contratos', contractTab: 'atencao' },
-    { to: '/contracts?t=lista', label: 'Lista de contratos', module: 'contratos', contractTab: 'lista' },
-    { to: '/contracts?t=funil', label: 'Funil', module: 'contratos', contractTab: 'funil' },
-    { to: '/contracts?t=atestados', label: 'Atestados', module: 'contratos', contractTab: 'atestados' },
+    { to: '/contracts?t=painel', label: 'Painel', module: 'contratos', contractTab: 'painel', feature: 'contratos.contratos' },
+    { to: '/contracts?t=atencao', label: 'Central de atenção', module: 'contratos', contractTab: 'atencao', feature: 'contratos.contratos' },
+    { to: '/contracts?t=lista', label: 'Lista de contratos', module: 'contratos', contractTab: 'lista', feature: 'contratos.contratos' },
+    { to: '/contracts?t=funil', label: 'Funil', module: 'contratos', contractTab: 'funil', feature: 'contratos.contratos' },
+    { to: '/contracts?t=atestados', label: 'Atestados', module: 'contratos', contractTab: 'atestados', feature: 'contratos.contratos' },
     { to: '/contracts?t=atas', label: 'Atas de Registro de Preço', module: 'contratos', contractTab: 'atas', feature: 'contratos.atas' },
-    { to: '/contracts?t=empenhos', label: 'Controle de Empenhos', module: 'contratos', contractTab: 'empenhos' },
-    { to: '/contracts?t=calendario', label: 'Calendário', module: 'contratos', contractTab: 'calendario' },
+    { to: '/contracts?t=empenhos', label: 'Controle de Empenhos', module: 'contratos', contractTab: 'empenhos', feature: 'contratos.contratos' },
+    { to: '/contracts?t=calendario', label: 'Calendário', module: 'contratos', contractTab: 'calendario', feature: 'contratos.contratos' },
     // Relatórios e Comunicações ficam dentro do Painel; tarefas de contratos ficam no Quadro do Comercial (mesmo time)
   ] },
   { to: '/pessoas', label: 'Pessoas & Gestão', icon: <UsersRound className={ICON} />, module: 'pessoas', feature: 'pessoas_cultura.experiencia' },
@@ -64,27 +67,27 @@ const NAV: NavEntry[] = [
     { to: '/sucesso/funil', label: 'Funil', module: 'clientes', feature: 'crm.sucesso_cliente' },
     { to: '/quadro/sucesso_cliente', label: 'Quadro de Tarefas', module: 'atividades', feature: 'crm.quadro_sucesso' },
   ] },
-  { to: '/email', label: 'E-mail', icon: <Mail className={ICON} />, module: 'email', also: ['/email/caixas'] },
+  { to: '/email', label: 'E-mail', icon: <Mail className={ICON} />, module: 'email', feature: 'crm.email', also: ['/email/caixas'] },
   { key: 'marketing', label: 'Marketing', icon: <Megaphone className={ICON} />, children: [
-    { to: '/leads', label: 'Leads', module: 'leads' },
+    { to: '/leads', label: 'Leads', module: 'leads', feature: 'marketing.leads' },
     { to: '/abm', label: 'ABM', module: 'clientes', feature: 'marketing.abm' },
     { to: '/marketing/quadro', label: 'Quadro de tarefas', module: 'campanhas', feature: 'marketing.quadro' },
-    { to: '/campaigns', label: 'Plays/Campanhas', module: 'campanhas' },
-    { to: '/brindes', label: 'Brindes', module: 'campanhas' },
+    { to: '/campaigns', label: 'Plays/Campanhas', module: 'campanhas', feature: 'marketing.campanhas' },
+    { to: '/brindes', label: 'Brindes', module: 'campanhas', feature: 'marketing.campanhas' },
   ] },
   { key: 'produto', label: 'Produto', icon: <Package className={ICON} />, children: [
     { to: '/produto', label: 'Catálogo', module: 'inicio', feature: 'produto.catalogo' },
     { to: '/quadro/produto', label: 'Quadro de Tarefas', module: 'atividades', feature: 'produto.quadro_tarefas' },
   ] },
   { key: 'times', label: 'Gestão de Times', icon: <Gauge className={ICON} />, children: [
-    { to: '/times', label: 'Painel', module: 'resultados' },
-    { to: '/times/metas', label: 'Metas e indicadores', module: 'desempenho' },
-    { to: '/times/acompanhamento', label: 'Acompanhamento', module: 'resultados' },
-    { to: '/times/pessoas', label: 'Pessoas', module: 'resultados' },
+    { to: '/times', label: 'Painel', module: 'resultados', feature: 'gestao_time.times' },
+    { to: '/times/metas', label: 'Metas e indicadores', module: 'desempenho', feature: 'gestao_time.desempenho' },
+    { to: '/times/acompanhamento', label: 'Acompanhamento', module: 'resultados', feature: 'gestao_time.times' },
+    { to: '/times/pessoas', label: 'Pessoas', module: 'resultados', feature: 'gestao_time.times' },
     { to: '/times/organograma', label: 'Organograma', module: 'inicio', orgChart: true },
   ] },
   { key: 'projetos', label: 'Projetos', icon: <FolderKanban className={ICON} />, children: [
-    { to: '/projetos', label: 'Projetos', module: 'projetos' },
+    { to: '/projetos', label: 'Projetos', module: 'projetos', feature: 'projetos.projetos' },
     { to: '/tarefas', label: 'Tarefas', module: 'atividades', feature: 'projetos.tarefas' },
   ] },
   { key: 'orcamento', label: 'Recursos e Orçamento', icon: <Wallet className={ICON} />, children: [
@@ -94,7 +97,7 @@ const NAV: NavEntry[] = [
     { to: '/orcamento/indicadores', label: 'Demonstrativo da governança', module: 'orcamento', feature: 'orcamento.planejamento' },
   ] },
   { to: '/reports', label: 'Relatórios', icon: <BarChart3 className={ICON} />, module: 'relatorios', feature: 'relatorios.comercial' },
-  { to: '/intelligence', label: 'Inteligência', icon: <Lightbulb className={ICON} />, module: 'inteligencia' },
+  { to: '/intelligence', label: 'Inteligência', icon: <Lightbulb className={ICON} />, module: 'inteligencia', feature: ['relatorios.comercial', 'relatorios.contratos'] },
   { to: '/integracao-ia', label: 'API e IA', icon: <Plug className={ICON} />, module: 'inicio' },
   { to: '/settings', label: 'Configuração', icon: <Settings className={ICON} />, module: 'configuracoes' },
 ];
@@ -148,7 +151,7 @@ function SettingsMenu({ onNavigate }: { onNavigate?: () => void }) {
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { can, feature, me } = useAuth();
   const contractTabs = useQuery({ queryKey: ['contracts', 'view'], enabled: can('contratos'), queryFn: () => api<{ tabs: ContractTab[] }>('/contracts/view'), staleTime: 60_000 }).data?.tabs;
-  const show = (n: NavLeaf) => can(n.module) && (!n.feature || feature(n.feature)) && (!n.contractTab || !contractTabs || contractTabs.includes(n.contractTab)) && (!n.orgChart || !!me?.orgChart);
+  const show = (n: NavLeaf) => can(n.module) && navFeatureOn(n.feature, feature) && (!n.contractTab || !contractTabs || contractTabs.includes(n.contractTab)) && (!n.orgChart || !!me?.orgChart);
   const loc = useLocation();
   // itens com ?t= (submenus de Contratos) comparam também a aba; "Contratos" vale para as demais abas e para as fichas
   const currentTab = new URLSearchParams(loc.search).get('t');
