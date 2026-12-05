@@ -95,9 +95,49 @@ describe('Zenith · envio pela API', () => {
     const m = ok(await carlos.get(`/contracts/${id}/zenith`)).json();
     expect(m.sending).toBe('pronto');
     expect(m.link).toMatchObject({ status: 'ok', zenithContratoId: r1.zenithContratoId });
-    expect(m.history.map((h: { status: string }) => h.status)).toEqual(['ok', 'ok', 'erro']);
+    // a edição já foi reenviada sozinha (automático) antes do envio manual
+    expect(m.history.map((h: { status: string }) => h.status)).toEqual(['ok', 'ok', 'ok', 'erro']);
     const tl = ok(await carlos.get(`/contracts/${id}/timeline`)).json();
     expect(JSON.stringify(tl)).toContain('no Zenith');
+  });
+
+  it('mudanças no contrato ou na conta são reenviadas sozinhas; sem mudança, não reenvia', async () => {
+    const before = zen.calls.filter((c) => c.method === 'PATCH' && c.path.startsWith('/api/contratos/')).length;
+    ok(await carlos.put(`/contracts/${id}`, { version: { zenith: { ...zenith, cdiUnits: 25 } } }));
+    const ct = [...zen.contratos.values()][0]!;
+    expect(ct.balances[0]).toEqual({ service_type: 'CDI', quantity: '25' });
+    let m = ok(await carlos.get(`/contracts/${id}/zenith`)).json();
+    expect(m.outdated).toBe(false);
+    expect(m.history[0].message).toMatch(/^Atualização automática/);
+    // nome da conta muda → cliente atualizado no Zenith
+    const contactId = (await carlos.get(`/contracts/${id}`)).json().contactId;
+    ok(await carlos.patch(`/contacts/${contactId}`, { name: 'Secretaria Renomeada' }));
+    expect([...zen.clientes.values()][0]!.nome).toBe('Secretaria Renomeada');
+    // rotina diária sem mudança: nada é reenviado
+    const n = zen.calls.length;
+    const { zenithDailySweep } = await import('../src/services/zenithSync');
+    const tenantId = (await ctx.db.execute(sql`select tenant_id from contracts where id = ${id}`) as unknown as { rows: { tenant_id: string }[] }).rows[0]!.tenant_id;
+    expect(await zenithDailySweep(ctx.db, tenantId)).toMatchObject({ sent: 0 });
+    expect(zen.calls.length).toBe(n);
+    // ICP muda por fora (Sucesso do Cliente) → a rotina diária reenvia
+    await ctx.db.execute(sql`insert into cs_assessments (tenant_id, contact_id, kind, data, score, level) values (${tenantId}, ${contactId}, 'ipc', '{}'::jsonb, 65, 'completa')`);
+    m = ok(await carlos.get(`/contracts/${id}/zenith`)).json();
+    expect(m.outdated).toBe(true);
+    expect(await zenithDailySweep(ctx.db, tenantId)).toMatchObject({ sent: 1 });
+    expect([...zen.clientes.values()][0]!.icp).toBe(65);
+    expect(zen.calls.filter((c) => c.method === 'PATCH' && c.path.startsWith('/api/contratos/')).length).toBeGreaterThan(before);
+  });
+
+  it('erro do Zenith fora do JSON aparece com o texto; número de outro cliente é avisado', async () => {
+    zen.contratos.clear();
+    zen.failNextContractPlain('numero_original inválido para o ano');
+    const r = ok(await carlos.post(`/contracts/${id}/zenith/send`)).json();
+    expect(r).toMatchObject({ ok: false, message: expect.stringContaining('numero_original inválido para o ano') });
+    const num = (ok(await carlos.get(`/contracts/${id}/zenith`)).json()).number;
+    zen.addContrato({ id: 999, numero_original: num, ano: 2026, alias: null, cliente: 4242, empresa_grupo: 1, saldo_ilimitado: true, is_rede_gerenciada: false, possui_ip_publico: false, balances: [] });
+    const r2 = ok(await carlos.post(`/contracts/${id}/zenith/send`)).json();
+    expect(r2).toMatchObject({ ok: false, message: expect.stringContaining('outro cliente') });
+    zen.contratos.clear();
   });
 
   it('contrato apagado no Zenith: o próximo envio encontra pelo número ou recria', async () => {

@@ -115,7 +115,7 @@ export function ZenithFieldset({ z, set }: { z: ZenithContract; set: (z: ZenithC
 const GROUPS: [ZenithField['group'], string][] = [['cliente', 'Novo cliente'], ['contrato', 'Modelagem do contrato'], ['sla', 'Diretriz de SLA'], ['contatos', 'Contatos']];
 
 type Sync = { id: string; status: 'ok' | 'erro'; action: string | null; message: string; zenithClienteId: number | null; zenithContratoId: number | null; createdAt: string; actorName: string | null };
-type Mirror = { fields: ZenithField[]; missing: string[]; ready: boolean; sending: 'pronto' | 'desligado'; number?: string | null; link: Sync | null; history: Sync[]; notSent: string[] };
+type Mirror = { fields: ZenithField[]; missing: string[]; ready: boolean; sending: 'pronto' | 'desligado'; number?: string | null; link: Sync | null; history: Sync[]; notSent: string[]; outdated?: boolean };
 
 /** Aba do contrato: o que vai para cada campo do Zenith, de onde vem, e o envio. */
 export function ZenithPanel({ contractId }: { contractId: string }) {
@@ -137,10 +137,11 @@ export function ZenithPanel({ contractId }: { contractId: string }) {
         <div className="min-w-0 flex-1">
           <p className="font-bold text-ink">{d.link ? `No Zenith · contrato ${d.number ?? ''}` : 'Ainda não enviado ao Zenith'}</p>
           <p className="text-sm text-muted">
-            {d.link ? `Último envio com sucesso em ${fmtDateTime(d.link.createdAt)}${d.link.actorName ? ` por ${d.link.actorName}` : ''}. Mudou algo aqui? Envie de novo para atualizar.`
+            {d.link ? `Último envio com sucesso em ${fmtDateTime(d.link.createdAt)}${d.link.actorName ? ` por ${d.link.actorName}` : ' (automático)'}. Mudanças no contrato ou na conta vão sozinhas para o Zenith ao salvar, e a rotina diária confere de novo.`
               : d.sending === 'desligado' ? <>A integração está desligada ou incompleta. Configure em <Link className="text-primary underline" to="/settings/integrations">Configurações → Integrações → Zenith</Link>.</>
                 : d.ready ? 'Tudo preenchido: o envio cria (ou encontra) o cliente pelo CNPJ e o contrato pelo número.' : 'Complete as pendências abaixo para liberar o envio.'}
           </p>
+          {d.link && d.outdated && <p className="mt-1 text-sm font-semibold text-[#B45309]">Há mudanças ainda não refletidas no Zenith. Clique em Atualizar no Zenith ou aguarde a rotina diária.</p>}
           {last?.status === 'erro' && <p className="mt-1 text-sm font-semibold text-danger">Último envio falhou: {last.message}</p>}
         </div>
         <Button variant="primary" icon={<Send className="h-4 w-4" />} loading={send.isPending} disabled={!d.ready || d.sending !== 'pronto'} onClick={() => send.mutate()}>{d.link ? 'Atualizar no Zenith' : 'Enviar ao Zenith'}</Button>

@@ -594,3 +594,12 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
   - Contrato: `numero_original` "Número/Ano", alias, rede gerenciada, IP público, saldo ilimitado e `balances` CDI/CDM. P2P vai sem saldo, sem IP e sem rede gerenciada. Reaproveita o id; apagado no Zenith → procura pelo número ou recria. Nunca duplica.
 - SLA (tipo e metas) e contatos não existem na API do Zenith: ficam no RevOps e a tela avisa.
 - Histórico append-only em `zenith_syncs` (migration 0208, não destrutiva), evento na linha do tempo do contrato e auditoria.
+
+## ADR-098 — Zenith: reenvio automático e erros legíveis (05/12/2026)
+- **Reenvio automático:** depois do primeiro envio manual, toda mudança no que o Zenith recebe vai sozinha.
+  - O que conta como mudança: número, alias, saldos, rede, IP, filial, nome, CNPJ e ICP.
+  - Quando é reenviado: ao salvar o contrato, ao salvar a conta (nome ou CNPJ) e na rotina diária, que pega mudanças feitas por fora, como o Score IPC.
+  - Uma impressão digital do que foi enviado evita reenvio sem mudança.
+  - Falhas ficam no histórico com o prefixo "Atualização automática", e a aba avisa quando o Zenith está desatualizado.
+- **Erros:** a mensagem do Zenith aparece mesmo quando não vem como objeto JSON (texto, lista ou HTML).
+- **Número já existente:** se o número do contrato já existe no Zenith para outro cliente, o envio para com o nome desse cliente; o RevOps não troca o cliente do contrato lá.

@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 export const ZENITH_CREDS = { username: 'integracao', password: 'senha-zenith' };
 type Cliente = { id: number; nome: string; cnpj: string; icp: number | null; criado_no_crm: string | null };
-type Contrato = { id: number; numero_original: string; ano: number | null; alias: string | null; cliente: number; empresa_grupo: number | null; saldo_ilimitado: boolean; is_rede_gerenciada: boolean; possui_ip_publico: boolean; balances: { service_type: string; quantity: string }[] };
+export type Contrato = { id: number; numero_original: string; ano: number | null; alias: string | null; cliente: number; empresa_grupo: number | null; saldo_ilimitado: boolean; is_rede_gerenciada: boolean; possui_ip_publico: boolean; balances: { service_type: string; quantity: string }[] };
 
 const body = (req: IncomingMessage) => new Promise<string>((r) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => r(b)); });
 const json = (res: ServerResponse, code: number, v: unknown) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(v === undefined ? '' : JSON.stringify(v)); };
@@ -17,6 +17,7 @@ export async function startFakeZenith(port = 0) {
   const contratos = new Map<number, Contrato>();
   const empresas = [{ id: 1, nome: 'BKT Soluções', cnpj: '11.111.111/0001-11' }, { id: 2, nome: 'UPNET', cnpj: null }];
   let seq = 10;
+  let failPlain: string | null = null;
   const issued = new Set<string>();
   const calls: { method: string; path: string; body: unknown }[] = [];
 
@@ -49,6 +50,8 @@ export async function startFakeZenith(port = 0) {
     // contratos
     if (p === '/api/contratos/' && req.method === 'GET') return json(res, 200, [...contratos.values()]);
     if (p === '/api/contratos/' && req.method === 'POST') {
+      if (failPlain) { const m = failPlain; failPlain = null; res.writeHead(400, { 'content-type': 'text/html' }); return res.end(`<html><body><h1>Bad Request</h1><p>${m}</p></body></html>`); }
+      if ([...contratos.values()].some((c) => c.numero_original === b?.numero_original)) return json(res, 400, 'Já existe um contrato com este número.');
       if (!/^\d+\/\d{4}$/.test(b?.numero_original ?? '')) return json(res, 400, { numero_original: ["Use o formato 'Número/Ano'."] });
       if (!clientes.has(b.cliente)) return json(res, 400, { cliente: ['Pk inválido.'] });
       const c = { ...b, id: seq++ } as Contrato;
@@ -62,5 +65,5 @@ export async function startFakeZenith(port = 0) {
   });
   await new Promise<void>((r) => server.listen(port, '127.0.0.1', () => r()));
   const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return { url, clientes, contratos, empresas, calls, close: () => new Promise<void>((r) => server.close(() => r())) };
+  return { url, failNextContractPlain: (m: string) => { failPlain = m; }, addContrato: (c: Contrato) => contratos.set(c.id, c), clientes, contratos, empresas, calls, close: () => new Promise<void>((r) => server.close(() => r())) };
 }

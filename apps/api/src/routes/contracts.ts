@@ -1,4 +1,5 @@
 /** Gestão de Contratos: cadastro (a partir da oportunidade), edição versionada, validação, funil, painel, calendário e relatórios. */
+import { zenithAutoSync } from '../services/zenithSync';
 import { requireAction } from '../services/modules';
 import { and, asc, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -922,6 +923,8 @@ export const contractRoutes = [
       await audit(app.db, req, { action: 'contract.update', entityType: 'contract', entityId: c.id, metadata: { version: out.version, header: out.changedHeader, reason: body.reason } });
       // relatório mensal exigido com configuração nova: avisa a inclusão na rotina (uma vez por configuração)
       if ((body.version as { reportTerms?: ReportTerms | null } | undefined)?.reportTerms?.required) await reportOnboarding(app.db, app.config, c.id);
+      // já está no Zenith e mudou algo que ele recebe: reenvia sozinho (falha fica no histórico da aba Zenith)
+      await zenithAutoSync(app.db, auth.tenantId, [c.id], auth.userId);
       return { ok: true, version: out.version };
     },
   }),

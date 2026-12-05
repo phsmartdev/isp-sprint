@@ -1,4 +1,5 @@
 /** Configurações: modelo de instrução, jornadas, SMTP, notificações, registro de e-mails e agendamento. */
+import { zenithDailySweep } from '../services/zenithSync';
 import { checkBadges } from '../services/people/achievements';
 import { announcementRoutine } from '../services/people/notify';
 import { syncReportingLines } from '../services/people/reporting';
@@ -378,6 +379,9 @@ export const settingsRoutes = [
       for (const t of tenants) cs[t.id] = await runCsDaily(app.db, app.config, t.id).catch((e) => ({ error: (e as Error).message }));
       const events: Record<string, unknown> = {};
       for (const t of tenants) events[t.id] = await syncBusinessEvents(app.db, t.id).catch((e) => ({ error: (e as Error).message }));
+      // Zenith: reenvia os contratos já enviados que mudaram (inclusive por fora: Score IPC, filial, CNPJ)
+      const zenith: Record<string, unknown> = {};
+      for (const t of tenants) zenith[t.id] = await zenithDailySweep(app.db, t.id).catch((e) => ({ error: (e as Error).message }));
       // Relatório de Medição: rascunho do mês fechado nas contas com envio obrigatório
       const measurement: Record<string, unknown> = {};
       for (const t of tenants) {
@@ -437,7 +441,7 @@ export const settingsRoutes = [
       }
       const objectJourneys = await runObjectJourneyRoutine(app.db, app.config).catch((e) => ({ error: (e as Error).message }));
       const waEscalations = await runWaEscalationsAll(app.db, app.config).catch((e) => ({ error: (e as Error).message }));
-      return { ...digests, ...idle, ...contracts, objectJourneys, waEscalations, contractDigests, contractNotices, commFlows, customerSuccess: cs, businessEvents: events, results, glpi, measurement, marketing, budget, automations, badges, domainEvents: domainEventsRun };
+      return { ...digests, ...idle, ...contracts, objectJourneys, waEscalations, contractDigests, contractNotices, commFlows, customerSuccess: cs, businessEvents: events, zenith, results, glpi, measurement, marketing, budget, automations, badges, domainEvents: domainEventsRun };
     },
   }),
 ];

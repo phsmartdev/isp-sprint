@@ -1,3 +1,4 @@
+import { zenithAutoSync, zenithContractsOfContact } from '../services/zenithSync';
 import { and, desc, eq, ilike, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
@@ -43,7 +44,8 @@ export const contactRoutes = [
       nature: z.enum(['publica', 'privada']).nullable().optional(),
       ownerId: z.string().uuid().optional(),
     }),
-    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+    handler: async ({ app, auth, params, body, req }) => {
+      const out = await app.db.transaction(async (tx) => {
       const [c] = await tx.select().from(s.contacts).where(and(eq(s.contacts.id, params.id), scope(auth))).limit(1).for('update');
       if (!c) throw notFound('Cliente não encontrado.');
       if (body.name !== undefined && body.name !== c.name && c.sourceSystem !== 'crm') throw unprocessable('Conta vinda de integração: o nome é mantido pelo sistema de origem.', [{ path: 'name', message: 'Vem do ERP' }]);
@@ -64,7 +66,10 @@ export const contactRoutes = [
       }
       const [u] = await tx.select({ id: s.contacts.id, name: s.contacts.name, phone: s.contacts.phone, email: s.contacts.email, segment: s.contacts.segment, city: s.contacts.city, nature: s.contacts.nature, ownerId: s.contacts.ownerId }).from(s.contacts).where(eq(s.contacts.id, c.id));
       return u!;
-    }),
+      });
+      await zenithAutoSync(app.db, auth.tenantId, await zenithContractsOfContact(app.db, auth.tenantId, params.id), auth.userId);
+      return out;
+    },
   }),
 
   defineRoute({
@@ -331,7 +336,8 @@ export const contactRoutes = [
     module: 'clientes',
     params: IdParams,
     body: z.object({ document: z.string().trim().max(30).nullable() }),
-    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+    handler: async ({ app, auth, params, body, req }) => {
+      const out = await app.db.transaction(async (tx) => {
       const [c] = await tx.select({ id: s.contacts.id, document: s.contacts.document, sourceSystem: s.contacts.sourceSystem }).from(s.contacts).where(and(eq(s.contacts.id, params.id), scope(auth))).limit(1).for('update');
       if (!c) throw notFound('Cliente não encontrado.');
       if (c.sourceSystem !== 'crm') throw unprocessable('Conta vinda de integração: o CNPJ/CPF é mantido pelo sistema de origem.');
@@ -347,6 +353,9 @@ export const contactRoutes = [
         await audit(tx, req, { action: 'contact.update', entityType: 'contact', entityId: c.id, metadata: { from: { document: c.document }, to: { document } } });
       }
       return { document };
-    }),
+      });
+      await zenithAutoSync(app.db, auth.tenantId, await zenithContractsOfContact(app.db, auth.tenantId, params.id), auth.userId);
+      return out;
+    },
   }),
 ];

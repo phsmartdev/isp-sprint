@@ -24,7 +24,7 @@ export class ZenithError extends Error {
 }
 export type ZCliente = { id: number; nome: string; cnpj: string; icp?: number | null };
 export type ZEmpresa = { id: number; nome: string; cnpj?: string | null };
-export type ZContrato = { id: number; numero_original?: string; numero?: string; cliente: number; alias?: string | null };
+export type ZContrato = { id: number; numero_original?: string; numero?: string; cliente: number; cliente_nome?: string; alias?: string | null };
 
 const isProd = () => process.env.NODE_ENV === 'production';
 
@@ -81,14 +81,18 @@ async function token(c: ZenithCfg, fresh = false) {
 }
 
 /** Mensagem legível a partir do erro de validação do Django REST ({ campo: ["msg"] } ou { detail }). */
-export function zenithErrorText(body: unknown, status: number) {
+export function zenithErrorText(body: unknown, status: number, raw = '') {
+  if (typeof body === 'string' && body.trim()) return body.trim().slice(0, 600);
+  if (Array.isArray(body) && body.length) return body.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' · ').slice(0, 600);
   if (body && typeof body === 'object') {
     const o = body as Record<string, unknown>;
     if (typeof o.detail === 'string') return o.detail;
     const parts = Object.entries(o).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ') : typeof v === 'string' ? v : JSON.stringify(v)}`);
     if (parts.length) return parts.join(' · ').slice(0, 600);
   }
-  return `erro ${status}`;
+  // resposta fora do JSON (HTML de erro, texto puro): mostra o texto sem marcação
+  const text = raw.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  return text ? `erro ${status}: ${text.slice(0, 400)}` : `erro ${status} (o Zenith não explicou o motivo)`;
 }
 
 async function call<T>(c: ZenithCfg, method: string, path: string, body?: unknown, retried = false): Promise<T> {
@@ -97,8 +101,10 @@ async function call<T>(c: ZenithCfg, method: string, path: string, body?: unknow
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (r.status === 401 && !retried) return call<T>(c, method, path, body, true);
-  const j = await r.json().catch(() => null);
-  if (!r.ok) throw new ZenithError(`Zenith ${method} ${path.split('?')[0]}: ${zenithErrorText(j, r.status)}`, r.status >= 500 ? 502 : 422, r.status);
+  const raw = await r.text().catch(() => '');
+  let j: unknown = null;
+  try { j = raw ? JSON.parse(raw) : null; } catch { j = null; }
+  if (!r.ok) throw new ZenithError(`Zenith ${method} ${path.split('?')[0]}: ${zenithErrorText(j, r.status, raw)}`, r.status >= 500 ? 502 : 422, r.status);
   return j as T;
 }
 
@@ -127,10 +133,11 @@ export const zenithApi = {
   },
   createCliente: (c: ZenithCfg, b: Record<string, unknown>) => call<ZCliente>(c, 'POST', '/api/clientes/', b),
   updateCliente: (c: ZenithCfg, id: number, b: Record<string, unknown>) => call<ZCliente>(c, 'PATCH', `/api/clientes/${id}/`, b),
-  async findContrato(c: ZenithCfg, numero: string, clienteId: number) {
-    const rows = await list<ZContrato>(c, `/api/contratos/?search=${encodeURIComponent(numero)}&cliente=${clienteId}`);
+  /** Contrato com o mesmo número no Zenith (de qualquer cliente: o número é único lá). */
+  async findContrato(c: ZenithCfg, numero: string) {
+    const rows = await list<ZContrato & { cliente_nome?: string }>(c, `/api/contratos/?search=${encodeURIComponent(numero)}`);
     const n = numero.replace(/\s/g, '');
-    return rows.find((x) => (x.numero_original ?? x.numero ?? '').replace(/\s/g, '') === n && x.cliente === clienteId) ?? null;
+    return rows.find((x) => (x.numero_original ?? x.numero ?? '').replace(/\s/g, '') === n) ?? null;
   },
   getContrato: (c: ZenithCfg, id: number) => call<ZContrato>(c, 'GET', `/api/contratos/${id}/`),
   createContrato: (c: ZenithCfg, b: Record<string, unknown>) => call<ZContrato>(c, 'POST', '/api/contratos/', b),
