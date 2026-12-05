@@ -1508,7 +1508,7 @@ export const integrations = pgTable(
   (t) => ({
     pk: primaryKey({ columns: [t.tenantId, t.kind] }),
     tokenUq: uniqueIndex('integrations_token_uq').on(t.webhookToken),
-    kindCk: check('integrations_kind_ck', inList('kind', ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube'])),
+    kindCk: check('integrations_kind_ck', inList('kind', ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith'])),
   }),
 );
 
@@ -8703,3 +8703,26 @@ export const waEscalationSends = pgTable(
     levelCk: check('wa_escalation_sends_level_ck', inList('level', ['operador', 'lideranca', 'gestao', 'diretoria'])),
   }),
 );
+
+// ------------------------------------------------------------------------------------------------ Zenith (ADR-097)
+/** Envios do contrato ao Zenith (append-only): o último com sucesso guarda os ids do cliente e do contrato no Zenith. */
+export const zenithSyncs = pgTable('zenith_syncs', {
+  id: id(),
+  tenantId: tenantId(),
+  contractId: uuid('contract_id').notNull().references(() => contracts.id),
+  versionId: uuid('version_id'),
+  /** ok · erro */
+  status: text('status').notNull(),
+  /** criado · atualizado · vinculado (encontrado no Zenith pelo número/CNPJ) */
+  action: text('action'),
+  zenithClienteId: integer('zenith_cliente_id'),
+  zenithContratoId: integer('zenith_contrato_id'),
+  message: text('message').notNull(),
+  /** o que foi enviado (sem segredos), para conferência */
+  payload: jsonb('payload'),
+  actorId: uuid('actor_id').references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => ({
+  byContract: index('zenith_syncs_contract_idx').on(t.contractId, t.createdAt),
+  st: check('zenith_syncs_status_ck', sql`${t.status} in ('ok','erro')`),
+}));

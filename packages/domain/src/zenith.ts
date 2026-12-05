@@ -159,3 +159,50 @@ export function zenithFields(i: ZenithInput): { fields: ZenithField[]; missing: 
   contact('adminContact', 'administrativo');
   return { fields: f, missing: f.filter((x) => x.missing).map((x) => x.label) };
 }
+
+// ------------------------------------------------------------------ envio pela API do Zenith (OpenAPI 2.16.0)
+
+/** O Zenith pede o número no formato "Número/Ano" (ex.: 1017/2025). Sem barra, completa com o ano do início. */
+export function zenithContractNumber(number: string | null | undefined, startAt: string | null | undefined): string | null {
+  const n = (number ?? '').trim();
+  if (!n) return null;
+  const m = /^(\d+)\s*[/-]\s*(\d{4})$/.exec(n);
+  if (m) return `${Number(m[1])}/${m[2]}`;
+  const digitsOnly = n.replace(/\D/g, '');
+  const year = (startAt ?? '').slice(0, 4);
+  if (digitsOnly && /^\d{4}$/.test(year)) return `${Number(digitsOnly)}/${year}`;
+  return n.slice(0, 20);
+}
+
+/** Corpo do contrato para POST/PATCH /api/contratos/. P2P: sem saldo, sem IP público e sem rede gerenciada. */
+export function zenithContractPayload(z: ZenithContract, a: { number: string; clienteId: number; empresaId: number | null }) {
+  const p2p = z.modality === 'pseudowire_p2p';
+  const year = Number(a.number.split('/')[1]);
+  const unlimited = p2p ? true : z.unlimitedBalance;
+  const balances = unlimited ? [] : [
+    ...(z.cdiUnits != null ? [{ service_type: 'CDI', quantity: String(z.cdiUnits) }] : []),
+    ...(z.cdmUnits != null ? [{ service_type: 'CDM', quantity: String(z.cdmUnits) }] : []),
+  ];
+  return {
+    numero_original: a.number, ano: Number.isFinite(year) ? year : null, alias: z.alias.slice(0, 100) || null,
+    saldo_ilimitado: unlimited, is_rede_gerenciada: p2p ? false : !!z.managedNetwork, possui_ip_publico: p2p ? false : !!z.publicIp,
+    cliente: a.clienteId, empresa_grupo: a.empresaId, balances,
+  };
+}
+
+/** Dados do cadastro que a API do Zenith (2.16.0) não recebe: ficam no RevOps e são listados na tela. */
+export function zenithNotSent(z: ZenithContract | null): string[] {
+  if (!z) return [];
+  const out = ['Tipo de SLA e metas (disponibilidade e perda de pacote)', 'Contatos técnico e administrativo'];
+  if (z.modality === 'pseudowire_p2p') out.unshift('Modalidade Pseudowire P2P (enviado como contrato sem controle de saldo e sem IP público)');
+  return out;
+}
+
+const normName = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** Empresa do grupo no Zenith que corresponde à filial: pelo CNPJ ou pelo nome. */
+export function matchZenithCompany<T extends { id: number; nome: string; cnpj?: string | null }>(list: T[], holder: { name: string; document?: string | null }): T | null {
+  const doc = (holder.document ?? '').replace(/\D/g, '');
+  if (doc) { const byDoc = list.find((e) => (e.cnpj ?? '').replace(/\D/g, '') === doc); if (byDoc) return byDoc; }
+  const n = normName(holder.name);
+  return list.find((e) => normName(e.nome) === n) ?? list.find((e) => n && (normName(e.nome).includes(n) || n.includes(normName(e.nome)))) ?? null;
+}

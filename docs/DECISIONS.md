@@ -585,3 +585,12 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 - Captura transversal: o servidor lê o registro da tela pelo próprio endpoint do módulo com a sessão de quem captura (`app.inject` + cookie + IP real) e guarda snapshot legível imutável + referência (tipo/id/endereço) para comparar com o estado atual.
 - Ciclo mensal pela data do acontecimento; abertos/acompanhando continuam nos meses seguintes. Visão **Visual** (faixas por categoria × dias do mês, barras até a resolução), Timeline e Lista.
 - Migration não destrutiva `0203_mymind`. Detalhes e padrão de integração: `docs/MYMIND.md`.
+
+## ADR-097 — Envio de contratos ao Zenith pela API 2.16 (05/12/2026)
+- Integração `zenith` em Configurações → Integrações: endereço, usuário e senha (cifrada). Autenticação JWT em `/api/auth/token/`; renovação automática em 401.
+- Aba Zenith do contrato (só serviços de telecom): botão "Enviar/Atualizar no Zenith", liberado quando não há pendências.
+  - Cliente: reaproveita o id do último envio, senão procura pelo CNPJ, senão cria (nome, CNPJ formatado, ICP = Score IPC, data no CRM). Atualiza nome e ICP.
+  - Empresa detentora: filial da oportunidade, encontrada em `/api/empresas-grupo/` pelo CNPJ da filial ou pelo nome. Não existe lá → envio para com mensagem (não cria empresa).
+  - Contrato: `numero_original` "Número/Ano", alias, rede gerenciada, IP público, saldo ilimitado e `balances` CDI/CDM. P2P vai sem saldo, sem IP e sem rede gerenciada. Reaproveita o id; apagado no Zenith → procura pelo número ou recria. Nunca duplica.
+- SLA (tipo e metas) e contatos não existem na API do Zenith: ficam no RevOps e a tela avisa.
+- Histórico append-only em `zenith_syncs` (migration 0208, não destrutiva), evento na linha do tempo do contrato e auditoria.

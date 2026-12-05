@@ -8,7 +8,7 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { encryptSecret } from './email';
 
-export const INTEGRATION_KINDS = ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube'] as const;
+export const INTEGRATION_KINDS = ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith'] as const;
 export type IntegrationKind = (typeof INTEGRATION_KINDS)[number];
 type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' };
 
@@ -57,6 +57,17 @@ export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; descript
     status: 'Somente leitura · vídeos e playlists',
     fields: [
       { key: 'apiKey', label: 'Chave da API (YouTube Data API v3)', secret: true, hint: 'Google Cloud Console → APIs e serviços → Credenciais → Criar chave de API' },
+    ],
+  },
+  zenith: {
+    name: 'Zenith (gestão de infraestrutura)',
+    description: 'Envia os contratos de serviços de telecom para o Zenith: cria ou atualiza o cliente (nome, CNPJ e ICP) e o contrato (número, alias, empresa detentora, rede gerenciada, IP público e saldos CDI/CDM). Crie no Zenith um usuário de integração com permissão para cadastrar clientes e contratos e informe aqui. O envio é feito na aba Zenith de cada contrato.',
+    receivesLeads: false,
+    status: 'Envio de clientes e contratos · API do Zenith 2.16',
+    fields: [
+      { key: 'baseUrl', label: 'Endereço do Zenith', hint: 'Ex.: https://zenith.bktele.com.br (precisa estar acessível pela internet)' },
+      { key: 'username', label: 'Usuário de integração' },
+      { key: 'password', label: 'Senha do usuário de integração', secret: true },
     ],
   },
   glpi: {
@@ -148,7 +159,7 @@ export async function logEvent(db: DbOrTx, tenantId: string, kind: IntegrationKi
   await db.update(s.integrations).set({ lastEventAt: new Date() }).where(and(eq(s.integrations.tenantId, tenantId), eq(s.integrations.kind, kind)));
 }
 
-const DEFAULT_SOURCE: Record<IntegrationKind, string> = { youtube: 'YouTube', ixc: 'IXC', zapi: 'WhatsApp', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp', meta: 'Instagram/Facebook', site: 'Site' };
+const DEFAULT_SOURCE: Record<IntegrationKind, string> = { zenith: 'Zenith', youtube: 'YouTube', ixc: 'IXC', zapi: 'WhatsApp', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp', meta: 'Instagram/Facebook', site: 'Site' };
 const clean = (v: unknown, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const digits = (v: string | null) => (v ? v.replace(/\D/g, '') : '');
 
