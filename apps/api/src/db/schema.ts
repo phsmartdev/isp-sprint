@@ -1508,7 +1508,7 @@ export const integrations = pgTable(
   (t) => ({
     pk: primaryKey({ columns: [t.tenantId, t.kind] }),
     tokenUq: uniqueIndex('integrations_token_uq').on(t.webhookToken),
-    kindCk: check('integrations_kind_ck', inList('kind', ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith'])),
+    kindCk: check('integrations_kind_ck', inList('kind', ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith', 'openai', 'anthropic'])),
   }),
 );
 
@@ -8726,3 +8726,125 @@ export const zenithSyncs = pgTable('zenith_syncs', {
   byContract: index('zenith_syncs_contract_idx').on(t.contractId, t.createdAt),
   st: check('zenith_syncs_status_ck', sql`${t.status} in ('ok','erro')`),
 }));
+
+// ------------------------------------------------------------------------------------------------ Béka / IA (ADR-099)
+/** Modelos de IA cadastrados pelo administrador (nome de modelo nunca fica no código). */
+export const aiModels = pgTable('ai_models', {
+  id: id(),
+  tenantId: tenantId(),
+  provider: text('provider').notNull(),
+  modelId: text('model_id').notNull(),
+  label: text('label').notNull(),
+  /** economico · avancado */
+  tier: text('tier').notNull().default('economico'),
+  contextTokens: integer('context_tokens'),
+  active: boolean('active').notNull().default(true),
+  createdAt: createdAt(),
+}, (t) => ({ uq: uniqueIndex('ai_models_uq').on(t.tenantId, t.provider, t.modelId), pv: check('ai_models_provider_ck', sql`${t.provider} in ('openai','anthropic')`) }));
+
+/** Preços em US$ por 1 milhão de tokens, versionados (append-only): o custo de cada execução usa o preço vigente na hora. */
+export const aiModelPrices = pgTable('ai_model_prices', {
+  id: id(),
+  tenantId: tenantId(),
+  modelRef: uuid('model_ref').notNull().references(() => aiModels.id),
+  inputPerM: text('input_per_m').notNull(),
+  outputPerM: text('output_per_m').notNull(),
+  cacheReadPerM: text('cache_read_per_m'),
+  validFrom: ts('valid_from').notNull().defaultNow(),
+  createdBy: uuid('created_by').references(() => users.id),
+}, (t) => ({ byModel: index('ai_model_prices_model_idx').on(t.modelRef, t.validFrom) }));
+
+/** Configuração de IA do tenant: roteamento, limites financeiros e câmbio. */
+export const aiSettings = pgTable('ai_settings', {
+  tenantId: uuid('tenant_id').primaryKey().references(() => tenants.id),
+  config: jsonb('config').$type<{ routes?: import('@isp/domain').AiRoute[]; budget?: import('@isp/domain').AiBudget; usdBrl?: number; enabled?: boolean }>().notNull().default(sql`'{}'::jsonb`),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  updatedBy: uuid('updated_by').references(() => users.id),
+});
+
+/** Skill (competência da Béka). A configuração operacional fica aqui, separada dos arquivos importados. */
+export const aiSkills = pgTable('ai_skills', {
+  id: id(),
+  tenantId: tenantId(),
+  name: text('name').notNull(),
+  displayName: text('display_name').notNull(),
+  category: text('category').notNull().default('licitacoes'),
+  status: text('status').notNull().default('importada'),
+  /** bk (pacote próprio da BK) · importada */
+  origin: text('origin').notNull().default('importada'),
+  currentVersionId: uuid('current_version_id'),
+  config: jsonb('config').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  createdAt: createdAt(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+}, (t) => ({ uq: uniqueIndex('ai_skills_uq').on(t.tenantId, t.name) }));
+
+/** Versão imutável de uma Skill: arquivos originais, hash, frontmatter e resultado das validações. */
+export const aiSkillVersions = pgTable('ai_skill_versions', {
+  id: id(),
+  tenantId: tenantId(),
+  skillId: uuid('skill_id').notNull().references(() => aiSkills.id),
+  version: integer('version').notNull(),
+  hash: text('hash').notNull(),
+  /** arquivos do pacote: caminho relativo, tamanho, tipo e conteúdo em base64 */
+  files: jsonb('files').$type<{ path: string; size: number; kind: string; b64: string }[]>().notNull(),
+  frontmatter: jsonb('frontmatter').$type<Record<string, unknown>>().notNull(),
+  body: text('body').notNull(),
+  validation: jsonb('validation').$type<import('@isp/domain').SkillValidation>().notNull(),
+  compatibility: text('compatibility').notNull(),
+  source: text('source').notNull(),
+  importedBy: uuid('imported_by').references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => ({ uq: uniqueIndex('ai_skill_versions_uq').on(t.skillId, t.version), byHash: index('ai_skill_versions_hash_idx').on(t.tenantId, t.hash) }));
+
+/** Histórico da Skill (append-only): importação, mudanças de status, configuração, rollback. */
+export const aiSkillEvents = pgTable('ai_skill_events', {
+  id: id(),
+  tenantId: tenantId(),
+  skillId: uuid('skill_id').notNull().references(() => aiSkills.id),
+  versionId: uuid('version_id'),
+  action: text('action').notNull(),
+  fromStatus: text('from_status'),
+  toStatus: text('to_status'),
+  note: text('note'),
+  actorId: uuid('actor_id').references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => ({ bySkill: index('ai_skill_events_skill_idx').on(t.skillId, t.createdAt) }));
+
+/** Cada execução de IA (ou bloqueio/cache): base do controle de consumo, custos e auditoria. */
+export const aiRuns = pgTable('ai_runs', {
+  id: id(),
+  tenantId: tenantId(),
+  skillId: uuid('skill_id').references(() => aiSkills.id),
+  skillVersionId: uuid('skill_version_id').references(() => aiSkillVersions.id),
+  opportunityId: uuid('opportunity_id').references(() => opportunities.id),
+  /** producao · teste (teste nunca altera dados) */
+  mode: text('mode').notNull().default('producao'),
+  activity: text('activity').notNull(),
+  event: text('event'),
+  provider: text('provider'),
+  modelId: text('model_id'),
+  inputTokens: integer('input_tokens').notNull().default(0),
+  outputTokens: integer('output_tokens').notNull().default(0),
+  cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
+  costMicroUsd: bigint('cost_micro_usd', { mode: 'number' }),
+  costBrlCents: integer('cost_brl_cents'),
+  durationMs: integer('duration_ms').notNull().default(0),
+  /** ok · erro · bloqueado · cache · sem_llm */
+  status: text('status').notNull(),
+  error: text('error'),
+  retries: integer('retries').notNull().default(0),
+  escalation: text('escalation'),
+  cacheHit: boolean('cache_hit').notNull().default(false),
+  actorId: uuid('actor_id').references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => ({ month: index('ai_runs_month_idx').on(t.tenantId, t.createdAt), byOpp: index('ai_runs_opp_idx').on(t.opportunityId), bySkill: index('ai_runs_skill_idx').on(t.skillId) }));
+
+/** Cache de resultados: a chave inclui Skill, versão, documentos, schema, regras e modelo. */
+export const aiCache = pgTable('ai_cache', {
+  tenantId: tenantId(),
+  key: text('key').notNull(),
+  skillVersionId: uuid('skill_version_id'),
+  result: jsonb('result').notNull(),
+  hits: integer('hits').notNull().default(0),
+  createdAt: createdAt(),
+}, (t) => ({ pk: uniqueIndex('ai_cache_pk').on(t.tenantId, t.key) }));
