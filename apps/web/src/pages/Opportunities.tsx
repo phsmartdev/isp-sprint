@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { DndContext, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type Announcements, type DragEndEvent } from '@dnd-kit/core';
-import { BarChart3, CheckCircle2, ClipboardList, Clock3, Columns3, List, Maximize2, Minimize2, MoreVertical, Plus, Search, Send, SlidersHorizontal, UserRound } from 'lucide-react';
+import { BarChart3, CheckCircle2, ClipboardList, Clock3, Columns3, List, Maximize2, Minimize2, MoreVertical, Plus, Search, Send, SlidersHorizontal, UserRound, X } from 'lucide-react';
 import { api, ApiError, qs } from '../lib/api';
 import { fmtBRL, fmtDate, fmtInt, fmtRelativeShort } from '../lib/format';
 import { useDebounced, useLookups, useUrlState } from '../lib/hooks';
@@ -216,7 +216,23 @@ export function OpportunitiesPage() {
   const advancedCount = [f.ownerId, f.sourceId, f.planId, f.contactId, f.createdBy, f.title, f.product, f.dateField && (f.from || f.to) ? f.dateField : ''].filter(Boolean).length;
   // Kanban não tem a situação "encerradas" (ganhas + perdidas em colunas próprias): vira "todas"
   const kanbanStatus = f.status === 'encerradas' ? 'todas' : f.status;
-  const summary = useQuery({ queryKey: ['opportunities', 'summary'], queryFn: () => api<{ kpis: Kpi[] }>('/opportunities/summary') });
+  // os indicadores do topo seguem os mesmos filtros da tela (antes ficavam sempre na carteira inteira)
+  const summary = useQuery({ queryKey: ['opportunities', 'summary', filters], placeholderData: keepPreviousData, queryFn: () => api<{ kpis: Kpi[]; filtered?: boolean }>(`/opportunities/summary${qs(filters)}`) });
+  // data de fechamento só existe em ganhas e perdidas: com "Em aberto" o resultado seria sempre vazio
+  useEffect(() => { if (f.dateField === 'fechamento' && (f.from || f.to) && (f.status === 'abertas' || f.status === 'pausadas')) setF({ status: kanban ? 'todas' : 'encerradas' }); }, [f.dateField, f.from, f.to, f.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dateLabel = DATE_FIELDS.find(([k]) => k === (f.dateField || 'criacao'))![1];
+  const userName = (id: string) => (id === 'me' ? 'Minhas' : lookups.data?.users.find((u) => u.id === id)?.name ?? 'Usuário');
+  const active: { label: string; clear: Partial<typeof f> }[] = [
+    ...(f.q ? [{ label: `Busca: “${f.q}”`, clear: { q: '' } }] : []),
+    ...(f.from || f.to ? [{ label: `${dateLabel}: ${[f.from, f.to].filter(Boolean).map((d) => d.split('-').reverse().join('/')).join(' a ')}`, clear: { from: '', to: '', dateField: '' } }] : []),
+    ...(f.contactId ? [{ label: `Conta: ${f.contactName || 'escolhida'}`, clear: { contactId: '', contactName: '' } }] : []),
+    ...(f.title ? [{ label: `Nome contém “${f.title}”`, clear: { title: '' } }] : []),
+    ...(f.createdBy ? [{ label: `Solicitante: ${userName(f.createdBy)}`, clear: { createdBy: '' } }] : []),
+    ...(f.ownerId ? [{ label: `Responsável: ${userName(f.ownerId)}`, clear: { ownerId: '' } }] : []),
+    ...(f.product ? [{ label: `Produto: “${f.product}”`, clear: { product: '' } }] : []),
+    ...(f.planId ? [{ label: `Plano: ${lookups.data?.plans.find((x) => x.id === f.planId)?.name ?? 'escolhido'}`, clear: { planId: '' } }] : []),
+    ...(f.sourceId ? [{ label: `Origem: ${lookups.data?.sources.find((x) => x.id === f.sourceId)?.name ?? 'escolhida'}`, clear: { sourceId: '' } }] : []),
+  ];
   const pipe = useQuery({ queryKey: ['pipeline', filters, kanbanStatus], enabled: kanban, queryFn: () => api<{ pipeline: { id: string; name: string }; stages: PipelineStage[] }>(`/pipeline${qs({ ...filters, status: kanbanStatus })}`) });
   const currentPipelineId = f.pipelineId || pipe.data?.pipeline.id || journeys.find((p) => p.isDefault)?.id || '';
   const stageList = (pipelineId: string) => lookups.data?.pipelines.find((p) => p.id === pipelineId)?.stages ?? [];
@@ -278,6 +294,7 @@ export function OpportunitiesPage() {
         actions={<Button variant="primary" size="lg" icon={<Plus className="h-5 w-5" />} onClick={() => nav(`/opportunities/new${qs({ pipelineId: f.pipelineId })}`)}>Nova oportunidade</Button>}
       />
 
+      {summary.data?.filtered && <p className="mb-2 text-xs font-semibold text-primary">Indicadores das oportunidades filtradas</p>}
       <section aria-label="Indicadores" className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {(summary.data?.kpis ?? []).map((k, i) => <KpiCard key={k.key} k={k} icon={kpiLook[i]!.icon} tone={kpiLook[i]!.tone} />)}
         {!summary.data && Array.from({ length: 5 }).map((_, i) => <div key={i} className="card h-[92px] animate-pulse" />)}
@@ -360,6 +377,18 @@ export function OpportunitiesPage() {
         </div>
       </div>
 
+      {!!active.length && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm" aria-label="Filtros ativos">
+          <span className="text-muted">Filtrando por</span>
+          {active.map((a) => (
+            <span key={a.label} className="inline-flex items-center gap-1 border border-primary/40 bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary">
+              {a.label}
+              <button type="button" aria-label={`Tirar filtro ${a.label}`} className="hover:text-danger" onClick={() => { if ('q' in a.clear) setSearch(''); setF({ ...a.clear, page: '1' }); }}><X className="h-3.5 w-3.5" /></button>
+            </span>
+          ))}
+          {active.length > 1 && <button type="button" className="link text-xs" onClick={() => { setSearch(''); setF({ q: '', ownerId: '', sourceId: '', planId: '', from: '', to: '', contactId: '', contactName: '', createdBy: '', title: '', product: '', dateField: '', page: '1' }); }}>Limpar todos</button>}
+        </div>
+      )}
       {!kanban && f.stage && (
         <p className="mb-3 flex flex-wrap items-center gap-2 text-sm">
           <span className="text-muted">Filtrando pela etapa</span>

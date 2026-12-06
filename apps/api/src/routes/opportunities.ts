@@ -95,9 +95,11 @@ function filters(auth: AuthContext, f: { q?: string; ownerId?: string; sourceId?
  * `at`: situação no fim de um período (filtro do Início): abertas e valor no fim do período × no fim do período anterior;
  * sem `at`, agora × mesmo dia do mês anterior.
  */
-export async function opportunityKpis(db: DbOrTx, auth: AuthContext, module: 'oportunidades' | 'inicio' = 'oportunidades', at?: { end: SQL; prevEnd: SQL; past: boolean }) {
+export async function opportunityKpis(db: DbOrTx, auth: AuthContext, module: 'oportunidades' | 'inicio' = 'oportunidades', at?: { end: SQL; prevEnd: SQL; past: boolean }, only?: SQL) {
   const tz = auth.timezone;
-  const vis = ownerScope(auth, module, { tenantId: s.opportunities.tenantId, ownerId: s.opportunities.ownerId, deletedAt: s.opportunities.deletedAt });
+  const scope = ownerScope(auth, module, { tenantId: s.opportunities.tenantId, ownerId: s.opportunities.ownerId, deletedAt: s.opportunities.deletedAt });
+  // filtros da tela (busca, conta, responsável, período...): os indicadores contam só as oportunidades filtradas
+  const vis = only ? sql`${scope} and exists (select 1 from ${s.contacts} where ${s.contacts.id} = ${s.opportunities.contactId} and ${only})` : scope;
   const openAt = (t: SQL) => sql`${s.opportunities.createdAt} <= ${t} and coalesce(${s.opportunities.wonAt}, ${s.opportunities.lostAt}, 'infinity') > ${t}`;
   const monthStart = sql`(date_trunc('month', now() at time zone ${tz}) at time zone ${tz})`;
   const prevMonthStart = sql`(date_trunc('month', (now() at time zone ${tz}) - interval '1 month') at time zone ${tz})`;
@@ -134,7 +136,13 @@ export const opportunityRoutes = [
     summary: 'Indicadores de oportunidades da carteira visível',
     tag: 'Oportunidades',
     module: 'oportunidades',
-    handler: async ({ app, auth }) => ({ kpis: await opportunityKpis(app.db, auth) }),
+    query: FilterQuery.omit({ status: true }),
+    handler: async ({ app, auth, query }) => {
+      const active = Object.entries(query).some(([, v]) => v != null && v !== '');
+      // o tipo de data sozinho (sem período) não filtra nada
+      const real = active && Object.entries(query).some(([k, v]) => k !== 'dateField' && v != null && v !== '');
+      return { kpis: await opportunityKpis(app.db, auth, 'oportunidades', undefined, real ? and(...filters(auth, query)) : undefined), filtered: real };
+    },
   }),
 
   defineRoute({
