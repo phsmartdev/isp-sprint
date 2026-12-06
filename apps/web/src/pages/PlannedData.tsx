@@ -157,14 +157,14 @@ export function PlannedDataPage() {
             {!d.pending.length ? <p className="px-4 pb-6 text-sm text-muted">Nenhum chamado pendente neste filtro.</p> : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead><tr className="border-b border-line text-left text-xs text-muted"><th className="px-3 py-2">Situação</th><th className="px-3 py-2">Chamado</th><th className="px-3 py-2">Quem</th><th className="px-3 py-2">Prazo</th><th className="px-3 py-2">Último aviso</th><th className="px-3 py-2"><span className="sr-only">Ações</span></th></tr></thead>
+                  <thead><tr className="border-b border-line text-left text-xs text-muted"><th className="px-3 py-2">Situação</th><th className="px-3 py-2">Chamado</th><th className="px-3 py-2">Responsável</th><th className="px-3 py-2">Prazo</th><th className="px-3 py-2">Último aviso</th><th className="px-3 py-2"><span className="sr-only">Ações</span></th></tr></thead>
                   <tbody>{d.pending.map((p) => (
                     <tr key={p.id} className={clsx('border-b border-line align-top', p.situation === 'atrasado' && 'bg-[#FFF7F7]')} data-testid="pending-row">
                       <td className="whitespace-nowrap px-3 py-3"><span className={clsx('inline-block px-2 py-0.5 text-xs font-bold', SIT_CHIP[p.situation])}>{p.situationLabel}</span></td>
                       <td className="min-w-[260px] px-3 py-3"><p className="font-semibold text-ink">#{p.glpiId} · {p.title}</p><p className="text-xs text-muted">{p.client ?? '—'} · {p.groups.join(', ')}</p></td>
-                      <td className="min-w-[170px] px-3 py-3">{p.unassigned ? <p className="font-bold text-danger">Sem responsável</p> : <p className="font-semibold text-ink">{p.assignees.join(', ')}</p>}<p className="text-xs text-muted">{view === 'requisitados' ? '' : p.firstResponse ? `1ª resposta: ${p.firstResponse.by ?? 'Comercial'}, ${fmtDateTime(p.firstResponse.at)} · ` : 'sem resposta do Comercial · '}falta {p.todo}</p></td>
+                      <td className="min-w-[170px] px-3 py-3">{p.unassigned ? <p className="font-bold text-danger">Sem responsável</p> : <p className="font-semibold text-ink">Com responsável</p>}<p className="text-xs text-muted">{view === 'requisitados' ? '' : p.firstResponse ? `1ª resposta em ${fmtDateTime(p.firstResponse.at)} · ` : 'sem resposta do Comercial · '}falta {p.todo}</p></td>
                       <td className="num min-w-[150px] px-3 py-3"><p className={clsx('font-bold', p.situation === 'atrasado' ? 'text-danger' : p.situation === 'a_vencer' ? 'text-[#8A5A00]' : 'text-ink')}>{p.dueText}</p><p className="text-xs text-muted">{p.due ? fmtDateTime(p.due) : '—'}</p></td>
-                      <td className="num min-w-[160px] px-3 py-3 text-xs text-muted">{p.lastAlert ? `${p.lastAlert.channels.map((c) => (c === 'email' ? 'E-mail' : 'WhatsApp')).join(' e ')} (${STAGE[p.lastAlert.stage] ?? p.lastAlert.stage}) para ${p.lastAlert.names.join(', ')} · ${fmtDateTime(p.lastAlert.sentAt)}` : 'sem aviso ainda'}</td>
+                      <td className="num min-w-[160px] px-3 py-3 text-xs text-muted">{p.lastAlert ? `${p.lastAlert.channels.map((c) => (c === 'email' ? 'E-mail' : 'WhatsApp')).join(' e ')} (${STAGE[p.lastAlert.stage] ?? p.lastAlert.stage}) · ${fmtDateTime(p.lastAlert.sentAt)}` : 'sem aviso ainda'}</td>
                       <td className="whitespace-nowrap px-3 py-3">{p.glpiUrl && <a href={p.glpiUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1 border border-primary px-3 text-sm font-semibold text-primary hover:bg-primary-soft">Abrir no GLPI<ExternalLink className="h-3.5 w-3.5" aria-hidden /></a>}</td>
                     </tr>
                   ))}</tbody>
@@ -181,12 +181,13 @@ export function PlannedDataPage() {
             <Heat heat={d.heat} />
           </div>
 
-          {view === 'atribuidos' && <section aria-label="Nível de serviço por grupo e pessoa" className="card">
-            <div className="p-4 pb-2"><h2 className="text-lg font-bold text-ink">Nível de serviço por grupo e pessoa</h2><p className="text-sm text-muted">Resolvidos no prazo sobre resolvidos no período. Abaixo da meta fica em destaque.</p></div>
+          {view === 'atribuidos' && <section aria-label="Nível de serviço por grupo" className="card">
+            <div className="p-4 pb-2"><h2 className="text-lg font-bold text-ink">Nível de serviço por grupo</h2><p className="text-sm text-muted">Resolvidos no prazo sobre resolvidos no período. Abaixo da meta fica em destaque.</p></div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
-                <thead><tr className="border-b border-line text-xs text-muted"><th className="px-3 py-2 text-left">Grupo / pessoa</th><th className="px-3 py-2 text-right">Em aberto</th><th className="px-3 py-2 text-right">No prazo</th><th className="px-3 py-2 text-right">A vencer 24 h</th><th className="px-3 py-2 text-right">Atrasados</th><th className="px-3 py-2 text-right">Resolvidos</th><th className="min-w-[200px] px-3 py-2 text-left">Nível de serviço</th></tr></thead>
-                <tbody>{d.byGroup.flatMap((g) => [<SlaRow key={`g${g.groupId}`} name={g.name} l={g} goal={d.sla.goalPct} group />, ...g.people.map((p) => <SlaRow key={`g${g.groupId}-${p.userId ?? 'x'}`} name={p.name} l={p} goal={d.sla.goalPct} />)])}</tbody>
+                <thead><tr className="border-b border-line text-xs text-muted"><th className="px-3 py-2 text-left">Grupo</th><th className="px-3 py-2 text-right">Em aberto</th><th className="px-3 py-2 text-right">No prazo</th><th className="px-3 py-2 text-right">A vencer 24 h</th><th className="px-3 py-2 text-right">Atrasados</th><th className="px-3 py-2 text-right">Resolvidos</th><th className="min-w-[200px] px-3 py-2 text-left">Nível de serviço</th></tr></thead>
+                {/* sem linhas por pessoa: a tela pode ficar exposta (modo TV) e não deve expor ninguém */}
+                <tbody>{d.byGroup.map((g) => <SlaRow key={`g${g.groupId}`} name={g.name} l={g} goal={d.sla.goalPct} group />)}</tbody>
               </table>
             </div>
           </section>}
@@ -226,7 +227,7 @@ function ApprovalsList({ items }: { items: Data['approvals'] }) {
             <tbody>{items.map((a) => (
               <tr key={a.id} className="border-b border-line align-top" data-testid="approval-row">
                 <td className="min-w-[260px] px-3 py-3"><p className="font-semibold text-ink">#{a.glpiId} · {a.title}</p><p className="text-xs text-muted">{a.client ?? '—'}{a.statusName ? ` · ${a.statusName}` : ''}</p></td>
-                <td className="min-w-[160px] px-3 py-3"><p className="font-semibold text-ink">{a.approver}</p><p className="text-xs text-muted">{a.isGroup ? 'qualquer pessoa do grupo' : 'pessoa'}</p></td>
+                <td className="min-w-[160px] px-3 py-3"><p className="font-semibold text-ink">{a.isGroup ? a.approver : 'Pessoa do Comercial'}</p><p className="text-xs text-muted">{a.isGroup ? 'qualquer pessoa do grupo' : 'aprovação individual'}</p></td>
                 <td className="px-3 py-3 text-ink">{a.requester ?? '—'}</td>
                 <td className="num min-w-[150px] px-3 py-3"><p className="font-bold text-[#8A5A00]">{a.waiting ?? '—'}</p><p className="text-xs text-muted">{a.at ? fmtDateTime(a.at) : '—'}</p></td>
                 <td className="whitespace-nowrap px-3 py-3"><GlpiLink url={a.glpiUrl} /></td>
@@ -254,7 +255,7 @@ function MentionsList({ items }: { items: Data['mentions'] }) {
               <tr key={m.id} className={clsx('border-b border-line align-top', !m.answeredAt && 'bg-[#FFFBF2]')} data-testid="mention-row">
                 <td className="whitespace-nowrap px-3 py-3"><span className={clsx('inline-block px-2 py-0.5 text-xs font-bold', m.answeredAt ? 'bg-success-soft text-[#1F6B44]' : 'border border-[#E8C27A] bg-warning-soft text-[#7A4E00]')}>{m.answeredAt ? 'Respondida' : 'Sem resposta'}</span></td>
                 <td className="min-w-[260px] px-3 py-3"><p className="font-semibold text-ink">#{m.glpiId} · {m.title}</p><p className="text-xs text-muted">{m.client ?? '—'}{m.statusName ? ` · ${m.statusName}` : ''}</p></td>
-                <td className="min-w-[150px] px-3 py-3"><p className="font-semibold text-ink">{m.person}</p>{m.answeredAt && <p className="text-xs text-muted">respondeu em {fmtDateTime(m.answeredAt)}</p>}</td>
+                <td className="min-w-[150px] px-3 py-3"><p className="font-semibold text-ink">Pessoa do Comercial</p>{m.answeredAt && <p className="text-xs text-muted">respondeu em {fmtDateTime(m.answeredAt)}</p>}</td>
                 <td className="num min-w-[160px] px-3 py-3"><p className="text-ink">{m.by ?? '—'}</p><p className="text-xs text-muted">{m.at ? fmtDateTime(m.at) : '—'}</p></td>
                 <td className="whitespace-nowrap px-3 py-3"><GlpiLink url={m.glpiUrl} /></td>
               </tr>
