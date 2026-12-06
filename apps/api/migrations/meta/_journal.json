@@ -1485,6 +1485,13 @@
       "when": 1796527764406,
       "tag": "0211_glpi_conteudo_chamado",
       "breakpoints": true
+    },
+    {
+      "idx": 212,
+      "version": "7",
+      "when": 1796529328418,
+      "tag": "0212_wa_aviso_abertura",
+      "breakpoints": true
     }
   ]
 }

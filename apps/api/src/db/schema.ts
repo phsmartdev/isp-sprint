@@ -8702,7 +8702,7 @@ export const waEscalationSends = pgTable(
     uq: uniqueIndex('wa_escalation_sends_uq').on(t.tenantId, t.event, t.subjectId, t.level, t.userId),
     recentIdx: index('wa_escalation_sends_recent_idx').on(t.tenantId, t.sentAt),
     statusCk: check('wa_escalation_sends_status_ck', inList('status', ['reservado', 'enviado', 'falhou', 'sem_contato', 'nao_configurado'])),
-    levelCk: check('wa_escalation_sends_level_ck', inList('level', ['operador', 'lideranca', 'gestao', 'diretoria'])),
+    levelCk: check('wa_escalation_sends_level_ck', inList('level', ['operador', 'lideranca', 'gestao', 'diretoria', 'abertura'])),
   }),
 );
 

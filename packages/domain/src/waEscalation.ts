@@ -6,6 +6,8 @@
  *  - base "aviso": X horas depois que a pendência surgiu, se ainda não foi resolvida;
  *  - base "prazo": X horas em relação ao prazo (negativo = antes de vencer, positivo = depois de vencido).
  * Operação = quem precisa agir; os demais níveis = pessoas com aquele cargo (Usuários → cargo no setor) nos setores do modelo.
+ * Além dos níveis, o modelo pode ter o aviso de abertura (06/12/2026): mensagem própria para a Operação assim que a pendência
+ * surge, uma vez só, independente dos níveis pelo prazo.
  */
 import type { SectorRole } from './access';
 
@@ -18,6 +20,13 @@ export const WA_LEVEL_HINTS: Record<WaLevel, string> = {
   gestao: 'Pessoas com cargo Gestão nos setores do modelo.',
   diretoria: 'Pessoas com cargo Diretoria nos setores do modelo.',
 };
+
+/** Envio registrado: um dos níveis ou o aviso de abertura. */
+export const WA_SEND_LEVELS = [...WA_LEVELS, 'abertura'] as const;
+export type WaSendLevel = (typeof WA_SEND_LEVELS)[number];
+export const WA_SEND_LEVEL_LABELS: Record<WaSendLevel, string> = { ...WA_LEVEL_LABELS, abertura: 'Abertura' };
+/** O aviso de abertura só sai para pendências que surgiram há até isso (ligar o modelo não avisa as antigas como novas). */
+export const WA_OPENING_MAX_HOURS = 24;
 
 export const WA_EVENTS = ['glpi_chamado', 'contrato_alerta', 'contrato_atividade', 'aprovacao'] as const;
 export type WaEvent = (typeof WA_EVENTS)[number];
@@ -83,7 +92,16 @@ export const waVarsOf = (event: WaEvent): WaVar[] => [...WA_EVENT_INFO[event].va
 export type WaRuleBase = 'aviso' | 'prazo';
 export const WA_RULE_LABELS: Record<WaRuleBase, string> = { aviso: 'Horas depois que a pendência surgiu', prazo: 'Horas em relação ao prazo' };
 export type WaLevelCfg = { enabled: boolean; base: WaRuleBase; hours: number; message: string };
-export type WaTemplate = { enabled: boolean; sectors: string[]; maxAgeDays: number; levels: Record<WaLevel, WaLevelCfg> };
+/** Aviso de abertura: vai para a Operação (quem precisa agir) assim que a pendência surge. */
+export type WaOpeningCfg = { enabled: boolean; message: string };
+export type WaTemplate = { enabled: boolean; sectors: string[]; maxAgeDays: number; opening: WaOpeningCfg; levels: Record<WaLevel, WaLevelCfg> };
+
+const OPENING_MSG: Record<WaEvent, string> = {
+  glpi_chamado: '*Novo chamado #{{chamado.numero}}*\n{{chamado.titulo}}\nCliente: {{cliente.nome}}\nAberto por: {{chamado.aberto_por}}\nPrazo: {{prazo}}\n\n*Detalhes*\n{{chamado.detalhes}}\n\n{{destinatario.nome}}, assuma o chamado: {{link.glpi}}',
+  contrato_alerta: '*Novo alerta: {{alerta.tipo}}*\nContrato {{contrato.numero}} · {{cliente.nome}}\n{{alerta.detalhe}}\nPrazo: {{prazo}}\n\n{{link}}',
+  contrato_atividade: '*Nova atividade para você*\n{{atividade.titulo}}\nContrato {{contrato.numero}} · {{cliente.nome}}\nPrazo: {{prazo}}\n\n{{link}}',
+  aprovacao: '*Nova aprovação para você*\n{{oportunidade.codigo}} · {{cliente.nome}}\nDesconto {{desconto}} · {{valor}}/mês · alçada {{alcada}}\nPedido por {{solicitante.nome}}\n\n{{link}}',
+};
 
 const MSG: Record<WaEvent, Record<WaLevel, string>> = {
   glpi_chamado: {
@@ -120,7 +138,7 @@ const RULES: Record<'prazo' | 'aviso', Record<WaLevel, { base: WaRuleBase; hours
 
 export function defaultWaTemplate(event: WaEvent): WaTemplate {
   const r = RULES[WA_EVENT_INFO[event].hasDeadline ? 'prazo' : 'aviso'];
-  return { enabled: false, sectors: [], maxAgeDays: 7, levels: Object.fromEntries(WA_LEVELS.map((l) => [l, { ...r[l], message: MSG[event][l] }])) as Record<WaLevel, WaLevelCfg> };
+  return { enabled: false, sectors: [], maxAgeDays: 7, opening: { enabled: false, message: OPENING_MSG[event] }, levels: Object.fromEntries(WA_LEVELS.map((l) => [l, { ...r[l], message: MSG[event][l] }])) as Record<WaLevel, WaLevelCfg> };
 }
 
 /** Lê o gravado: o que faltar vem do padrão; valores fora da faixa são corrigidos. */
@@ -128,7 +146,9 @@ export function normalizeWaTemplate(event: WaEvent, raw: unknown): WaTemplate {
   const d = defaultWaTemplate(event);
   const x = (raw && typeof raw === 'object' ? raw : {}) as Partial<WaTemplate>;
   const lv = (x.levels ?? {}) as Partial<Record<WaLevel, Partial<WaLevelCfg>>>;
+  const op = (x.opening ?? {}) as Partial<WaOpeningCfg>;
   return {
+    opening: { enabled: typeof op.enabled === 'boolean' ? op.enabled : d.opening.enabled, message: typeof op.message === 'string' && op.message.trim() ? op.message : d.opening.message },
     enabled: typeof x.enabled === 'boolean' ? x.enabled : d.enabled,
     sectors: Array.isArray(x.sectors) ? [...new Set(x.sectors.filter((v): v is string => typeof v === 'string'))] : d.sectors,
     maxAgeDays: Number.isFinite(x.maxAgeDays) ? Math.min(90, Math.max(1, Math.round(x.maxAgeDays!))) : d.maxAgeDays,
@@ -151,7 +171,10 @@ export function unknownWaVars(event: WaEvent, text: string) {
   const known = new Set(waVarsOf(event).map((v) => v.key));
   return [...new Set([...text.matchAll(VAR_RE)].map((m) => m[1]!.toLowerCase()))].filter((k) => !known.has(k));
 }
-export const waSampleVars = (event: WaEvent, level: WaLevel): Record<string, string> => ({ ...Object.fromEntries(waVarsOf(event).map((v) => [v.key, v.sample])), nivel: WA_LEVEL_LABELS[level] });
+export const waSampleVars = (event: WaEvent, level: WaSendLevel): Record<string, string> => ({ ...Object.fromEntries(waVarsOf(event).map((v) => [v.key, v.sample])), nivel: WA_SEND_LEVEL_LABELS[level] });
+
+/** O aviso de abertura ainda vale para a pendência (surgiu há até WA_OPENING_MAX_HOURS e não no futuro). */
+export const waOpeningDue = (firstAt: Date, now: Date) => firstAt.getTime() <= now.getTime() && now.getTime() - firstAt.getTime() <= WA_OPENING_MAX_HOURS * 3_600_000;
 
 /** Quando o nível deve sair para a pendência; null = a regra não se aplica (base prazo sem prazo). */
 export function waLevelAt(cfg: Pick<WaLevelCfg, 'base' | 'hours'>, firstAt: Date, dueAt: Date | null): Date | null {
