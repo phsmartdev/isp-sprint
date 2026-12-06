@@ -240,6 +240,7 @@ export function App() {
         <Route path="customers/:id" element={<Gate module="clientes"><CustomerDetailPage /></Gate>} />
         <Route path="sucesso" element={<Gate module="clientes" feature="crm.sucesso_cliente"><CustomerSuccessPage /></Gate>} />
         <Route path="sucesso/funil" element={<Gate module="clientes" feature="crm.sucesso_cliente"><CsFunnelPage /></Gate>} />
+        <Route path="sucesso/contas/:id" element={<Gate module="clientes" feature="crm.sucesso_cliente"><CustomerDetailPage area="cs" /></Gate>} />
         <Route path="sucesso/jornadas/:id" element={<Gate module="clientes" feature="crm.sucesso_cliente"><JourneyPage /></Gate>} />
         <Route path="sucesso/jornada/teste" element={<Gate module="clientes" feature="crm.sucesso_cliente"><JourneyViewDemoPage /></Gate>} />
         <Route path="sucesso/pesquisas/:id" element={<Gate module="clientes" feature="crm.sucesso_cliente"><SurveyPage /></Gate>} />

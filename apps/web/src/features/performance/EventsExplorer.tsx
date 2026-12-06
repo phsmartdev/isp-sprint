@@ -30,7 +30,7 @@ export function sourceLink(e: Pick<BizEvent, 'sourceType' | 'sourceId' | 'contex
     case 'contract': return `/contracts/${e.sourceId}`;
     case 'contract_process': return c.contractId ? `/contracts/${c.contractId}` : null;
     case 'arp_operation': case 'arp_adhesion': return c.arpId ? `/contracts/atas/${c.arpId}` : null;
-    case 'activity': return c.contactId && !c.projectId ? `/customers/${c.contactId}?t=sucesso` : `/tarefas?task=${e.sourceId}`;
+    case 'activity': return c.contactId && !c.projectId ? `/sucesso/contas/${c.contactId}` : `/tarefas?task=${e.sourceId}`;
     case 'project_milestone': return c.projectId ? `/projetos/${c.projectId}?t=marcos` : null;
     case 'project': return `/projetos/${e.sourceId}`;
     default: return null;

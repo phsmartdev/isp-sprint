@@ -326,7 +326,7 @@ const HIST_SOURCE: Record<HistoryItem['source'], string> = { funil_cs: 'Funil de
 const HIST_KIND: Record<string, string> = {
   created: 'Criada', stage_changed: 'Mudou para', won: 'Venda fechada', lost: 'Perdida', conta_acionada: 'Conta acionada no Sucesso do Cliente', contrato_incluido: 'Contrato incluído na conta',
   glpi_ticket_opened: 'Chamado GLPI aberto', approval_requested: 'Aprovação solicitada', approval_decided: 'Aprovação decidida', approval_escalated: 'Aprovação escalada',
-  proposal_sent: 'Proposta enviada', ipc_revisao_agendada: 'Revisão semestral do IPC agendada', ipc_revisado: 'IPC revisado', duplicated_from: 'Card criado a partir da negociação',
+  proposal_sent: 'Proposta enviada', ipc_revisao_agendada: 'Revisão semestral do IPC e da Classe Estratégica agendada', ipc_revisado: 'IPC revisado', duplicated_from: 'Card criado a partir da negociação',
 };
 
 /** Histórico consolidado da conta: o CSM acompanha tudo (funil, oportunidades, contratos, tarefas e avaliações) num lugar só. */

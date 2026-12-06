@@ -221,10 +221,10 @@ describe('funil de contas do Sucesso do Cliente (30/11/2026)', () => {
     const tenantId = ((await ctx.db.execute(sql`select tenant_id from contacts where id = ${contactId}`)).rows[0] as { tenant_id: string }).tenant_id;
     const n = await scheduleIpcReviews(ctx.db, tenantId, 0); // prazo zero: toda avaliação já venceu
     expect(n).toBeGreaterThanOrEqual(1);
-    const [task] = (await ctx.db.execute(sql`select id, owner_id, status from activities where contact_id = ${contactId} and title like 'Revisão semestral do IPC:%'`)).rows as { id: string; owner_id: string; status: string }[];
+    const [task] = (await ctx.db.execute(sql`select id, owner_id, status from activities where contact_id = ${contactId} and title like 'Revisão semestral do IPC%'`)).rows as { id: string; owner_id: string; status: string }[];
     expect(task).toMatchObject({ owner_id: marianaId, status: 'a_fazer' });
     expect(await scheduleIpcReviews(ctx.db, tenantId, 0)).toBe(0); // uma tarefa aberta por conta
-    expect(((await ctx.db.execute(sql`select count(*)::int n from activities where contact_id = ${contactId} and title like 'Revisão semestral do IPC:%'`)).rows[0] as { n: number }).n).toBe(1);
+    expect(((await ctx.db.execute(sql`select count(*)::int n from activities where contact_id = ${contactId} and title like 'Revisão semestral do IPC%'`)).rows[0] as { n: number }).n).toBe(1);
     ok(await mariana.post(`/cs/accounts/${contactId}/ipc`, { levels: { potencial: 'alto', segmento: 'alto', criticidade: 'alto', relacionamento: 'medio', maturidade: 'medio' }, justification: 'Revisão semestral do IPC' }));
     expect((await ctx.db.execute(sql`select status from activities where id = ${task!.id}`)).rows[0]).toMatchObject({ status: 'concluida' });
     const h = ok(await mariana.get(`/cs/accounts/${contactId}/history`)).json().items as { source: string; kind: string }[];

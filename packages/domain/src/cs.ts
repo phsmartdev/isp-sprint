@@ -98,7 +98,7 @@ const BASE_MILESTONES: MilestoneTpl[] = [
 ];
 
 export const DEFAULT_CS_CONFIG: CsConfig = {
-  trigger: { pipelineKey: 'sucesso_cliente', stageKey: 'planejamento', createOnContractValidation: true, notifyEmails: true, defaultCsmId: null, customerType: 'todos', billingTypes: [], kinds: [] },
+  trigger: { pipelineKey: 'sucesso_cliente', stageKey: 'analise_demanda', createOnContractValidation: true, notifyEmails: true, defaultCsmId: null, customerType: 'todos', billingTypes: [], kinds: [] },
   journeyTemplates: [
     { key: 'simples', name: 'Contrato simples', appliesTo: {}, milestones: BASE_MILESTONES.filter((m) => !['qbr1', 'escopo'].includes(m.key)) },
     { key: 'corporativo', name: 'Contrato corporativo', appliesTo: { kind: 'privado', minAcvCents: 12_000_000 }, milestones: BASE_MILESTONES },
@@ -106,7 +106,7 @@ export const DEFAULT_CS_CONFIG: CsConfig = {
     { key: 'projeto', name: 'Projeto complexo', appliesTo: { minAcvCents: 50_000_000 }, milestones: [...BASE_MILESTONES, ms('cronograma', 'onboarding', 'Validação do cronograma do projeto', 12), ms('aceite', 'onboarding', 'Termo de aceite da entrega', 45, 'implantacao')] },
   ],
   tierBands: { middleFromCents: 12_000_001, largeFromCents: 50_000_001 },
-  ipcRevisionDays: 182, // revisão do IPC a cada 6 meses (30/11/2026)
+  ipcRevisionDays: 180, // revisão do IPC e da Classe Estratégica a cada 180 dias (06/12/2026)
   ipcPoints: {
     tamanho: { baixo: 10, medio: 20, alto: 30 }, potencial: { baixo: 10, medio: 15, alto: 20 }, segmento: { baixo: 0, medio: 5, alto: 10 }, criticidade: { baixo: 0, medio: 5, alto: 10 },
     tempo: { baixo: 0, medio: 5, alto: 10 }, relacionamento: { baixo: 0, medio: 5, alto: 10 }, maturidade: { baixo: 0, medio: 5, alto: 10 },

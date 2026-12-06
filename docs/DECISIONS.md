@@ -620,3 +620,31 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
   - Oito Skills iniciais da BK no mesmo formato.
 - **Mudança sobre o ADR-094:** em licitações, o RevOps passa a enviar conteúdo a provedores de IA (com limites e registro).
 - Migration `0210_beka_fundacao` (não destrutiva). Detalhes em `docs/BEKA.md`.
+
+## ADR-100 — Conta no Comercial × conta no Sucesso do Cliente, apresentação dos contratos, jornada desde a entrada e revisão de IPC e Classe a cada 180 dias (06/12/2026)
+- **Contexto:** pedido do Paulo, seguindo o Playbook de Customer Success.
+- **Decisão:**
+  - A ficha da conta tem dois contextos.
+    - **Comercial** (`/customers/:id`): Resumo, Oportunidades, Contratos, Medição, Evolução, Atendimento/OS, Stakeholders, Contas relacionadas e Comentários e apoio. As últimas interações ficam no fim do Resumo.
+    - **Sucesso do Cliente** (`/sucesso/contas/:id`): Resumo (a antiga aba "Sucesso do Cliente"), Contratos, Medição, Evolução, Financeiro, Atendimento/OS, Stakeholders, Contas relacionadas, Brindes e Comentários.
+    - O funil, o painel e os e-mails de alerta de CS abrem a conta no contexto de CS. O link antigo `?t=sucesso` redireciona para lá.
+  - **Resumo de CS:**
+    - Andamento e saúde dos contratos.
+    - Tarefas da conta: as mesmas que o card do funil conta, com criação rápida ligada ao card.
+    - Visão 360°.
+  - **Apresentação** (`GET /cs/accounts/:contactId/presentation`, botão "Apresentar contratos"): tela cheia com a conta no geral e um slide por contrato (vigência, consumo, jornada por fase, atrasados e próximos passos).
+    - Sinais por contrato só com dado real (`contractSignals` no domínio):
+      - prazo: atenção com 90 dias ou menos; risco com 30 dias ou menos, ou se encerrado;
+      - jornada: sem jornada = atenção; 1 marco atrasado = atenção; 2 ou mais = risco;
+      - consumo: risco se o saldo acaba antes do fim; atenção se 15 pontos acima ou 30 abaixo do ritmo da vigência;
+      - tarefas atrasadas.
+    - O pior sinal manda. Sem dado, nenhum sinal.
+  - **Jornada previsível:**
+    - O gatilho padrão passa de Planejamento para Análise da Demanda (a etapa de entrada). Configurações gravadas com Planejamento são traduzidas em `csConfigOf`.
+    - O contrato validado inicia a jornada na hora, inclusive em conta nova. A conta acionada por negociação também inicia.
+    - Todos os marcos nascem datados.
+  - **Revisão do IPC e da Classe Estratégica a cada 180 dias:**
+    - Configurações em 90 ou 182 dias são convertidas para 180.
+    - A tarefa "Revisão semestral do IPC e da Classe Estratégica" orienta reavaliar o IPC e conferir a classe (troca só pelo Comercial ou pela Diretoria).
+    - Salvar o IPC conclui a tarefa. O aviso de classe vencida também passa a 180 dias.
+- **Consequência:** sem migração. Testes em `csAccountView.test.ts`.

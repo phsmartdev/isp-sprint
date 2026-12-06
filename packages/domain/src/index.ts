@@ -14,6 +14,7 @@ export * from './marketingBoard';
 export * from './approvals';
 export * from './arp';
 export * from './cs';
+export * from './csPresentation';
 export * from './projects';
 export * from './tasks';
 export * from './performance';
