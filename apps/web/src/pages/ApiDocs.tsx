@@ -21,7 +21,8 @@ import { PageHeader } from '../components/layout/PageHeader';
 type JsonSchema = { type?: string | string[]; description?: string; enum?: unknown[]; format?: string; properties?: Record<string, JsonSchema>; required?: string[]; items?: JsonSchema; anyOf?: JsonSchema[]; oneOf?: JsonSchema[]; minimum?: number; maximum?: number; maxLength?: number; nullable?: boolean; default?: unknown };
 type ToolDoc = { name: string; title: string; description: string; kind: 'leitura' | 'escrita' | 'conferencia'; inputSchema: JsonSchema };
 
-const TABS = [['conectar', 'Conectar a IA'], ['ferramentas', 'Ferramentas da IA'], ['importar', 'Importar documentos'], ['rest', 'API REST']] as const;
+const TABS = [['conectar', 'Conectar a IA'], ['ferramentas', 'Ferramentas da IA'], ['importar', 'Importar documentos'], ['rest', 'API REST'], ['beka', 'Béka']] as const;
+const BekaAdmin = lazy(() => import('../features/beka/BekaAdmin').then((m) => ({ default: m.BekaAdmin })));
 type Tab = (typeof TABS)[number][0];
 
 const KIND = { leitura: { label: 'Leitura', tone: 'green' }, conferencia: { label: 'Prepara para conferência', tone: 'blue' }, escrita: { label: 'Grava', tone: 'yellow' } } as const;
@@ -75,7 +76,7 @@ export function ApiAiPage() {
     <div className="space-y-4">
       <PageHeader icon={<Plug className="h-9 w-9" strokeWidth={2.2} />} title="API e IA" subtitle="Conecte o Claude ou o ChatGPT à ferramenta e consulte a documentação da API — gerada das próprias rotas, sempre atualizada." />
       <div className="flex flex-wrap gap-1 border-b border-line" role="tablist">
-        {TABS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={clsx('px-4 py-2 text-sm font-semibold', tab === k ? 'border-b-2 border-primary text-ink' : 'text-muted hover:text-ink')} onClick={() => setTab(k)}>{l}</button>)}
+        {TABS.filter(([k]) => k !== 'beka' || can('configuracoes', 'total')).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={clsx('px-4 py-2 text-sm font-semibold', tab === k ? 'border-b-2 border-primary text-ink' : 'text-muted hover:text-ink')} onClick={() => setTab(k)}>{l}</button>)}
       </div>
       {tab === 'conectar' && (
         <div className="grid gap-4 lg:grid-cols-2">
@@ -114,6 +115,7 @@ export function ApiAiPage() {
       )}
       {tab === 'importar' && <ImportGuide />}
       {tab === 'rest' && <Suspense fallback={<LoadingRows rows={6} />}><RestGuide /></Suspense>}
+      {tab === 'beka' && can('configuracoes', 'total') && <Suspense fallback={<LoadingRows rows={6} />}><BekaAdmin /></Suspense>}
     </div>
   );
 }

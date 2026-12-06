@@ -603,3 +603,20 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
   - Falhas ficam no histórico com o prefixo "Atualização automática", e a aba avisa quando o Zenith está desatualizado.
 - **Erros:** a mensagem do Zenith aparece mesmo quando não vem como objeto JSON (texto, lista ou HTML).
 - **Número já existente:** se o número do contrato já existe no Zenith para outro cliente, o envio para com o nome desse cliente; o RevOps não troca o cliente do contrato lá.
+
+## ADR-099 — Béka: fundação multi-LLM e Biblioteca de Skills (05/12/2026)
+- **Escopo:** a Béka atua só em oportunidades com Tipo de venda Licitação (`sale_kind = licitacao`).
+  - A regra é checada no servidor antes de qualquer gasto; oportunidade fora do escopo recebe 422 sem consumir tokens.
+- **Provedores:** OpenAI e Anthropic chamados sem SDK. As chaves ficam nas integrações cifradas.
+  - Modelos e preços são cadastrados e versionados; nenhum nome de modelo fica no código.
+  - O roteamento tem padrão por classe (GPT econômico × Claude avançado), regra por atividade e fallback no outro provedor.
+- **Governança:** cada execução fica em `ai_runs`.
+  - Limites: mensal, por provedor, por oportunidade, por execução e de tokens, com reserva sob trava.
+  - Cache por hash; modo teste separado.
+  - Hierarquia de autoridade fixa e documentos delimitados como dado (proteção contra prompt injection).
+- **Skills:** importação de SKILL.md ou ZIP sem GitHub, com validação por código e proteções (ZIP bomb, path traversal, links simbólicos, YAML seguro).
+  - Versões imutáveis com hash; ciclo de vida, configuração operacional separada e rollback.
+  - Scripts ficam guardados e bloqueados.
+  - Oito Skills iniciais da BK no mesmo formato.
+- **Mudança sobre o ADR-094:** em licitações, o RevOps passa a enviar conteúdo a provedores de IA (com limites e registro).
+- Migration `0210_beka_fundacao` (não destrutiva). Detalhes em `docs/BEKA.md`.

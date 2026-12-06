@@ -125,6 +125,8 @@ export const dataAdminRoutes = [
           counts.atas = (await tx.delete(s.arps).where(sc(s.arps)).returning({ id: s.arps.id })).length;
           await tx.delete(s.contractAlerts).where(sc(s.contractAlerts));
           await tx.delete(s.contractLedger).where(sc(s.contractLedger));
+          // consumo de IA (Béka) é preservado; só perde o vínculo com as oportunidades apagadas
+          await tx.update(s.aiRuns).set({ opportunityId: null }).where(sc(s.aiRuns));
           // controle de empenhos (depende de contratos, oportunidades e NEs)
           for (const tbl of [s.zenithSyncs, s.importDrafts, s.contractOpportunityLines, s.contractAdjustmentRetros, s.contractLinePrices, s.contractMeasurementItems, s.contractMeasurements, s.contractAdjustments, s.contractCommitmentMoves, s.contractCommitmentItems, s.contractLineMoves]) await tx.delete(tbl).where(sc(tbl));
           await tx.delete(s.contractCommitments).where(sc(s.contractCommitments));

@@ -8,7 +8,7 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { encryptSecret } from './email';
 
-export const INTEGRATION_KINDS = ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith'] as const;
+export const INTEGRATION_KINDS = ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith', 'openai', 'anthropic'] as const;
 export type IntegrationKind = (typeof INTEGRATION_KINDS)[number];
 type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' };
 
@@ -58,6 +58,20 @@ export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; descript
     fields: [
       { key: 'apiKey', label: 'Chave da API (YouTube Data API v3)', secret: true, hint: 'Google Cloud Console → APIs e serviços → Credenciais → Criar chave de API' },
     ],
+  },
+  openai: {
+    name: 'OpenAI (GPT)',
+    description: 'Motor de interpretação da Béka para extração, classificação e resumos. A chave fica cifrada no servidor e nunca volta para a tela. Os modelos e preços são cadastrados em API e IA → Béka.',
+    receivesLeads: false,
+    status: 'Béka · licitações',
+    fields: [{ key: 'apiKey', label: 'Chave da API (sk-…)', secret: true }, { key: 'organization', label: 'Organização (opcional)' }],
+  },
+  anthropic: {
+    name: 'Anthropic (Claude)',
+    description: 'Motor de interpretação da Béka para análises complexas, cláusulas e comparação documental. A chave fica cifrada no servidor e nunca volta para a tela.',
+    receivesLeads: false,
+    status: 'Béka · licitações',
+    fields: [{ key: 'apiKey', label: 'Chave da API (sk-ant-…)', secret: true }],
   },
   zenith: {
     name: 'Zenith (gestão de infraestrutura)',
@@ -159,7 +173,7 @@ export async function logEvent(db: DbOrTx, tenantId: string, kind: IntegrationKi
   await db.update(s.integrations).set({ lastEventAt: new Date() }).where(and(eq(s.integrations.tenantId, tenantId), eq(s.integrations.kind, kind)));
 }
 
-const DEFAULT_SOURCE: Record<IntegrationKind, string> = { zenith: 'Zenith', youtube: 'YouTube', ixc: 'IXC', zapi: 'WhatsApp', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp', meta: 'Instagram/Facebook', site: 'Site' };
+const DEFAULT_SOURCE: Record<IntegrationKind, string> = { openai: 'OpenAI', anthropic: 'Anthropic', zenith: 'Zenith', youtube: 'YouTube', ixc: 'IXC', zapi: 'WhatsApp', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp', meta: 'Instagram/Facebook', site: 'Site' };
 const clean = (v: unknown, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const digits = (v: string | null) => (v ? v.replace(/\D/g, '') : '');
 
