@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, CONTRACT_ITEM_KINDS, contractValuesFromItems, coversYear, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
+import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, CONTRACT_ITEM_KINDS, contractValuesFromItems, coversYear, itemKindOf, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -526,6 +526,69 @@ export const commitmentControlRoutes = [
       await newVersion(tx, c, auth.userId, { items, monthlyCents: contractValuesFromItems(items, null).monthlyCents } as VersionPatch, 'edicao', body.reason || `Inclusão de ${body.items.length} produto(s): ${body.items.map((x) => x.description).join('; ').slice(0, 250)}`);
       await audit(tx, req, { action: 'contract.products_add', entityType: 'contract', entityId: c.id, metadata: { added: body.items.length } });
       return { added: body.items.length };
+    }),
+  }),
+  defineRoute({
+    method: 'PATCH', url: '/contracts/:id/products/:index', summary: 'Edita um produto ou serviço do contrato (nova versão do cadastro) e leva a mudança ao item do Controle de Empenhos; quantidade e valor de item com medição só mudam por aditivo', tag: 'Contratos', module: 'contratos',
+    params: z.object({ id: z.string().uuid(), index: z.coerce.number().int().min(0).max(100_000) }),
+    body: z.object({
+      /** especificação que a tela mostrava: se o produto mudou nesse meio tempo, recusa (evita editar o item errado) */
+      expected: z.string().max(1000),
+      description: z.string().trim().min(2).max(1000).optional(), kind: z.enum(CONTRACT_ITEM_KINDS).optional(),
+      qty: z.number().positive().max(1_000_000_000).optional(), unitCents: z.number().int().min(0).max(100_000_000_000).optional(),
+      itemNumber: z.string().trim().max(20).nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional(), unit: z.string().trim().max(20).nullable().optional(),
+      reason: z.string().trim().max(300).optional(),
+    }),
+    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const cur = await currentVersion(tx, c);
+      const items = [...((cur.items ?? []) as s.ContractItem[])];
+      const old = items[params.index];
+      if (!old || normDesc(old.description) !== normDesc(body.expected)) throw unprocessable('O produto mudou desde que a tela foi aberta. Atualize a página e edite de novo.');
+      const next: s.ContractItem = { ...old, ...(body.description !== undefined ? { description: body.description } : {}), ...(body.kind ? { kind: body.kind, recurring: body.kind === 'recorrente' } : {}), ...(body.qty !== undefined ? { qty: body.qty } : {}), ...(body.unitCents !== undefined ? { unitCents: body.unitCents } : {}), ...(body.itemNumber !== undefined ? { itemNumber: body.itemNumber || null } : {}), ...(body.arpItemNumber !== undefined ? { arpItemNumber: body.arpItemNumber || null } : {}), ...(body.unit !== undefined ? { unit: body.unit || null } : {}) };
+      if (items.some((x, i) => i !== params.index && normDesc(x.description) === normDesc(next.description))) throw unprocessable('Já existe outro produto com esta especificação no contrato.');
+      items[params.index] = next;
+      // o item do Controle de Empenhos (casado pela especificação) acompanha a mudança
+      const changes: string[] = [];
+      const [line] = await tx.select().from(s.contractLines).where(eq(s.contractLines.contractId, c.id)).then((ls) => ls.filter((l) => normDesc(l.description) === normDesc(old.description)));
+      if (line) {
+        const kind = itemKindOf(next);
+        const months = cur.termMonths && cur.termMonths > 0 ? cur.termMonths : 12;
+        const qty4 = q4(kind === 'recorrente' ? next.qty * months : next.qty);
+        const price4 = Math.max(0, next.unitCents) * 100;
+        const itemNumber = next.itemNumber?.trim() || line.itemNumber;
+        const arp = next.itemNumber?.trim() ? next.arpItemNumber?.trim() || null : line.arpItemNumber;
+        const patch: Partial<typeof s.contractLines.$inferInsert> = {};
+        if (normDesc(line.description) !== normDesc(next.description) || line.description !== next.description.trim().slice(0, 500)) patch.description = next.description.trim().slice(0, 500);
+        if (next.unit?.trim() && next.unit.trim() !== line.unit) patch.unit = next.unit.trim().slice(0, 20);
+        if (itemNumber !== line.itemNumber || (arp ?? null) !== (line.arpItemNumber ?? null)) {
+          const clash = await tx.select({ id: s.contractLines.id }).from(s.contractLines).where(and(eq(s.contractLines.contractId, c.id), sql`lower(${s.contractLines.itemNumber}) = ${itemNumber.toLowerCase()}`, sql`lower(coalesce(${s.contractLines.arpItemNumber}, '')) = ${(arp ?? '').toLowerCase()}`, sql`${s.contractLines.id} <> ${line.id}`)).limit(1);
+          if (clash.length) throw unprocessable(`O item ${itemNumber}${arp ? ` / ARP ${arp}` : ''} já existe no Controle de Empenhos (RN01).`);
+          patch.itemNumber = itemNumber; patch.arpItemNumber = arp;
+        }
+        const cls = kind === 'recorrente' ? 'recorrente' : kind === 'venda' ? 'fornecimento' : 'demanda';
+        if (body.kind && cls !== line.classification) patch.classification = cls;
+        if (qty4 !== line.qty4 || price4 !== line.price4) {
+          const [used] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.contractMeasurementItems).where(eq(s.contractMeasurementItems.lineId, line.id));
+          if ((used?.n ?? 0) > 0) throw unprocessable(`O item ${line.itemNumber} já tem medição: quantidade e valor mudam só por aditivo, apostilamento ou reajuste no Controle de Empenhos (o histórico é preservado).`);
+          if (qty4 < line.qty4) {
+            const d = await controlData(tx, c.id);
+            const left = toCommitIn(d, line.id, Number(todayIso().slice(0, 4)));
+            if (line.qty4 - qty4 > left) throw unprocessable(`O item ${line.itemNumber} já tem ${fromQ4(line.qty4 - left).toLocaleString('pt-BR')} ${line.unit} empenhados no exercício: a quantidade do contrato não pode ficar abaixo disso.`);
+          }
+          if (qty4 !== line.qty4) { patch.qty4 = qty4; patch.monthlyQty4 = kind === 'recorrente' ? q4(next.qty) : null; }
+          if (price4 !== line.price4) patch.price4 = price4;
+        }
+        if (Object.keys(patch).length) {
+          await tx.update(s.contractLines).set({ ...patch, updatedAt: new Date() }).where(eq(s.contractLines.id, line.id));
+          changes.push(...Object.keys(patch));
+        }
+      }
+      const label = next.itemNumber ? `item ${next.itemNumber}` : `“${old.description.slice(0, 80)}”`;
+      await newVersion(tx, c, auth.userId, { items, monthlyCents: contractValuesFromItems(items, null).monthlyCents } as VersionPatch, 'edicao', body.reason || `Edição do produto ${label}`);
+      if (changes.length) await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Produto ${label} editado: o item do Controle de Empenhos acompanhou (${changes.join(', ')}).`);
+      await audit(tx, req, { action: 'contract.product_update', entityType: 'contract', entityId: c.id, metadata: { index: params.index, before: old, after: next, lineId: line?.id ?? null, lineChanges: changes } });
+      return { ok: true, lineId: line?.id ?? null, lineChanges: changes };
     }),
   }),
   defineRoute({

@@ -1,0 +1,55 @@
+/**
+ * Editar produto do contrato (Resumo → Produtos e serviços): versão nova do cadastro e o item do Controle de Empenhos
+ * acompanha; quantidade não fica abaixo do empenhado no exercício; com medição, quantidade e valor só por aditivo.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { login, makeApp, type Client } from './helpers';
+
+let ctx: Awaited<ReturnType<typeof makeApp>>;
+let carlos: Client;
+const ok = <T extends { statusCode: number; body: string }>(r: T, code = 200) => { expect(r.statusCode, r.body).toBe(code); return r; };
+const year = new Date().getFullYear();
+const stamp = Date.now().toString().slice(-6);
+let cid = '';
+
+beforeAll(async () => {
+  ctx = await makeApp();
+  carlos = await login(ctx.app, 'carlos@yepnet.test');
+  const contact = ok(await carlos.post('/contacts', { name: `Órgão Edição ${stamp}`, segment: 'governamental' }), 201).json();
+  const c = ok(await carlos.post('/contracts', { contactId: contact.id, billingType: 'medicao', kind: 'publico', commercialOwnerId: carlos.me.user.id, initialBalanceCents: 1_000_000,
+    version: { number: `CT-ED-${stamp}`, object: 'Edição de produto (teste)', signedAt: `${year}-01-10`, startAt: `${year}-01-10`, termMonths: 12, monthlyCents: 0, totalCents: 1_000_000, items: [], serviceType: 'outro' } }), 201).json();
+  cid = c.id;
+  ok(await carlos.post(`/contracts/${cid}/products/add`, { items: [
+    { description: 'Fusão óptica (edição)', kind: 'consumo', qty: 100, unitCents: 5_000, itemNumber: '1', unit: 'UN' },
+    { description: 'Lançamento de cabo (edição)', kind: 'consumo', qty: 1000, unitCents: 500, itemNumber: '2', unit: 'M' },
+  ] }));
+});
+afterAll(async () => ctx.close());
+
+const lines = async () => ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json().lines as { id: string; itemNumber: string; arpItemNumber: string | null; description: string; unit: string; qty4: number; price4: number }[];
+
+describe('editar produto do contrato', () => {
+  it('muda especificação, item, unidade, qtd e valor: versão nova e o Controle de Empenhos acompanha (sem duplicar)', async () => {
+    const r = ok(await carlos.patch(`/contracts/${cid}/products/0`, { expected: 'Fusão óptica (edição)', description: 'Fusão de fibra óptica (edição)', qty: 120, unitCents: 5_500, itemNumber: '10', arpItemNumber: '3', unit: 'PONTO' })).json();
+    expect(r.lineChanges.length).toBeGreaterThan(0);
+    const det = ok(await carlos.get(`/contracts/${cid}`)).json();
+    expect(det.current.items[0]).toMatchObject({ description: 'Fusão de fibra óptica (edição)', qty: 120, unitCents: 5_500, itemNumber: '10', arpItemNumber: '3', unit: 'PONTO' });
+    const ls = await lines();
+    expect(ls).toHaveLength(2);
+    expect(ls.find((l) => l.itemNumber === '10')).toMatchObject({ arpItemNumber: '3', description: 'Fusão de fibra óptica (edição)', unit: 'PONTO', qty4: 1_200_000, price4: 550_000 });
+  });
+
+  it('recusa quando a tela estava desatualizada ou a especificação repete outro produto', async () => {
+    ok(await carlos.patch(`/contracts/${cid}/products/0`, { expected: 'Fusão óptica (edição)', qty: 1 }), 422);
+    ok(await carlos.patch(`/contracts/${cid}/products/0`, { expected: 'Fusão de fibra óptica (edição)', description: 'Lançamento de cabo (edição)' }), 422);
+  });
+
+  it('a quantidade não fica abaixo do empenhado no exercício', async () => {
+    const l = (await lines()).find((x) => x.itemNumber === '2')!;
+    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments`, { number: `${year}NE${stamp}`, issuedOn: `${year}-02-01`, items: [{ lineId: l.id, qty: 600 }] }), 201);
+    const res = ok(await carlos.patch(`/contracts/${cid}/products/1`, { expected: 'Lançamento de cabo (edição)', qty: 500 }), 422);
+    expect(res.json().message ?? res.body).toMatch(/empenhad/);
+    ok(await carlos.patch(`/contracts/${cid}/products/1`, { expected: 'Lançamento de cabo (edição)', qty: 800 }));
+    expect((await lines()).find((x) => x.itemNumber === '2')!.qty4).toBe(8_000_000);
+  });
+});
