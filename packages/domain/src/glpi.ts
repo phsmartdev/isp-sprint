@@ -47,6 +47,19 @@ export function htmlToText(html: string | null | undefined): string {
     .trim();
 }
 
+/**
+ * Descrição do chamado (campo content do GLPI) em texto. O GLPI às vezes devolve o HTML com as marcas codificadas
+ * (&lt;p&gt;...): decodifica antes. Imagens coladas viram "[imagem]".
+ */
+export function glpiContentText(raw: string | null | undefined, max = 4000): string {
+  if (!raw) return '';
+  let html = raw;
+  if (/&lt;\/?[a-z][^&]*&gt;/i.test(html)) html = html.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, '&');
+  html = html.replace(/<img[^>]*>/gi, '[imagem]');
+  const t = htmlToText(html).replace(/\r/g, '').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+}
+
 /** Texto digitado no CRM → HTML simples para o GLPI (escapa e quebra linhas). */
 /**
  * Cabeçalhos que identificam, no GLPI, o que foi enviado pela integração e quem do comercial fez (pedidos do Paulo, 23/10).

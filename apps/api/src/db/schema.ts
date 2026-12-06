@@ -8233,6 +8233,8 @@ export const glpiQueueTickets = pgTable(
     entityName: text('entity_name'),
     title: text('title').notNull(),
     categoryName: text('category_name'),
+    /** Descrição do chamado ao abrir (texto, sem HTML, até 4000 caracteres): vai no aviso de chamado novo. */
+    content: text('content'),
     requesterName: text('requester_name'),
     status: integer('status'),
     statusName: text('status_name'),

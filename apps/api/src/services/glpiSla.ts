@@ -11,7 +11,7 @@
  */
 import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import {
-  ALERT_STAGE_LABELS, DEFAULT_SLA_SETTINGS, dueText, glpiStatusLabel, isOpenStatus, localParts, slaDueAlerts, ticketDue, ticketSituation,
+  ALERT_STAGE_LABELS, DEFAULT_SLA_SETTINGS, dueText, glpiContentText, glpiStatusLabel, isOpenStatus, localParts, slaDueAlerts, ticketDue, ticketSituation,
   type AlertStage, type SlaSettings,
 } from '@isp/domain';
 import type { Config } from '../config';
@@ -198,7 +198,7 @@ export async function syncGlpiQueue(db: DbOrTx, tenantId: string, now = new Date
       if (!assigned && !watched && !requesterUserIds.length && !existing) continue;
       const values = {
         tenantId, glpiId: t.id, entityId: refId(t.entity), entityName: refName(t.entity), title: (t.name ?? `Chamado ${t.id}`).slice(0, 300),
-        categoryName: refName(t.category), requesterName: refName(t.user_recipient), status, statusName: refName(t.status) ?? glpiStatusLabel(status), priority: refId(t.priority),
+        categoryName: refName(t.category), content: glpiContentText(t.content) || null, requesterName: refName(t.user_recipient), status, statusName: refName(t.status) ?? glpiStatusLabel(status), priority: refId(t.priority),
         openedAt,
         dueSolveAt: glpiDate(t.resolution_date ?? t.internal_resolution_date, tz), dueOwnAt: glpiDate(t.time_to_own, tz), takenAt: glpiDate(t.take_into_account_date, tz),
         solvedAt: glpiDate(t.date_solve, tz) ?? (status && status >= 5 ? glpiDate(t.date_close, tz) : null), closedAt: glpiDate(t.date_close, tz),
@@ -232,6 +232,16 @@ const fmtWhen = (d: Date | null, tz: string) => (d ? new Intl.DateTimeFormat('pt
 
 const STAGE_COLOR: Record<AlertStage, string> = { chegou: '#2F5986', sem_dono: '#C62828', vence: '#B7791F', venceu: '#C62828', escalado: '#2D3339' };
 
+/** Até quantos caracteres da descrição vão no WhatsApp do chamado novo (o resto fica no link do GLPI). */
+export const WA_DETAILS_MAX = 1000;
+/** Bloco "Detalhes" do WhatsApp: quem abriu e a descrição do chamado, cortada em WA_DETAILS_MAX. */
+export function waDetails(content: string | null | undefined, requester?: string | null) {
+  const t = (content ?? '').trim();
+  if (!t && !requester) return '';
+  const body = t.length > WA_DETAILS_MAX ? `${t.slice(0, WA_DETAILS_MAX - 1).trimEnd()}… _(continua no GLPI)_` : t;
+  return `\n\n*Detalhes*${requester ? `\nAberto por: ${requester}` : ''}${body ? `\n${body}` : ''}`;
+}
+
 /** Texto do aviso: quem, o quê e até quando. */
 export function alertMessage(stage: AlertStage, r: Row, who: { forName: string; isAssignee: boolean }, due: Date | null, now: Date, tz: string, links: { glpi: string | null; revops: string }) {
   const resp = r.glpiUserNames.length ? r.glpiUserNames.join(', ') : 'ninguém assumiu';
@@ -251,7 +261,9 @@ export function alertMessage(stage: AlertStage, r: Row, who: { forName: string; 
   ];
   const subject = `[${ALERT_STAGE_LABELS[stage].toUpperCase()}] #${r.glpiId} ${r.title}${due ? ` · ${dueText(due, now)}` : ''}`.slice(0, 180);
   const text = `${who.forName}, ${head.toLowerCase()}.\n\n${lines.join('\n')}\n\n${links.glpi ? `Abrir no GLPI: ${links.glpi}\n` : ''}Ver no RevOps: ${links.revops}`;
-  const wa = `*${head}*\n${lines.join('\n')}${links.glpi ? `\n${links.glpi}` : ''}`;
+  // chamado novo: leva também a descrição (só na abertura; os avisos seguintes não repetem)
+  const details = stage === 'chegou' ? waDetails(r.content, r.requesterName) : '';
+  const wa = `*${head}*\n${lines.join('\n')}${details}${links.glpi ? `\n\n${links.glpi}` : ''}`;
   const color = STAGE_COLOR[stage];
   const row = (k: string, v: string, strong = false) => `<tr><td style="padding:8px 12px;border-bottom:1px solid #E1E5EA;font-size:12px;color:#5F6B76;width:110px">${k}</td><td style="padding:8px 12px;border-bottom:1px solid #E1E5EA;font-size:14px;color:${strong ? color : '#2D3339'};font-weight:${strong ? 700 : 600}">${v}</td></tr>`;
   const html = `<!doctype html><html lang="pt-BR"><body style="margin:0;background:#F2F4F6;font-family:'Work Sans','Segoe UI',Arial,sans-serif">
