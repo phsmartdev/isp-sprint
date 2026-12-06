@@ -12,14 +12,15 @@ export class ApiError extends Error {
 const BASE = '/api/v1';
 
 /** Única porta de saída HTTP do frontend. Cookie de sessão vai junto; nada de token em storage. */
-export async function api<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
+export async function api<T>(path: string, init: { method?: string; body?: unknown; binary?: Blob; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(BASE + path, {
       method: init.method ?? 'GET',
       credentials: 'same-origin',
-      headers: init.body !== undefined ? { 'content-type': 'application/json' } : undefined,
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+      // binary: partes de anexos grandes (octet-stream); o resto é JSON
+      headers: init.binary ? { 'content-type': 'application/octet-stream' } : init.body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      body: init.binary ?? (init.body !== undefined ? JSON.stringify(init.body) : undefined),
       signal: init.signal,
       // keepalive permite concluir o salvamento ao sair da página
       keepalive: init.keepalive,

@@ -13,12 +13,15 @@ import type { AuthContext } from '../http/context';
 import { AppError, notFound, unprocessable } from '../http/errors';
 import { loadOpportunity } from './opportunities';
 import { level } from './scope';
-import { GLPI_SLA_HOURS, GlpiError, glpiConfig, glpiCreateTicket, glpiSlaTaskTitle, glpiUploadDocuments, type GlpiCfg } from './glpi';
+import { GLPI_SLA_HOURS, GlpiError, glpiConfig, glpiCreateTicket, glpiSlaTaskTitle, glpiUploadDocuments, type GlpiCfg, type GlpiUploadFile } from './glpi';
+import { GLPI_UPLOAD_MAX_FILES, discardUploads, takeUploads } from './glpiUploads';
 import { loadLine } from '../routes/budgetCentral';
 
 export const ENTITY_SYSTEM = 'glpi_entidade';
 export type GlpiOrigin = { kind: 'oportunidade'; id: string } | { kind: 'conta'; id: string } | { kind: 'orcamento'; id: string; payableId?: string | null } | { kind: 'interno' };
-export type GlpiFile = { name: string; mime: string; data: Buffer; budgetDocumentId?: string | null };
+export type GlpiFile = GlpiUploadFile & { budgetDocumentId?: string | null; uploadId?: string };
+/** Até este total, os anexos vão junto com a abertura; acima, seguem em segundo plano (a tela mostra "enviando"). */
+const SYNC_BYTES = 20 * 1024 * 1024;
 
 const brl = (c: number | null | undefined) => (c == null ? null : (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const dateBr = (d: string | null | undefined) => (d ? d.split('-').reverse().join('/') : null);
@@ -107,6 +110,8 @@ export type OpenInput = {
   rememberEntity?: boolean;
   files?: { name: string; mime: string; base64: string }[];
   budgetDocumentIds?: string[];
+  /** arquivos já enviados em partes (POST /glpi/uploads) */
+  uploadIds?: string[];
 };
 
 export async function openGlpiTicket(db: DbOrTx, auth: AuthContext, input: OpenInput, cfg?: GlpiCfg) {
@@ -118,19 +123,25 @@ export async function openGlpiTicket(db: DbOrTx, auth: AuthContext, input: OpenI
   const errs = glpiTicketErrors({ ...input, entityId });
   if (errs.length) throw unprocessable(errs[0]!.message, errs);
   // arquivos: os enviados agora e os documentos escolhidos do lançamento do orçamento
-  const files: GlpiFile[] = (input.files ?? []).map((f) => ({ name: f.name.slice(0, 200), mime: f.mime || 'application/octet-stream', data: Buffer.from(f.base64, 'base64') }));
+  const files: GlpiFile[] = (input.files ?? []).map((f) => { const data = Buffer.from(f.base64, 'base64'); return { name: f.name.slice(0, 200), mime: f.mime || 'application/octet-stream', data, size: data.length }; });
+  const ups = await takeUploads(db, auth, input.uploadIds ?? []);
+  for (const u of ups) files.push({ name: u.name, mime: u.mime, path: u.path, size: u.size, uploadId: u.id });
   if (input.budgetDocumentIds?.length) {
     if (!ctx.budgetLineId) throw unprocessable('Documentos do orçamento só em chamado aberto pelo orçamento.');
     const docs = await db.select().from(s.budgetDocuments).where(and(eq(s.budgetDocuments.lineId, ctx.budgetLineId), inArray(s.budgetDocuments.id, input.budgetDocumentIds), isNull(s.budgetDocuments.deletedAt)));
-    for (const d of docs) files.push({ name: d.name, mime: d.mime, data: Buffer.from(d.data), budgetDocumentId: d.id });
+    for (const d of docs) { const data = Buffer.from(d.data); files.push({ name: d.name, mime: d.mime, data, size: data.length, budgetDocumentId: d.id }); }
   }
-  if (files.length > GLPI_ATTACHMENT_MAX_FILES) throw unprocessable(`No máximo ${GLPI_ATTACHMENT_MAX_FILES} anexos por chamado.`);
-  const big = files.find((f) => f.data.length > GLPI_ATTACHMENT_MAX_BYTES);
-  if (big) throw unprocessable(`O arquivo “${big.name}” passa de ${GLPI_ATTACHMENT_MAX_BYTES / 1024 / 1024} MB.`);
+  if (files.length > GLPI_UPLOAD_MAX_FILES) throw unprocessable(`No máximo ${GLPI_UPLOAD_MAX_FILES} anexos por chamado.`);
+  // anexo em base64 no corpo (legado, telas antigas): continua limitado; arquivo grande vai em partes (uploadIds)
+  const big = files.find((f) => f.data && !f.budgetDocumentId && f.size > GLPI_ATTACHMENT_MAX_BYTES);
+  if (big) throw unprocessable(`O arquivo “${big.name}” passa de ${GLPI_ATTACHMENT_MAX_BYTES / 1024 / 1024} MB: envie pela tela (em partes).`);
+  void GLPI_ATTACHMENT_MAX_FILES;
   const origin = input.origin.kind;
   const content = `${input.content}\n\n—\nAberto no RevOps por ${ctx.me?.name ?? 'usuário'} (${ctx.me?.email ?? ''}) ${ctx.footer}.`;
   const created = await viaGlpi(() => glpiCreateTicket(c, { title: input.title, content, author: ctx.me?.name ?? 'usuário', type: input.type, urgency: input.urgency, entityId, categoryId: input.categoryId, groupId: input.groupId }));
-  const uploads = files.length ? await glpiUploadDocuments(c, created.id, entityId, files) : [];
+  const total = files.reduce((a, f) => a + f.size, 0);
+  const background = total > SYNC_BYTES;
+  const uploads = files.length && !background ? await glpiUploadDocuments(c, created.id, entityId, files) : files.map((f) => ({ name: f.name, id: null as number | null, error: null as string | null }));
   const row = await (db as typeof db & { transaction: <T>(f: (tx: DbOrTx) => Promise<T>) => Promise<T> }).transaction(async (tx) => {
     const [r] = await tx.insert(s.glpiTickets).values({
       tenantId: auth.tenantId, opportunityId: ctx.opportunityId, customerId: ctx.customerId, contactId: ctx.contactId, origin, budgetLineId: ctx.budgetLineId, budgetPayableId: ctx.budgetPayableId,
@@ -139,7 +150,8 @@ export async function openGlpiTicket(db: DbOrTx, auth: AuthContext, input: OpenI
       type: input.type, urgency: input.urgency, title: input.title, status: 1, statusName: glpiStatusLabel(1), openedBy: auth.userId,
     }).returning();
     await tx.insert(s.glpiTicketEvents).values({ tenantId: auth.tenantId, ticketId: r!.id, kind: 'Abertura', externalId: `Abertura:${created.id}`, direction: 'saida', author: null, text: input.content, occurredAt: new Date(Math.floor(Date.now() / 1000) * 1000), actorId: auth.userId });
-    if (uploads.length) await tx.insert(s.glpiTicketAttachments).values(uploads.map((u, i) => ({ tenantId: auth.tenantId, ticketId: r!.id, name: u.name, mime: files[i]!.mime, size: files[i]!.data.length, budgetDocumentId: files[i]!.budgetDocumentId ?? null, glpiDocumentId: u.id, error: u.error, createdBy: auth.userId })));
+    if (uploads.length) await tx.insert(s.glpiTicketAttachments).values(uploads.map((u, i) => ({ tenantId: auth.tenantId, ticketId: r!.id, name: u.name, mime: files[i]!.mime, size: files[i]!.size, budgetDocumentId: files[i]!.budgetDocumentId ?? null, glpiDocumentId: u.id, error: u.error, status: background ? 'enviando' : u.error ? 'erro' : 'enviado', createdBy: auth.userId })));
+    if (ups.length) await tx.update(s.glpiUploads).set({ ticketId: r!.id }).where(inArray(s.glpiUploads.id, ups.map((u) => u.id)));
     // tarefa de acompanhamento com SLA de 48h (concluída sozinha quando o chamado é solucionado)
     let ownerId = auth.userId;
     if (ctx.opportunityId) { const [o] = await tx.select({ ownerId: s.opportunities.ownerId, code: s.opportunities.code }).from(s.opportunities).where(eq(s.opportunities.id, ctx.opportunityId)).limit(1); ownerId = o?.ownerId ?? auth.userId; }
@@ -161,9 +173,26 @@ export async function openGlpiTicket(db: DbOrTx, auth: AuthContext, input: OpenI
     }
     return r!;
   });
+  if (background) {
+    // arquivos grandes: seguem do disco para o GLPI depois da resposta; cada anexo fica "enviando" até terminar
+    void sendInBackground(db, c, row.id, created.id, entityId, files).catch(() => null);
+  } else if (ups.length) await discardUploads(db, ups);
   const failed = uploads.filter((u) => u.error);
   const warnings = [created.groupWarning ? `Chamado aberto, mas o grupo não foi atribuído: ${created.groupWarning}` : null, failed.length ? `${failed.length} anexo(s) não foram para o GLPI: ${failed[0]!.error}` : null].filter(Boolean) as string[];
-  return { id: row.id, glpiId: created.id, slaHours: GLPI_SLA_HOURS, internal, attachments: uploads.length - failed.length, warning: warnings.join(' ') || null, ctx };
+  return { id: row.id, glpiId: created.id, slaHours: GLPI_SLA_HOURS, internal, attachments: uploads.length - failed.length, sending: background ? files.length : 0, warning: warnings.join(' ') || null, ctx };
+}
+
+async function sendInBackground(db: DbOrTx, c: GlpiCfg, ticketId: string, glpiId: number, entityId: number, files: GlpiFile[]) {
+  const res = await glpiUploadDocuments(c, glpiId, entityId, files);
+  const rows = await db.select({ id: s.glpiTicketAttachments.id, name: s.glpiTicketAttachments.name }).from(s.glpiTicketAttachments).where(eq(s.glpiTicketAttachments.ticketId, ticketId));
+  const taken = new Set<string>();
+  for (const r of res) {
+    const row = rows.find((x) => x.name === r.name && !taken.has(x.id));
+    if (row) taken.add(row.id);
+    if (row) await db.update(s.glpiTicketAttachments).set({ glpiDocumentId: r.id, error: r.error, status: r.error ? 'erro' : 'enviado' }).where(eq(s.glpiTicketAttachments.id, row.id));
+  }
+  const used = await db.select({ id: s.glpiUploads.id, path: s.glpiUploads.path }).from(s.glpiUploads).where(eq(s.glpiUploads.ticketId, ticketId));
+  await discardUploads(db, used);
 }
 
 /** Visibilidade de um chamado já aberto: a da origem (oportunidade, conta, orçamento); interno, quem abriu ou a gestão. */

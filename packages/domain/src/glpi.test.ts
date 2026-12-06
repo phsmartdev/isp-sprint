@@ -80,3 +80,23 @@ describe('descrição do chamado nos modelos de WhatsApp', () => {
     expect(glpiWaDetails(null)).toBe('');
   });
 });
+
+import { normalizeGlpiCatalog } from './glpi';
+describe('catálogo de serviços do GLPI', () => {
+  it('monta categorias em árvore e formulários com seções, perguntas (com opções) e destinos', () => {
+    const c = normalizeGlpiCatalog({
+      categorias: [{ id: 1, name: 'TI', forms_categories_id: 0 }, { id: 2, name: 'Acessos', forms_categories_id: 1 }],
+      formularios: [{ id: 10, name: 'Pedir acesso a sistema', is_active: 1, forms_categories_id: 2, entities_id: 0, is_recursive: 1, description: '<p>Para novos acessos</p>' }, { id: 11, name: 'Apagado', is_deleted: 1 }],
+      secoes: [{ id: 100, forms_forms_id: 10, name: 'Dados', rank: 0 }],
+      perguntas: [
+        { id: 2, forms_sections_id: 100, name: 'Sistema', type: 'Glpi\\Form\\QuestionType\\QuestionTypeDropdown', is_mandatory: 1, vertical_rank: 1, extra_data: '{"options":{"1":"ERP","2":"CRM"}}' },
+        { id: 1, forms_sections_id: 100, name: 'Justificativa', type: 'Glpi\\Form\\QuestionType\\QuestionTypeLongText', is_mandatory: 0, vertical_rank: 0 },
+      ],
+      destinos: [{ id: 5, forms_forms_id: 10, name: 'Chamado', itemtype: 'Glpi\\Form\\Destination\\FormDestinationTicket' }],
+    });
+    expect(c.categories.map((x) => x.path)).toEqual(['TI', 'TI > Acessos']);
+    expect(c.forms).toHaveLength(1);
+    expect(c.forms[0]).toMatchObject({ name: 'Pedir acesso a sistema', active: true, categoryId: 2, description: 'Para novos acessos', destinations: [{ itemtype: 'Ticket' }] });
+    expect(c.forms[0]!.sections[0]!.questions.map((q) => [q.name, q.typeLabel, q.mandatory, q.options])).toEqual([['Justificativa', 'Texto longo', false, []], ['Sistema', 'Lista', true, ['ERP', 'CRM']]]);
+  });
+});

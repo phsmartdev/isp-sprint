@@ -3,7 +3,7 @@ import { drainAutomationQueue } from '../services/automationQueue';
 import { timingSafeEqual } from 'node:crypto';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
-import { GLPI_TEMPLATE_VARS, GLPI_VALIDATION_DECISIONS, glpiBody, glpiOpen, glpiStatusLabel, glpiTicketErrors, glpiTicketUrl, glpiValidationError, glpiValidationHeader, pendingValidations, webhookTicketId } from '@isp/domain';
+import { GLPI_TEMPLATE_VARS, GLPI_VALIDATION_DECISIONS, normalizeGlpiCatalog, glpiBody, glpiOpen, glpiStatusLabel, glpiTicketErrors, glpiTicketUrl, glpiValidationError, glpiValidationHeader, pendingValidations, webhookTicketId } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { AppError, forbidden, notFound, unauthorized, unprocessable } from '../http/errors';
 import { level } from '../services/scope';
@@ -13,6 +13,8 @@ import { audit } from '../services/audit';
 import { loadOpportunity } from '../services/opportunities';
 import { integrationRow, logEvent } from '../services/integrations';
 import { ENTITY_SYSTEM, assertTicketAccess, glpiContext, glpiTemplates, openGlpiTicket, viaGlpi, type GlpiOrigin } from '../services/glpiOpen';
+import { GLPI_CHUNK_BYTES, GLPI_UPLOAD_MAX_FILES, createUpload, maxUploadBytes, putChunk } from '../services/glpiUploads';
+import { GlpiV1Error, glpiReadCatalog } from '../services/glpi';
 import { GLPI_SLA_HOURS, glpiSlaTaskTitle, crcAnswer, GlpiError, glpiAnswerValidation, glpiCategories, glpiConfig, glpiCreateTicket, glpiEntities, glpiFollowup, glpiGroups, syncTicket, validWebhookSignature, type GlpiCfg } from '../services/glpi';
 
 const TicketParams = z.object({ id: z.string().uuid('ID inválido') });
@@ -35,6 +37,7 @@ const OpenFields = {
   rememberEntity: z.boolean().default(true), templateId: z.string().uuid().nullable().optional(),
   files: z.array(z.object({ name: z.string().trim().min(1).max(200), mime: z.string().max(150).default('application/octet-stream'), base64: z.string().min(1).max(14_500_000) })).max(10).default([]),
   budgetDocumentIds: z.array(z.string().uuid()).max(10).default([]),
+  uploadIds: z.array(z.string().uuid()).max(20).default([]),
 };
 const Origin = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('oportunidade'), id: z.string().uuid() }),
@@ -46,7 +49,7 @@ const Origin = z.discriminatedUnion('kind', [
 async function ticketsView(db: DB, tenantId: string, rows: { t: typeof s.glpiTickets.$inferSelect; openedByName: string }[]) {
   const ids = rows.map((r) => r.t.id);
   const events = ids.length ? await db.select({ e: s.glpiTicketEvents, actorName: s.users.name }).from(s.glpiTicketEvents).leftJoin(s.users, eq(s.users.id, s.glpiTicketEvents.actorId)).where(inArray(s.glpiTicketEvents.ticketId, ids)).orderBy(asc(s.glpiTicketEvents.occurredAt), asc(s.glpiTicketEvents.createdAt)) : [];
-  const atts = ids.length ? await db.select({ ticketId: s.glpiTicketAttachments.ticketId, name: s.glpiTicketAttachments.name, size: s.glpiTicketAttachments.size, glpiDocumentId: s.glpiTicketAttachments.glpiDocumentId, error: s.glpiTicketAttachments.error }).from(s.glpiTicketAttachments).where(inArray(s.glpiTicketAttachments.ticketId, ids)) : [];
+  const atts = ids.length ? await db.select({ ticketId: s.glpiTicketAttachments.ticketId, name: s.glpiTicketAttachments.name, size: s.glpiTicketAttachments.size, glpiDocumentId: s.glpiTicketAttachments.glpiDocumentId, error: s.glpiTicketAttachments.error, status: s.glpiTicketAttachments.status }).from(s.glpiTicketAttachments).where(inArray(s.glpiTicketAttachments.ticketId, ids)) : [];
   const r = await integrationRow(db, tenantId, 'glpi');
   const base = r.config.baseUrl ?? null;
   return rows.map(({ t, openedByName }) => ({
@@ -66,6 +69,42 @@ const TemplateBody = z.object({
 });
 
 export const glpiRoutes = [
+  defineRoute({
+    method: 'POST', url: '/glpi/uploads', summary: 'Começa o envio de um anexo grande para o GLPI (depois vêm as partes de 8 MB)', tag: 'GLPI', anyAuthenticated: true,
+    body: z.object({ name: z.string().trim().min(1).max(200), mime: z.string().max(150).default('application/octet-stream'), size: z.number().int().min(0).max(4096 * 1024 * 1024) }),
+    handler: async ({ app, auth, body, reply }) => { reply.code(201); return createUpload(app.db, auth, body); },
+  }),
+  defineRoute({
+    method: 'PUT', url: '/glpi/uploads/:id/chunks/:n', bodyLimit: GLPI_CHUNK_BYTES + 1024, summary: 'Uma parte (8 MB) do anexo, em binário (application/octet-stream)', tag: 'GLPI', anyAuthenticated: true,
+    params: z.object({ id: z.string().uuid(), n: z.coerce.number().int().min(0).max(1000) }),
+    handler: async ({ app, auth, params, req }) => {
+      const b = req.body as unknown;
+      if (!Buffer.isBuffer(b)) throw unprocessable('Envie a parte como application/octet-stream.');
+      return putChunk(app.db, auth, params.id, params.n, b);
+    },
+  }),
+  defineRoute({
+    method: 'GET', url: '/glpi/catalog', summary: 'Catálogo de serviços do GLPI (formulários por categoria, com perguntas), na última leitura', tag: 'GLPI', anyAuthenticated: true,
+    handler: async ({ app, auth }) => {
+      const [snap] = await app.db.select({ s: s.glpiCatalogSnapshots, by: s.users.name }).from(s.glpiCatalogSnapshots).leftJoin(s.users, eq(s.users.id, s.glpiCatalogSnapshots.fetchedBy)).where(eq(s.glpiCatalogSnapshots.tenantId, auth.tenantId)).orderBy(desc(s.glpiCatalogSnapshots.createdAt)).limit(1);
+      if (!snap) return { catalog: null, fetchedAt: null, fetchedBy: null, errors: [], raw: null };
+      const counts = Object.fromEntries(Object.entries(snap.s.data).map(([k, v]) => [k, v.length]));
+      return { catalog: normalizeGlpiCatalog(snap.s.data), fetchedAt: snap.s.createdAt, fetchedBy: snap.by, errors: snap.s.errors, counts };
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/admin/glpi/catalog/sync', summary: 'Lê o catálogo de serviços do GLPI agora (formulários, categorias, seções, perguntas e destinos, pela API REST)', tag: 'GLPI', module: 'configuracoes', min: 'total',
+    handler: async ({ app, auth, req }) => {
+      const c = await glpiConfig(app.db, auth.tenantId);
+      let r: Awaited<ReturnType<typeof glpiReadCatalog>>;
+      try { r = await glpiReadCatalog(c); } catch (e) { if (e instanceof GlpiV1Error) throw new AppError(502, 'Falha no GLPI', e.message); throw e; }
+      await app.db.insert(s.glpiCatalogSnapshots).values({ tenantId: auth.tenantId, fetchedBy: auth.userId, data: r.data, errors: r.errors });
+      const cat = normalizeGlpiCatalog(r.data);
+      await audit(app.db, req, { action: 'glpi.catalog_sync', entityType: 'tenant', entityId: auth.tenantId, metadata: { forms: cat.forms.length, categories: cat.categories.length, errors: r.errors.length } });
+      return { forms: cat.forms.length, active: cat.forms.filter((f) => f.active).length, categories: cat.categories.length, errors: r.errors };
+    },
+  }),
+
   defineRoute({
     method: 'GET', url: '/glpi/templates', summary: 'Modelos de chamado do GLPI (ex.: Pagamento de orçamento), com as variáveis', tag: 'GLPI', anyAuthenticated: true,
     query: z.object({ purpose: z.enum(['pagamento', 'geral']).optional(), all: z.coerce.boolean().optional() }),
@@ -100,7 +139,7 @@ export const glpiRoutes = [
       if (query.kind !== 'interno' && !query.id) throw unprocessable('Informe a origem do chamado.');
       const origin = (query.kind === 'interno' ? { kind: 'interno' } : query.kind === 'orcamento' ? { kind: 'orcamento', id: query.id!, payableId: query.payableId ?? null } : { kind: query.kind, id: query.id! }) as GlpiOrigin;
       const x = await glpiContext(app.db, auth, origin);
-      return { vars: x.vars, linked: x.linked, docs: x.docs };
+      return { vars: x.vars, linked: x.linked, docs: x.docs, maxUploadBytes: await maxUploadBytes(app.db, auth.tenantId), maxFiles: GLPI_UPLOAD_MAX_FILES, chunkBytes: GLPI_CHUNK_BYTES };
     },
   }),
   defineRoute({
@@ -110,7 +149,7 @@ export const glpiRoutes = [
       const r = await openGlpiTicket(app.db, auth, body);
       await audit(app.db, req, { action: 'glpi.ticket_open', entityType: body.origin.kind === 'oportunidade' ? 'opportunity' : body.origin.kind === 'conta' ? 'contact' : body.origin.kind === 'orcamento' ? 'budget_line' : 'glpi_ticket', entityId: 'id' in body.origin ? body.origin.id : r.id, metadata: { glpiId: r.glpiId, internal: r.internal, attachments: r.attachments, origin: body.origin.kind } });
       reply.code(201);
-      return { id: r.id, glpiId: r.glpiId, slaHours: r.slaHours, internal: r.internal, attachments: r.attachments, warning: r.warning };
+      return { id: r.id, glpiId: r.glpiId, slaHours: r.slaHours, internal: r.internal, attachments: r.attachments, sending: r.sending, warning: r.warning };
     },
   }),
   defineRoute({

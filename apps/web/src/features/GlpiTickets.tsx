@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { ChevronDown, ExternalLink, Paperclip, Plus, RefreshCw, EyeOff, Send, X } from 'lucide-react';
-import { GLPI_ATTACHMENT_MAX_BYTES, GLPI_ATTACHMENT_MAX_FILES, GLPI_KIND_LABELS, GLPI_TYPE_LABELS, GLPI_URGENCY_LABELS, GLPI_VALIDATION_LABELS, pendingValidations, renderGlpiTemplate, type GlpiTimelineKind, type GlpiValidationDecision } from '@isp/domain';
+import { GLPI_KIND_LABELS, GLPI_TYPE_LABELS, GLPI_URGENCY_LABELS, GLPI_VALIDATION_LABELS, pendingValidations, renderGlpiTemplate, type GlpiTimelineKind, type GlpiValidationDecision } from '@isp/domain';
 import { api, qs } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { useDebounced } from '../lib/hooks';
@@ -19,7 +19,7 @@ type Ticket = {
   id: string; glpiId: number; title: string; entityName: string | null; categoryName: string | null; groupName: string | null; type: number; urgency: number;
   status: number | null; statusName: string; open: boolean; lastSyncAt: string | null; syncError: string | null; unseen: number; openedByName: string; createdAt: string; url: string | null; events: Ev[];
   origin?: 'oportunidade' | 'conta' | 'orcamento' | 'interno'; internal?: boolean; opportunityId?: string | null;
-  attachments?: { name: string; size: number; glpiDocumentId: number | null; error: string | null }[];
+  attachments?: { name: string; size: number; glpiDocumentId: number | null; error: string | null; status?: string }[];
 };
 export type GlpiOrigin = { kind: 'oportunidade'; id: string } | { kind: 'conta'; id: string } | { kind: 'orcamento'; id: string; payableId?: string | null } | { kind: 'interno' };
 const ORIGIN_LABEL: Record<NonNullable<Ticket['origin']>, string> = { oportunidade: 'Oportunidade', conta: 'Conta', orcamento: 'Pagamento (orçamento)', interno: 'Interno' };
@@ -82,7 +82,7 @@ function TicketCard({ t, refreshKey }: { t: Ticket; refreshKey: unknown[] }) {
           <button type="button" className="text-left font-semibold text-ink hover:text-primary" aria-expanded={open} aria-controls={`glpi-h-${t.id}`} onClick={() => setOpen(!open)}><span className="num text-muted">#{t.glpiId}</span> {t.title}</button>
           <p className="mt-1 text-xs text-muted">{[t.entityName, t.categoryName, t.groupName && `Grupo ${t.groupName}`, GLPI_TYPE_LABELS[t.type], `Urgência ${GLPI_URGENCY_LABELS[t.urgency]?.toLowerCase()}`].filter(Boolean).join(' · ')}</p>
           <p className="text-xs text-muted">{t.origin && t.origin !== 'oportunidade' ? `${ORIGIN_LABEL[t.origin]} · ` : ''}Aberto por {t.openedByName} em {fmtDateTime(t.createdAt)}{t.lastSyncAt ? ` · lido no GLPI em ${fmtDateTime(t.lastSyncAt)}` : ''}</p>
-          {!!t.attachments?.length && <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs"><Paperclip className="h-3.5 w-3.5 text-muted" aria-hidden />{t.attachments.map((a, i) => <span key={i} className={clsx('rounded-sm px-1.5 py-0.5', a.error ? 'bg-danger-soft text-danger' : 'bg-surface-2 text-text')} title={a.error ?? 'Enviado ao GLPI'}>{a.name}{a.error ? ' (não enviado)' : ''}</span>)}</p>}
+          {!!t.attachments?.length && <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs"><Paperclip className="h-3.5 w-3.5 text-muted" aria-hidden />{t.attachments.map((a, i) => <span key={i} className={clsx('rounded-sm px-1.5 py-0.5', a.error ? 'bg-danger-soft text-danger' : a.status === 'enviando' ? 'bg-warning-soft text-[#C2610C]' : 'bg-surface-2 text-text')} title={a.error ?? (a.status === 'enviando' ? 'Ainda sendo enviado ao GLPI' : 'Enviado ao GLPI')}>{a.name}{a.error ? ' (não enviado)' : a.status === 'enviando' ? ' (enviando…)' : ''}</span>)}</p>}
         </div>
         <Chip tone={STATUS_TONE(t.status)}>{t.statusName}</Chip>
         {t.unseen > 0 && <Chip tone="red">{t.unseen} novo(s)</Chip>}
@@ -167,8 +167,8 @@ export function GlpiTicketsPanel({ origin, listQuery, intro, empty, payables, co
 }
 
 type Tpl = { id: string; name: string; purpose: 'pagamento' | 'geral'; title: string; content: string; categoryId: number | null; categoryName: string | null; groupId: number | null; groupName: string | null; type: number; urgency: number; entityMode: 'interno' | 'cliente' | 'escolher' };
-type Ctx = { vars: Record<string, string | null>; linked: Opt | null; docs: { id: string; kind: string; name: string; size: number }[] };
-const readB64 = (f: File) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = () => bad(r.error); r.readAsDataURL(f); });
+type Ctx = { vars: Record<string, string | null>; linked: Opt | null; docs: { id: string; kind: string; name: string; size: number }[]; maxUploadBytes: number; maxFiles: number };
+const mb = (n: number) => (n >= 1024 * 1024 * 1024 ? `${(n / 1024 / 1024 / 1024).toFixed(1)} GB` : `${Math.round(n / 1024 / 1024)} MB`);
 const kb = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 /**
@@ -212,15 +212,39 @@ export function OpenGlpiTicket({ origin, onClose, payables, contactName, canReme
   }, [tplId, ctxQ.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const entityOpts = [...(linked && !ents.data?.items.some((e) => e.id === linked.id) ? [{ id: linked.id, name: linked.name ?? `Entidade ${linked.id}` }] : []), ...(ents.data?.items ?? [])];
   const nameOf = (list: Opt[] | undefined, id: string) => list?.find((x) => String(x.id) === id)?.name ?? (tpl && String(tpl.categoryId) === id ? tpl.categoryName : tpl && String(tpl.groupId) === id ? tpl.groupName : null);
+  const maxBytes = ctxQ.data?.maxUploadBytes ?? 500 * 1024 * 1024, maxFiles = ctxQ.data?.maxFiles ?? 20;
+  const [progress, setProgress] = useState<{ sent: number; total: number } | null>(null);
   const addFiles = (list: FileList | null) => {
     const add = [...(list ?? [])];
-    const big = add.find((x) => x.size > GLPI_ATTACHMENT_MAX_BYTES);
-    if (big) { toast({ tone: 'error', message: `“${big.name}” passa de ${GLPI_ATTACHMENT_MAX_BYTES / 1024 / 1024} MB.` }); return; }
-    if (files.length + docIds.length + add.length > GLPI_ATTACHMENT_MAX_FILES) { toast({ tone: 'error', message: `No máximo ${GLPI_ATTACHMENT_MAX_FILES} anexos por chamado.` }); return; }
+    const big = add.find((x) => x.size > maxBytes);
+    if (big) { toast({ tone: 'error', message: `“${big.name}” passa de ${mb(maxBytes)}. O limite é ajustável na integração do GLPI.` }); return; }
+    if (files.length + docIds.length + add.length > maxFiles) { toast({ tone: 'error', message: `No máximo ${maxFiles} anexos por chamado.` }); return; }
     setFiles([...files, ...add]);
   };
+  // arquivos vão em partes de 8 MB antes de abrir o chamado (cabem no limite do proxy e não estouram a memória)
+  const uploadAll = async () => {
+    const total = files.reduce((n, x) => n + x.size, 0);
+    let sent = 0;
+    setProgress({ sent, total });
+    const ids: string[] = [];
+    for (const x of files) {
+      const u = await api<{ id: string; chunkBytes: number; chunks: number }>('/glpi/uploads', { method: 'POST', body: { name: x.name, mime: x.type || 'application/octet-stream', size: x.size } });
+      for (let n = 0; n < u.chunks; n++) {
+        const part = x.slice(n * u.chunkBytes, Math.min(x.size, (n + 1) * u.chunkBytes));
+        let tries = 0;
+        for (;;) {
+          try { await api(`/glpi/uploads/${u.id}/chunks/${n}`, { method: 'PUT', binary: part }); break; }
+          catch (e) { if (++tries >= 3) throw e; await new Promise((r) => setTimeout(r, 1500 * tries)); }
+        }
+        sent += part.size;
+        setProgress({ sent, total });
+      }
+      ids.push(u.id);
+    }
+    return ids;
+  };
   const mut = useMutation({
-    mutationFn: async () => api<{ glpiId: number; warning: string | null; attachments: number; internal: boolean }>('/glpi-tickets', {
+    mutationFn: async () => { const uploadIds = files.length ? await uploadAll() : []; return api<{ glpiId: number; warning: string | null; attachments: number; sending: number; internal: boolean }>('/glpi-tickets', {
       method: 'POST',
       body: {
         origin: origin.kind === 'orcamento' ? { ...origin, payableId: payableId || null } : origin,
@@ -228,14 +252,15 @@ export function OpenGlpiTicket({ origin, onClose, payables, contactName, canReme
         categoryId: f.categoryId ? Number(f.categoryId) : null, categoryName: nameOf(cats.data?.items, f.categoryId),
         groupId: f.groupId ? Number(f.groupId) : null, groupName: nameOf(groups.data?.items, f.groupId),
         type: Number(f.type), urgency: Number(f.urgency), title: f.title, content: f.content, rememberEntity: f.remember, templateId: tplId || null,
-        files: await Promise.all(files.map(async (x) => ({ name: x.name, mime: x.type || 'application/octet-stream', base64: await readB64(x) }))),
+        uploadIds,
         budgetDocumentIds: docIds,
       },
-    }),
+    }); },
+    onSettled: () => setProgress(null),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['glpi'] });
       for (const k of ['tasks', 'activities', 'timeline', 'opp-tasks', 'budget']) void qc.invalidateQueries({ queryKey: [k] });
-      toast({ tone: r.warning ? 'error' : 'success', message: r.warning ?? `Chamado #${r.glpiId} aberto no GLPI${r.internal ? ' (interno)' : ''}${r.attachments ? ` com ${r.attachments} anexo(s)` : ''}. Tarefa de acompanhamento com SLA de 48h criada.` });
+      toast({ tone: r.warning ? 'error' : 'success', message: r.warning ?? `Chamado #${r.glpiId} aberto no GLPI${r.internal ? ' (interno)' : ''}${r.attachments ? ` com ${r.attachments} anexo(s)` : ''}${r.sending ? `; ${r.sending} anexo(s) grande(s) seguem sendo enviados ao GLPI` : ''}. Tarefa de acompanhamento com SLA de 48h criada.` });
       onClose();
     },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
@@ -293,7 +318,8 @@ export function OpenGlpiTicket({ origin, onClose, payables, contactName, canReme
             <Paperclip className="h-4 w-4" />Incluir arquivos
             <input type="file" multiple className="sr-only" aria-label="Incluir anexos" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
           </label>
-          <span className="ml-2 text-xs text-muted">Até {GLPI_ATTACHMENT_MAX_FILES} arquivos de {GLPI_ATTACHMENT_MAX_BYTES / 1024 / 1024} MB</span>
+          <span className="ml-2 text-xs text-muted">Até {maxFiles} arquivos de {mb(maxBytes)} cada (editais e documentos grandes cabem)</span>
+          {progress && <div className="mt-2" role="status" aria-live="polite"><div className="h-2 overflow-hidden rounded-full bg-surface-2"><div className="h-full bg-primary transition-all" style={{ width: `${progress.total ? Math.round((progress.sent / progress.total) * 100) : 100}%` }} /></div><p className="mt-1 text-xs text-muted">Enviando anexos: {mb(progress.sent)} de {mb(progress.total)}</p></div>}
         </div>
       </div>
     </Modal>

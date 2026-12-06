@@ -87,6 +87,45 @@ describe('chamados GLPI de qualquer origem', () => {
     expect((await lucas.post('/glpi-tickets', { origin: { kind: 'orcamento', id: lineId }, type: 2, urgency: 3, title: 'Pagamento indevido', content: 'Tentativa de abrir sem acesso ao centro.' })).statusCode).toBe(404);
   });
 
+  it('anexo grande (licitação): sobe em partes de 8 MB e segue para o GLPI em segundo plano', async () => {
+    const size = 21 * 1024 * 1024 + 123;
+    const up = ok(await lucas.post('/glpi/uploads', { name: 'edital-completo.pdf', mime: 'application/pdf', size }), 201).json();
+    expect(up.chunks).toBe(3);
+    const buf = Buffer.alloc(size, 7);
+    for (let n = 0; n < up.chunks; n++) {
+      const part = buf.subarray(n * up.chunkBytes, Math.min(size, (n + 1) * up.chunkBytes));
+      const r = await ctx.app.inject({ method: 'PUT', url: `/api/v1/glpi/uploads/${up.id}/chunks/${n}`, headers: { cookie: lucas.cookie, 'content-type': 'application/octet-stream' }, payload: part });
+      expect(r.statusCode, r.body).toBe(200);
+    }
+    // parte com tamanho errado é recusada; envio de outra pessoa não é usado
+    expect((await ctx.app.inject({ method: 'PUT', url: `/api/v1/glpi/uploads/${up.id}/chunks/0`, headers: { cookie: lucas.cookie, 'content-type': 'application/octet-stream' }, payload: Buffer.alloc(10) })).statusCode).toBe(422);
+    expect((await ana.post('/glpi-tickets', { origin: { kind: 'interno' }, type: 2, urgency: 3, title: 'Uso indevido do envio', content: 'Tentando usar o arquivo de outra pessoa.', uploadIds: [up.id] })).statusCode).toBe(422);
+    const r = ok(await lucas.post('/glpi-tickets', { origin: { kind: 'interno' }, type: 2, urgency: 3, title: 'Edital para análise jurídica', content: 'Segue o edital completo do pregão para análise.', uploadIds: [up.id] }), 201).json();
+    expect(r.sending).toBe(1);
+    let att: { status: string; error: string | null }[] = [];
+    for (let i = 0; i < 40; i++) {
+      att = ok(await lucas.get('/glpi-tickets?internal=true')).json().items.find((t: { glpiId: number }) => t.glpiId === r.glpiId).attachments;
+      if (att[0]?.status !== 'enviando') break;
+      await new Promise((ok2) => setTimeout(ok2, 100));
+    }
+    expect(att).toMatchObject([{ status: 'enviado', error: null }]);
+    expect(glpi.tickets.get(r.glpiId)!.timeline.some((x) => x.type === 'Document' && x.item.filename === 'edital-completo.pdf')).toBe(true);
+    // acima do limite configurado não começa
+    expect((await lucas.post('/glpi/uploads', { name: 'enorme.zip', size: 600 * 1024 * 1024 })).statusCode).toBe(422);
+  });
+
+  it('catálogo de serviços: lê formulários, categorias, perguntas e destinos do GLPI', async () => {
+    expect(ok(await lucas.get('/glpi/catalog')).json().catalog).toBeNull();
+    expect((await lucas.post('/admin/glpi/catalog/sync')).statusCode).toBe(403);
+    const s = ok(await carlos.post('/admin/glpi/catalog/sync')).json();
+    expect(s).toMatchObject({ forms: 2, active: 2, categories: 2, errors: [] });
+    const c = ok(await lucas.get('/glpi/catalog')).json();
+    expect(c.catalog.categories.map((x: { path: string }) => x.path)).toEqual(['Licitações', 'TI']);
+    const f = c.catalog.forms.find((x: { name: string }) => x.name === 'Acesso a sistema');
+    expect(f.sections[0].questions[0]).toMatchObject({ name: 'Sistema', mandatory: true, options: ['ERP', 'CRM'] });
+    expect(f.destinations).toEqual([{ id: 7, name: 'Chamado', itemtype: 'Ticket' }]);
+  });
+
   it('modelos: a gestão cria e desativa; quem não é admin não mexe', async () => {
     const t = ok(await carlos.post('/admin/glpi/templates', { name: `Acesso a sistema ${stamp}`, purpose: 'geral', title: 'Acesso: {{solicitante}}', content: 'Pedido de acesso aberto por {{solicitante}} em {{data_hoje}}.', entityMode: 'interno' }), 201).json();
     expect((await lucas.patch(`/admin/glpi/templates/${t.id}`, { active: false })).statusCode).toBe(403);

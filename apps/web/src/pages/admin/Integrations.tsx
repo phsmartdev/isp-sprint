@@ -8,6 +8,7 @@ import { useLookups } from '../../lib/hooks';
 import { Button, Chip, ErrorState, FormField, Input, LoadingRows, Select } from '../../components/ui/primitives';
 import { useToast } from '../../components/ui/overlay';
 import { GlpiTemplates } from '../../features/GlpiTemplates';
+import { GlpiCatalogView } from '../../features/GlpiCatalog';
 
 type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' };
 type Item = { kind: 'ixc' | 'zapi' | 'zapsign' | 'glpi' | 'whatsapp' | 'meta' | 'site' | 'youtube' | 'zenith'; name: string; description: string; status: string; fields: Field[]; receivesLeads: boolean; enabled: boolean; config: Record<string, string | null>; secretsSet: Record<string, boolean>; webhookUrl: string | null; lastEventAt: string | null };
@@ -139,7 +140,7 @@ function IntegrationCard({ item }: { item: Item }) {
         {(item.kind === 'zapi' || item.kind === 'glpi' || item.kind === 'ixc' || item.kind === 'zenith') && <Button icon={<PlugZap className="h-4 w-4" />} loading={test.isPending} onClick={() => test.mutate()}>Testar conexão</Button>}
         <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar</Button>
       </div>
-      {item.kind === 'glpi' && item.enabled && <GlpiTemplates />}
+      {item.kind === 'glpi' && item.enabled && <><GlpiTemplates /><GlpiCatalogView /></>}
     </section>
   );
 }
