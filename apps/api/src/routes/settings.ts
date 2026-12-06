@@ -27,6 +27,7 @@ import { applyJourneys, exportable, getActiveInstruction, journeyBlockers, pipel
 import { encryptSecret, notificationsOf, sendEmail, smtpConfig } from '../services/email';
 import { publicLink, sendActivityDigests } from '../services/alerts';
 import { accessEmailHtml } from '../services/accessEmail';
+import { brandLogoDataUri } from '../services/brandLogo';
 import { signatureHtml, signatureOf } from '../services/mailSignature';
 import { runIdleAutomations } from '../services/automations';
 import { runObjectJourneyRoutine } from '../services/objectJourneys';
@@ -213,7 +214,7 @@ export const settingsRoutes = [
       if (!(params.key in ACCESS_EMAIL_BODIES)) return { subject, text, html: null };
       const sig = await signatureOf(app.db, auth.userId);
       const sigImg = sig.image ? `<img src="data:${sig.image.mime};base64,${sig.image.data.toString('base64')}" width="${sig.image.width}" alt="Assinatura" style="display:block;border:0;max-width:100%">` : '';
-      const html = accessEmailHtml({ kind: params.key as Extract<EmailTemplateKey, 'convite_usuario' | 'nova_senha'>, name: sample['usuario.nome']!, email: sample['usuario.email']!, password: sample.senha_temporaria!, loginUrl, wikiUrl, logoUrl: publicLink(app.config, '/brand/bkt-logo.png'), company: sample['empresa.nome']!, message: text, signatureHtml: sigImg || signatureHtml({ ...sig, image: null }) || undefined });
+      const html = accessEmailHtml({ kind: params.key as Extract<EmailTemplateKey, 'convite_usuario' | 'nova_senha'>, name: sample['usuario.nome']!, email: sample['usuario.email']!, password: sample.senha_temporaria!, loginUrl, wikiUrl, logoUrl: brandLogoDataUri(), company: sample['empresa.nome']!, message: text, signatureHtml: sigImg || signatureHtml({ ...sig, image: null }) || undefined });
       return { subject, text, html };
     },
   }),
