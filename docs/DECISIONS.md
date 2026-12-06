@@ -700,3 +700,22 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
     - O chamado é aberto mesmo se um anexo falhar; o erro fica registrado no anexo e aparece na tela.
   - A tarefa de SLA de 48h e o retorno da solução valem para todas as origens. Fora de oportunidade, quem abriu recebe "Conferir a solução" ou "Dar retorno ao cliente".
 - **Pendência:** validar com o GLPI real. Os anexos exigem habilitar a API REST e o login com credenciais.
+
+## ADR-103 — Anexos grandes no GLPI e leitura do catálogo de serviços (2026-12-06)
+
+- **Contexto:** editais de licitação passam fácil de 10 MB. E chamado interno na BK não se abre pelo "incidente" comum: cada área tem formulários no GLPI de produção (o catálogo de serviços).
+- **Anexos grandes:**
+  - O navegador manda cada arquivo em partes de 8 MB (`POST /glpi/uploads` e depois `PUT /glpi/uploads/:id/chunks/:n` em `application/octet-stream`). Assim cabe no `client_max_body_size 10m` do nginx da VM e nada fica inteiro em memória.
+  - As partes vão para um arquivo temporário (`UPLOAD_TMP_DIR`, padrão `tmp/revops-glpi-uploads`), apagado depois do envio ou em 24h pelo cron.
+  - Limite por arquivo configurável na integração (`maxAttachmentMb`, padrão 500 MB), até 20 arquivos. O envio ao GLPI é feito em streaming do disco.
+  - Acima de 20 MB no total, o chamado abre na hora e os anexos seguem em segundo plano: aparecem como "enviando…" e depois "enviado" ou com o erro.
+  - O guarda de CSRF/415 aceita `octet-stream` só na rota das partes. Esse tipo não é "simples" para o navegador, então outra origem passa pelo preflight do CORS.
+  - **Do lado do GLPI:** é preciso subir `upload_max_filesize` e `post_max_size` do PHP (e o limite do servidor web dele). Senão o GLPI devolve 413, e a tela explica isso.
+- **Catálogo de serviços:**
+  - A API v2 (HL) do GLPI 11 não expõe formulários. A leitura usa a API REST v1: `Glpi\Form\Category`, `Glpi\Form\Form`, `Glpi\Form\Section`, `Glpi\Form\Question` e `Glpi\Form\Destination\FormDestination`, paginados por `range`.
+  - Cada tipo é lido separado, para uma falha não derrubar o resto. O resultado é guardado em `glpi_catalog_snapshots`; `normalizeGlpiCatalog` monta categoria → formulário → seções → perguntas, com tipo, obrigatoriedade e opções.
+  - Fica em Integrações → GLPI → "Catálogo de serviços" ("Ler catálogo do GLPI").
+- **Ainda não decidido:** como abrir o pedido interno a partir do formulário. O GLPI não tem envio de formulário pela API. As opções são:
+  - (a) o RevOps desenha as perguntas e abre o chamado imitando o destino do formulário (categoria/grupo), sem as automações do formulário;
+  - (b) um plugin no GLPI que receba o envio do formulário;
+  - (c) um link direto para o formulário no portal do GLPI.

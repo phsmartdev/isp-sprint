@@ -210,3 +210,58 @@ export const DEFAULT_PAYMENT_TEMPLATE = {
 /** Limites dos anexos enviados ao GLPI pelo RevOps. */
 export const GLPI_ATTACHMENT_MAX_FILES = 10;
 export const GLPI_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+
+// ------------------------------------------------------------------ catálogo de serviços do GLPI 11 (formulários nativos)
+export type GlpiCatalogQuestion = { id: number; name: string; type: string; typeLabel: string; mandatory: boolean; description: string | null; options: string[] };
+export type GlpiCatalogForm = { id: number; name: string; description: string | null; active: boolean; draft: boolean; categoryId: number | null; entityId: number | null; recursive: boolean; sections: { id: number; name: string; questions: GlpiCatalogQuestion[] }[]; destinations: { id: number; name: string; itemtype: string }[] };
+export type GlpiCatalogCategory = { id: number; name: string; parentId: number | null; path: string; description: string | null };
+export type GlpiCatalog = { categories: GlpiCatalogCategory[]; forms: GlpiCatalogForm[] };
+
+const QUESTION_TYPE_LABELS: Record<string, string> = {
+  ShortText: 'Texto curto', LongText: 'Texto longo', Email: 'E-mail', Number: 'Número', DateTime: 'Data e hora', Radio: 'Escolha única', Checkbox: 'Múltipla escolha',
+  Dropdown: 'Lista', ItemDropdown: 'Lista do GLPI', Item: 'Item do GLPI', File: 'Arquivo', Actor: 'Pessoa/grupo', Requester: 'Solicitante', Observer: 'Observador', Assignee: 'Atribuído a',
+  RequestType: 'Tipo (incidente/requisição)', Urgency: 'Urgência', UserDevice: 'Equipamento do usuário',
+};
+const num = (v: unknown) => (v == null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+const str = (v: unknown) => (v == null ? null : String(v).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() || null);
+const bool = (v: unknown) => v === true || v === 1 || v === '1';
+/** "Glpi\Form\QuestionType\QuestionTypeShortText" → "ShortText" */
+const qType = (v: unknown) => String(v ?? '').split('\\').pop()!.replace(/^QuestionType/, '');
+/** Opções de lista/escolha guardadas em extra_data (JSON com "options": {id: texto}). */
+function qOptions(extra: unknown): string[] {
+  let x: unknown = extra;
+  if (typeof x === 'string') { try { x = JSON.parse(x); } catch { return []; } }
+  const o = (x as { options?: unknown } | null)?.options;
+  if (Array.isArray(o)) return o.map(String);
+  if (o && typeof o === 'object') return Object.values(o as Record<string, unknown>).map(String);
+  return [];
+}
+
+/** Monta o catálogo (categorias em árvore, formulários com seções, perguntas e destinos) a partir dos itens lidos do GLPI. */
+export function normalizeGlpiCatalog(d: Partial<Record<'categorias' | 'formularios' | 'secoes' | 'perguntas' | 'destinos', Record<string, unknown>[]>>): GlpiCatalog {
+  const cats = (d.categorias ?? []).map((c) => ({ id: num(c.id)!, name: str(c.name) ?? `Categoria ${c.id}`, parentId: num(c.forms_categories_id) || null, description: str(c.description), completename: str(c.completename) }));
+  const byId = new Map(cats.map((c) => [c.id, c]));
+  const pathOf = (c: (typeof cats)[number], seen = new Set<number>()): string => {
+    if (c.completename) return c.completename;
+    const p = c.parentId ? byId.get(c.parentId) : undefined;
+    if (!p || seen.has(c.id)) return c.name;
+    seen.add(c.id);
+    return `${pathOf(p, seen)} > ${c.name}`;
+  };
+  const categories = cats.map((c) => ({ id: c.id, name: c.name, parentId: c.parentId, path: pathOf(c), description: c.description })).sort((a, b) => a.path.localeCompare(b.path, 'pt-BR'));
+  const sections = (d.secoes ?? []).map((s) => ({ id: num(s.id)!, formId: num(s.forms_forms_id), name: str(s.name) ?? '', rank: num(s.rank) ?? 0 }));
+  const questions = (d.perguntas ?? []).map((q) => ({ id: num(q.id)!, sectionId: num(q.forms_sections_id), name: str(q.name) ?? '', type: qType(q.type), mandatory: bool(q.is_mandatory), description: str(q.description), options: qOptions(q.extra_data), rank: (num(q.vertical_rank) ?? 0) * 100 + (num(q.horizontal_rank) ?? 0) }));
+  const forms = (d.formularios ?? []).filter((f) => !bool(f.is_deleted)).map((f) => {
+    const id = num(f.id)!;
+    return {
+      id, name: str(f.name) ?? `Formulário ${id}`, description: str(f.description) ?? str(f.header), active: bool(f.is_active), draft: bool(f.is_draft),
+      categoryId: num(f.forms_categories_id) || null, entityId: num(f.entities_id), recursive: bool(f.is_recursive),
+      sections: sections.filter((s) => s.formId === id).sort((a, b) => a.rank - b.rank).map((s) => ({
+        id: s.id, name: s.name,
+        questions: questions.filter((q) => q.sectionId === s.id).sort((a, b) => a.rank - b.rank).map(({ sectionId: _s, rank: _r, ...q }) => ({ ...q, typeLabel: QUESTION_TYPE_LABELS[q.type] ?? q.type })),
+      })),
+      destinations: (d.destinos ?? []).filter((x) => num(x.forms_forms_id) === id).map((x) => ({ id: num(x.id)!, name: str(x.name) ?? '', itemtype: String(x.itemtype ?? '').split('\\').pop()!.replace(/^FormDestination/, '') })),
+    };
+  }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  return { categories, forms };
+}

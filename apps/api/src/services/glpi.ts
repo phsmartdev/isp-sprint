@@ -296,44 +296,107 @@ export async function syncOpenTickets(db: DbOrTx, tenantId: string, max = 40) {
 }
 
 
-// ------------------------------------------------------------------ anexos (API REST v1)
+// ------------------------------------------------------------------ API REST v1 (anexos e catálogo de serviços)
 /**
- * Anexos do chamado. A API de alto nível (v2) do GLPI 11 não tem envio de arquivo; o caminho documentado é a API REST v1:
- *   GET  /apirest.php/initSession            (Authorization: Basic usuário:senha, App-Token quando configurado)
- *   POST /apirest.php/changeActiveEntities   (a entidade do chamado, para o documento nascer nela)
- *   POST /apirest.php/Document               (multipart: uploadManifest + filename[0]); itemtype/items_id ligam ao chamado
- *   GET  /apirest.php/killSession
- * Exige, no GLPI, "Habilitar API REST" e "Habilitar login com credenciais". Cada arquivo volta com o id do documento ou o erro:
- * o chamado já foi aberto e não é desfeito se um anexo falhar.
+ * A API de alto nível (v2) do GLPI 11 não tem envio de arquivo nem os formulários do catálogo de serviços. Os dois saem pela
+ * API REST v1 (/apirest.php), que trata qualquer tipo de item do GLPI (inclusive Glpi\Form\Form, \Section, \Question):
+ *   GET  /initSession (Authorization: Basic usuário:senha; App-Token quando configurado) → session_token
+ *   POST /changeActiveEntities · POST /Document (multipart) · GET /{itemtype}?range=a-b · GET /killSession
+ * Exige, no GLPI: Configuração → Geral → API → "Habilitar API REST" e "Habilitar login com credenciais".
  */
-export async function glpiUploadDocuments(c: GlpiCfg, ticketId: number, entityId: number, files: { name: string; mime: string; data: Buffer }[]) {
+export class GlpiV1Error extends Error {}
+export async function withV1Session<T>(c: GlpiCfg, fn: (call: (method: 'GET' | 'POST', path: string, init?: { body?: BodyInit; json?: unknown; timeoutMs?: number }) => Promise<Response>) => Promise<T>): Promise<T> {
   const base = `${c.baseUrl}/apirest.php`;
-  const out: { name: string; id: number | null; error: string | null }[] = [];
-  if (!files.length) return out;
   const auth = { ...(c.appToken ? { 'App-Token': c.appToken } : {}) };
   const init = await hfetch(`${base}/initSession`, { method: 'GET', headers: { ...auth, authorization: `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}`, accept: 'application/json' } });
   const ij = (await init.json().catch(() => ({}))) as { session_token?: string } | string[];
   const session = !Array.isArray(ij) ? ij.session_token : undefined;
   if (!init.ok || !session) {
     const why = Array.isArray(ij) ? ij.join(' ') : `HTTP ${init.status}`;
-    return files.map((f) => ({ name: f.name, id: null, error: `O GLPI não abriu a sessão da API REST para anexos (${why}). Ligue "Habilitar API REST" e "login com credenciais" no GLPI${c.appToken ? '' : ' ou informe o App-Token na integração'}.` }));
+    throw new GlpiV1Error(`O GLPI não abriu a sessão da API REST (${why}). Ligue "Habilitar API REST" e "Habilitar login com credenciais" no GLPI${c.appToken ? '' : ' ou informe o App-Token na integração'}.`);
   }
   const h = { ...auth, 'Session-Token': session, accept: 'application/json' };
+  const call = async (method: 'GET' | 'POST', path: string, o: { body?: BodyInit; json?: unknown; timeoutMs?: number } = {}) => {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), o.timeoutMs ?? 20_000);
+    try {
+      return await fetch(`${base}${path}`, { method, redirect: 'manual', signal: ctl.signal, headers: { ...h, ...(o.json !== undefined ? { 'content-type': 'application/json' } : {}) }, body: o.json !== undefined ? JSON.stringify(o.json) : o.body });
+    } catch (e) { throw new GlpiV1Error((e as Error).name === 'AbortError' ? 'O GLPI não respondeu a tempo.' : 'Não foi possível falar com o GLPI.'); }
+    finally { clearTimeout(t); }
+  };
+  try { return await fn(call); }
+  finally { await hfetch(`${base}/killSession`, { method: 'GET', headers: h }).catch(() => null); }
+}
+
+/** Um arquivo para o GLPI: em memória (documento do orçamento) ou num arquivo local (envio em partes pela tela). */
+export type GlpiUploadFile = { name: string; mime: string; data?: Buffer; path?: string; size: number };
+
+/**
+ * Anexos do chamado (POST /Document multipart, ligado ao chamado por itemtype/items_id, na entidade do chamado).
+ * Arquivo grande vai do disco direto para o GLPI (sem carregar tudo na memória); o limite final é o do servidor do GLPI.
+ */
+export async function glpiUploadDocuments(c: GlpiCfg, ticketId: number, entityId: number, files: GlpiUploadFile[]) {
+  const out: { name: string; id: number | null; error: string | null }[] = [];
+  if (!files.length) return out;
   try {
-    await hfetch(`${base}/changeActiveEntities`, { method: 'POST', headers: { ...h, 'content-type': 'application/json' }, body: JSON.stringify({ entities_id: entityId, is_recursive: true }) }).catch(() => null);
-    for (const f of files) {
-      try {
-        const fd = new FormData();
-        fd.append('uploadManifest', JSON.stringify({ input: { name: f.name, _filename: [f.name], itemtype: 'Ticket', items_id: ticketId, entities_id: entityId } }));
-        fd.append('filename[0]', new Blob([new Uint8Array(f.data)], { type: f.mime || 'application/octet-stream' }), f.name);
-        const r = await hfetch(`${base}/Document`, { method: 'POST', headers: h, body: fd });
-        const j = (await r.json().catch(() => null)) as { id?: number } | string[] | null;
-        if (r.ok && j && !Array.isArray(j) && j.id) out.push({ name: f.name, id: j.id, error: null });
-        else out.push({ name: f.name, id: null, error: `O GLPI recusou o arquivo (${Array.isArray(j) ? j.join(' ') : `HTTP ${r.status}`}).` });
-      } catch (e) { out.push({ name: f.name, id: null, error: (e as Error).message }); }
-    }
-  } finally {
-    await hfetch(`${base}/killSession`, { method: 'GET', headers: h }).catch(() => null);
+    await withV1Session(c, async (call) => {
+      await call('POST', '/changeActiveEntities', { json: { entities_id: entityId, is_recursive: true } }).catch(() => null);
+      for (const f of files) {
+        try {
+          const { openAsBlob } = await import('node:fs');
+          const blob = f.path ? await openAsBlob(f.path, { type: f.mime || 'application/octet-stream' }) : new Blob([new Uint8Array(f.data!)], { type: f.mime || 'application/octet-stream' });
+          const fd = new FormData();
+          fd.append('uploadManifest', JSON.stringify({ input: { name: f.name, _filename: [f.name], itemtype: 'Ticket', items_id: ticketId, entities_id: entityId } }));
+          fd.append('filename[0]', blob, f.name);
+          // ~1 minuto por 20 MB, no mínimo 2 minutos
+          const r = await call('POST', '/Document', { body: fd, timeoutMs: Math.max(120_000, Math.ceil(f.size / (20 * 1024 * 1024)) * 60_000) });
+          const j = (await r.json().catch(() => null)) as { id?: number } | string[] | null;
+          if (r.ok && j && !Array.isArray(j) && j.id) out.push({ name: f.name, id: j.id, error: null });
+          else out.push({ name: f.name, id: null, error: r.status === 413 ? 'O servidor do GLPI recusou pelo tamanho (aumente upload_max_filesize/post_max_size do PHP e o tamanho máximo de documento no GLPI).' : `O GLPI recusou o arquivo (${Array.isArray(j) ? j.join(' ') : `HTTP ${r.status}`}).` });
+        } catch (e) { out.push({ name: f.name, id: null, error: (e as Error).message }); }
+      }
+    });
+  } catch (e) {
+    return files.map((f) => ({ name: f.name, id: null, error: (e as Error).message }));
   }
   return out;
+}
+
+// ------------------------------------------------------------------ catálogo de serviços (formulários do GLPI 11)
+type V1Row = Record<string, unknown>;
+/** Lê todos os itens de um tipo pela API v1 (paginado pelo cabeçalho Content-Range). */
+async function v1All(call: Parameters<Parameters<typeof withV1Session>[1]>[0], itemtype: string, max = 5000) {
+  const out: V1Row[] = [];
+  for (let start = 0; start < max; start += 500) {
+    const r = await call('GET', `/${encodeURIComponent(itemtype)}?range=${start}-${start + 499}`);
+    if (r.status === 404 || r.status === 400) {
+      const j = await r.json().catch(() => null) as string[] | null;
+      throw new GlpiV1Error(Array.isArray(j) ? j.join(' ') : `HTTP ${r.status}`);
+    }
+    if (!r.ok && r.status !== 206) throw new GlpiV1Error(`HTTP ${r.status}`);
+    const rows = (await r.json().catch(() => [])) as V1Row[];
+    if (!Array.isArray(rows)) break;
+    out.push(...rows);
+    const total = Number((r.headers.get('content-range') ?? '').split('/')[1]);
+    if (rows.length < 500 || (Number.isFinite(total) && out.length >= total)) break;
+  }
+  return out;
+}
+export const CATALOG_ITEMTYPES = { categorias: 'Glpi\\Form\\Category', formularios: 'Glpi\\Form\\Form', secoes: 'Glpi\\Form\\Section', perguntas: 'Glpi\\Form\\Question', destinos: 'Glpi\\Form\\Destination\\FormDestination' } as const;
+
+/**
+ * Coleta o catálogo de serviços: categorias, formulários (ativos ou não), seções, perguntas e destinos (o chamado que cada
+ * formulário gera). Cada tipo é lido à parte: se um falhar (perfil sem direito, versão diferente), os outros continuam e o
+ * erro volta junto, para o diagnóstico.
+ */
+export async function glpiReadCatalog(c: GlpiCfg) {
+  return withV1Session(c, async (call) => {
+    const data: Record<keyof typeof CATALOG_ITEMTYPES, V1Row[]> = { categorias: [], formularios: [], secoes: [], perguntas: [], destinos: [] };
+    const errors: { kind: string; itemtype: string; message: string }[] = [];
+    await call('POST', '/changeActiveEntities', { json: { entities_id: c.internalEntityId ?? 0, is_recursive: true } }).catch(() => null);
+    for (const [k, it] of Object.entries(CATALOG_ITEMTYPES) as [keyof typeof CATALOG_ITEMTYPES, string][]) {
+      try { data[k] = await v1All(call, it); } catch (e) { errors.push({ kind: k, itemtype: it, message: (e as Error).message }); }
+    }
+    return { data, errors };
+  });
 }

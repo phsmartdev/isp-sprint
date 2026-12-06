@@ -97,6 +97,22 @@ export async function startFakeGlpi(port = 0): Promise<FakeGlpi> {
           t.timeline.push({ type: 'Document', item: { id, name: man.name, filename: fn, date: now() } });
           return json(res, 201, { id, message: 'Document move succeeded.' });
         }
+        // formulários nativos do GLPI 11 (catálogo de serviços) pela API v1, como itens comuns
+        const it = decodeURIComponent(ep.slice(1));
+        const CAT: Record<string, Record<string, unknown>[]> = {
+          'Glpi\\Form\\Category': [{ id: 1, name: 'TI', forms_categories_id: 0 }, { id: 2, name: 'Licitações', forms_categories_id: 0 }],
+          'Glpi\\Form\\Form': [
+            { id: 10, name: 'Acesso a sistema', is_active: 1, is_deleted: 0, forms_categories_id: 1, entities_id: 0, is_recursive: 1, description: '<p>Novos acessos</p>' },
+            { id: 11, name: 'Envio de documentos de habilitação', is_active: 1, is_deleted: 0, forms_categories_id: 2, entities_id: 0, is_recursive: 1 },
+          ],
+          'Glpi\\Form\\Section': [{ id: 100, forms_forms_id: 10, name: 'Pedido', rank: 0 }, { id: 101, forms_forms_id: 11, name: 'Documentos', rank: 0 }],
+          'Glpi\\Form\\Question': [
+            { id: 1, forms_sections_id: 100, name: 'Sistema', type: 'Glpi\\Form\\QuestionType\\QuestionTypeDropdown', is_mandatory: 1, vertical_rank: 0, extra_data: '{"options":{"1":"ERP","2":"CRM"}}' },
+            { id: 2, forms_sections_id: 101, name: 'Edital', type: 'Glpi\\Form\\QuestionType\\QuestionTypeFile', is_mandatory: 1, vertical_rank: 0 },
+          ],
+          'Glpi\\Form\\Destination\\FormDestination': [{ id: 7, forms_forms_id: 10, name: 'Chamado', itemtype: 'Glpi\\Form\\Destination\\FormDestinationTicket' }],
+        };
+        if (req.method === 'GET' && CAT[it]) { const rows = CAT[it]!; return json(res, 200, rows, { 'Content-Range': `0-${rows.length - 1}/${rows.length}` }); }
         return json(res, 404, ['ERROR_RESOURCE_NOT_FOUND_NOR_COMMONDBTM', '']);
       }
       if (!p.startsWith('/api.php/')) return json(res, 404, { status: 'ERROR_ROUTE_NOT_FOUND' });

@@ -5290,9 +5290,36 @@ export const glpiTicketAttachments = pgTable('glpi_ticket_attachments', {
   budgetDocumentId: uuid('budget_document_id'),
   glpiDocumentId: integer('glpi_document_id'),
   error: text('error'),
+  /** enviando (arquivo grande segue para o GLPI em segundo plano), enviado ou erro */
+  status: text('status').notNull().default('enviado'),
   createdBy: uuid('created_by').references(() => users.id),
   createdAt: createdAt(),
 }, (t) => ({ idx: index('glpi_ticket_attachments_idx').on(t.ticketId) }));
+
+/** Arquivo recebido em partes (8 MB cada) pela tela, guardado em disco até ir para o GLPI junto com o chamado. */
+export const glpiUploads = pgTable('glpi_uploads', {
+  id: id(),
+  tenantId: tenantId(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  name: text('name').notNull(),
+  mime: text('mime').notNull(),
+  size: bigint('size', { mode: 'number' }).notNull(),
+  received: bigint('received', { mode: 'number' }).notNull().default(0),
+  path: text('path').notNull(),
+  ticketId: uuid('ticket_id'),
+  createdAt: createdAt(),
+  completedAt: ts('completed_at'),
+}, (t) => ({ idx: index('glpi_uploads_idx').on(t.tenantId, t.userId) }));
+
+/** Catálogo de serviços lido do GLPI (formulários do GLPI 11 por categoria, com seções, perguntas e destinos). Só inclusão. */
+export const glpiCatalogSnapshots = pgTable('glpi_catalog_snapshots', {
+  id: id(),
+  tenantId: tenantId(),
+  fetchedBy: uuid('fetched_by').references(() => users.id),
+  data: jsonb('data').$type<Record<string, Record<string, unknown>[]>>().notNull(),
+  errors: jsonb('errors').$type<{ kind: string; itemtype: string; message: string }[]>().notNull().default(sql`'[]'::jsonb`),
+  createdAt: createdAt(),
+}, (t) => ({ idx: index('glpi_catalog_snapshots_idx').on(t.tenantId, t.createdAt) }));
 
 /** Retornos do chamado (acompanhamentos, tarefas, solução, documentos, mudanças de situação). Append-only. */
 export const glpiTicketEvents = pgTable(

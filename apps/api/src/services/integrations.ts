@@ -98,6 +98,7 @@ export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; descript
       { key: 'password', label: 'Senha do usuário de integração', secret: true },
       { key: 'webhookSecret', label: 'Segredo do webhook', secret: true, hint: 'O mesmo segredo cadastrado no webhook do GLPI (confere a assinatura de cada aviso)' },
       { key: 'internalEntityId', label: 'Entidade interna (da própria empresa)', hint: 'Número da entidade do GLPI usada quando o chamado é interno (sem entidade de cliente). Vazio = 0, a entidade raiz' },
+      { key: 'maxAttachmentMb', label: 'Tamanho máximo por anexo (MB)', hint: 'Padrão 500 MB. O servidor do GLPI também precisa aceitar: PHP upload_max_filesize e post_max_size, e o tamanho máximo de documento no GLPI' },
       { key: 'appToken', label: 'App-Token da API REST (anexos)', secret: true, hint: 'Opcional. Anexos vão pela API REST do GLPI (Configuração → Geral → API: habilite a API REST e o login com credenciais); informe o App-Token se o cliente da API exigir' },
     ],
   },

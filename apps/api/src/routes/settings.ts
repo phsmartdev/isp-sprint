@@ -382,6 +382,8 @@ export const settingsRoutes = [
       // Zenith: reenvia os contratos já enviados que mudaram (inclusive por fora: Score IPC, filial, CNPJ)
       const zenith: Record<string, unknown> = {};
       for (const t of tenants) zenith[t.id] = await zenithDailySweep(app.db, t.id).catch((e) => ({ error: (e as Error).message }));
+      // anexos grandes do GLPI que não viraram chamado em 24 h
+      await import('../services/glpiUploads').then((m) => m.sweepUploads(app.db)).catch(() => null);
       // Relatório de Medição: rascunho do mês fechado nas contas com envio obrigatório
       const measurement: Record<string, unknown> = {};
       for (const t of tenants) {

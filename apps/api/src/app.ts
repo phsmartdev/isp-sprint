@@ -181,6 +181,11 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     if (!req.url.startsWith('/api/oauth/')) { const e = new Error('Tipo de conteúdo não aceito') as Error & { statusCode: number }; e.statusCode = 415; done(e); return; }
     done(null, Object.fromEntries(new URLSearchParams(String(body))));
   });
+  // partes de anexo grande do GLPI (8 MB cada): binário cru, só neste endereço
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (req, body, done) => {
+    if (!/^\/api\/v1\/glpi\/uploads\/[^/]+\/chunks\/\d+/.test(req.url)) { const e = new Error('Tipo de conteúdo não aceito') as Error & { statusCode: number }; e.statusCode = 415; done(e); return; }
+    done(null, body);
+  });
   app.addContentTypeParser('*', { parseAs: 'string' }, (req, body, done) => {
     if (!req.url.startsWith('/api/v1/hooks/glpi/')) { const e = new Error('Tipo de conteúdo não aceito') as Error & { statusCode: number }; e.statusCode = 415; done(e); return; }
     (req as { rawBody: string | null }).rawBody = String(body);
@@ -213,7 +218,9 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
       }
       const ct = req.headers['content-type'] ?? '';
       const hasBody = Number(req.headers['content-length'] ?? 0) > 0 || !!req.headers['transfer-encoding'];
-      if (hasBody && !ct.startsWith('application/json')) {
+      // partes de anexo do GLPI: binário (octet-stream não é tipo "simples" do navegador: outra origem passa pelo preflight do CORS)
+      const chunk = ct.startsWith('application/octet-stream') && /^\/api\/v1\/glpi\/uploads\/[^/]+\/chunks\/\d+/.test(req.url);
+      if (hasBody && !ct.startsWith('application/json') && !chunk) {
         return sendProblem(reply, req, { status: 415, title: 'Tipo de conteúdo não suportado', detail: 'Envie application/json.' });
       }
     }
