@@ -54,6 +54,8 @@ export async function startFakeZenith(port = 0) {
       if ([...contratos.values()].some((c) => c.numero_original === b?.numero_original)) return json(res, 400, 'Já existe um contrato com este número.');
       if (!/^\d+\/\d{4}$/.test(b?.numero_original ?? '')) return json(res, 400, { numero_original: ["Use o formato 'Número/Ano'."] });
       if (!clientes.has(b.cliente)) return json(res, 400, { cliente: ['Pk inválido.'] });
+      // como o Zenith dev (06/12/2026): sem tipos e contatos, 400 (lá o motivo é escondido pelo proxy)
+      if (!b.tipo_contrato || !b.tipo_sla || !b.contato_tecnico_nome || !b.contato_administrativo_nome) return json(res, 400, { non_field_errors: ['Informe tipo de contrato, tipo de SLA e contatos.'] });
       const c = { ...b, id: seq++ } as Contrato;
       contratos.set(c.id, c);
       return json(res, 201, c);

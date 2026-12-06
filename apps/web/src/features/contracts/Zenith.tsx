@@ -165,7 +165,7 @@ export function ZenithPanel({ contractId }: { contractId: string }) {
           </section>
         );
       })}
-      {d.notSent.length > 0 && <Notice tone="info">A API do Zenith não recebe: {d.notSent.join('; ')}. Esses dados ficam registrados aqui no RevOps.</Notice>}
+      {d.notSent.length > 0 && <Notice tone="info">Não vai ao Zenith: {d.notSent.join('; ')}.</Notice>}
       {d.history.length > 0 && (
         <section aria-label="Histórico de envios">
           <h2 className="mb-2 font-bold text-ink">Histórico de envios</h2>

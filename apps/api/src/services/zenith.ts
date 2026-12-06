@@ -10,7 +10,8 @@
  *   GET   /api/contratos/             lista (Contrato: numero_original "Número/Ano", alias, cliente, empresa_grupo, balances…)
  *   POST  /api/contratos/  PATCH /api/contratos/{id}/
  * Listas: o esquema declara array; se o servidor paginar ({ results, next }), as páginas são seguidas.
- * SLA e contatos não existem na API do Zenith: ficam no RevOps.
+ * Contrato: a API também recebe tipo_contrato (CIRCUITOS/P2P), tipo_sla, metas e contatos técnico e administrativo.
+ * Sem tipo_contrato, tipo_sla e contatos o Zenith responde 400, e o proxy dele troca o motivo por uma página genérica do Apache.
  */
 import { isIP } from 'node:net';
 import type { DbOrTx } from '../db/client';

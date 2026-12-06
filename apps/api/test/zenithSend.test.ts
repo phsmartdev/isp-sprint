@@ -36,6 +36,12 @@ describe('Zenith · regras do envio', () => {
     expect(p2p).toMatchObject({ saldo_ilimitado: true, balances: [], possui_ip_publico: false, is_rede_gerenciada: false, ano: 2026 });
     const conv = zenithContractPayload(zenith as never, { number: '1/2026', clienteId: 5, empresaId: 1 });
     expect(conv.balances).toEqual([{ service_type: 'CDI', quantity: '12' }, { service_type: 'CDM', quantity: '3' }]);
+    expect(conv).toMatchObject({ tipo_contrato: 'CIRCUITOS', tipo_sla: 'NENHUM', sla_disponibilidade_minima_pct: null, contato_tecnico_nome: 'Técnico', contato_tecnico_telefone: '', contato_administrativo_nome: 'Administrativo' });
+    expect('contato_tecnico_email' in conv).toBe(false);
+    expect(p2p).toMatchObject({ tipo_contrato: 'P2P' });
+    const timed = zenithContractPayload({ ...zenith, slaType: 'SLA por tempo', availabilityPct: 99.6, packetLossPct: 2 } as never, { number: '1/2026', clienteId: 5, empresaId: 1 });
+    expect(timed).toMatchObject({ tipo_sla: 'TEMPO', sla_disponibilidade_minima_pct: '99.60', sla_perda_pacote_max_pct: 2 });
+    expect('tipo_sla' in zenithContractPayload({ ...zenith, slaType: 'Ouro', availabilityPct: 99, packetLossPct: 1 } as never, { number: '1/2026', clienteId: 5, empresaId: 1 })).toBe(false);
     const list = [{ id: 1, nome: 'BKT Soluções Ltda', cnpj: '11.111.111/0001-11' }, { id: 2, nome: 'UPNET', cnpj: null }];
     expect(matchZenithCompany(list, { name: 'Outra', document: '11111111000111' })?.id).toBe(1);
     expect(matchZenithCompany(list, { name: 'upnet', document: null })?.id).toBe(2);

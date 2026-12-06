@@ -174,7 +174,20 @@ export function zenithContractNumber(number: string | null | undefined, startAt:
   return n.slice(0, 20);
 }
 
-/** Corpo do contrato para POST/PATCH /api/contratos/. P2P: sem saldo, sem IP público e sem rede gerenciada. */
+/** Tipo de SLA do Zenith (NENHUM, REGIAO, TEMPO, CRITICIDADE) a partir do nome cadastrado no RevOps; null = não dá para saber. */
+export function zenithSlaCode(t: string | null | undefined): 'NENHUM' | 'REGIAO' | 'TEMPO' | 'CRITICIDADE' | null {
+  if (!slaDefined(t)) return 'NENHUM';
+  const n = (t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (n.includes('regiao')) return 'REGIAO';
+  if (n.includes('criticidade')) return 'CRITICIDADE';
+  if (n.includes('tempo')) return 'TEMPO';
+  return null;
+}
+
+/**
+ * Corpo do contrato para POST/PATCH /api/contratos/. P2P: sem saldo, sem IP público e sem rede gerenciada.
+ * O Zenith (dev, 06/12/2026) recusa o contrato sem tipo_contrato, tipo_sla e contatos, com um 400 que o proxy esconde.
+ */
 export function zenithContractPayload(z: ZenithContract, a: { number: string; clienteId: number; empresaId: number | null }) {
   const p2p = z.modality === 'pseudowire_p2p';
   const year = Number(a.number.split('/')[1]);
@@ -183,18 +196,34 @@ export function zenithContractPayload(z: ZenithContract, a: { number: string; cl
     ...(z.cdiUnits != null ? [{ service_type: 'CDI', quantity: String(z.cdiUnits) }] : []),
     ...(z.cdmUnits != null ? [{ service_type: 'CDM', quantity: String(z.cdmUnits) }] : []),
   ];
+  const sla = zenithSlaCode(z.slaType);
+  const withGoals = sla !== 'NENHUM';
+  // e-mail vazio não vai (o campo é do tipo e-mail no Zenith); telefone vazio vai como "", como nos contratos de lá
+  const contact = (c: ZenithContact | null | undefined, k: 'tecnico' | 'administrativo') => ({
+    [`contato_${k}_nome`]: (c?.name ?? '').trim().slice(0, 255),
+    ...(c?.email?.trim() ? { [`contato_${k}_email`]: c.email.trim().slice(0, 255) } : {}),
+    [`contato_${k}_telefone`]: (c?.phone ?? '').trim().slice(0, 50),
+  });
   return {
     numero_original: a.number, ano: Number.isFinite(year) ? year : null, alias: z.alias.slice(0, 100) || null,
+    tipo_contrato: p2p ? 'P2P' : 'CIRCUITOS',
     saldo_ilimitado: unlimited, is_rede_gerenciada: p2p ? false : !!z.managedNetwork, possui_ip_publico: p2p ? false : !!z.publicIp,
+    ...(sla ? { tipo_sla: sla } : {}),
+    sla_disponibilidade_minima_pct: withGoals && z.availabilityPct != null ? z.availabilityPct.toFixed(2) : null,
+    sla_perda_pacote_max_pct: withGoals && z.packetLossPct != null ? Math.round(z.packetLossPct) : null,
+    ...contact(z.techContact, 'tecnico'), ...contact(z.adminContact, 'administrativo'),
     cliente: a.clienteId, empresa_grupo: a.empresaId, balances,
   };
 }
 
-/** Dados do cadastro que a API do Zenith (2.16.0) não recebe: ficam no RevOps e são listados na tela. */
+/** Dados do cadastro que a API do Zenith não recebe (ou recebe só em parte): ficam no RevOps e são listados na tela. */
 export function zenithNotSent(z: ZenithContract | null): string[] {
   if (!z) return [];
-  const out = ['Tipo de SLA e metas (disponibilidade e perda de pacote)', 'Contatos técnico e administrativo'];
-  if (z.modality === 'pseudowire_p2p') out.unshift('Modalidade Pseudowire P2P (enviado como contrato sem controle de saldo e sem IP público)');
+  const out: string[] = [];
+  const sla = zenithSlaCode(z.slaType);
+  if (sla === null) out.push(`Tipo de SLA "${z.slaType}" (sem equivalente no Zenith: escolha Região, Tempo ou Criticidade lá)`);
+  if (sla && sla !== 'NENHUM') out.push('Prazos de atendimento do SLA em horas (o RevOps não tem esses campos: preencha no Zenith)');
+  if (z.packetLossPct != null && !Number.isInteger(z.packetLossPct) && sla !== 'NENHUM') out.push('Casas decimais da perda de pacote (o Zenith só aceita número inteiro)');
   return out;
 }
 
