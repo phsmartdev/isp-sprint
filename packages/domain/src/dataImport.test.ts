@@ -122,3 +122,12 @@ describe('mapeamento simples', () => {
     expect(enumMismatch(f('segment', 'conta'), ['Empresarial', 'Pequena empresa'])).toEqual(['Pequena empresa']);
   });
 });
+
+describe('explicação dos campos de destino', () => {
+  it('todo campo fixo do RevOps tem explicação; os personalizados ganham uma genérica', async () => {
+    const { TARGET_FIELDS, TARGET_ENTITIES, targetFieldHelp, targetSchema } = await import('./dataImport');
+    for (const e of TARGET_ENTITIES) for (const f of TARGET_FIELDS[e]) expect(targetFieldHelp(e, f).length, `${e}.${f.key}`).toBeGreaterThan(10);
+    const sch = targetSchema([{ entity: 'conta', key: 'ipc', label: 'IPC', type: 'numero' }]);
+    expect(targetFieldHelp('conta', sch.conta.find((f) => f.key === 'custom.ipc')!)).toMatch(/personalizado/);
+  });
+});

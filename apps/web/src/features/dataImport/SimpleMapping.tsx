@@ -7,9 +7,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { AlertTriangle, CheckCircle2, Search, Sparkles, Wand2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ListTree, Search, Sparkles, Wand2 } from 'lucide-react';
 import {
-  DEFAULT_POLICY, REF_TABLE_KEY, TARGET_ENTITIES, TARGET_ENTITY_LABELS, enumMismatch, friendlySourceLabel, quickFieldMapping, suggestMappings,
+  DEFAULT_POLICY, FIELD_TYPE_LABELS, REF_TABLE_KEY, TARGET_ENTITIES, targetFieldHelp, TARGET_ENTITY_LABELS, enumMismatch, friendlySourceLabel, quickFieldMapping, suggestMappings,
   type EntityMapping, type EquivalenceTable, type FieldMapping, type ImportConfig, type TargetEntity, type TargetField,
 } from '@isp/domain';
 import { api } from '../../lib/api';
@@ -45,6 +45,7 @@ export function SimpleMapping({ config, onChange, connectorId, readOnly = false 
   const [showEmpty, setShowEmpty] = useState(false);
   const [creating, setCreating] = useState<{ path: string; label: string; type: string } | null>(null);
   const [translating, setTranslating] = useState<{ field: FieldMapping; tf: TargetField } | null>(null);
+  const [exploring, setExploring] = useState<string | null>(null);
 
   const em = config.entities[tab];
   const sch = schema.data?.schema;
@@ -195,12 +196,16 @@ export function SimpleMapping({ config, onChange, connectorId, readOnly = false 
                   <td className="max-w-[280px] px-3 py-2 text-xs text-text">{d.samples.length ? d.samples.map((x, i) => <span key={i} className="block truncate" title={x}>{x}</span>) : <span className="text-muted">—</span>}</td>
                   <td className="num px-3 py-2 text-right text-xs text-muted">{d.total ? `${Math.round((d.filled / d.total) * 100)}%` : '—'}</td>
                   <td className="px-3 py-2">
-                    <Select aria-label={`Destino de ${friendlySourceLabel(d.path)}`} className="h-9 text-sm" disabled={readOnly} value={m?.target ?? ''} onChange={(e) => onPick(d.path, e.target.value)}>
-                      <option value="">— Não importar —</option>
-                      <optgroup label={`Campos de ${TARGET_ENTITY_LABELS[em!.target]}`}>{fixed.map((t) => <option key={t.key} value={t.key}>{optLabel(t, d.path)}</option>)}</optgroup>
-                      {!!custom.length && <optgroup label="Campos personalizados">{custom.map((t) => <option key={t.key} value={t.key}>{optLabel(t, d.path)}</option>)}</optgroup>}
-                      {(em!.target === 'conta' || em!.target === 'oportunidade') && <option value={NEW}>+ Criar campo novo no BKT RevOps…</option>}
-                    </Select>
+                    <div className="flex items-center gap-1.5">
+                      <Select aria-label={`Destino de ${friendlySourceLabel(d.path)}`} className="h-9 min-w-0 flex-1 text-sm" disabled={readOnly} value={m?.target ?? ''} onChange={(e) => onPick(d.path, e.target.value)}>
+                        <option value="">— Não importar —</option>
+                        <optgroup label={`Campos de ${TARGET_ENTITY_LABELS[em!.target]}`}>{fixed.map((t) => <option key={t.key} value={t.key} title={targetFieldHelp(em!.target, t)}>{optLabel(t, d.path)}</option>)}</optgroup>
+                        {!!custom.length && <optgroup label="Campos personalizados">{custom.map((t) => <option key={t.key} value={t.key} title={targetFieldHelp(em!.target, t)}>{optLabel(t, d.path)}</option>)}</optgroup>}
+                        {(em!.target === 'conta' || em!.target === 'oportunidade') && <option value={NEW}>+ Criar campo novo no BKT RevOps…</option>}
+                      </Select>
+                      <Button size="sm" variant="ghost" className="h-9 shrink-0 px-2" icon={<ListTree className="h-4 w-4" />} aria-label={`Ver todos os campos do RevOps para ${friendlySourceLabel(d.path)}`} title="Ver todos os campos do RevOps, com o que é cada um" onClick={() => setExploring(d.path)}>Todos</Button>
+                    </div>
+                    {tf && <span className="mt-1 block text-xs text-muted">{targetFieldHelp(em!.target, tf)}</span>}
                     {m && !m.approved && <span className="mt-1 flex items-center gap-2 text-xs text-[#8A5A00]">Sugestão a conferir{m.reason ? `: ${m.reason}` : ''}<button type="button" className="font-semibold text-primary hover:underline" onClick={() => setEm({ ...em!, fields: em!.fields.map((f) => (f.id === m.id ? { ...f, approved: true } : f)) })}>Está certo</button></span>}
                     {m?.kind === 'equivalencia' && <span className="mt-1 block text-xs text-muted">Traduz pela tabela “{config.tables.find((t) => t.key === m.table)?.label ?? m.table}” (abaixo)</span>}
                     {!!mismatch.length && tf && <span className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#8A5A00]">Valores diferentes dos do RevOps ({mismatch.slice(0, 3).join(', ')}{mismatch.length > 3 ? '…' : ''})<button type="button" className="font-semibold text-primary hover:underline" onClick={() => setTranslating({ field: m!, tf })}>Traduzir valores</button></span>}
@@ -243,6 +248,13 @@ export function SimpleMapping({ config, onChange, connectorId, readOnly = false 
             <FormField label="Tipo" htmlFor="nf-t"><Select id="nf-t" value={creating.type} onChange={(e) => setCreating({ ...creating, type: e.target.value })}>{CUSTOM_TYPES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></FormField>
           </div>
         </Modal>
+      )}
+      {exploring && sch && (
+        <FieldExplorer path={exploring} sample={discovered.find((x) => x.path === exploring)?.samples ?? []} schema={sch} current={em!.target} config={config} readOnly={readOnly}
+          linked={mappedOf(exploring)?.target ?? null} usedBy={usedBy}
+          onPick={(tf) => { choose(exploring, tf); setExploring(null); }}
+          onCreate={(em!.target === 'conta' || em!.target === 'oportunidade') ? () => { const p = exploring; setExploring(null); onPick(p, NEW); } : null}
+          onGoTab={(i) => { setExploring(null); setTab(i); }} onClose={() => setExploring(null)} />
       )}
       {translating && <TranslateValues config={config} onChange={onChange} em={em!} setEm={setEm} field={translating.field} tf={translating.tf} connectorId={connectorId} onClose={() => setTranslating(null)} />}
     </div>
@@ -291,5 +303,62 @@ function LooseRow({ label, count, suggested, onAdd }: { label: string; count: nu
       <Select aria-label={`Importar ${label} como`} className="h-8 w-56 text-xs" value={tg} onChange={(e) => setTg(e.target.value as TargetEntity)}><option value="">escolha…</option>{TARGET_ENTITIES.map((x) => <option key={x} value={x}>{TARGET_ENTITY_LABELS[x]}</option>)}</Select>
       <Button size="sm" variant="primary" disabled={!tg} onClick={() => tg && onAdd(tg)}>Incluir</Button>
     </li>
+  );
+}
+
+/**
+ * Todos os campos do RevOps que recebem importação, de todas as entidades, com o que é cada um, o formato e as opções.
+ * Os da entidade da aba atual ligam direto; os das outras entidades mostram em que aba se ligam.
+ */
+function FieldExplorer({ path, sample, schema, current, config, readOnly, linked, usedBy, onPick, onCreate, onGoTab, onClose }: {
+  path: string; sample: string[]; schema: Record<TargetEntity, TargetField[]>; current: TargetEntity; config: ImportConfig; readOnly: boolean; linked: string | null;
+  usedBy: Map<string, string>; onPick: (tf: TargetField | null) => void; onCreate: (() => void) | null; onGoTab: (i: number) => void; onClose: () => void;
+}) {
+  const [q, setQ] = useState('');
+  const s = q.trim().toLowerCase();
+  const order = [current, ...TARGET_ENTITIES.filter((x) => x !== current)];
+  const match = (ent: TargetEntity, f: TargetField) => !s || `${f.label} ${targetFieldHelp(ent, f)} ${f.values?.join(' ') ?? ''}`.toLowerCase().includes(s);
+  const total = order.reduce((n, e) => n + schema[e].length, 0);
+  return (
+    <Modal open onClose={onClose} size="lg" title={`Todos os campos do BKT RevOps · para “${friendlySourceLabel(path)}”`}
+      footer={<>{linked && !readOnly && <Button variant="ghost" onClick={() => onPick(null)}>Não importar este campo</Button>}<Button onClick={onClose}>Fechar</Button></>}>
+      <div className="space-y-3">
+        {!!sample.length && <p className="text-sm text-muted">Exemplos na origem: <span className="text-text">{sample.slice(0, 3).join(' · ')}</span></p>}
+        <div className="relative"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted" aria-hidden /><Input aria-label="Buscar campo do RevOps" className="h-9 pl-8" placeholder={`Buscar entre os ${total} campos (nome ou para que serve)…`} value={q} onChange={(e) => setQ(e.target.value)} autoFocus /></div>
+        {order.map((ent) => {
+          const list = schema[ent].filter((f) => match(ent, f));
+          if (!list.length) return null;
+          const here = ent === current;
+          const tabIdx = config.entities.findIndex((e) => e.target === ent);
+          return (
+            <section key={ent} aria-label={TARGET_ENTITY_LABELS[ent]}>
+              <div className="mb-1 flex flex-wrap items-center gap-2">
+                <h4 className="text-sm font-bold text-ink">{TARGET_ENTITY_LABELS[ent]}</h4>
+                {here ? <Chip tone="green">esta aba: liga direto</Chip> : <span className="text-xs text-muted">{tabIdx >= 0 ? 'liga-se na aba que importa para cá' : 'nenhuma aba importa para cá ainda'}</span>}
+                {!here && tabIdx >= 0 && <button type="button" className="text-xs font-semibold text-primary hover:underline" onClick={() => onGoTab(tabIdx)}>Ir para a aba</button>}
+              </div>
+              <ul className="divide-y divide-line rounded-md border border-line">
+                {list.map((f) => {
+                  const other = here ? usedBy.get(f.key) : undefined;
+                  const isLinked = here && linked === f.key;
+                  return (
+                    <li key={f.key} className={clsx('flex flex-wrap items-start gap-x-3 gap-y-1 px-3 py-2 text-sm', isLinked && 'bg-[#F3FBF5]')}>
+                      <div className="min-w-0 flex-1">
+                        <p className="flex flex-wrap items-center gap-1.5"><b className="text-ink">{f.label}</b>{f.required && <Chip tone="yellow">obrigatório</Chip>}<span className="text-xs text-muted">· {FIELD_TYPE_LABELS[f.type]}</span></p>
+                        <p className="text-xs text-text">{targetFieldHelp(ent, f) || '—'}</p>
+                        {!!f.values?.length && <p className="text-xs text-muted">Opções: {f.values.join(', ')}</p>}
+                        {other && other !== path && <p className="text-xs text-[#8A5A00]">Já recebe “{friendlySourceLabel(other)}”: ligar aqui troca.</p>}
+                      </div>
+                      {here && !readOnly && (isLinked ? <Chip tone="green">ligado</Chip> : <Button size="sm" variant="secondary" onClick={() => onPick(f)}>Ligar aqui</Button>)}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          );
+        })}
+        {onCreate && !readOnly && <p className="text-sm text-muted">Não achou? <button type="button" className="font-semibold text-primary hover:underline" onClick={onCreate}>Criar um campo novo em {TARGET_ENTITY_LABELS[current]}</button></p>}
+      </div>
+    </Modal>
   );
 }

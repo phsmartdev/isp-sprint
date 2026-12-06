@@ -52,6 +52,68 @@ export const TARGET_FIELDS: Record<TargetEntity, TargetField[]> = {
     S('author', 'Autor', 'ref', { ref: 'usuario' }), S('occurredAt', 'Data', 'datetime'),
   ],
 };
+/** Para que serve cada campo de destino, em linguagem de quem usa (aparece em "Ver todos os campos" do mapeamento). */
+export const TARGET_FIELD_HELP: Record<TargetEntity, Record<string, string>> = {
+  conta: {
+    name: 'Nome da empresa ou pessoa cliente, como aparece na lista de Contas. Use a razão social ou o nome fantasia.',
+    document: 'CPF (pessoa) ou CNPJ (empresa). Só os números são guardados; serve também para não duplicar a conta.',
+    phone: 'Telefone principal da conta (da empresa, não de um contato específico).',
+    email: 'E-mail geral da conta (ex.: financeiro@ ou contato@). E-mail de pessoas vai em Pessoas.',
+    segment: 'Tipo de cliente: empresarial (privado), governamental (órgão público) ou institucional (associações, escolas, entidades).',
+    nature: 'Se a organização é pública ou privada. Se ficar vazio, é deduzido do segmento.',
+    city: 'Cidade da conta.',
+    owner: 'Quem cuida da carteira dessa conta no RevOps. Use o e-mail do usuário no RevOps (ou traduza pela tabela de usuários); quem não for achado vai para revisão.',
+  },
+  pessoa: {
+    name: 'Nome da pessoa de contato.',
+    email: 'E-mail da pessoa. Também evita criar a mesma pessoa duas vezes.',
+    phone: 'Telefone ou celular da pessoa.',
+    title: 'Cargo da pessoa na empresa (ex.: Diretor de TI). Fica no vínculo dela com a conta.',
+    account: 'Empresa a que a pessoa pertence. Ligue o código da empresa na origem; a conta precisa vir na mesma importação ou já ter sido importada.',
+    notes: 'Observações livres sobre a pessoa.',
+  },
+  oportunidade: {
+    title: 'Nome da negociação (ex.: "Link dedicado 200 Mb — Prefeitura X").',
+    account: 'Conta (cliente) da negociação. Ligue o código da empresa na origem.',
+    owner: 'Vendedor responsável. Use o e-mail do usuário no RevOps (ou traduza pela tabela de usuários).',
+    stage: 'Em que jornada (funil) e etapa a negociação está. Os nomes da origem são traduzidos para as etapas do RevOps.',
+    status: 'Situação: aberta, ganha ou perdida. Ganha e perdida fecham a oportunidade.',
+    saleKind: 'Tipo de venda: licitação, adesão a ata, consumo de contrato ou venda consultiva.',
+    valueCents: 'Valor da negociação em reais. Aceita "1.234,56" ou "1234.56".',
+    wonAt: 'Quando a negociação foi ganha. Sem ela, usa a data de criação.',
+    lostAt: 'Quando a negociação foi perdida.',
+    lossReason: 'Por que a negociação foi perdida.',
+    source: 'Origem do lead (ex.: site, indicação). Traduzida para as origens cadastradas no RevOps.',
+    branch: 'Filial que vende (ex.: BKT Soluções, UPNET).',
+    createdAt: 'Data em que a negociação foi criada na origem. Mantém o histórico e o tempo de ciclo corretos.',
+    notes: 'Observações livres da negociação.',
+  },
+  tarefa: {
+    title: 'O que precisa ser feito.',
+    type: 'Tipo: tarefa, ligação, reunião, e-mail, WhatsApp ou visita.',
+    owner: 'Quem faz a tarefa. Use o e-mail do usuário no RevOps (ou traduza pela tabela de usuários).',
+    opportunity: 'Negociação a que a tarefa pertence (código da negociação na origem).',
+    account: 'Conta a que a tarefa pertence, quando não é de uma negociação.',
+    dueAt: 'Prazo da tarefa.',
+    completedAt: 'Quando foi concluída. Vazio = tarefa em aberto.',
+    notes: 'Descrição ou detalhes da tarefa.',
+  },
+  anotacao: {
+    text: 'Texto da anotação. Entra no histórico da oportunidade.',
+    opportunity: 'Negociação em que a anotação aparece (código da negociação na origem).',
+    author: 'Quem escreveu. Use o e-mail do usuário no RevOps (ou traduza pela tabela de usuários).',
+    occurredAt: 'Data da anotação.',
+  },
+};
+export const FIELD_TYPE_LABELS: Record<FieldType, string> = {
+  text: 'Texto', longtext: 'Texto longo', number: 'Número', cents: 'Dinheiro (R$)', percent: 'Percentual', date: 'Data', datetime: 'Data e hora', boolean: 'Sim ou não',
+  enum: 'Lista de opções', document: 'CPF/CNPJ', phone: 'Telefone', email: 'E-mail', ref: 'Ligação com outro cadastro',
+};
+/** Explicação de um campo de destino (os personalizados ganham uma genérica). */
+export function targetFieldHelp(entity: TargetEntity, f: TargetField): string {
+  if (f.key.startsWith('custom.')) return `Campo personalizado criado pela empresa em ${entity === 'conta' ? 'Contas' : 'Oportunidades'}. Aparece na ficha${f.values?.length ? ' como lista de opções' : ''}.`;
+  return TARGET_FIELD_HELP[entity]?.[f.key] ?? f.hint ?? '';
+}
 export type CustomFieldDef = { entity: 'conta' | 'oportunidade'; key: string; label: string; type: 'texto' | 'numero' | 'data' | 'opcao' | 'booleano' | string; options?: string[] };
 /** Esquema de destino com os campos personalizados da empresa (lidos do banco). */
 export function targetSchema(custom: CustomFieldDef[]): Record<TargetEntity, TargetField[]> {
