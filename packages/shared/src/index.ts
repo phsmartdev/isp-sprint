@@ -234,7 +234,7 @@ export const ActivityListQuery = PageQuery.extend({
   q: trimmed(100).optional(),
   /** Dia de início da agenda (AAAA-MM-DD, fuso da empresa) e quantos dias mostrar. */
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  days: z.coerce.number().int().min(1).max(31).optional(),
+  days: z.coerce.number().int().min(1).max(366).optional(),
   opportunityId: uuid.optional(),
   leadId: uuid.optional(),
   contactId: uuid.optional(),

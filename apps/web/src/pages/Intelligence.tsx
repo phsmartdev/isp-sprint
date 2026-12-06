@@ -66,7 +66,7 @@ export function IntelligencePage() {
         icon={<Lightbulb className="h-9 w-9" strokeWidth={2.2} />}
         title="Inteligência"
         subtitle="Transforme dados em oportunidades e tome decisões mais estratégicas."
-        actions={f.v === 'indicadores' || f.v === 'economia' || f.v === 'precos' || f.v === 'eficiencia' ? undefined :
+        actions={f.v === 'indicadores' || f.v === 'economia' || f.v === 'precos' || f.v === 'eficiencia' || f.v === 'projetos' || f.v === 'concorrentes' ? undefined :
           <>
             <DateRange from={f.from} to={f.to} onChange={(r) => setF(r)} />
             <TvButton onClick={() => void tv.enter()} />

@@ -53,7 +53,7 @@ export function ReportsPage() {
   const lookups = useLookups();
   const q = useQuery({ queryKey: ['reports', f.from, f.to, f.pipelineId], enabled: f.tab !== 'comissoes' && f.tab !== 'portas', queryFn: () => api<Overview>(`/reports/overview${qs({ from: f.from, to: f.to, pipelineId: f.pipelineId })}`) });
   const customers = useQuery({ queryKey: ['customers', 'summary'], enabled: f.tab === 'clientes' && can('clientes'), queryFn: () => api<{ kpis: Kpi[] }>('/customers/summary') });
-  const days = Math.min(31, Math.round((new Date(f.to).getTime() - new Date(f.from).getTime()) / 86_400_000) + 1);
+  const days = Math.min(366, Math.round((new Date(f.to).getTime() - new Date(f.from).getTime()) / 86_400_000) + 1);
   const acts = useQuery({ queryKey: ['activities', 'report', f.from, days], enabled: f.tab === 'atividades', queryFn: () => api<{ typeCounts: Record<ActivityType, number>; total: number }>(`/activities${qs({ scope: can('atividades', 'equipe') ? 'equipe' : 'minhas', status: 'concluidas', from: f.from, days, pageSize: 1 })}`) });
   const [teamMetric] = useState('vendas');
   const d = q.data;
@@ -74,7 +74,8 @@ export function ReportsPage() {
         subtitle="Acompanhe seus resultados e tome decisões com mais segurança."
         actions={
           <>
-            <DateRange from={f.from} to={f.to} onChange={(r) => setF(r)} />
+            {/* Portas e Clientes são retratos de hoje: o período não muda nada lá, então o seletor some */}
+            {f.tab !== 'portas' && f.tab !== 'clientes' && <DateRange from={f.from} to={f.to} onChange={(r) => setF(r)} />}
             {f.tab === 'geral' && <ArrangeButton a={arr} />}
             <TvButton onClick={() => void tv.enter()} />
             <a href={exportHref} download className="inline-flex h-12 items-center gap-2 rounded-md border border-primary/60 bg-surface px-5 text-md font-semibold text-primary hover:bg-primary-soft"><Download className="h-5 w-5" />Exportar</a>
@@ -107,7 +108,7 @@ export function ReportsPage() {
       )}
       {f.tab === 'atividades' && (
         <section className="card mb-4 p-5">
-          <h2 className="mb-3 text-md font-bold text-ink">Atividades concluídas no período {days === 31 ? '(primeiros 31 dias)' : ''}</h2>
+          <h2 className="mb-3 text-md font-bold text-ink">Atividades concluídas no período {days === 366 ? '(primeiros 366 dias)' : ''}</h2>
           {!acts.data ? <LoadingRows rows={3} /> : (
             <BarRows items={(['ligacao', 'email', 'reuniao', 'whatsapp', 'tarefa', 'visita'] as ActivityType[]).map((t) => ({ label: { ligacao: 'Ligações', email: 'E-mails', reuniao: 'Reuniões', whatsapp: 'WhatsApp', tarefa: 'Tarefas', visita: 'Visitas' }[t], value: acts.data.typeCounts[t] ?? 0, share: acts.data.total ? (acts.data.typeCounts[t] ?? 0) / Math.max(1, Object.values(acts.data.typeCounts).reduce((a, b) => a + b, 0)) : null }))} />
           )}
