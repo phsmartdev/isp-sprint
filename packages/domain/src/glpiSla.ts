@@ -13,7 +13,7 @@ export type SlaSettings = {
   warnHours: number[];
   /** sem responsável há X minutos: avisa o líder do grupo, e repete a cada hora */
   unassignedMinutes: number;
-  /** depois de vencido, repete a cada X horas */
+  /** Não usado desde 06/12/2026: o aviso de vencido sai uma vez por dia (mantido para as configurações gravadas). */
   repeatLateHours: number;
   /** X horas depois de vencido, avisa a gestão */
   escalateAfterHours: number;
@@ -167,7 +167,8 @@ export function slaDueAlerts(t: SlaTicket, now: Date, s: SlaSettings, tz: string
       if (business && crossed !== undefined) out.push({ stage: 'vence', key: `vence:${crossed}`, hours: crossed });
     } else {
       const late = -left;
-      if (business) out.push({ stage: 'venceu', key: `venceu:${Math.floor(late / (Math.max(1, s.repeatLateHours) * H))}` });
+      // vencido: um aviso por dia (dia no fuso da empresa), no primeiro horário de atendimento do dia
+      if (business) out.push({ stage: 'venceu', key: `venceu:${localParts(now, tz).date}` });
       if (late >= s.escalateAfterHours * H) out.push({ stage: 'escalado', key: 'escalado' });
     }
   }

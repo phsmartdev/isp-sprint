@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SLA_SETTINGS as BASE, addSlaHours, slaDueAlerts, dueText, inBusinessHours, serviceLevel, ticketDue, ticketSituation, type SlaTicket } from './glpiSla';
+import { DEFAULT_SLA_SETTINGS as BASE, addSlaHours, slaDueAlerts, dueText, inBusinessHours, serviceLevel, ticketDue, ticketSituation, type SlaTicket, localParts } from './glpiSla';
 
 const TZ = 'America/Sao_Paulo';
 // quarta-feira 25/11/2026, 14:00 em Brasília (17:00 UTC)
@@ -55,8 +55,13 @@ describe('régua de avisos', () => {
   it('a vencer: só o aviso mais perto do prazo; vencido repete a cada 2 h e escala depois de 4 h', () => {
     expect(slaDueAlerts(t({ dueSolveAt: h(3) }), NOW, S, TZ, false)).toEqual([{ stage: 'vence', key: 'vence:4', hours: 4 }]);
     expect(slaDueAlerts(t({ dueSolveAt: h(0.5) }), NOW, S, TZ, false).map((a) => a.key)).toEqual(['vence:1']);
-    expect(slaDueAlerts(t({ dueSolveAt: h(-1) }), NOW, S, TZ, false).map((a) => a.key)).toEqual(['venceu:0']);
-    expect(slaDueAlerts(t({ dueSolveAt: h(-5) }), NOW, S, TZ, false).map((a) => a.key)).toEqual(['venceu:2', 'escalado']);
+    const today = `venceu:${localParts(NOW, TZ).date}`;
+    expect(slaDueAlerts(t({ dueSolveAt: h(-1) }), NOW, S, TZ, false).map((a) => a.key)).toEqual([today]);
+    expect(slaDueAlerts(t({ dueSolveAt: h(-5) }), NOW, S, TZ, false).map((a) => a.key)).toEqual([today, 'escalado']);
+    // vencido: a chave só muda de um dia para o outro (um aviso por dia, não a cada X horas)
+    expect(slaDueAlerts(t({ dueSolveAt: h(-1) }), new Date(NOW.getTime() + 3 * 3_600_000), S, TZ, false).find((a) => a.stage === 'venceu')?.key).toBe(today);
+    const next = new Date(NOW.getTime() + 24 * 3_600_000);
+    expect(slaDueAlerts(t({ dueSolveAt: h(-1) }), next, S, TZ, false).find((a) => a.stage === 'venceu')?.key).toBe(`venceu:${localParts(next, TZ).date}`);
   });
   it('fora do horário só o escalonamento sai; resolvido não avisa', () => {
     const night = new Date('2026-11-25T23:30:00Z');
