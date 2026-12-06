@@ -81,6 +81,7 @@ function Editor({ item }: { item: Item }) {
           </label>
         </div>
         {t.enabled && <Notice>Ligado: o WhatsApp deste aviso sai só por estes modelos (o texto fixo antigo deixa de sair). E-mail e aviso no sistema continuam como estão.</Notice>}
+        {!t.enabled && <Notice tone="warning">Modelo desligado: nenhuma mensagem daqui é enviada (nem a de abertura, nem os níveis). O WhatsApp deste aviso continua saindo pelo texto fixo antigo. Marque “Ligado” e salve para usar estas mensagens.</Notice>}
         <div className="grid gap-4 lg:grid-cols-[1fr_220px]">
           <ChipGroup legend="Setores de Liderança, Gestão e Diretoria (nenhum = os setores de quem precisa agir)" options={SECTORS} labels={SECTOR_LABELS} value={t.sectors as Sector[]} onChange={(v) => setT({ ...t, sectors: v })} />
           <FormField label="Ignorar pendências antigas (dias)" htmlFor="wa-age" hint="Nível que deveria ter saído há mais que isso não sai (evita disparo em massa ao ligar).">
