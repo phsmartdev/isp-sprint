@@ -48,12 +48,15 @@ export async function startFakeZenith(port = 0) {
     let m = /^\/api\/clientes\/(\d+)\/$/.exec(p);
     if (m && req.method === 'PATCH') { const c = clientes.get(Number(m[1])); if (!c) return json(res, 404, { detail: 'Não encontrado.' }); Object.assign(c, b); return json(res, 200, c); }
     // contratos
+    if (p === '/api/contratos/' && req.method === 'OPTIONS') return json(res, 200, { name: 'Contrato List', actions: { POST: { tipo_sla: { type: 'choice', required: false, read_only: false, choices: [{ value: 'NENHUM', display_name: 'Nenhum SLA' }, { value: 'REGIAO', display_name: 'Por Região' }, { value: 'TEMPO', display_name: 'Tempo Único' }, { value: 'CRITICIDADE', display_name: 'Por Criticidade' }] } } } });
     if (p === '/api/contratos/' && req.method === 'GET') return json(res, 200, [...contratos.values()]);
     if (p === '/api/contratos/' && req.method === 'POST') {
       if (failPlain) { const m = failPlain; failPlain = null; res.writeHead(400, { 'content-type': 'text/html' }); return res.end(`<html><body><h1>Bad Request</h1><p>${m}</p></body></html>`); }
       if ([...contratos.values()].some((c) => c.numero_original === b?.numero_original)) return json(res, 400, 'Já existe um contrato com este número.');
       if (!/^\d+\/\d{4}$/.test(b?.numero_original ?? '')) return json(res, 400, { numero_original: ["Use o formato 'Número/Ano'."] });
       if (!clientes.has(b.cliente)) return json(res, 400, { cliente: ['Pk inválido.'] });
+      // como o Zenith dev (06/12/2026): sem tipos e contatos, 400 (lá o motivo é escondido pelo proxy)
+      if (!b.tipo_contrato || !b.tipo_sla || !b.contato_tecnico_nome || !b.contato_administrativo_nome) return json(res, 400, { non_field_errors: ['Informe tipo de contrato, tipo de SLA e contatos.'] });
       const c = { ...b, id: seq++ } as Contrato;
       contratos.set(c.id, c);
       return json(res, 201, c);

@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { CheckCircle2, CircleAlert, Send } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { ZENITH_MODALITIES, ZENITH_MODALITY_HINTS, ZENITH_MODALITY_LABELS, ZENITH_NO_SLA, slaDefined, type ZenithContact, type ZenithContract, type ZenithField, type ZenithLists } from '@isp/domain';
+import { ZENITH_MODALITIES, ZENITH_MODALITY_HINTS, ZENITH_MODALITY_LABELS, ZENITH_SLA_FALLBACK, ZENITH_SLA_HOURS, slaDefined, zenithSlaCode, zenithSlaHourKeys, type ZenithContact, type ZenithContract, type ZenithField, type ZenithLists } from '@isp/domain';
 import { api, ApiError } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
 import { useToast } from '../../components/ui/overlay';
@@ -58,7 +58,12 @@ export function ZenithFieldset({ z, set }: { z: ZenithContract; set: (z: ZenithC
   const p = (patch: Partial<ZenithContract>) => set({ ...z, ...patch });
   const conv = z.modality === 'convencional';
   const units = (v: string) => (v === '' ? null : Number(v.replace(/\D/g, '').slice(0, 7)));
-  const slaTypes = lists.data?.slaTypes ?? [ZENITH_NO_SLA];
+  const slaTypes = lists.data?.slaTypes ?? ZENITH_SLA_FALLBACK;
+  const slaCode = z.slaType ? zenithSlaCode(z.slaType) : null;
+  // valor gravado que não está na lista do Zenith (nome antigo ou tipo removido lá): aparece marcado para trocar
+  const slaValue = slaCode && slaTypes.some((t) => t.value === slaCode) ? slaCode : z.slaType;
+  const slaExtra = slaValue && !slaTypes.some((t) => t.value === slaValue) ? [{ value: slaValue, label: `${slaValue} (não existe no Zenith)` }] : [];
+  const hourKeys = zenithSlaHourKeys(slaCode);
   const branches = (useLookups().data?.branches ?? []).map((b) => b.name);
   return (
     <fieldset className="rounded-md border border-primary/40 p-4" aria-describedby="zen-hint">
@@ -79,12 +84,17 @@ export function ZenithFieldset({ z, set }: { z: ZenithContract; set: (z: ZenithC
           <Select id="zen-holder" value={z.holderCompany} onChange={(e) => p({ holderCompany: e.target.value })}><option value="">Escolha a filial</option>{[...new Set([...branches, ...(z.holderCompany ? [z.holderCompany] : [])])].map((b) => <option key={b} value={b}>{b}</option>)}</Select>
         </FormField>
         <FormField label='Alias / apelido' htmlFor="zen-alias" required hint={ZEN}><Input id="zen-alias" value={z.alias} onChange={(e) => p({ alias: e.target.value })} placeholder="Ex.: Enlaces corporativos" /></FormField>
-        <FormField label='Tipo de SLA' htmlFor="zen-sla" required hint={ZEN}>
-          <Select id="zen-sla" value={z.slaType} onChange={(e) => p({ slaType: e.target.value })}><option value="">Escolha</option>{[...new Set([...slaTypes, ...(z.slaType ? [z.slaType] : [])])].map((t) => <option key={t} value={t}>{t}</option>)}</Select>
+        <FormField label='Tipo de SLA' htmlFor="zen-sla" required hint={lists.data?.slaSource === 'zenith' ? 'Tipos lidos do Zenith.' : 'Tipos padrão do Zenith (não foi possível consultá-lo agora).'}>
+          <Select id="zen-sla" value={slaValue} onChange={(e) => p({ slaType: e.target.value, slaHours: {} })}><option value="">Escolha</option>{[...slaTypes, ...slaExtra].map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</Select>
         </FormField>
       </div>
       {slaDefined(z.slaType) && (
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {hourKeys.map((k) => (
+            <FormField key={k} label={ZENITH_SLA_HOURS[k].label} htmlFor={`zen-h-${k}`} required hint={ZEN}>
+              <Input id={`zen-h-${k}`} inputMode="numeric" placeholder="Ex.: 4" value={z.slaHours?.[k] ?? ''} onChange={(e) => { const d = e.target.value.replace(/\D/g, '').slice(0, 5); p({ slaHours: { ...z.slaHours, [k]: d === '' ? null : Number(d) } }); }} />
+            </FormField>
+          ))}
           <FormField label="Disponibilidade mensal mínima (%)" htmlFor="zen-av" required hint="Vira a meta de SLA do contrato (aba Execução)."><PctInput id="zen-av" placeholder="Ex.: 99,80" value={z.availabilityPct} onChange={(availabilityPct) => p({ availabilityPct })} /></FormField>
           <FormField label="Perda de pacote máxima admitida (%)" htmlFor="zen-pl" required hint="Vira a meta de SLA do contrato (aba Execução)."><PctInput id="zen-pl" placeholder="Ex.: 2" value={z.packetLossPct} onChange={(packetLossPct) => p({ packetLossPct })} /></FormField>
         </div>
@@ -165,7 +175,7 @@ export function ZenithPanel({ contractId }: { contractId: string }) {
           </section>
         );
       })}
-      {d.notSent.length > 0 && <Notice tone="info">A API do Zenith não recebe: {d.notSent.join('; ')}. Esses dados ficam registrados aqui no RevOps.</Notice>}
+      {d.notSent.length > 0 && <Notice tone="info">Não vai ao Zenith: {d.notSent.join('; ')}.</Notice>}
       {d.history.length > 0 && (
         <section aria-label="Histórico de envios">
           <h2 className="mb-2 font-bold text-ink">Histórico de envios</h2>

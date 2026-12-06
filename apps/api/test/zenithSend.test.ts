@@ -36,6 +36,12 @@ describe('Zenith · regras do envio', () => {
     expect(p2p).toMatchObject({ saldo_ilimitado: true, balances: [], possui_ip_publico: false, is_rede_gerenciada: false, ano: 2026 });
     const conv = zenithContractPayload(zenith as never, { number: '1/2026', clienteId: 5, empresaId: 1 });
     expect(conv.balances).toEqual([{ service_type: 'CDI', quantity: '12' }, { service_type: 'CDM', quantity: '3' }]);
+    expect(conv).toMatchObject({ tipo_contrato: 'CIRCUITOS', tipo_sla: 'NENHUM', sla_disponibilidade_minima_pct: null, contato_tecnico_nome: 'Técnico', contato_tecnico_telefone: '', contato_administrativo_nome: 'Administrativo' });
+    expect('contato_tecnico_email' in conv).toBe(false);
+    expect(p2p).toMatchObject({ tipo_contrato: 'P2P' });
+    const timed = zenithContractPayload({ ...zenith, slaType: 'SLA por tempo', availabilityPct: 99.6, packetLossPct: 2 } as never, { number: '1/2026', clienteId: 5, empresaId: 1 });
+    expect(timed).toMatchObject({ tipo_sla: 'TEMPO', sla_disponibilidade_minima_pct: '99.60', sla_perda_pacote_max_pct: 2 });
+    expect('tipo_sla' in zenithContractPayload({ ...zenith, slaType: 'Ouro', availabilityPct: 99, packetLossPct: 1 } as never, { number: '1/2026', clienteId: 5, empresaId: 1 })).toBe(false);
     const list = [{ id: 1, nome: 'BKT Soluções Ltda', cnpj: '11.111.111/0001-11' }, { id: 2, nome: 'UPNET', cnpj: null }];
     expect(matchZenithCompany(list, { name: 'Outra', document: '11111111000111' })?.id).toBe(1);
     expect(matchZenithCompany(list, { name: 'upnet', document: null })?.id).toBe(2);
@@ -59,7 +65,7 @@ describe('Zenith · envio pela API', () => {
     id = ok(await carlos.post('/contracts', { opportunityId: won, billingType: 'recorrente', commercialOwnerId: lucas.me.user.id, version }), 201).json().id;
     const m = ok(await carlos.get(`/contracts/${id}/zenith`)).json();
     expect(m).toMatchObject({ ready: true, sending: 'desligado', link: null });
-    expect(m.notSent.join(' ')).toContain('Contatos');
+    expect(m.notSent).toEqual([]); // tipo, metas e contatos agora vão ao Zenith
     // sem integração configurada: o envio explica o que falta
     expect((await carlos.post(`/contracts/${id}/zenith/send`)).statusCode).toBe(422);
   });
@@ -70,6 +76,9 @@ describe('Zenith · envio pela API', () => {
     ok(await carlos.put('/admin/integrations/zenith', { enabled: true, config: { baseUrl: zen.url, username: ZENITH_CREDS.username }, secrets: { password: ZENITH_CREDS.password } }));
     expect(ok(await carlos.post('/admin/integrations/zenith/test')).json()).toMatchObject({ ok: true, message: expect.stringContaining('BKT Soluções') });
     expect((await lucas.post('/admin/integrations/zenith/test')).statusCode).toBe(403);
+    // com a integração ligada, os tipos de SLA do contrato vêm do Zenith
+    const l = ok(await lucas.get('/contracts/zenith-lists?fresh=1')).json();
+    expect(l).toMatchObject({ slaSource: 'zenith', slaTypes: [{ value: 'NENHUM', label: 'Nenhum SLA' }, { value: 'REGIAO', label: 'Por Região' }, { value: 'TEMPO', label: 'Tempo Único' }, { value: 'CRITICIDADE', label: 'Por Criticidade' }] });
   });
 
   it('primeiro envio cria cliente e contrato; o segundo só atualiza (sem duplicar)', async () => {

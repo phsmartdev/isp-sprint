@@ -10,7 +10,8 @@
  *   GET   /api/contratos/             lista (Contrato: numero_original "Número/Ano", alias, cliente, empresa_grupo, balances…)
  *   POST  /api/contratos/  PATCH /api/contratos/{id}/
  * Listas: o esquema declara array; se o servidor paginar ({ results, next }), as páginas são seguidas.
- * SLA e contatos não existem na API do Zenith: ficam no RevOps.
+ * Contrato: a API também recebe tipo_contrato (CIRCUITOS/P2P), tipo_sla, metas e contatos técnico e administrativo.
+ * Sem tipo_contrato, tipo_sla e contatos o Zenith responde 400, e o proxy dele troca o motivo por uma página genérica do Apache.
  */
 import { isIP } from 'node:net';
 import type { DbOrTx } from '../db/client';
@@ -138,6 +139,13 @@ export const zenithApi = {
     const rows = await list<ZContrato & { cliente_nome?: string }>(c, `/api/contratos/?search=${encodeURIComponent(numero)}`);
     const n = numero.replace(/\s/g, '');
     return rows.find((x) => (x.numero_original ?? x.numero ?? '').replace(/\s/g, '') === n) ?? null;
+  },
+  /** Tipos de SLA aceitos pelo Zenith: choices de tipo_sla na descrição do POST /api/contratos/ (OPTIONS do Django REST). */
+  async slaTypes(c: ZenithCfg): Promise<{ value: string; label: string }[]> {
+    const meta = await call<{ actions?: { POST?: { tipo_sla?: { choices?: { value: unknown; display_name?: unknown }[] } } } }>(c, 'OPTIONS', '/api/contratos/');
+    return (meta?.actions?.POST?.tipo_sla?.choices ?? [])
+      .filter((x) => typeof x.value === 'string' && x.value)
+      .map((x) => ({ value: String(x.value), label: typeof x.display_name === 'string' && x.display_name.trim() ? x.display_name.trim() : String(x.value) }));
   },
   getContrato: (c: ZenithCfg, id: number) => call<ZContrato>(c, 'GET', `/api/contratos/${id}/`),
   createContrato: (c: ZenithCfg, b: Record<string, unknown>) => call<ZContrato>(c, 'POST', '/api/contratos/', b),

@@ -5,7 +5,7 @@
  */
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { needsZenith, SLA_DEFAULTS, SLA_METRIC_LABELS, DEFAULT_ZENITH_LISTS, ZENITH_MODALITIES, normalizeZenith, zenithErrors, zenithFields, zenithContractNumber, zenithContractPayload, zenithNotSent, matchZenithCompany, type ZenithContract, type ZenithLists } from '@isp/domain';
+import { needsZenith, SLA_DEFAULTS, SLA_METRIC_LABELS, DEFAULT_ZENITH_LISTS, ZENITH_SLA_FALLBACK, ZENITH_SLA_HOUR_KEYS, ZENITH_MODALITIES, normalizeZenith, zenithErrors, zenithFields, zenithContractNumber, zenithContractPayload, zenithNotSent, matchZenithCompany, type ZenithContract, type ZenithLists } from '@isp/domain';
 import { unprocessable } from '../http/errors';
 import { addEvent } from '../services/contracts';
 import { integrationRow, logEvent } from '../services/integrations';
@@ -23,13 +23,31 @@ export const ZenithBody = z.object({
   modality: z.enum(ZENITH_MODALITIES), holderCompany: z.string().trim().max(200), alias: z.string().trim().max(200),
   managedNetwork: z.boolean().nullable(), publicIp: z.boolean().nullable(), unlimitedBalance: z.boolean().default(false),
   cdiUnits: z.number().int().min(0).max(1_000_000).nullable(), cdmUnits: z.number().int().min(0).max(1_000_000).nullable(),
-  slaType: z.string().trim().max(120), availabilityPct: z.number().min(0).max(100).nullable().default(null), packetLossPct: z.number().min(0).max(100).nullable().default(null), techContact: Contact, adminContact: Contact,
+  slaType: z.string().trim().max(120),
+  slaHours: z.object(Object.fromEntries(ZENITH_SLA_HOUR_KEYS.map((k) => [k, z.number().int().min(0).max(10_000).nullable().optional()]))).partial().default({}),
+  availabilityPct: z.number().min(0).max(100).nullable().default(null), packetLossPct: z.number().min(0).max(100).nullable().default(null), techContact: Contact, adminContact: Contact,
 }).superRefine((v, ctx) => { for (const e of zenithErrors(v as ZenithContract)) ctx.addIssue({ code: 'custom', path: e.path.split('.'), message: `Cadastro Zenith: ${e.message}` }); })
   .transform((v) => normalizeZenith(v as ZenithContract));
 
-export async function zenithListsOf(db: DbOrTx, tenantId: string): Promise<ZenithLists> {
-  const [r] = await db.select({ v: sql<ZenithLists | null>`${s.contractSettings.settings} -> 'zenith'` }).from(s.contractSettings).where(eq(s.contractSettings.tenantId, tenantId)).limit(1);
-  return { ...DEFAULT_ZENITH_LISTS, ...(r?.v ?? {}) };
+/** Tipos de SLA lidos do Zenith por empresa: 10 min em cache (2 min quando o Zenith falha, para não travar o formulário). */
+const slaCache = new Map<string, { at: number; ttl: number; v: Pick<ZenithLists, 'slaTypes' | 'slaSource'> }>();
+export async function zenithSlaTypesOf(db: DbOrTx, tenantId: string, fresh = false): Promise<Pick<ZenithLists, 'slaTypes' | 'slaSource'>> {
+  const hit = slaCache.get(tenantId);
+  if (!fresh && hit && Date.now() - hit.at < hit.ttl) return hit.v;
+  let v: Pick<ZenithLists, 'slaTypes' | 'slaSource'> = { slaTypes: ZENITH_SLA_FALLBACK, slaSource: 'padrao' };
+  let ttl = 120_000;
+  try {
+    const cfg = await zenithConfig(db, tenantId);
+    const list = await zenithApi.slaTypes(cfg);
+    if (list.length) { v = { slaTypes: list, slaSource: 'zenith' }; ttl = 600_000; }
+  } catch { /* integração desligada ou Zenith fora do ar: lista padrão */ }
+  slaCache.set(tenantId, { at: Date.now(), ttl, v });
+  return v;
+}
+
+export async function zenithListsOf(db: DbOrTx, tenantId: string, fresh = false): Promise<ZenithLists> {
+  const [r] = await db.select({ v: sql<{ holders?: string[] } | null>`${s.contractSettings.settings} -> 'zenith'` }).from(s.contractSettings).where(eq(s.contractSettings.tenantId, tenantId)).limit(1);
+  return { ...DEFAULT_ZENITH_LISTS, holders: r?.v?.holders ?? [], ...(await zenithSlaTypesOf(db, tenantId, fresh)) };
 }
 
 /** As metas do cadastro Zenith viram as metas de SLA do contrato (a mesma tabela da aba Execução); mudar substitui a anterior. */
@@ -46,14 +64,16 @@ export async function syncZenithSlas(db: DbOrTx, tenantId: string, contractId: s
 
 export const zenithRoutes = [
   defineRoute({
-    method: 'GET', url: '/contracts/zenith-lists', summary: 'Listas do cadastro Zenith (empresas detentoras e tipos de SLA)', tag: 'Contratos', module: 'contratos',
-    handler: async ({ app, auth }) => zenithListsOf(app.db, auth.tenantId),
+    method: 'GET', url: '/contracts/zenith-lists', summary: 'Listas do cadastro Zenith (empresas detentoras e tipos de SLA lidos do Zenith)', tag: 'Contratos', module: 'contratos',
+    query: z.object({ fresh: z.enum(['0', '1']).default('0') }),
+    handler: async ({ app, auth, query }) => zenithListsOf(app.db, auth.tenantId, query.fresh === '1'),
   }),
   defineRoute({
     method: 'PUT', url: '/admin/contract-settings/zenith', summary: 'Salva as listas do cadastro Zenith', tag: 'Contratos', module: 'configuracoes', min: 'total',
-    body: z.object({ holders: z.array(z.string().trim().min(2).max(200)).max(50), slaTypes: z.array(z.string().trim().min(2).max(120)).min(1, 'Deixe ao menos um tipo de SLA').max(50) }),
+    // tipos de SLA não são mais salvos aqui: vêm do Zenith (slaTypes é aceito e ignorado, para clientes antigos)
+    body: z.object({ holders: z.array(z.string().trim().min(2).max(200)).max(50), slaTypes: z.array(z.string()).optional() }),
     handler: async ({ app, auth, body, req }) => {
-      const v = { holders: [...new Set(body.holders)], slaTypes: [...new Set(body.slaTypes)] };
+      const v = { holders: [...new Set(body.holders)] };
       await app.db.insert(s.contractSettings).values({ tenantId: auth.tenantId, settings: { zenith: v }, updatedBy: auth.userId })
         .onConflictDoUpdate({ target: s.contractSettings.tenantId, set: { settings: sql`${s.contractSettings.settings} || ${JSON.stringify({ zenith: v })}::jsonb`, updatedBy: auth.userId, updatedAt: new Date() } });
       await audit(app.db, req, { action: 'contract.settings.zenith', entityType: 'tenant', entityId: auth.tenantId, metadata: v });

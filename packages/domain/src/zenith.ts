@@ -18,8 +18,37 @@ export const ZENITH_MODALITY_HINTS: Record<ZenithModality, string> = {
   pseudowire_p2p: 'Transporte ponto a ponto entre dois ou mais locais. Sem controle de saldo e sem IP público.',
 };
 /** Empresa detentora do contrato = filial que vendeu (Configurações → Filiais), já preenchida pela oportunidade. */
-/** Opção que o Zenith mostra por padrão no Tipo de SLA. As demais são cadastradas em Configurações → Contratos. */
+/** Rótulo do tipo NENHUM (valor antigo gravado nos contratos antes de os tipos virem do Zenith). */
 export const ZENITH_NO_SLA = 'Nenhum SLA definido';
+
+/** Prazos em horas que cada tipo de SLA do Zenith pede (campos sla_*_horas da API de contratos). */
+export const ZENITH_SLA_HOURS = {
+  capital: { label: 'Atendimento na capital (horas)', field: 'sla_regiao_capital_horas' },
+  interior: { label: 'Atendimento no interior (horas)', field: 'sla_regiao_interior_horas' },
+  unico: { label: 'Prazo de atendimento (horas)', field: 'sla_tempo_unico_horas' },
+  critico: { label: 'Chamado crítico (horas)', field: 'sla_criticidade_critico_horas' },
+  urgente: { label: 'Chamado urgente (horas)', field: 'sla_criticidade_urgente_horas' },
+  normal: { label: 'Chamado normal (horas)', field: 'sla_criticidade_normal_horas' },
+} as const;
+export type ZenithSlaHourKey = keyof typeof ZENITH_SLA_HOURS;
+export const ZENITH_SLA_HOUR_KEYS = Object.keys(ZENITH_SLA_HOURS) as ZenithSlaHourKey[];
+const SLA_HOURS_BY_TYPE: Record<string, ZenithSlaHourKey[]> = { NENHUM: [], REGIAO: ['capital', 'interior'], TEMPO: ['unico'], CRITICIDADE: ['critico', 'urgente', 'normal'] };
+/** Prazos pedidos pelo tipo (código do Zenith). Tipo novo do Zenith, sem mapeamento aqui: nenhum prazo. */
+export const zenithSlaHourKeys = (code: string | null | undefined): ZenithSlaHourKey[] => SLA_HOURS_BY_TYPE[code ?? ''] ?? [];
+
+/** Tipo de SLA como o Zenith lista (choices de tipo_sla em OPTIONS /api/contratos/). */
+export type ZenithSlaOption = { value: string; label: string };
+/** Usada quando o Zenith não responde (os 4 tipos da API em 06/12/2026). */
+export const ZENITH_SLA_FALLBACK: ZenithSlaOption[] = [
+  { value: 'NENHUM', label: ZENITH_NO_SLA }, { value: 'REGIAO', label: 'Por região (capital e interior)' },
+  { value: 'TEMPO', label: 'Por tempo único' }, { value: 'CRITICIDADE', label: 'Por criticidade' },
+];
+/** Rótulo de um tipo para a tela (pela lista do Zenith, se houver). */
+export function zenithSlaLabel(t: string | null | undefined, options: ZenithSlaOption[] = ZENITH_SLA_FALLBACK): string | null {
+  if (!t?.trim()) return null;
+  const code = zenithSlaCode(t);
+  return (code && (options.find((o) => o.value === code) ?? ZENITH_SLA_FALLBACK.find((o) => o.value === code))?.label) || t;
+}
 
 export type ZenithContact = { name: string; email: string | null; phone: string | null };
 export type ZenithContract = {
@@ -32,23 +61,27 @@ export type ZenithContract = {
   unlimitedBalance: boolean;
   cdiUnits: number | null;
   cdmUnits: number | null;
+  /** Código do tipo de SLA no Zenith (NENHUM, REGIAO, TEMPO, CRITICIDADE…). Contratos antigos podem ter o nome livre. */
   slaType: string;
+  /** Prazos em horas do tipo escolhido (só os de zenithSlaHourKeys(slaType)). */
+  slaHours?: Partial<Record<ZenithSlaHourKey, number | null>>;
   /** Metas digitadas no cadastro; ao salvar viram as metas de SLA do contrato (as mesmas da aba Execução). */
   availabilityPct: number | null;
   packetLossPct: number | null;
   techContact: ZenithContact;
   adminContact: ZenithContact;
 };
-export type ZenithLists = { holders: string[]; slaTypes: string[] };
-export const DEFAULT_ZENITH_LISTS: ZenithLists = { holders: [], slaTypes: [ZENITH_NO_SLA] };
+/** slaTypes vêm do Zenith (slaSource 'zenith') ou, se ele não responder, da lista padrão. */
+export type ZenithLists = { holders: string[]; slaTypes: ZenithSlaOption[]; slaSource: 'zenith' | 'padrao' };
+export const DEFAULT_ZENITH_LISTS: ZenithLists = { holders: [], slaTypes: ZENITH_SLA_FALLBACK, slaSource: 'padrao' };
 
 export const EMPTY_ZENITH: ZenithContract = {
   modality: 'convencional', holderCompany: '', alias: '', managedNetwork: null, publicIp: null, unlimitedBalance: false, cdiUnits: null, cdmUnits: null,
-  slaType: '', availabilityPct: null, packetLossPct: null, techContact: { name: '', email: null, phone: null }, adminContact: { name: '', email: null, phone: null },
+  slaType: '', slaHours: {}, availabilityPct: null, packetLossPct: null, techContact: { name: '', email: null, phone: null }, adminContact: { name: '', email: null, phone: null },
 };
 
-/** "Nenhum SLA definido" dispensa disponibilidade e perda de pacote. */
-export const slaDefined = (t: string | null | undefined) => !!t?.trim() && t.trim().toLowerCase() !== ZENITH_NO_SLA.toLowerCase();
+/** "Nenhum SLA definido" (NENHUM) dispensa prazos, disponibilidade e perda de pacote. */
+export const slaDefined = (t: string | null | undefined) => !!t?.trim() && zenithSlaCode(t) !== 'NENHUM';
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const isUnits = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 1_000_000;
 
@@ -69,7 +102,10 @@ export function zenithErrors(z: Partial<ZenithContract> | null | undefined): { p
     }
   }
   if (!z.slaType?.trim()) add('slaType', 'Tipo de SLA');
+  else if (!zenithSlaCode(z.slaType)) add('slaType', `Tipo de SLA do Zenith ("${z.slaType}" não existe lá: escolha de novo)`);
   else if (slaDefined(z.slaType)) {
+    const hours = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 10_000;
+    for (const k of zenithSlaHourKeys(zenithSlaCode(z.slaType))) if (!hours(z.slaHours?.[k])) add(`slaHours.${k}`, `SLA: ${ZENITH_SLA_HOURS[k].label}`);
     const pct = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100;
     if (!pct(z.availabilityPct)) add('availabilityPct', 'Disponibilidade mensal mínima (%)');
     if (!pct(z.packetLossPct)) add('packetLossPct', 'Perda de pacote máxima admitida (%)');
@@ -88,7 +124,8 @@ export function normalizeZenith(z: ZenithContract): ZenithContract {
   const c = (x: ZenithContact): ZenithContact => ({ name: t(x.name), email: x.email?.trim() || null, phone: x.phone?.trim() || null });
   const p2p = z.modality === 'pseudowire_p2p';
   return {
-    ...z, holderCompany: t(z.holderCompany), alias: t(z.alias), slaType: t(z.slaType),
+    ...z, holderCompany: t(z.holderCompany), alias: t(z.alias), slaType: zenithSlaCode(z.slaType) ?? t(z.slaType),
+    slaHours: Object.fromEntries(zenithSlaHourKeys(zenithSlaCode(z.slaType)).map((k) => [k, z.slaHours?.[k] ?? null])),
     managedNetwork: p2p ? null : z.managedNetwork, publicIp: p2p ? null : z.publicIp,
     unlimitedBalance: p2p ? false : z.unlimitedBalance,
     availabilityPct: slaDefined(z.slaType) ? z.availabilityPct ?? null : null, packetLossPct: slaDefined(z.slaType) ? z.packetLossPct ?? null : null,
@@ -104,6 +141,8 @@ export type ZenithInput = {
   contract: { number: string | null; zenith: ZenithContract | null };
   /** SLAs vigentes do contrato (aba SLA). */
   slas: { availabilityPct: number | null; packetLossPct: number | null };
+  /** Tipos de SLA do Zenith (para o rótulo); sem eles, a lista padrão. */
+  slaOptions?: ZenithSlaOption[];
 };
 
 const yn = (b: boolean | null | undefined) => (b === true ? 'Sim' : b === false ? 'Não' : null);
@@ -142,8 +181,9 @@ export function zenithFields(i: ZenithInput): { fields: ZenithField[]; missing: 
       zen('contrato', 'Saldo MPLS (CDM)', z?.cdmUnits != null ? String(z.cdmUnits) : null, 'cdmUnits');
     }
   }
-  zen('sla', 'Tipo de SLA', z?.slaType || null, 'slaType');
+  zen('sla', 'Tipo de SLA', zenithSlaLabel(z?.slaType, i.slaOptions), 'slaType');
   if (slaDefined(z?.slaType)) {
+    for (const k of zenithSlaHourKeys(zenithSlaCode(z?.slaType))) zen('sla', ZENITH_SLA_HOURS[k].label, z?.slaHours?.[k] != null ? String(z.slaHours[k]) : null, `slaHours.${k}`);
     // metas de SLA do contrato (gravadas a partir do cadastro ou ajustadas na aba Execução)
     const av = i.slas.availabilityPct ?? z?.availabilityPct ?? null, pl = i.slas.packetLossPct ?? z?.packetLossPct ?? null;
     crm('sla', 'Disponibilidade mensal mínima (%)', av != null ? String(av) : null, 'Contrato · metas de SLA');
@@ -174,7 +214,23 @@ export function zenithContractNumber(number: string | null | undefined, startAt:
   return n.slice(0, 20);
 }
 
-/** Corpo do contrato para POST/PATCH /api/contratos/. P2P: sem saldo, sem IP público e sem rede gerenciada. */
+/** Código do tipo de SLA no Zenith a partir do valor gravado (código ou nome antigo); null = sem equivalente. Vazio conta como NENHUM. */
+export function zenithSlaCode(t: string | null | undefined): string | null {
+  const raw = (t ?? '').trim();
+  if (!raw) return 'NENHUM';
+  if (/^[A-Z][A-Z_]*$/.test(raw)) return raw; // código do Zenith (inclui tipos novos que ele venha a ter)
+  const n = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (n === ZENITH_NO_SLA.toLowerCase() || n.startsWith('nenhum')) return 'NENHUM';
+  if (n.includes('regiao')) return 'REGIAO';
+  if (n.includes('criticidade')) return 'CRITICIDADE';
+  if (n.includes('tempo')) return 'TEMPO';
+  return null;
+}
+
+/**
+ * Corpo do contrato para POST/PATCH /api/contratos/. P2P: sem saldo, sem IP público e sem rede gerenciada.
+ * O Zenith (dev, 06/12/2026) recusa o contrato sem tipo_contrato, tipo_sla e contatos, com um 400 que o proxy esconde.
+ */
 export function zenithContractPayload(z: ZenithContract, a: { number: string; clienteId: number; empresaId: number | null }) {
   const p2p = z.modality === 'pseudowire_p2p';
   const year = Number(a.number.split('/')[1]);
@@ -183,18 +239,34 @@ export function zenithContractPayload(z: ZenithContract, a: { number: string; cl
     ...(z.cdiUnits != null ? [{ service_type: 'CDI', quantity: String(z.cdiUnits) }] : []),
     ...(z.cdmUnits != null ? [{ service_type: 'CDM', quantity: String(z.cdmUnits) }] : []),
   ];
+  const sla = zenithSlaCode(z.slaType);
+  const withGoals = sla !== 'NENHUM';
+  // e-mail vazio não vai (o campo é do tipo e-mail no Zenith); telefone vazio vai como "", como nos contratos de lá
+  const contact = (c: ZenithContact | null | undefined, k: 'tecnico' | 'administrativo') => ({
+    [`contato_${k}_nome`]: (c?.name ?? '').trim().slice(0, 255),
+    ...(c?.email?.trim() ? { [`contato_${k}_email`]: c.email.trim().slice(0, 255) } : {}),
+    [`contato_${k}_telefone`]: (c?.phone ?? '').trim().slice(0, 50),
+  });
   return {
     numero_original: a.number, ano: Number.isFinite(year) ? year : null, alias: z.alias.slice(0, 100) || null,
+    tipo_contrato: p2p ? 'P2P' : 'CIRCUITOS',
     saldo_ilimitado: unlimited, is_rede_gerenciada: p2p ? false : !!z.managedNetwork, possui_ip_publico: p2p ? false : !!z.publicIp,
+    ...(sla ? { tipo_sla: sla } : {}),
+    ...Object.fromEntries(ZENITH_SLA_HOUR_KEYS.map((k) => [ZENITH_SLA_HOURS[k].field, sla && zenithSlaHourKeys(sla).includes(k) ? z.slaHours?.[k] ?? null : null])),
+    sla_disponibilidade_minima_pct: withGoals && z.availabilityPct != null ? z.availabilityPct.toFixed(2) : null,
+    sla_perda_pacote_max_pct: withGoals && z.packetLossPct != null ? Math.round(z.packetLossPct) : null,
+    ...contact(z.techContact, 'tecnico'), ...contact(z.adminContact, 'administrativo'),
     cliente: a.clienteId, empresa_grupo: a.empresaId, balances,
   };
 }
 
-/** Dados do cadastro que a API do Zenith (2.16.0) não recebe: ficam no RevOps e são listados na tela. */
+/** Dados do cadastro que a API do Zenith não recebe (ou recebe só em parte): ficam no RevOps e são listados na tela. */
 export function zenithNotSent(z: ZenithContract | null): string[] {
   if (!z) return [];
-  const out = ['Tipo de SLA e metas (disponibilidade e perda de pacote)', 'Contatos técnico e administrativo'];
-  if (z.modality === 'pseudowire_p2p') out.unshift('Modalidade Pseudowire P2P (enviado como contrato sem controle de saldo e sem IP público)');
+  const out: string[] = [];
+  const sla = zenithSlaCode(z.slaType);
+  if (sla === null) out.push(`Tipo de SLA "${z.slaType}" (sem equivalente no Zenith: escolha um tipo do Zenith no contrato)`);
+  if (z.packetLossPct != null && !Number.isInteger(z.packetLossPct) && sla !== 'NENHUM') out.push('Casas decimais da perda de pacote (o Zenith só aceita número inteiro)');
   return out;
 }
 
