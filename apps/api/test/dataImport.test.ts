@@ -4,7 +4,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
-import { setRdFetchForTests } from '../src/services/importConnectors';
+import { RdStationConnector, setRdFetchForTests } from '../src/services/importConnectors';
+import { importWorkerTick } from '../src/services/importWorker';
 import { login, makeApp, type Client } from './helpers';
 
 let ctx: Awaited<ReturnType<typeof makeApp>>;
@@ -52,6 +53,7 @@ function fake(): typeof fetch {
     if (path === '/deal_sources') return list('deal_sources', []);
     if (path === '/deal_lost_reasons') return list('deal_lost_reasons', [{ _id: 'l1', name: 'Preço' }]);
     if (path === '/organizations') return list('organizations', orgs);
+    if (path === '/contacts') return list('contacts', [{ _id: `cav${st}`, name: 'Contato Avulso', emails: [{ email: `avulso-${st}@exemplo.test` }], organization_id: `o1${st}` }]);
     const og = /^\/organizations\/(.+)$/.exec(path); if (og) { const o = orgs.find((x) => x._id === og[1]); return o ? json(o) : json({}, 404); }
     if (path === '/deals') {
       let d = deals;
@@ -267,6 +269,41 @@ describe('Data Import Engine', () => {
     expect(err.map((x: { sourceId: string }) => x.sourceId)).toContain(`d4${st}`);
     expect(JSON.stringify(err)).toMatch(/Sem equivalência em \\"Etapas\\"|Relacionamento incompleto/);
     expect((await dir.post('/admin/import/runs', { mode: 'importacao', connectorId, scope: { mode: 'uma_oportunidade', accountId: `o2${st}`, opportunityId: `d4${st}` }, templateVersionId: versionId, simulationRunId: sim, confirm: true })).statusCode).toBe(422);
+  });
+
+  it('carga completa: no teto de 10 mil a busca se divide sozinha (período, responsável, nome)', () => {
+    const y = RdStationConnector.splitAtCap({ kind: 'list', entity: 'deals', path: '/deals', params: { deal_stage_id: 's1' }, page: 50, expand: true });
+    expect(y.next.length).toBeGreaterThan(10);
+    expect(y.next[0]!.params).toMatchObject({ deal_stage_id: 's1', created_at_period: 'true' });
+    expect(y.next.every((j) => j.page === 1 && j.expand)).toBe(true);
+    const h = RdStationConnector.splitAtCap({ kind: 'list', entity: 'deals', path: '/deals', params: { created_at_period: 'true', start_date: '2024-01-01T00:00:00', end_date: '2024-12-31T23:59:59' }, page: 50 });
+    expect(h.next.map((j) => [j.params!.start_date, j.params!.end_date])).toEqual([['2024-01-01T00:00:00', '2024-07-01T23:59:59'], ['2024-07-02T00:00:00', '2024-12-31T23:59:59']]);
+    expect(RdStationConnector.splitAtCap({ kind: 'list', entity: 'organizations', path: '/organizations', params: {}, page: 50 }).next).toEqual([{ kind: 'users_partition', entity: 'organizations', reason: undefined }]);
+    expect(RdStationConnector.splitAtCap({ kind: 'list', entity: 'contacts', path: '/contacts', params: {}, page: 50 }).next.map((j) => j.params!.q)).toEqual(['a', 'e', 'i', 'o', 'u', 'y']);
+    expect(RdStationConnector.splitAtCap({ kind: 'list', entity: 'organizations', path: '/organizations', params: { user_id: 'u1' }, page: 50 }).warning).toMatch(/10 mil/);
+  });
+
+  it('carga completa em segundo plano: pausadas e contatos avulsos entram; reconciliação no fim', async () => {
+    const sim = ok(await carlos.post('/admin/import/runs', { mode: 'simulacao', connectorId, scope: { mode: 'base_completa', avulsos: true }, templateVersionId: versionId }), 201).json().id;
+    calls.length = 0;
+    // o servidor conduz sozinho (sem a tela chamar o passo)
+    for (let i = 0; i < 300; i++) {
+      await importWorkerTick(ctx.app.db, 3_000);
+      const r = ok(await carlos.get(`/admin/import/runs/${sim}`)).json();
+      if (!['na_fila', 'em_andamento'].includes(r.run.status)) break;
+    }
+    expect(calls.some((c) => c.startsWith('/deals?') && c.includes('hold=true'))).toBe(true);
+    expect(calls.some((c) => c.startsWith('/contacts?'))).toBe(true);
+    const rc = ok(await carlos.get(`/admin/import/runs/${sim}/reconciliation`)).json();
+    expect(rc.run.phase).toBe('fim');
+    const ent = Object.fromEntries(rc.entities.map((e: { source: string; fetched: number }) => [e.source, e.fetched]));
+    expect(ent).toMatchObject({ organizations: orgs.length, deals: deals.length });
+    expect(ent.contacts).toBeGreaterThanOrEqual(1);
+    expect(rc.jobs.falhou ?? 0).toBe(0);
+    const csv = await carlos.get(`/admin/import/runs/${sim}/reconciliation?format=csv`);
+    expect(csv.statusCode).toBe(200);
+    expect(csv.headers['content-type']).toMatch(/text\/csv/);
+    expect(csv.body).toMatch(/entidade_origem;id_origem;destino;situacao/);
   });
 
   it('nova versão, comparação e token recusado', async () => {

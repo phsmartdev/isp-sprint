@@ -14,7 +14,7 @@ import * as s from '../db/schema';
 import { decryptSecret } from './email';
 import { parseCsv } from './customerImport';
 
-export type FetchJob = { kind: 'list' | 'get' | 'file' | 'stages_partition'; entity: string; path?: string; params?: Record<string, string | number>; page?: number; reason?: string; ctx?: Record<string, string>; expand?: boolean; fileId?: string };
+export type FetchJob = { kind: 'list' | 'get' | 'file' | 'stages_partition' | 'users_partition'; entity: string; path?: string; params?: Record<string, string | number>; page?: number; reason?: string; ctx?: Record<string, string>; expand?: boolean; fileId?: string };
 export type FetchedRecord = { entity: string; sourceId: string; payload: Record<string, unknown>; reason: string };
 export type Fetched = { records: FetchedRecord[]; next: FetchJob[]; warnings: string[] };
 export type RefOption = { id: string; label: string; sub?: string };
@@ -112,7 +112,13 @@ export class RdStationConnector implements Connector {
     switch (scope.mode) {
       case 'uma_oportunidade': return [{ kind: 'get', entity: 'deals', path: `/deals/${scope.opportunityId}`, reason: 'selecionado', expand: true, ctx: { expectedOrg: scope.accountId } }];
       case 'uma_conta': return [{ kind: 'get', entity: 'organizations', path: `/organizations/${scope.accountId}`, reason: 'selecionado' }, deals({ organization: scope.accountId })];
-      case 'base_completa': return [{ kind: 'list', entity: 'organizations', path: '/organizations', params: {}, page: 1, reason: 'selecionado' }, { kind: 'stages_partition', entity: 'deals', reason: 'selecionado' }];
+      case 'base_completa': return [
+        { kind: 'list', entity: 'organizations', path: '/organizations', params: {}, page: 1, reason: 'selecionado' },
+        { kind: 'stages_partition', entity: 'deals', reason: 'selecionado' },
+        // negociações pausadas: a API só lista com hold=true
+        deals({ hold: 'true' }),
+        ...(scope.avulsos ? [{ kind: 'list' as const, entity: 'contacts', path: '/contacts', params: {}, page: 1, reason: 'selecionado' }] : []),
+      ];
       case 'personalizado': {
         const jobs: FetchJob[] = [];
         for (const a of scope.accountIds) jobs.push({ kind: 'get', entity: 'organizations', path: `/organizations/${a}`, reason: 'selecionado' }, deals({ organization: a }));
@@ -146,8 +152,38 @@ export class RdStationConnector implements Connector {
     return (d.contacts as Record<string, unknown>[]).map((c, i) => ({ entity: 'contacts', sourceId: idOf(c) ?? `${dealId}#${i}`, payload: { ...c, _ctx: { deal_id: dealId, organization_id: org } }, reason: `dependência da negociação ${dealId}` }));
   }
 
+  /**
+   * Carga completa sem perder registro: quando uma lista chega ao teto de 10 mil da API, a busca é dividida em buscas menores
+   * (negociações por período de criação, cada vez pela metade; empresas por responsável; contatos por trecho do nome).
+   * O que vier repetido entre as partes é descartado pela identidade do registro.
+   */
+  static splitAtCap(job: FetchJob): { next: FetchJob[]; warning?: string } {
+    const p = job.params ?? {};
+    const base = { ...job, page: 1 };
+    if (job.entity === 'deals' && job.path === '/deals') {
+      if (p.start_date && p.end_date) {
+        // datas da API sem fuso: tratadas como UTC dos dois lados (parse e formato), para a metade cair certa
+        const at = (x: unknown) => { const v = String(x); return Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(v) ? v : `${v}Z`); };
+        const a = at(p.start_date), b = at(p.end_date);
+        if (!(b - a > 3_600_000)) return { next: [], warning: `Mais de 10 mil negociações criadas em ${String(p.start_date)} com o filtro ${JSON.stringify(p)}: complete com a exportação oficial.` };
+        const mid = a + Math.floor((b - a) / 2);
+        const iso = (ms: number) => new Date(ms).toISOString().slice(0, 19);
+        return { next: [{ ...base, params: { ...p, start_date: iso(a), end_date: iso(mid) } }, { ...base, params: { ...p, start_date: iso(mid + 1000), end_date: iso(b) } }] };
+      }
+      const y = new Date().getFullYear();
+      return { next: Array.from({ length: y - 2009 }, (_, i) => 2010 + i).map((yr) => ({ ...base, params: { ...p, created_at_period: 'true', start_date: `${yr === 2010 ? 2000 : yr}-01-01T00:00:00`, end_date: `${yr}-12-31T23:59:59` } })) };
+    }
+    if (job.entity === 'organizations' && job.path === '/organizations' && !p.user_id) return { next: [{ kind: 'users_partition', entity: 'organizations', reason: job.reason }] };
+    if (job.entity === 'contacts' && job.path === '/contacts' && !p.q) return { next: ['a', 'e', 'i', 'o', 'u', 'y'].map((q) => ({ ...base, params: { ...p, q } })), warning: 'Mais de 10 mil contatos: buscados por trecho do nome (nomes sem vogal podem ficar de fora).' };
+    return { next: [], warning: `A API do RD Station lista só os 10 mil primeiros registros de ${job.path} ${JSON.stringify(p)}. Divida o escopo (responsável, funil, etapa) ou complemente com a exportação oficial.` };
+  }
+
   async run(job: FetchJob): Promise<Fetched> {
     const warnings: string[] = [];
+    if (job.kind === 'users_partition') {
+      const us = arrayOf(await this.call('/users', { limit: RD_PAGE }), 'users').map(idOf).filter((x): x is string => !!x);
+      return { records: [], next: us.map((u) => ({ kind: 'list' as const, entity: job.entity, path: `/${job.entity}`, params: { user_id: u }, page: 1, reason: job.reason })), warnings: us.length ? [] : ['Sem usuários na resposta: empresas acima de 10 mil não puderam ser divididas.'] };
+    }
     if (job.kind === 'stages_partition') {
       // Base completa: a API só lista 10 mil por filtro, então as negociações são buscadas etapa por etapa.
       const st = arrayOf(await this.call('/deal_stages', { limit: RD_PAGE }), 'deal_stages');
@@ -181,12 +217,17 @@ export class RdStationConnector implements Connector {
     for (const it of items) {
       const id = idOf(it) ?? (job.entity === 'contacts' && job.ctx?.deal_id ? `${job.ctx.deal_id}#${records.length}` : null);
       if (!id) { warnings.push(`Registro sem ID em ${job.path} (página ${page}) ignorado.`); continue; }
-      records.push({ entity: job.entity, sourceId: id, payload: { ...it, ...(job.ctx ? { _ctx: job.ctx } : {}) }, reason: job.reason ?? 'selecionado' });
+      // contato avulso (lista geral): a empresa vem do próprio contato
+      const ctx = job.ctx ?? (job.entity === 'contacts' && job.path === '/contacts' ? (() => { const org = idOf(it.organization) ?? (it.organization_id != null ? String(it.organization_id) : null); return org ? { organization_id: org } : undefined; })() : undefined);
+      records.push({ entity: job.entity, sourceId: id, payload: { ...it, ...(ctx ? { _ctx: ctx } : {}) }, reason: job.reason ?? 'selecionado' });
       if (job.entity === 'deals' && job.expand) { const org = idOf(it.organization); records.push(...this.contactsOf(it, id, org)); next.push(...this.expandDeal(it, id)); }
     }
     const hasMore = raw && typeof raw === 'object' && 'has_more' in (raw as object) ? Boolean((raw as Record<string, unknown>).has_more) : items.length >= RD_PAGE;
     if (hasMore) {
-      if (page * RD_PAGE >= RD_CAP) warnings.push(`A API do RD Station lista só os 10 mil primeiros registros de ${job.path} ${JSON.stringify(job.params ?? {})}. Divida o escopo (responsável, funil, etapa) ou complemente com a exportação oficial.`);
+      // cursor da API (negociações), quando vier: segue por ele em vez do número da página
+      const cursor = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).next_page : null;
+      if (typeof cursor === 'string' && cursor && job.entity === 'deals') next.push({ ...job, page: page + 1, params: { ...(job.params ?? {}), next_page: cursor } });
+      else if (page * RD_PAGE >= RD_CAP) { const sp = RdStationConnector.splitAtCap(job); next.push(...sp.next); if (sp.warning) warnings.push(sp.warning); }
       else next.push({ ...job, page: page + 1 });
     }
     return { records, next, warnings };

@@ -15,6 +15,7 @@ import { encryptSecret } from '../services/email';
 import { ConnectorError, CsvConnector, connectorFor } from '../services/importConnectors';
 import { RD_DEAL_ID_COLS, RD_TASK_ID_COLS, isRdDealsExport, isRdTasksExport, rdExportPreset } from '../services/importPresets';
 import { enqueue, hashOf, importSchema, stepRun } from '../services/importEngine';
+import { importWorkerEnabled } from '../services/importWorker';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 
@@ -55,7 +56,7 @@ export const ConfigZ = z.object({
 const ScopeZ = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('uma_oportunidade'), accountId: z.string().min(1).max(100), opportunityId: z.string().min(1).max(100) }),
   z.object({ mode: z.literal('uma_conta'), accountId: z.string().min(1).max(100) }),
-  z.object({ mode: z.literal('base_completa') }),
+  z.object({ mode: z.literal('base_completa'), avulsos: z.boolean().optional() }),
   z.object({
     mode: z.literal('personalizado'), accountIds: z.array(z.string().max(100)).max(500).default([]), opportunityIds: z.array(z.string().max(100)).max(500).default([]),
     ownerIds: z.array(z.string().max(100)).max(100).default([]), pipelineIds: z.array(z.string().max(100)).max(100).default([]), stageIds: z.array(z.string().max(100)).max(200).default([]),
@@ -143,6 +144,8 @@ export const dataImportRoutes = [
       const [tpl] = await app.db.select({ n: count() }).from(s.importTemplates).where(and(eq(s.importTemplates.tenantId, T), isNull(s.importTemplates.archivedAt)));
       return {
         can: capsOf(auth),
+        /** execuções andam no servidor mesmo com a tela fechada (VM); na Vercel, só com a tela aberta */
+        background: importWorkerEnabled(),
         totals: { importacoes: imp.length, andamento: imp.filter((r) => ['na_fila', 'em_andamento', 'pausada'].includes(r.status)).length, concluidas: imp.filter((r) => r.status === 'concluida' || r.status === 'concluida_com_pendencias').length, comErros: imp.filter((r) => r.status === 'falhou' || r.counters.erros > 0).length, simulacoes: runs.length - imp.length, modelos: tpl?.n ?? 0 },
         records: { processados: sum('processados'), criados: sum('criados'), atualizados: sum('atualizados'), ignorados: sum('ignorados'), revisar: sum('revisar'), erros: sum('erros') },
         latest: await Promise.all(runs.slice(0, 10).map((r) => runSummary(app.db, r))),
@@ -562,10 +565,52 @@ export const dataImportRoutes = [
         comparison = Object.entries(k).map(([c, a]) => ({ action: a, simulacao: sim.counters[c as keyof typeof k], importacao: r.counters[c as keyof typeof k] }));
       }
       return {
-        run: await runSummary(app.db, r), can: capsOf(auth), config: r.configSnapshot, quality, byEntity, comparison,
+        run: await runSummary(app.db, r), can: capsOf(auth), background: importWorkerEnabled(), config: r.configSnapshot, quality, byEntity, comparison,
         jobs: Object.fromEntries(jobs.map((j) => [j.status, j.n])), failedJobs,
         selection: { selecionados: deps.filter((d) => d.reason.startsWith('selecionado')).reduce((a, d) => a + d.n, 0), dependencias: deps.filter((d) => !d.reason.startsWith('selecionado')).map((d) => ({ entity: d.entity, reason: d.reason, n: d.n })).slice(0, 40) },
       };
+    },
+  }),
+  defineRoute({
+    method: 'GET', url: '/admin/import/runs/:id/reconciliation', summary: 'Reconciliação da carga: por entidade da origem, quanto veio, quanto entrou, o que ficou pendente e as lacunas da busca (format=csv baixa os pendentes)', ...M, params: IdParams,
+    query: z.object({ format: z.enum(['json', 'csv']).default('json') }),
+    handler: async ({ app, auth, params, query, reply }) => {
+      need(auth, 'auditoria');
+      const r = await loadRun(app.db, auth.tenantId, params.id);
+      if (query.format === 'csv') {
+        const rows = await app.db.select({ e: s.importRecordResults.sourceEntity, id: s.importRecordResults.sourceId, t: s.importRecordResults.targetEntity, a: s.importRecordResults.action, reason: s.importRecordResults.reason, issues: s.importRecordResults.issues, originals: s.importRecordResults.originals })
+          .from(s.importRecordResults).where(and(eq(s.importRecordResults.runId, r.id), inArray(s.importRecordResults.action, ['revisar', 'erro']))).orderBy(s.importRecordResults.sourceEntity, s.importRecordResults.sourceId).limit(50_000);
+        const esc = (v: unknown) => { const x = v == null ? '' : String(v); return /[";\n\r]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x; };
+        const name = (o: Record<string, unknown>) => Object.values(o).find((v) => typeof v === 'string' && v.trim()) ?? '';
+        const lines = ['entidade_origem;id_origem;destino;situacao;nome;motivo', ...rows.map((x) => [x.e, x.id, x.t, x.a, name(x.originals), x.reason || x.issues.map((i) => i.message).join(' | ')].map(esc).join(';'))];
+        return reply.header('content-type', 'text/csv; charset=utf-8').header('content-disposition', `attachment; filename="reconciliacao-${r.code}.csv"`).send('\uFEFF' + lines.join('\r\n'));
+      }
+      const raw = await app.db.select({ e: s.importRawRecords.entity, n: sql<number>`count(distinct ${s.importRawRecords.sourceId})::int` }).from(s.importRawRecords).where(eq(s.importRawRecords.runId, r.id)).groupBy(s.importRawRecords.entity);
+      const res = await app.db.select({ e: s.importRecordResults.sourceEntity, t: s.importRecordResults.targetEntity, a: s.importRecordResults.action, n: count() }).from(s.importRecordResults).where(eq(s.importRecordResults.runId, r.id)).groupBy(s.importRecordResults.sourceEntity, s.importRecordResults.targetEntity, s.importRecordResults.action);
+      const links = await app.db.select({ e: s.importLinks.sourceEntity, t: s.importLinks.targetEntity, n: count() }).from(s.importLinks).where(and(eq(s.importLinks.tenantId, auth.tenantId), eq(s.importLinks.source, r.source))).groupBy(s.importLinks.sourceEntity, s.importLinks.targetEntity);
+      const jobs = await app.db.select({ status: s.importFetchJobs.status, n: count() }).from(s.importFetchJobs).where(eq(s.importFetchJobs.runId, r.id)).groupBy(s.importFetchJobs.status);
+      const enabled = r.configSnapshot.entities.filter((e) => e.enabled);
+      const entities = [...new Set([...raw.map((x) => x.e), ...enabled.map((e) => e.source)])].map((e) => {
+        const targets = [...new Set(res.filter((x) => x.e === e).map((x) => x.t).concat(enabled.filter((x) => x.source === e).map((x) => x.target)))];
+        return {
+          source: e, fetched: raw.find((x) => x.e === e)?.n ?? 0,
+          targets: targets.map((t) => {
+            const by = (a: string) => res.find((x) => x.e === e && x.t === t && x.a === a)?.n ?? 0;
+            return { target: t, criar: by('criar'), atualizar: by('atualizar'), ignorar: by('ignorar'), revisar: by('revisar'), erro: by('erro'), linked: links.find((x) => x.e === e && x.t === t)?.n ?? 0 };
+          }),
+        };
+      });
+      const failed = jobs.find((j) => j.status === 'falhou')?.n ?? 0;
+      const pending = jobs.find((j) => j.status === 'pendente')?.n ?? 0;
+      const capWarnings = r.warnings.filter((w) => /10 mil/.test(w));
+      const open = entities.reduce((a, e) => a + e.targets.reduce((b, t) => b + t.revisar + t.erro, 0), 0);
+      const gaps = [
+        ...(pending ? [`${pending} busca(s) ainda na fila`] : []),
+        ...(failed ? [`${failed} busca(s) falharam: refaça pelo botão “Refazer buscas que falharam”`] : []),
+        ...capWarnings,
+        ...(open ? [`${open} registro(s) em revisão ou com erro (baixe a lista)`] : []),
+      ];
+      return { run: { id: r.id, code: r.code, mode: r.mode, status: r.status, phase: r.phase, scope: r.scope, startedAt: r.createdAt, finishedAt: r.finishedAt }, entities, jobs: Object.fromEntries(jobs.map((j) => [j.status, j.n])), gaps, complete: r.phase === 'fim' && !gaps.length };
     },
   }),
   defineRoute({
