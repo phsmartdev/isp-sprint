@@ -8,8 +8,8 @@
  */
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import {
-  ALERT_LABELS, APPROVAL_LEVEL_LABELS, DEFAULT_SLA_SETTINGS, glpiWaDetails, WA_EVENTS, WA_LEVELS, WA_LEVEL_LABELS, isOpenStatus, normalizeWaTemplate, renderWa, ticketDue, waLevelAt, waSituation, waSpan,
-  type AlertKind, type ApprovalLevel, type WaEvent, type WaLevel, type WaTemplate,
+  ALERT_LABELS, APPROVAL_LEVEL_LABELS, DEFAULT_SLA_SETTINGS, WA_SEND_LEVEL_LABELS, glpiWaDetails, waOpeningDue, WA_EVENTS, WA_LEVELS, isOpenStatus, normalizeWaTemplate, renderWa, ticketDue, waLevelAt, waSituation, waSpan,
+  type AlertKind, type ApprovalLevel, type WaEvent, type WaLevel, type WaSendLevel, type WaTemplate,
 } from '@isp/domain';
 import type { Config } from '../config';
 import type { DbOrTx } from '../db/client';
@@ -129,16 +129,22 @@ export async function runWaEscalations(db: DbOrTx, config: Config, tenantId: str
     const tpl = tpls[event];
     const subjects = await collectWaSubjects(db, config, tenantId, event, users, now);
     for (const sub of subjects) {
+      // aviso de abertura (para a Operação, assim que surge) e depois os níveis, cada um na sua regra
+      const steps: { level: WaSendLevel; message: string; to: WaLevel }[] = [];
+      if (tpl.opening.enabled && waOpeningDue(sub.firstAt, now)) steps.push({ level: 'abertura', message: tpl.opening.message, to: 'operador' });
       for (const level of WA_LEVELS) {
         const cfg = tpl.levels[level];
         if (!cfg.enabled) continue;
         const at = waLevelAt(cfg, sub.firstAt, sub.dueAt);
         // não saiu ainda, ou passou há muito tempo (ligar o modelo não dispara avisos de pendências antigas)
         if (!at || at > now || now.getTime() - at.getTime() > tpl.maxAgeDays * 86_400_000) continue;
-        for (const u of waRecipients(level, sub, tpl, users)) {
+        steps.push({ level, message: cfg.message, to: level });
+      }
+      for (const { level, message, to } of steps) {
+        for (const u of waRecipients(to, sub, tpl, users)) {
           if (budget <= 0) return { ...out, limite: 1 };
-          const vars = { ...sub.vars, 'destinatario.nome': u.name.split(' ')[0] ?? u.name, nivel: WA_LEVEL_LABELS[level], situacao: waSituation(sub.dueAt, now), aberto_ha: waSpan(now.getTime() - sub.firstAt.getTime()) };
-          const text = renderWa(cfg.message, vars);
+          const vars = { ...sub.vars, 'destinatario.nome': u.name.split(' ')[0] ?? u.name, nivel: WA_SEND_LEVEL_LABELS[level], situacao: waSituation(sub.dueAt, now), aberto_ha: waSpan(now.getTime() - sub.firstAt.getTime()) };
+          const text = renderWa(message, vars);
           const phone = waPhone(u.phone);
           const [claim] = await db.insert(s.waEscalationSends).values({ tenantId, event, subjectId: sub.id, subjectLabel: sub.label, level, userId: u.id, phone, message: text.slice(0, 4000) })
             .onConflictDoNothing().returning({ id: s.waEscalationSends.id });

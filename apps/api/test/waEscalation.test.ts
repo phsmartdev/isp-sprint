@@ -87,3 +87,37 @@ describe('escalonamento de atividade de contrato', () => {
     expect(hist.items.some((x: { subject: string }) => x.subject?.startsWith(title))).toBe(true);
   });
 });
+
+describe('aviso de abertura', () => {
+  it('sai para a Operação assim que a pendência surge, uma vez; antes dos níveis pelo prazo; antigas não recebem', async () => {
+    const [ct] = (await ctx.db.execute<{ id: string }>(sql`select id from contracts where tenant_id = ${tenantId} order by created_at limit 1`)).rows;
+    const me = carlos.me.user.id;
+    const now = new Date();
+    const title = `Nova atividade ${stamp}`;
+    // surgiu há 1 h, vence em 2 dias: a Operação pelo prazo (4 h antes) ainda não sai, a abertura sim
+    const [a] = (await ctx.db.execute<{ id: string }>(sql`insert into activities (tenant_id, type, title, owner_id, contract_id, due_at, created_at) values (${tenantId}, 'tarefa', ${title}, ${me}, ${ct!.id}, ${new Date(now.getTime() + 48 * H)}, ${new Date(now.getTime() - 1 * H)}) returning id`)).rows;
+    // surgiu há 3 dias: não é mais "nova"
+    const [old] = (await ctx.db.execute<{ id: string }>(sql`insert into activities (tenant_id, type, title, owner_id, contract_id, due_at, created_at) values (${tenantId}, 'tarefa', ${`Velha ${stamp}`}, ${me}, ${ct!.id}, ${new Date(now.getTime() + 48 * H)}, ${new Date(now.getTime() - 72 * H)}) returning id`)).rows;
+
+    const t = defaultWaTemplate('contrato_atividade');
+    const bad = await carlos.put('/admin/wa-templates/contrato_atividade', { ...t, opening: { enabled: true, message: 'Oi {{chamado.numero}}' } });
+    expect(bad.statusCode).toBe(422);
+    const put = await carlos.put('/admin/wa-templates/contrato_atividade', { ...t, enabled: true, opening: { enabled: true, message: 'Nova: {{atividade.titulo}} ({{nivel}})' } });
+    expect(put.statusCode, put.body).toBe(200);
+    expect(put.json().template.opening.enabled).toBe(true);
+
+    await runWaEscalations(ctx.db, ctx.app.config, tenantId, now);
+    const sends = async (id: string) => (await ctx.db.execute<{ level: string; user_id: string; message: string }>(sql`select level, user_id, message from wa_escalation_sends where subject_id = ${`atividade:${id}`}`)).rows;
+    const rows = await sends(a!.id);
+    expect(rows.map((r) => r.level)).toEqual(['abertura']);
+    expect(rows[0]!).toMatchObject({ user_id: me, message: `Nova: ${title} (Abertura)` });
+    expect(await sends(old!.id)).toEqual([]);
+    await runWaEscalations(ctx.db, ctx.app.config, tenantId, now);
+    expect((await sends(a!.id)).length).toBe(1);
+    // perto do prazo, a Operação também recebe o nível normal
+    await runWaEscalations(ctx.db, ctx.app.config, tenantId, new Date(now.getTime() + 45 * H));
+    expect((await sends(a!.id)).map((r) => r.level).sort()).toEqual(['abertura', 'operador']);
+    const hist = (await carlos.get('/admin/wa-sends')).json();
+    expect(hist.items.some((x: { level: string; subject: string }) => x.level === 'abertura' && x.subject?.startsWith(title))).toBe(true);
+  });
+});

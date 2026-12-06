@@ -9,8 +9,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { ArrowRight, Play, Save, Send } from 'lucide-react';
 import {
-  SECTORS, SECTOR_LABELS, WA_LEVELS, WA_LEVEL_HINTS, WA_LEVEL_LABELS, describeWaRule, renderWa, unknownWaVars, waLevelAt, waSampleVars, waVarsOf,
-  type Sector, type WaEvent, type WaLevel, type WaTemplate, type WaVar,
+  SECTORS, SECTOR_LABELS, WA_LEVELS, WA_LEVEL_HINTS, WA_LEVEL_LABELS, WA_OPENING_MAX_HOURS, WA_SEND_LEVEL_LABELS, describeWaRule, renderWa, unknownWaVars, waLevelAt, waSampleVars, waVarsOf,
+  type Sector, type WaEvent, type WaLevel, type WaSendLevel, type WaTemplate, type WaVar,
 } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
@@ -19,7 +19,7 @@ import { useToast } from '../../components/ui/overlay';
 import { errMsg } from '../../features/contracts/shared';
 
 type Item = { event: WaEvent; label: string; desc: string; hasDeadline: boolean; template: WaTemplate };
-type Send = { id: string; event: WaEvent; subject: string | null; level: WaLevel; user: string; status: string; error: string | null; message: string | null; at: string };
+type Send = { id: string; event: WaEvent; subject: string | null; level: WaSendLevel; user: string; status: string; error: string | null; message: string | null; at: string };
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   enviado: { label: 'Enviado', tone: 'green' }, falhou: { label: 'Falhou', tone: 'red' }, sem_contato: { label: 'Sem WhatsApp', tone: 'orange' },
   nao_configurado: { label: 'Z-API desligada', tone: 'orange' }, reservado: { label: 'Enviando', tone: 'neutral' },
@@ -89,15 +89,19 @@ function Editor({ item }: { item: Item }) {
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm" aria-label="Sequência dos níveis">
           <span className="font-semibold text-ink">Sequência:</span>
+          {t.opening.enabled && <Chip tone="green">Abertura · na hora</Chip>}
+          {t.opening.enabled && order.length > 0 && <ArrowRight className="h-4 w-4 text-muted" aria-hidden />}
           {order.length ? order.map((o, i) => (
             <span key={o.l} className="flex items-center gap-2">
               {i > 0 && <ArrowRight className="h-4 w-4 text-muted" aria-hidden />}
               <Chip tone="blue">{WA_LEVEL_LABELS[o.l]} · {describeWaRule(t.levels[o.l])}</Chip>
             </span>
-          )) : <span className="text-muted">nenhum nível ligado</span>}
+          )) : !t.opening.enabled && <span className="text-muted">nenhum nível ligado</span>}
         </div>
       </section>
       <div className="grid gap-4 xl:grid-cols-2">
+        <MessageCard event={item.event} level="abertura" title="Abertura" hint={`Para a Operação (quem precisa agir), assim que a pendência surge. Sai uma vez, independente dos níveis abaixo; pendências surgidas há mais de ${WA_OPENING_MAX_HOURS} h não recebem.`}
+          enabled={t.opening.enabled} message={t.opening.message} vars={vars} onChange={(p) => setT({ ...t, opening: { ...t.opening, ...p } })} />
         {WA_LEVELS.map((l) => <LevelCard key={l} event={item.event} level={l} hasDeadline={item.hasDeadline} cfg={t.levels[l]} vars={vars} onChange={(p) => setLevel(l, p)} />)}
       </div>
       <div className="sticky bottom-0 flex justify-end gap-2 border-t border-line bg-surface/95 py-3">
@@ -109,6 +113,28 @@ function Editor({ item }: { item: Item }) {
 }
 
 function LevelCard({ event, level, hasDeadline, cfg, vars, onChange }: { event: WaEvent; level: WaLevel; hasDeadline: boolean; cfg: WaTemplate['levels'][WaLevel]; vars: WaVar[]; onChange: (p: Partial<WaTemplate['levels'][WaLevel]>) => void }) {
+  const id = `wa-${level}`;
+  return (
+    <MessageCard event={event} level={level} title={WA_LEVEL_LABELS[level]} hint={WA_LEVEL_HINTS[level]} enabled={cfg.enabled} message={cfg.message} vars={vars} onChange={onChange}>
+      <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
+        <FormField label="Quando recebe" htmlFor={`${id}-base`}>
+          <Select id={`${id}-base`} value={cfg.base} disabled={!cfg.enabled} onChange={(e) => onChange({ base: e.target.value as 'aviso' | 'prazo', hours: e.target.value === 'aviso' ? Math.max(0, cfg.hours) : cfg.hours })}>
+            <option value="aviso">Horas depois que a pendência surgiu</option>
+            {hasDeadline && <option value="prazo">Horas em relação ao prazo</option>}
+          </Select>
+        </FormField>
+        <FormField label="Horas" htmlFor={`${id}-h`} hint={cfg.base === 'prazo' ? 'Negativo = antes de vencer' : '0 = na hora'}>
+          <Input id={`${id}-h`} type="number" min={cfg.base === 'prazo' ? -720 : 0} max={720} disabled={!cfg.enabled} value={cfg.hours} onChange={(e) => onChange({ hours: Math.trunc(Number(e.target.value) || 0) })} />
+        </FormField>
+      </div>
+      <p className="text-xs font-semibold text-primary">Recebe {describeWaRule(cfg)}{cfg.base === 'aviso' && cfg.hours > 0 ? ', se ninguém resolver' : ''}.</p>
+    </MessageCard>
+  );
+}
+
+/** Cartão de uma mensagem (aviso de abertura ou nível): liga/desliga, texto com variáveis, prévia e teste. */
+function MessageCard({ event, level, title, hint, enabled, message, vars, onChange, children }: { event: WaEvent; level: WaSendLevel; title: string; hint: string; enabled: boolean; message: string; vars: WaVar[]; onChange: (p: { enabled?: boolean; message?: string }) => void; children?: React.ReactNode }) {
+  const cfg = { enabled, message };
   const toast = useToast();
   const ref = useRef<HTMLTextAreaElement>(null);
   const bad = unknownWaVars(event, cfg.message);
@@ -129,23 +155,12 @@ function LevelCard({ event, level, hasDeadline, cfg, vars, onChange }: { event: 
     <section className={clsx('card space-y-3 p-4', !cfg.enabled && 'opacity-70')} aria-labelledby={`${id}-t`}>
       <header className="flex items-start justify-between gap-2">
         <div>
-          <h4 id={`${id}-t`} className="font-bold text-ink">{WA_LEVEL_LABELS[level]}</h4>
-          <p className="text-xs text-muted">{WA_LEVEL_HINTS[level]}</p>
+          <h4 id={`${id}-t`} className="font-bold text-ink">{title}</h4>
+          <p className="text-xs text-muted">{hint}</p>
         </div>
-        <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" className="h-5 w-5" checked={cfg.enabled} onChange={(e) => onChange({ enabled: e.target.checked })} />Recebe</label>
+        <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" className="h-5 w-5" checked={cfg.enabled} onChange={(e) => onChange({ enabled: e.target.checked })} />{level === 'abertura' ? 'Envia' : 'Recebe'}</label>
       </header>
-      <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
-        <FormField label="Quando recebe" htmlFor={`${id}-base`}>
-          <Select id={`${id}-base`} value={cfg.base} disabled={!cfg.enabled} onChange={(e) => onChange({ base: e.target.value as 'aviso' | 'prazo', hours: e.target.value === 'aviso' ? Math.max(0, cfg.hours) : cfg.hours })}>
-            <option value="aviso">Horas depois que a pendência surgiu</option>
-            {hasDeadline && <option value="prazo">Horas em relação ao prazo</option>}
-          </Select>
-        </FormField>
-        <FormField label="Horas" htmlFor={`${id}-h`} hint={cfg.base === 'prazo' ? 'Negativo = antes de vencer' : '0 = na hora'}>
-          <Input id={`${id}-h`} type="number" min={cfg.base === 'prazo' ? -720 : 0} max={720} disabled={!cfg.enabled} value={cfg.hours} onChange={(e) => onChange({ hours: Math.trunc(Number(e.target.value) || 0) })} />
-        </FormField>
-      </div>
-      <p className="text-xs font-semibold text-primary">Recebe {describeWaRule(cfg)}{cfg.base === 'aviso' && cfg.hours > 0 ? ', se ninguém resolver' : ''}.</p>
+      {children}
       <FormField label="Mensagem" htmlFor={`${id}-msg`} hint="*negrito*, _itálico_; clique numa variável para inserir onde está o cursor.">
         <Textarea id={`${id}-msg`} ref={ref} rows={6} disabled={!cfg.enabled} value={cfg.message} onChange={(e) => onChange({ message: e.target.value })} />
       </FormField>
@@ -190,7 +205,7 @@ function History() {
                 <tr key={x.id} className="border-t border-line align-top" title={x.message ?? ''}>
                   <td className="whitespace-nowrap py-2 pr-3">{fmtDateTime(x.at)}</td>
                   <td className="pr-3">{x.subject ?? '—'}</td>
-                  <td className="pr-3">{WA_LEVEL_LABELS[x.level]}</td>
+                  <td className="pr-3">{WA_SEND_LEVEL_LABELS[x.level] ?? x.level}</td>
                   <td className="pr-3">{x.user}</td>
                   <td><Chip tone={STATUS[x.status]?.tone ?? 'neutral'} title={x.error ?? undefined}>{STATUS[x.status]?.label ?? x.status}</Chip></td>
                 </tr>

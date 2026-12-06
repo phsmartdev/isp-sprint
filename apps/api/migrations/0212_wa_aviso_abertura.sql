@@ -1,0 +1,2 @@
+ALTER TABLE "wa_escalation_sends" DROP CONSTRAINT "wa_escalation_sends_level_ck";--> statement-breakpoint
+ALTER TABLE "wa_escalation_sends" ADD CONSTRAINT "wa_escalation_sends_level_ck" CHECK (level in ('operador','lideranca','gestao','diretoria','abertura'));
