@@ -381,10 +381,10 @@ function ConfigDrawer({ onClose }: { onClose: () => void }) {
 
           <fieldset className="space-y-3 border border-line p-3">
             <legend className="px-1 text-sm font-bold text-ink">Régua de avisos</legend>
+            <p className="mb-2 text-xs text-muted">Chamado vencido: um aviso por dia, enquanto não for solucionado.</p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <FormField label="Avisar antes do prazo (horas, separadas por vírgula)" htmlFor="sla-warn"><Input id="sla-warn" value={f.settings.warnHours.join(', ')} onChange={(e) => set('warnHours', e.target.value.split(/[;,\s]+/).map(num).filter((x) => x > 0).slice(0, 4))} /></FormField>
               <FormField label="Sem responsável após (minutos)" htmlFor="sla-un"><Input id="sla-un" inputMode="numeric" value={String(f.settings.unassignedMinutes)} onChange={(e) => set('unassignedMinutes', Math.round(num(e.target.value)))} /></FormField>
-              <FormField label="Vencido: repetir a cada (horas)" htmlFor="sla-rep"><Input id="sla-rep" inputMode="decimal" value={String(f.settings.repeatLateHours)} onChange={(e) => set('repeatLateHours', num(e.target.value))} /></FormField>
               <FormField label="Escalar para a gestão após vencer (horas)" htmlFor="sla-esc"><Input id="sla-esc" inputMode="decimal" value={String(f.settings.escalateAfterHours)} onChange={(e) => set('escalateAfterHours', num(e.target.value))} /></FormField>
               <FormField label="Resumo diário às (hora)" htmlFor="sla-dig"><Input id="sla-dig" type="number" min={0} max={23} value={f.settings.digestHour} onChange={(e) => set('digestHour', Math.round(num(e.target.value)))} /></FormField>
             </div>
