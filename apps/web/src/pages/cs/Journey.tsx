@@ -243,7 +243,7 @@ export function JourneyPage() {
   const d = q.data!;
   return (
     <div className="w-full">
-      <Breadcrumb items={[{ label: 'Sucesso do Cliente', to: '/sucesso?t=jornadas' }, { label: d.client.name, to: `/customers/${d.client.id}?t=sucesso` }, { label: 'Jornada' }]} />
+      <Breadcrumb items={[{ label: 'Sucesso do Cliente', to: '/sucesso?t=jornadas' }, { label: d.client.name, to: `/sucesso/contas/${d.client.id}` }, { label: 'Jornada' }]} />
       <PageHeader icon={<RouteIcon className="h-9 w-9" strokeWidth={2.2} />} title={`Jornada · ${d.client.name}`} subtitle={`${d.journey.templateName} · ${d.journey.isNewCustomer ? 'cliente novo' : 'cliente da base'} · início ${fmtDate(d.journey.startedAt)}${d.contract ? ` · contrato ${d.contract.number}` : ''}${d.csmName ? ` · CSM ${d.csmName}` : ''}`}
         actions={d.canEdit && !d.journey.kickoffAt ? <Button variant="primary" icon={<CalendarCheck className="h-5 w-5" />} onClick={() => setKo(true)}>Registrar kickoff</Button> : d.journey.kickoffAt ? <span className="text-sm text-muted">Kickoff em {fmtDateTime(d.journey.kickoffAt)}</span> : undefined} />
       {d.contract && <p className="mb-4 text-sm text-muted">Contrato: <Link className="font-semibold text-primary hover:underline" to={`/contracts/${d.contract.id}`}>{d.contract.number}</Link>{d.contract.endAt ? ` · vigência até ${fmtDate(d.contract.endAt)} (os marcos de renovação usam esta data)` : ''}</p>}

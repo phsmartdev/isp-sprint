@@ -50,10 +50,13 @@ export async function csConfigOf(db: DbOrTx, tenantId: string): Promise<{ config
   const c = r.config as Partial<CsConfig>;
   const trigger = { ...DEFAULT_CS_CONFIG.trigger, ...(c.trigger ?? {}) };
   // revisão do IPC passou a ser semestral (30/11/2026): o antigo padrão de 90 dias vira 6 meses
-  if (c.ipcRevisionDays === 90) c.ipcRevisionDays = 182;
+  // e passou a 180 dias, junto com a Classe Estratégica (06/12/2026)
+  if (c.ipcRevisionDays === 90 || c.ipcRevisionDays === 182) c.ipcRevisionDays = 180;
   // funil novo (30/11/2026): etapa gravada do funil antigo vira a equivalente
   const legacy: Record<string, string> = { acionado: 'analise_demanda', diagnostico: 'analise_demanda', plano_acao: 'planejamento', acompanhamento: 'acompanhamento_inicial' };
   if (trigger.pipelineKey === 'sucesso_cliente' && legacy[trigger.stageKey]) trigger.stageKey = legacy[trigger.stageKey]!;
+  // jornada previsível (06/12/2026, playbook de CS): começa quando a conta/contrato entra no funil, não mais no Planejamento
+  if (trigger.pipelineKey === 'sucesso_cliente' && trigger.stageKey === 'planejamento') trigger.stageKey = 'analise_demanda';
   return { config: { ...DEFAULT_CS_CONFIG, ...c, alerts: { ...DEFAULT_CS_CONFIG.alerts, ...(c.alerts ?? {}) }, trigger }, version: r.version };
 }
 
@@ -585,8 +588,8 @@ export async function syncAlerts(db: DbOrTx, tenantId: string, contactId: string
 
 /** Rotina diária do Sucesso do Cliente: recalcula contas, abre tarefas de marcos, gera cadência, alertas e escalonamento. */
 /** Revisão do IPC: a cada 6 meses por padrão (pedido do Paulo, 30/11/2026); ajustável em Configurações → Sucesso do Cliente. */
-export const IPC_REVIEW_DAYS_DEFAULT = 182;
-export const ipcReviewTitle = (name: string) => `Revisão semestral do IPC: ${name}`.slice(0, 200);
+export const IPC_REVIEW_DAYS_DEFAULT = 180;
+export const ipcReviewTitle = (name: string) => `Revisão semestral do IPC e da Classe Estratégica: ${name}`.slice(0, 200);
 
 /**
  * Gatilho da revisão do IPC: conta da carteira sem avaliação de IPC dentro do prazo (padrão 6 meses) ganha a tarefa de
@@ -608,12 +611,12 @@ export async function scheduleIpcReviews(db: DbOrTx, tenantId: string, days: num
        and not exists (select 1 from cs_assessments x where x.tenant_id = a.tenant_id and x.contact_id = a.contact_id and x.kind = 'ipc'
                         and x.created_at > now() - make_interval(days => ${days}))
        and not exists (select 1 from activities t where t.tenant_id = a.tenant_id and t.contact_id = a.contact_id and t.deleted_at is null
-                        and (t.title like 'Revisão semestral do IPC:%' or t.title like 'Revisar Score IPC%') and t.status not in ('concluida','cancelada'))`);
+                        and (t.title like 'Revisão semestral do IPC%' or t.title like 'Revisar Score IPC%') and t.status not in ('concluida','cancelada'))`);
   for (const r of due.rows) {
     if (!r.owner_id) continue;
     const [task] = await db.insert(s.activities).values({
       tenantId, type: 'tarefa', title: ipcReviewTitle(r.name), priority: 'media', ownerId: r.owner_id, contactId: r.contact_id, opportunityId: r.card_id, csKind: 'revisao',
-      notes: r.last_at ? `Última avaliação do IPC em ${new Date(r.last_at).toLocaleDateString('pt-BR')}. Revise os critérios na conta (Sucesso do Cliente → IPC).` : 'A conta ainda não tem avaliação de IPC. Avalie os critérios na conta (Sucesso do Cliente → IPC).',
+      notes: `${r.last_at ? `Última avaliação do IPC em ${new Date(r.last_at).toLocaleDateString('pt-BR')}.` : 'A conta ainda não tem avaliação de IPC.'} A cada ${days} dias: 1) reavalie os critérios do IPC na conta (Sucesso do Cliente → Resumo → Avaliar IPC); 2) confira se a Classe Estratégica continua certa — se mudou, peça a troca ao Comercial ou à Diretoria (só eles alteram). Salvar a avaliação do IPC conclui esta tarefa.`,
       dueAt: new Date(Date.now() + 7 * 86_400_000),
     }).returning({ id: s.activities.id });
     await db.insert(s.activityEvents).values({ tenantId, activityId: task!.id, type: 'created', actorId: null, payload: { trigger: 'ipc_revisao', days } });
@@ -625,7 +628,7 @@ export async function scheduleIpcReviews(db: DbOrTx, tenantId: string, days: num
 /** Avaliação do IPC salva: conclui a tarefa semestral aberta e registra no histórico da conta. */
 export async function completeIpcReview(db: DbOrTx, tenantId: string, contactId: string, actorId: string, score: number | null) {
   await db.update(s.activities).set({ status: 'concluida', completedAt: new Date(), completedBy: actorId, updatedAt: new Date() })
-    .where(and(eq(s.activities.tenantId, tenantId), eq(s.activities.contactId, contactId), sql`(${s.activities.title} like 'Revisão semestral do IPC:%' or ${s.activities.title} like 'Revisar Score IPC%')`, sql`${s.activities.status} not in ('concluida','cancelada')`, isNull(s.activities.deletedAt)));
+    .where(and(eq(s.activities.tenantId, tenantId), eq(s.activities.contactId, contactId), sql`(${s.activities.title} like 'Revisão semestral do IPC%' or ${s.activities.title} like 'Revisar Score IPC%')`, sql`${s.activities.status} not in ('concluida','cancelada')`, isNull(s.activities.deletedAt)));
   const [card] = await db.select({ id: s.opportunities.id }).from(s.opportunities).innerJoin(s.pipelines, eq(s.pipelines.id, s.opportunities.pipelineId))
     .where(and(eq(s.opportunities.tenantId, tenantId), eq(s.opportunities.contactId, contactId), eq(s.pipelines.key, 'sucesso_cliente'), isNull(s.opportunities.deletedAt), sql`${s.opportunities.stage} not in ('ganha','perdida')`)).limit(1);
   if (card) await db.insert(s.opportunityEvents).values({ tenantId, opportunityId: card.id, type: 'ipc_revisado', actorId, payload: { score } });
@@ -647,7 +650,7 @@ export async function runCsDaily(db: DbOrTx, config: Config, tenantId: string) {
     const fresh = (await syncAlerts(db, tenantId, a.contactId, list)).filter((x) => x.level === 'alta');
     if (fresh.length && a.csmId) {
       const [u] = await db.select({ email: s.users.email }).from(s.users).where(eq(s.users.id, a.csmId)).limit(1);
-      if (u) { await sendEmail(db, { tenantId, kind: 'cs_alerta', to: u.email, subject: `Atenção: ${a.name}`, text: `${fresh.map((f) => `- ${f.text}`).join('\n')}\nVer: ${publicLink(config, `/customers/${a.contactId}?t=sucesso`)}` }).catch(() => null); notified++; }
+      if (u) { await sendEmail(db, { tenantId, kind: 'cs_alerta', to: u.email, subject: `Atenção: ${a.name}`, text: `${fresh.map((f) => `- ${f.text}`).join('\n')}\nVer: ${publicLink(config, `/sucesso/contas/${a.contactId}`)}` }).catch(() => null); notified++; }
     }
   }
   // escalonamento: alerta alto aberto há mais de N dias vai para os e-mails configurados

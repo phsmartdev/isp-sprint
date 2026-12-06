@@ -61,7 +61,7 @@ function Carteira({ p, onAct }: { p: Portfolio; onAct: (a: { kind: 'followup' | 
               <LevelChip level={x.level} />
               <div className="min-w-0 flex-1"><p className="truncate font-semibold text-ink">{x.title}</p><p className="truncate text-xs text-muted">{x.late ? <span className="font-semibold text-danger">Atrasado desde {fmtDate(x.plannedAt)} · </span> : ''}{x.why}</p></div>
               <button className="text-sm font-semibold text-primary hover:underline" onClick={() => onAct({ kind: 'followup', contactId: x.contactId!, activity: x })}>Registrar</button>
-              {x.contactId && <Link className="text-sm text-muted hover:underline" to={`/customers/${x.contactId}?t=sucesso`}>Conta</Link>}
+              {x.contactId && <Link className="text-sm text-muted hover:underline" to={`/sucesso/contas/${x.contactId}`}>Conta</Link>}
             </li>
           ))}</ul>
         )}
@@ -84,7 +84,7 @@ function Atencao({ p, onAct }: { p: Portfolio; onAct: (a: { kind: 'followup' | '
       {p.criticalLate.count > 0 && (
         <section className="card border-danger/40 p-5" aria-labelledby="cl-title">
           <h2 id="cl-title" className="mb-2 flex items-center gap-2 text-lg font-bold text-danger"><AlertTriangle className="h-5 w-5" aria-hidden />Contas críticas sem acompanhamento no prazo: {p.criticalLate.count} de {p.criticalLate.ofCritical} ({fmtPct(p.criticalLate.share)})</h2>
-          <ul className="divide-y divide-line text-sm">{p.criticalLate.accounts.map((a) => <li key={a.contactId} className="flex flex-wrap items-center gap-3 py-2"><Link className="font-semibold text-ink hover:underline" to={`/customers/${a.contactId}?t=sucesso`}>{a.name}</Link><span className="text-muted">{a.csmName ?? 'sem CSM'} · {a.overdueDays ? `${a.overdueDays} dia(s) de atraso` : 'sem contato no prazo'} · último contato {a.lastContactAt ? fmtDate(a.lastContactAt) : 'nenhum'} · próximo {a.nextContactAt ? fmtDate(a.nextContactAt) : '—'}</span><button className="ml-auto font-semibold text-primary hover:underline" onClick={() => onAct({ kind: 'followup', contactId: a.contactId })}>Registrar contato</button></li>)}</ul>
+          <ul className="divide-y divide-line text-sm">{p.criticalLate.accounts.map((a) => <li key={a.contactId} className="flex flex-wrap items-center gap-3 py-2"><Link className="font-semibold text-ink hover:underline" to={`/sucesso/contas/${a.contactId}`}>{a.name}</Link><span className="text-muted">{a.csmName ?? 'sem CSM'} · {a.overdueDays ? `${a.overdueDays} dia(s) de atraso` : 'sem contato no prazo'} · último contato {a.lastContactAt ? fmtDate(a.lastContactAt) : 'nenhum'} · próximo {a.nextContactAt ? fmtDate(a.nextContactAt) : '—'}</span><button className="ml-auto font-semibold text-primary hover:underline" onClick={() => onAct({ kind: 'followup', contactId: a.contactId })}>Registrar contato</button></li>)}</ul>
         </section>
       )}
       <div className="card overflow-hidden">
@@ -93,7 +93,7 @@ function Atencao({ p, onAct }: { p: Portfolio; onAct: (a: { kind: 'followup' | '
             <thead className="bg-surface-2 text-xs text-muted"><tr>{['Conta', 'Prioridade', 'Motivo', 'Tier', 'IPC', 'Classe', 'Saúde', 'Último contato', 'Vencimento', 'Ações'].map((h) => <th key={h} className="px-3 py-2.5 font-medium">{h}</th>)}</tr></thead>
             <tbody>{p.accounts.map((a) => (
               <tr key={a.contactId} className="border-t border-line align-top">
-                <td className="px-3 py-3"><button className="text-left font-semibold text-ink hover:underline" onClick={() => nav(`/customers/${a.contactId}?t=sucesso`)}>{a.name}</button><span className="block text-xs text-muted">{a.csmName ?? 'sem CSM'}</span></td>
+                <td className="px-3 py-3"><button className="text-left font-semibold text-ink hover:underline" onClick={() => nav(`/sucesso/contas/${a.contactId}`)}>{a.name}</button><span className="block text-xs text-muted">{a.csmName ?? 'sem CSM'}</span></td>
                 <td className="px-3 py-3"><LevelChip level={a.effective.level} manual={a.effective.source === 'manual'} />{a.effective.source === 'manual' && <span className="mt-1 block text-xs text-muted">calculada: {CS_LEVEL_LABELS[a.criticality]}</span>}</td>
                 <td className="max-w-[300px] px-3 py-3 text-xs">{a.reason}{a.alerts.length > 0 && <span className="mt-1 block font-semibold text-danger">{a.alerts.length} alerta(s): {a.alerts.slice(0, 2).map((x) => x.text).join(' ')}</span>}</td>
                 <td className="px-3 py-3"><TierChip tier={a.tier} /></td>
@@ -106,7 +106,7 @@ function Atencao({ p, onAct }: { p: Portfolio; onAct: (a: { kind: 'followup' | '
                   <button className="mr-3 text-primary hover:underline" onClick={() => onAct({ kind: 'followup', contactId: a.contactId })}>Contato</button>
                   <button className="mr-3 text-primary hover:underline" onClick={() => onAct({ kind: 'visit', contactId: a.contactId })}>Visita</button>
                   <button className="mr-3 text-primary hover:underline" onClick={() => onAct({ kind: 'plan', contactId: a.contactId })}>Plano</button>
-                  <Link className="text-muted hover:underline" to={`/customers/${a.contactId}?t=sucesso`}>360°</Link>
+                  <Link className="text-muted hover:underline" to={`/sucesso/contas/${a.contactId}`}>360°</Link>
                 </td>
               </tr>
             ))}</tbody>
@@ -139,7 +139,7 @@ function Cobertura({ csmId }: { csmId: string }) {
             </tbody>
           </table>
         </div></div>
-        {!!q.data!.withoutFollowUp.length && <section className="card p-5"><h3 className="mb-2 font-bold text-ink">Contas sem acompanhamento realizado no período ({q.data!.withoutFollowUp.length})</h3><ul className="grid grid-cols-1 gap-1 text-sm md:grid-cols-2">{q.data!.withoutFollowUp.map((a) => <li key={a.contactId} className="flex items-center gap-2"><LevelChip level={a.level} /><Link className="text-primary hover:underline" to={`/customers/${a.contactId}?t=sucesso`}>{a.name}</Link><span className="text-muted">· {a.csmName ?? 'sem CSM'}</span></li>)}</ul></section>}
+        {!!q.data!.withoutFollowUp.length && <section className="card p-5"><h3 className="mb-2 font-bold text-ink">Contas sem acompanhamento realizado no período ({q.data!.withoutFollowUp.length})</h3><ul className="grid grid-cols-1 gap-1 text-sm md:grid-cols-2">{q.data!.withoutFollowUp.map((a) => <li key={a.contactId} className="flex items-center gap-2"><LevelChip level={a.level} /><Link className="text-primary hover:underline" to={`/sucesso/contas/${a.contactId}`}>{a.name}</Link><span className="text-muted">· {a.csmName ?? 'sem CSM'}</span></li>)}</ul></section>}
       </>)}
     </div>
   );

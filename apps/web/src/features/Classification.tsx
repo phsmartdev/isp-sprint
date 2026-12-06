@@ -1,7 +1,7 @@
 /**
  * Classificação estratégica da conta (decisão de 05/11/2026): só a Classe estratégica (tag qualitativa) e o Score IPC.
  * - Classe estratégica: Reputação, Potencial, Expansão ou Aposta Estratégica. Não entra no IPC; definida pela liderança
- *   Comercial e pela Diretoria, com revisão trimestral (ou em evento relevante). Histórico append-only.
+ *   Comercial e pela Diretoria, com revisão a cada 180 dias junto com o IPC (ou em evento relevante). Histórico append-only.
  * - IPC: soma dos 7 critérios (20 a 100). Tamanho (ACV do grupo) e tempo de relacionamento são calculados; os demais
  *   são avaliados pela equipe (Sucesso do Cliente → Avaliar IPC).
  */
@@ -53,7 +53,7 @@ export function ClassificationSection({ contactId }: { contactId: string }) {
   });
   if (!q.data) return null;
   const today = new Date().toISOString().slice(0, 10);
-  const stale = c?.classifiedAt ? daysBetween(c.classifiedAt.slice(0, 10), today) > 90 : false;
+  const stale = c?.classifiedAt ? daysBetween(c.classifiedAt.slice(0, 10), today) > 180 : false;
   const sn = cs.data?.snapshot;
   const pts = (k: IpcCriterion) => { const l = sn?.ipc.levels[k]; return l ? DEFAULT_CS_CONFIG.ipcPoints[k][l] : null; };
   return (
@@ -82,10 +82,10 @@ export function ClassificationSection({ contactId }: { contactId: string }) {
             <>
               <p className={clsx('text-2xl font-extrabold', c?.classKey ? 'text-ink' : 'text-muted')}>{c?.classKey ?? 'Não classificada'}</p>
               {c?.notes && <p className="mt-1 text-sm text-text">{c.notes}</p>}
-              {c?.classifiedAt && <p className={clsx('mt-2 text-xs', stale ? 'font-semibold text-[#C2610C]' : 'text-muted')}>Revisada em {fmtDate(c.classifiedAt)} por {c.classifiedBy ?? '—'}.{stale ? ' Passou da revisão trimestral.' : ''}</p>}
+              {c?.classifiedAt && <p className={clsx('mt-2 text-xs', stale ? 'font-semibold text-[#C2610C]' : 'text-muted')}>Revisada em {fmtDate(c.classifiedAt)} por {c.classifiedBy ?? '—'}.{stale ? ' Passou da revisão de 180 dias (junto com o IPC).' : ''}</p>}
             </>
           )}
-          <p className="mt-3 text-xs text-muted">Tag qualitativa (não entra no IPC). Definida pela liderança Comercial e pela Diretoria, com revisão trimestral ou em evento relevante.</p>
+          <p className="mt-3 text-xs text-muted">Tag qualitativa (não entra no IPC). Definida pela liderança Comercial e pela Diretoria, revisada a cada 180 dias junto com o IPC (o CSM recebe a tarefa) ou em evento relevante.</p>
         </div>
 
         <div className="rounded-md border border-line p-4">

@@ -149,7 +149,8 @@ export async function handoffContractToCs(db: DbOrTx, tenantId: string, actorId:
     await db.insert(s.contractEvents).values({ tenantId, contractId: contract.id, type: 'cs_conta', actorId, summary: card.created ? 'Conta acionada no Sucesso do Cliente com este contrato.' : 'Contrato incluído no card da conta no Sucesso do Cliente.', payload: { opportunityId: card.id } });
   }
   await refreshCardValue(db, tenantId, card.id, c.contactId);
-  if (config && !card.created && contractMatches(cfg.trigger, c) && (await pastTrigger(db, card.pipelineId, card.stage, cfg.trigger.stageKey))) {
+  // jornada previsível: contrato que entra (conta nova ou já acompanhada) começa a jornada assim que o card está na etapa do gatilho ou depois
+  if (config && contractMatches(cfg.trigger, c) && (await pastTrigger(db, card.pipelineId, card.stage, cfg.trigger.stageKey))) {
     await startJourney(db, config, tenantId, actorId, { contactId: c.contactId, contractId: contract.id, opportunityId: card.id, csmId: c.csmId ?? cfg.trigger.defaultCsmId });
   }
   return card.id;

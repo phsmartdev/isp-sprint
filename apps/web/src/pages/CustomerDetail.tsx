@@ -1,7 +1,6 @@
-import { WorkLinks } from '../features/tasks/WorkLinks';
 import { MeasurementTab } from '../features/measurement/MeasurementTab';
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Mail, MapPin, Phone, RefreshCw, UserRound } from 'lucide-react';
 import { TIER_LABELS, ixcDocumentVariants, type CustomerLifecycle, type Segment, type Tier } from '@isp/domain';
@@ -12,6 +11,8 @@ import { CustomFieldsEditor, type CustomValues } from '../features/DealFields';
 import { useToast } from '../components/ui/overlay';
 import { useAuth } from '../auth/AuthProvider';
 import { Account360 } from '../features/cs/Account360';
+import { AccountTasks } from '../features/cs/AccountTasks';
+import { AccountPresentationViewer, ContractsHealth, useAccountPresentation } from '../features/cs/AccountPresentation';
 import { AddToAbmButton } from '../features/abm/shared';
 import { AccountEvolution } from '../features/account/AccountEvolution';
 import { Avatar, Breadcrumb, Button, Chip, EmptyState, ErrorState, Input, LoadingRows, Notice, Tabs } from '../components/ui/primitives';
@@ -156,13 +157,29 @@ function CustomerCustomFields({ contactId, initial }: { contactId: string; initi
 
 const FUTURE_TABS: Record<string, string> = {};
 
-export function CustomerDetailPage() {
+/**
+ * Ficha da conta em dois contextos (06/12/2026):
+ * - Comercial (/customers/:id): Resumo, Oportunidades, Contratos, Medição, Evolução, Atendimento/OS, Stakeholders,
+ *   Contas relacionadas e Comentários e apoio.
+ * - Sucesso do Cliente (/sucesso/contas/:id): Resumo (a visão 360° do CS, com o andamento e a saúde dos contratos e as
+ *   tarefas da conta), Contratos, Medição, Evolução, Financeiro, Atendimento/OS, Stakeholders, Contas relacionadas,
+ *   Brindes e Comentários.
+ */
+export function CustomerDetailPage({ area = 'comercial' }: { area?: 'comercial' | 'cs' }) {
   const { id = '' } = useParams();
+  // link antigo da aba Sucesso do Cliente na ficha comercial → a conta no Sucesso do Cliente
+  if (area === 'comercial' && new URLSearchParams(window.location.search).get('t') === 'sucesso') return <Navigate to={`/sucesso/contas/${id}`} replace />;
+  return <CustomerDetail key={`${area}-${id}`} id={id} area={area} />;
+}
+
+function CustomerDetail({ id, area }: { id: string; area: 'comercial' | 'cs' }) {
   const { can, feature, action, me } = useAuth();
   // a conta é da empresa (todos leem); alterar segue o nível: no Próprio, só a do próprio responsável
   const mayEdit = (c: { ownerId: string | null }) => can('clientes', 'equipe') || (can('clientes') && c.ownerId === me?.user.id);
   const nav = useNavigate();
   const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('t') ?? 'resumo');
+  const [presenting, setPresenting] = useState(false);
+  const cs = area === 'cs';
   const q = useQuery({ queryKey: ['contact', id], queryFn: () => api<Detail>(`/contacts/${id}`) });
   const acts = useQuery({
     queryKey: ['activities', 'contact', id],
@@ -177,7 +194,8 @@ export function CustomerDetailPage() {
 
   return (
     <div className="w-full">
-      <Breadcrumb items={[{ label: 'Contas', to: '/customers' }, { label: c.name }]} />
+      <Breadcrumb items={cs ? [{ label: 'Sucesso do Cliente', to: '/sucesso' }, { label: 'Funil', to: '/sucesso/funil' }, { label: c.name }] : [{ label: 'Contas', to: '/customers' }, { label: c.name }]} />
+      {presenting && <AccountPresentationViewer contactId={c.id} onClose={() => setPresenting(false)} />}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <span className="flex h-14 w-14 items-center justify-center rounded-circle bg-primary-soft text-primary"><UserRound className="h-7 w-7" /></span>
@@ -192,9 +210,12 @@ export function CustomerDetailPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          {cs ? <Link to={`/customers/${c.id}`} className="text-sm font-semibold text-primary hover:underline">Ver no Comercial</Link>
+            : feature('crm.sucesso_cliente') && <Link to={`/sucesso/contas/${c.id}`} className="text-sm font-semibold text-primary hover:underline">Ver no Sucesso do Cliente</Link>}
           {mayEdit(c) && <AccountEditButtons account={c} />}
           {feature('marketing.abm') && <AddToAbmButton contactId={id} contactName={c.name} />}
-          {can('oportunidades') && <Button variant="primary" size="lg" onClick={() => nav('/opportunities/new')}>+ Nova oportunidade</Button>}
+          {!cs && can('oportunidades') && <Button variant="primary" size="lg" onClick={() => nav('/opportunities/new')}>+ Nova oportunidade</Button>}
+          {cs && <Button variant="primary" size="lg" onClick={() => setPresenting(true)}>Apresentar contratos</Button>}
         </div>
       </div>
       {c.freshness?.stale && (
@@ -207,24 +228,29 @@ export function CustomerDetailPage() {
       )}
       <div className="card">
         <div className="px-5 pt-2">
-          <Tabs label="Ficha do cliente" value={tab} onChange={setTab} tabs={[
+          <Tabs label={cs ? 'Conta no Sucesso do Cliente' : 'Ficha do cliente'} value={tab} onChange={setTab} tabs={cs ? [
             { key: 'resumo', label: 'Resumo' },
-            ...(can('oportunidades') ? [{ key: 'oportunidades', label: 'Oportunidades', count: c.opportunities.length }] : []),
-            { key: 'atividades', label: 'Interações', count: acts.data?.total },
-            ...(feature('crm.sucesso_cliente') ? [{ key: 'sucesso', label: 'Sucesso do Cliente' }] : []),
             ...(can('contratos') ? [{ key: 'contratos', label: 'Contratos' }, { key: 'medicao', label: 'Medição' }] : []),
-            ...(can('projetos') ? [{ key: 'projetos', label: 'Tarefas e projetos' }] : []),
             { key: 'evolucao', label: 'Evolução' },
             ...(feature('crm.conta_financeiro') ? [{ key: 'financeiro', label: 'Financeiro' }] : []),
-            { key: 'atendimentos', label: 'Atendimentos/OS' },
+            { key: 'atendimentos', label: 'Atendimento/OS' },
             { key: 'stakeholders', label: 'Stakeholders' }, { key: 'relacoes', label: 'Contas relacionadas' },
             ...(feature('crm.conta_brindes') ? [{ key: 'brindes', label: 'Brindes' }] : []),
+            { key: 'apoio', label: 'Comentários' },
+          ] : [
+            { key: 'resumo', label: 'Resumo' },
+            ...(can('oportunidades') ? [{ key: 'oportunidades', label: 'Oportunidades', count: c.opportunities.length }] : []),
+            ...(can('contratos') ? [{ key: 'contratos', label: 'Contratos' }, { key: 'medicao', label: 'Medição' }] : []),
+            { key: 'evolucao', label: 'Evolução' },
+            { key: 'atendimentos', label: 'Atendimento/OS' },
+            { key: 'stakeholders', label: 'Stakeholders' }, { key: 'relacoes', label: 'Contas relacionadas' },
             { key: 'apoio', label: 'Comentários e apoio' },
           ]} />
         </div>
         <div className="p-5" role="tabpanel">
-          {tab === 'resumo' && c.strategic && <StrategicSummary st={c.strategic} />}
-          {tab === 'resumo' && (
+          {cs && tab === 'resumo' && <CsSummary contactId={c.id} onPresent={() => setPresenting(true)} />}
+          {!cs && tab === 'resumo' && c.strategic && <StrategicSummary st={c.strategic} />}
+          {!cs && tab === 'resumo' && (
             <dl className="grid grid-cols-1 gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
               <DocumentField c={c} />
               <InlineAccountField contactId={c.id} field="phone" label="Telefone" type="tel" value={c.phone} editable={can('clientes')} icon={<Phone className="h-4 w-4 text-success" aria-hidden />} />
@@ -239,14 +265,18 @@ export function CustomerDetailPage() {
               <AccountAddresses contactId={c.id} addresses={c.addresses} editable={can('clientes')} />
             </dl>
           )}
-          {tab === 'sucesso' && <Account360 contactId={c.id} />}
           {tab === 'contratos' && <AccountContracts contactId={c.id} />}
           {tab === 'medicao' && <MeasurementTab contactId={c.id} />}
           {tab === 'evolucao' && <AccountEvolution contactId={c.id} />}
-          {tab === 'projetos' && <WorkLinks prefill={{ contactId: c.id, label: c.name, kind: 'implantacao' }} />}
-          {tab === 'resumo' && <ClassificationSection contactId={c.id} />}
-          {tab === 'resumo' && <CustomerCustomFields key={c.id} contactId={c.id} initial={c.custom} />}
-          {tab === 'oportunidades' && (c.opportunities.length === 0 ? <EmptyState title="Nenhuma oportunidade visível" /> : (
+          {!cs && tab === 'resumo' && <ClassificationSection contactId={c.id} />}
+          {!cs && tab === 'resumo' && <CustomerCustomFields key={c.id} contactId={c.id} initial={c.custom} />}
+          {!cs && tab === 'resumo' && can('atividades') && !!acts.data?.items.length && (
+            <section className="mt-6 border-t border-line pt-5" aria-label="Últimas interações">
+              <h2 className="mb-2 font-bold text-ink">Últimas interações</h2>
+              <ul className="divide-y divide-line">{acts.data.items.slice(0, 5).map((a) => <ActivityRow key={a.id} a={a} showOwner compact />)}</ul>
+            </section>
+          )}
+          {!cs && tab === 'oportunidades' && (c.opportunities.length === 0 ? <EmptyState title="Nenhuma oportunidade visível" /> : (
             <ul className="divide-y divide-line">
               {c.opportunities.map((o) => (
                 <li key={o.id}>
@@ -258,16 +288,27 @@ export function CustomerDetailPage() {
               ))}
             </ul>
           ))}
-          {tab === 'atividades' && (!can('atividades') ? <p className="text-sm text-muted">Seu perfil não tem acesso ao módulo Atividades.</p> : acts.isLoading ? <LoadingRows rows={3} /> : acts.data?.items.length ? <ul className="divide-y divide-line">{acts.data.items.map((a) => <ActivityRow key={a.id} a={a} showOwner compact />)}</ul> : <EmptyState title="Nenhuma interação registrada" />)}
-          {tab === 'financeiro' && feature('crm.conta_financeiro') && (action('ver_financeiro') ? <IxcFinance contactId={c.id} /> : <EmptyState title="Sem acesso aos valores financeiros" description="Seu perfil não vê valores financeiros. Fale com a administração." />)}
+          {cs && tab === 'financeiro' && feature('crm.conta_financeiro') && (action('ver_financeiro') ? <IxcFinance contactId={c.id} /> : <EmptyState title="Sem acesso aos valores financeiros" description="Seu perfil não vê valores financeiros. Fale com a administração." />)}
           {tab === 'atendimentos' && <IxcOrders contactId={c.id} />}
           {tab === 'stakeholders' && <StakeholdersPanel contactId={c.id} />}
-          {tab === 'brindes' && feature('crm.conta_brindes') && <AccountGifts contactId={c.id} name={c.name} />}
+          {cs && tab === 'brindes' && feature('crm.conta_brindes') && <AccountGifts contactId={c.id} name={c.name} />}
           {tab === 'relacoes' && <AccountRelationsPanel contactId={c.id} />}
           {tab === 'apoio' && <EntitySupport entityType="conta" entityId={c.id} />}
           {FUTURE_TABS[tab] && <EmptyState title="Ainda sem dados" description={FUTURE_TABS[tab]} />}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Resumo da conta no Sucesso do Cliente: andamento e saúde dos contratos, tarefas da conta e a visão 360° do CS. */
+function CsSummary({ contactId, onPresent }: { contactId: string; onPresent: () => void }) {
+  const p = useAccountPresentation(contactId);
+  return (
+    <div className="space-y-4">
+      <ContractsHealth contactId={contactId} onPresent={onPresent} />
+      <AccountTasks contactId={contactId} cardId={p.data?.account.card?.id ?? null} />
+      <Account360 contactId={contactId} />
     </div>
   );
 }

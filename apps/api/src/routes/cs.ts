@@ -13,7 +13,7 @@ import type { DbOrTx } from '../db/client';
 import type { AuthContext } from '../http/context';
 import { audit } from '../services/audit';
 import { level, ownerScope } from '../services/scope';
-import { CONTRACT_ITEM_KIND_LABELS, JOURNEY_PHASE_LABELS, SLIDE_TABLE_SOURCES, atLeast, itemKindOf, milestoneChanges } from '@isp/domain';
+import { CONTRACT_ITEM_KIND_LABELS, JOURNEY_PHASE_LABELS, contractSignals, csMacroOf, worstTone, SLIDE_TABLE_SOURCES, atLeast, itemKindOf, milestoneChanges } from '@isp/domain';
 import { logMilestone } from '../services/journeyTrail';
 import {
   accountIds, addDays, alertsFor, csConfigOf, explain, generateCadence, hashToken, newShareToken, openMilestoneTasks, recomputeAccounts, regenerateKickoff, runCsDaily, snapshotOf, startJourney, syncAlerts, todayIso, type Snapshot,
@@ -398,6 +398,69 @@ export const csRoutes = [
     },
   }),
 
+  defineRoute({
+    method: 'GET', url: '/cs/accounts/:contactId/presentation', summary: 'Apresentação da conta: andamento e saúde de cada contrato (prazo, jornada, consumo, tarefas) e da conta inteira; só sinais com dado real', tag: 'Sucesso do Cliente', module: 'clientes', params: ContactParams,
+    handler: async ({ app, auth, params }) => {
+      const x = await account(app.db, auth, params.contactId);
+      const t = auth.tenantId, c = params.contactId;
+      let sn = await snapshotOf(app.db, t, c);
+      if (!sn || Date.now() - Date.parse(sn.computedAt) > 6 * 3600_000) sn = await snapshotOf(app.db, t, c, true);
+      const today = todayIso();
+      const versions = await app.db.select({ id: s.contracts.id, number: s.contractVersions.number, object: s.contractVersions.object, monthlyCents: s.contractVersions.monthlyCents, totalCents: s.contractVersions.totalCents, startAt: s.contractVersions.startAt, endAt: s.contractVersions.endAt, billingType: s.contracts.billingType, kind: s.contracts.kind, stage: s.contracts.stage })
+        .from(s.contracts).innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion)))
+        .where(and(eq(s.contracts.tenantId, t), eq(s.contracts.contactId, c), isNotNull(s.contracts.validatedAt), sql`${s.contracts.stage} <> 'arquivado'`)).orderBy(desc(s.contracts.createdAt));
+      const journeys = await app.db.select().from(s.csJourneys).where(and(eq(s.csJourneys.tenantId, t), eq(s.csJourneys.contactId, c))).orderBy(desc(s.csJourneys.createdAt));
+      const ms = journeys.length ? await app.db.select({ journeyId: s.csMilestones.journeyId, phase: s.csMilestones.phase, title: s.csMilestones.title, plannedAt: s.csMilestones.plannedAt, doneAt: s.csMilestones.doneAt, position: s.csMilestones.position })
+        .from(s.csMilestones).where(inArray(s.csMilestones.journeyId, journeys.map((j) => j.id))).orderBy(asc(s.csMilestones.position)) : [];
+      const tasks = await app.db.select({ contractId: s.activities.contractId, dueAt: s.activities.dueAt }).from(s.activities)
+        .where(and(eq(s.activities.tenantId, t), eq(s.activities.contactId, c), isNull(s.activities.deletedAt), sql`${s.activities.status} not in ('concluida','cancelada')`));
+      const now = Date.now();
+      const late = (d: Date | null) => !!d && d.getTime() < now;
+      const journeyOf = (contractId: string | null) => {
+        const j = journeys.find((y) => y.contractId === contractId && y.status !== 'cancelada') ?? null;
+        if (!j) return null;
+        const list = ms.filter((m) => m.journeyId === j.id);
+        const open = list.filter((m) => !m.doneAt);
+        const lateList = open.filter((m) => m.plannedAt && m.plannedAt < today);
+        const next = open.filter((m) => m.plannedAt).sort((a, b) => a.plannedAt!.localeCompare(b.plannedAt!));
+        const phases = (['onboarding', 'adocao', 'renovacao'] as const).map((ph) => ({ phase: ph, label: JOURNEY_PHASE_LABELS[ph], done: list.filter((m) => m.phase === ph && m.doneAt).length, total: list.filter((m) => m.phase === ph).length })).filter((p) => p.total);
+        const current = phases.find((p) => p.done < p.total)?.phase ?? null;
+        return { id: j.id, templateName: j.templateName, status: j.status, startedAt: j.startedAt, done: list.length - open.length, total: list.length, late: lateList.length, phase: current, phases,
+          lateItems: lateList.slice(0, 5).map((m) => ({ title: m.title, plannedAt: m.plannedAt })), upcoming: next.filter((m) => m.plannedAt! >= today).slice(0, 4).map((m) => ({ title: m.title, plannedAt: m.plannedAt, phase: m.phase })) };
+      };
+      const contracts = versions.map((v) => {
+        const snc = sn?.contracts.find((k) => k.id === v.id) ?? null;
+        const days = v.endAt ? Math.round((Date.parse(v.endAt) - Date.parse(today)) / 86_400_000) : null;
+        const elapsed = v.startAt && v.endAt ? Math.max(0, Math.min(1, (Date.parse(today) - Date.parse(v.startAt)) / Math.max(1, Date.parse(v.endAt) - Date.parse(v.startAt)))) : null;
+        const journey = journeyOf(v.id);
+        const own = tasks.filter((k) => k.contractId === v.id);
+        const signals = contractSignals({ daysToEnd: days, endAt: v.endAt, journey, consumption: snc?.consumption ?? null, tasks: { open: own.length, late: own.filter((k) => late(k.dueAt)).length } });
+        return { id: v.id, number: v.number, object: v.object, billingType: v.billingType, kind: v.kind, stage: v.stage, startAt: v.startAt, endAt: v.endAt, daysToEnd: days, elapsedShare: elapsed,
+          monthlyCents: v.monthlyCents, totalCents: v.totalCents, acvCents: snc?.acvCents ?? null, consumption: snc?.consumption ?? null, journey, signals, status: worstTone(signals) };
+      });
+      const loose = journeyOf(null);
+      const [card] = await app.db.select({ id: s.opportunities.id, stage: s.opportunities.stage, stageChangedAt: s.opportunities.stageChangedAt, stageName: s.pipelineStages.name })
+        .from(s.opportunities).innerJoin(s.pipelines, eq(s.pipelines.id, s.opportunities.pipelineId)).leftJoin(s.pipelineStages, and(eq(s.pipelineStages.pipelineId, s.pipelines.id), eq(s.pipelineStages.key, s.opportunities.stage)))
+        .where(and(eq(s.opportunities.tenantId, t), eq(s.opportunities.contactId, c), eq(s.pipelines.key, 'sucesso_cliente'), isNull(s.opportunities.deletedAt), sql`${s.opportunities.stage} not in ('ganha','perdida')`)).limit(1);
+      const [csm] = x.acc?.csmId ? await app.db.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, x.acc.csmId)).limit(1) : [];
+      const [alerts] = await app.db.select({ n: sql<number>`count(*)::int` }).from(s.csAlerts).where(and(eq(s.csAlerts.tenantId, t), eq(s.csAlerts.contactId, c), isNull(s.csAlerts.resolvedAt)));
+      const macro = card ? csMacroOf(card.stage) : null;
+      const all = contracts.flatMap((k) => k.signals);
+      return {
+        generatedAt: new Date().toISOString(),
+        account: {
+          id: c, name: x.contact.name, csm: csm?.name ?? null,
+          card: card ? { id: card.id, stage: card.stage, stageName: card.stageName ?? card.stage, macro: macro ? { name: macro.name, ref: macro.ref } : null, daysInStage: Math.max(0, Math.floor((now - card.stageChangedAt.getTime()) / 86_400_000)) } : null,
+          tier: sn?.tier ?? null, acvCents: sn?.groupAcvCents ?? null, mrrCents: versions.filter((v) => v.billingType === 'recorrente').reduce((a, v) => a + v.monthlyCents, 0),
+          health: sn ? { score: sn.health.score, label: sn.health.label } : null, criticality: sn?.effective.level ?? null, ipc: sn?.ipc.total ?? null, ipcReviewDue: sn?.ipc.reviewDue ?? false, classKey: sn?.classKey ?? null,
+          lastContactAt: sn?.lastContactAt ?? null, nextContactAt: sn?.nextContactAt ?? null, openAlerts: alerts?.n ?? 0,
+          tasks: { open: tasks.length, late: tasks.filter((k) => late(k.dueAt)).length },
+          status: worstTone(all), counts: { ok: contracts.filter((k) => k.status === 'ok').length, atencao: contracts.filter((k) => k.status === 'atencao').length, risco: contracts.filter((k) => k.status === 'risco').length },
+        },
+        contracts, accountJourney: loose,
+      };
+    },
+  }),
   defineRoute({
     method: 'GET', url: '/cs/accounts/:contactId/history', summary: 'Histórico consolidado da conta: card do funil de CS, todas as oportunidades, contratos, tarefas concluídas e avaliações (IPC, pesquisas)', tag: 'Sucesso do Cliente', module: 'clientes', params: ContactParams,
     query: z.object({ limit: z.coerce.number().int().min(10).max(500).default(200) }),

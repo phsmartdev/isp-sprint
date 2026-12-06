@@ -242,6 +242,8 @@ export const opportunityRoutes = [
           const card = await ensureAccountCard(app.db, auth.tenantId, auth.userId, { contactId, sourceOpportunityId: opp.id, ownerId: null, reason: 'Sucesso do Cliente acionado na criação' });
           if (!card.created) await app.db.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: card.id, type: 'negociacao_acionou', actorId: auth.userId, payload: { opportunityId: opp.id } });
           customerSuccessId = card.id;
+          // jornada previsível: conta que entra no funil já nasce com a jornada (se o gatilho for a etapa de entrada)
+          if (card.created) { const { csOnStage } = await import('../services/customerSuccess'); await csOnStage(app.db, app.config, auth.tenantId, auth.userId, card.id, card.stage); }
           await audit(app.db, req, { action: 'opportunity.customer_success', entityType: 'opportunity', entityId: opp.id, metadata: { copy: customerSuccessId } });
         }
       }
