@@ -14,6 +14,7 @@ import { Button, Chip, FormField, Input, LoadingRows, Notice, Select } from '../
 import { useToast } from '../../components/ui/overlay';
 import { errMsg } from '../contracts/shared';
 import { MappingEditor } from './MappingEditor';
+import { SimpleMapping } from './SimpleMapping';
 import { RunPanel, type RunDetail } from './RunPanel';
 import { scopeText, useConnectors, useImportSchema, type RefOpt } from './shared';
 
@@ -64,6 +65,7 @@ export function NewImport({ initialTemplateId, initialConnectorId }: { initialTe
   const [impId, setImpId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [acceptErrors, setAcceptErrors] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const [saveName, setSaveName] = useState('');
   const [justif, setJustif] = useState('');
   const version = full.data?.versions.find((v) => v.id === versionId);
@@ -86,6 +88,9 @@ export function NewImport({ initialTemplateId, initialConnectorId }: { initialTe
   const saveNew = useMutation({ mutationFn: () => api<{ id: string; versionId: string }>('/admin/import/templates', { method: 'POST', body: { name: saveName, connectorId, config, justification: justif || 'Mapeamento inicial' } }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['import'] }); toast({ tone: 'success', message: 'Modelo salvo (versão 1.0 em rascunho, aguardando aprovação)' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const saveVersion = useMutation({ mutationFn: () => api<{ id: string; number: string }>(`/admin/import/templates/${templateId}/versions`, { method: 'POST', body: { config, justification: justif, basedOnVersionId: versionId || null } }), onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['import'] }); toast({ tone: 'success', message: `Versão ${r.number} criada; vale para importações depois de aprovada` }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
 
+  useEffect(() => { setIssues(null); }, [config]);
+  // validação roda sozinha ao chegar na etapa (e de novo quando o mapeamento muda)
+  useEffect(() => { if (step === 5 && config && !issues && !check.isPending) check.mutate(); }, [step, issues]); // eslint-disable-line react-hooks/exhaustive-deps
   if (schema.isLoading || conns.isLoading || tpls.isLoading || (initialConnectorId && auto.isLoading)) return <LoadingRows rows={6} />;
   const can = schema.data!.can;
   const errors = issues?.filter((i) => i.level === 'erro') ?? [];
@@ -162,7 +167,13 @@ export function NewImport({ initialTemplateId, initialConnectorId }: { initialTe
       {step === 4 && config && (
         <section aria-label="Mapeamento" className="space-y-3">
           {useSaved && changed && <Notice tone="warning">Você mudou o modelo nesta execução. Na aprovação, escolha: executar com as alterações temporárias, salvar como novo modelo ou criar uma nova versão.</Notice>}
-          <MappingEditor config={config} onChange={setConfig} connectorId={connectorId || null} readOnly={!can.modelos && !can.simular} />
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-text">{advanced ? 'Modo avançado: regras por campo do BKT RevOps (composições, condições e transformações).' : 'Para cada campo da origem, escolha para onde ele vai no BKT RevOps. O que você escolhe já vale; as sugestões duvidosas ficam em amarelo.'}</p>
+            <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setAdvanced(!advanced)}>{advanced ? 'Voltar ao modo simples' : 'Modo avançado'}</Button>
+          </div>
+          {advanced
+            ? <MappingEditor config={config} onChange={setConfig} connectorId={connectorId || null} readOnly={!can.modelos && !can.simular} />
+            : <SimpleMapping config={config} onChange={setConfig} connectorId={connectorId || null} readOnly={!can.modelos && !can.simular} />}
         </section>
       )}
 

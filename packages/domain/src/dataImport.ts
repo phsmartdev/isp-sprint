@@ -514,3 +514,70 @@ export const IMPORT_CAP_PROFILES: Record<ImportCap, readonly string[]> = {
   conectores: ['administrador', 'diretoria'], aprovar_versao: ['administrador', 'diretoria'], executar: ['administrador', 'diretoria'], grande_volume: ['administrador', 'diretoria'],
 };
 export const importCan = (profiles: readonly string[], cap: ImportCap) => profiles.some((p) => IMPORT_CAP_PROFILES[cap].includes(p));
+
+// ------------------------------------------------------------------ mapeamento simples (campo da origem → campo do BKT RevOps)
+/** Nomes conhecidos do RD Station CRM (e de planilhas) em português, para quem não lê o caminho técnico. */
+const SOURCE_WORDS: Record<string, string> = {
+  name: 'Nome', title: 'Cargo', email: 'E-mail', emails: 'E-mails', phone: 'Telefone', phones: 'Telefones', url: 'Site', resume: 'Resumo',
+  amount_total: 'Valor total', amount_montly: 'Valor mensal', amount_monthly: 'Valor mensal', amount_unique: 'Valor único', rating: 'Avaliação', win: 'Ganha?', hold: 'Pausada?',
+  created_at: 'Criada em', updated_at: 'Atualizada em', closed_at: 'Fechada em', prediction_date: 'Previsão de fechamento', markup: 'Data', date: 'Data', hour: 'Hora',
+  done: 'Concluída?', done_date: 'Concluída em', subject: 'Assunto', type: 'Tipo', text: 'Texto', notes: 'Observações', description: 'Descrição',
+  organization: 'Empresa', organization_id: 'Empresa (ID)', deal: 'Negociação', deal_id: 'Negociação (ID)', user: 'Responsável', users: 'Responsáveis', user_id: 'Responsável (ID)',
+  deal_stage: 'Etapa', deal_pipeline: 'Funil', deal_source: 'Fonte', deal_lost_reason: 'Motivo de perda', campaign: 'Campanha', contacts: 'Contatos', products: 'Produtos',
+  organization_segments: 'Segmentos', address: 'Endereço', city: 'Cidade', state: 'Estado', country: 'País', cnpj: 'CNPJ', cpf: 'CPF', _id: 'ID', id: 'ID', nickname: 'Apelido',
+  _ctx: 'Contexto', lost_reason: 'Motivo de perda', interactions: 'Interações', facebook: 'Facebook', linkedin: 'LinkedIn', instagram: 'Instagram', birthday: 'Aniversário',
+};
+const word = (k: string) => SOURCE_WORDS[k] ?? k.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+/**
+ * Rótulo legível de um caminho da origem: "deal_custom_fields[custom_field.label=Modalidade].value" → "Modalidade (campo personalizado)";
+ * "organization.name" → "Empresa › Nome"; "emails[0].email" → "E-mails › E-mail".
+ */
+export function friendlySourceLabel(path: string): string {
+  const custom = /custom_fields\[[^=\]]*=([^\]]+)\]/.exec(path);
+  if (custom) return `${custom[1]!.trim()} (campo personalizado)`;
+  if (path.startsWith('_ctx.')) return path === '_ctx.deal_id' ? 'Negociação de onde veio' : path === '_ctx.organization_id' ? 'Empresa de onde veio' : word(path.slice(5));
+  const parts = path.replace(/\[\d+\]/g, '').split('.').filter(Boolean);
+  const out: string[] = [];
+  for (const p of parts) { const w = word(p); if (out[out.length - 1] !== w) out.push(w); }
+  // "Etapa › Nome" fica "Etapa"; "Responsável › E-mail" continua (é útil saber que é o e-mail)
+  if (out.length > 1 && out[out.length - 1] === 'Nome') out.pop();
+  return out.join(' › ') || path;
+}
+
+/** Tabela de equivalência padrão para cada tipo de referência (as que a sugestão do RD já monta). */
+export const REF_TABLE_KEY: Partial<Record<RefKind, string>> = { etapa: 'etapas', usuario: 'usuarios', origem: 'origens', filial: 'filiais' };
+
+/**
+ * Correspondência pronta para um campo escolhido pela pessoa (modo simples): a transformação vem do tipo do destino e do
+ * exemplo real (decimal com vírgula ou ponto, data com barra ou ISO). Já vem aprovada — foi a pessoa que escolheu.
+ */
+export function quickFieldMapping(tf: TargetField, path: string, sample: string | undefined, tables: EquivalenceTable[], id: string): FieldMapping {
+  const s = (sample ?? '').trim();
+  const decimal: ',' | '.' = /^-?\d+(\.\d+)?$/.test(s) || /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) ? '.' : ',';
+  const base: FieldMapping = { id, target: tf.key, kind: 'direta', sources: [path], transforms: [], approved: true, reason: 'Escolhido no mapeamento simples' };
+  switch (tf.type) {
+    case 'cents': return { ...base, transforms: [{ op: 'cents', decimal, unit: 'reais' }] };
+    case 'number': return { ...base, transforms: [{ op: 'number', decimal }] };
+    case 'percent': return { ...base, transforms: [{ op: 'percent', decimal }] };
+    case 'date': return { ...base, transforms: [{ op: 'date', format: /^\d{4}-\d{2}-\d{2}/.test(s) ? 'iso' : /^\d{2}\/\d{2}\/\d{4}/.test(s) ? 'dd/mm/yyyy' : 'iso' }] };
+    case 'datetime': return { ...base, transforms: /^\d{2}\/\d{2}\/\d{4}/.test(s) ? [{ op: 'date', format: 'dd/mm/yyyy' }] : [{ op: 'datetime', timezone: 'America/Sao_Paulo' }] };
+    case 'phone': return { ...base, transforms: [{ op: 'phone' }] };
+    case 'document': return { ...base, transforms: [{ op: 'document' }] };
+    case 'email': return { ...base, transforms: [{ op: 'email' }] };
+    case 'boolean': return { ...base, transforms: [{ op: 'boolean', trueValues: ['true', 'sim', 's', '1', 'yes', 'verdadeiro'] }] };
+    case 'enum': return { ...base, transforms: [{ op: 'trim' }, { op: 'lower' }] };
+    case 'ref': {
+      const key = tf.ref ? REF_TABLE_KEY[tf.ref] : undefined;
+      if (key && tables.some((t) => t.key === key)) return { ...base, kind: 'equivalencia', table: key };
+      return base;
+    }
+    default: return { ...base, transforms: [{ op: 'trim' }] };
+  }
+}
+
+/** Valores de uma lista (enum) que não batem com as opções do BKT RevOps: pedem tradução. */
+export function enumMismatch(tf: TargetField, samples: string[]): string[] {
+  if (tf.type !== 'enum' || !tf.values) return [];
+  const ok = new Set(tf.values.map((v) => v.toLowerCase()));
+  return [...new Set(samples.map((x) => x.trim()).filter((x) => x && !ok.has(x.toLowerCase())))];
+}

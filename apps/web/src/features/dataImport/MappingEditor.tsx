@@ -116,7 +116,7 @@ function FieldRow({ tf, m, set, remove, add, fields, tables, readOnly }: { tf: T
   );
 }
 
-function TablesEditor({ tables, set, readOnly, refs, connectorId, config }: { tables: EquivalenceTable[]; set: (t: EquivalenceTable[]) => void; readOnly: boolean; refs: Record<string, RefOpt[]>; connectorId: string | null; config: ImportConfig }) {
+export function TablesEditor({ tables, set, readOnly, refs, connectorId, config }: { tables: EquivalenceTable[]; set: (t: EquivalenceTable[]) => void; readOnly: boolean; refs: Record<string, RefOpt[]>; connectorId: string | null; config: ImportConfig }) {
   const toast = useToast();
   // de onde vêm os valores de cada tabela: o mapeamento que a usa (aba e colunas)
   const usage = (key: string) => { for (const e of config.entities) for (const f of e.fields) if (f.table === key || f.transforms.some((t) => t.op === 'equivalence' && t.table === key)) return { entity: e.source, paths: f.sources, template: f.kind === 'composicao' ? f.template : undefined, split: f.transforms.find((t): t is Extract<Transform, { op: 'split_first' }> => t.op === 'split_first')?.sep }; return null; };

@@ -306,6 +306,17 @@ describe('Data Import Engine', () => {
     expect(csv.body).toMatch(/entidade_origem;id_origem;destino;situacao/);
   });
 
+  it('mapeamento simples: cria o campo personalizado na hora (sem duplicar) e ele vira destino', async () => {
+    const r = ok(await carlos.post('/admin/import/custom-field', { entity: 'oportunidade', label: `Modalidade RD ${st}`, type: 'texto' }), 201).json();
+    expect(r.key).toMatch(/^custom\.modalidade_rd_/);
+    expect(r.schema.oportunidade.some((f: { key: string }) => f.key === r.key)).toBe(true);
+    const again = ok(await carlos.post('/admin/import/custom-field', { entity: 'oportunidade', label: `Modalidade RD ${st}`, type: 'texto' }), 201).json();
+    expect(again.key).toBe(r.key);
+    const c = ok(await carlos.post('/admin/import/custom-field', { entity: 'conta', label: `Porte ${st}`, type: 'numero' }), 201).json();
+    expect(c.schema.conta.find((f: { key: string }) => f.key === c.key)).toMatchObject({ type: 'number' });
+    expect((await lucas.post('/admin/import/custom-field', { entity: 'conta', label: 'Sem permissão' })).statusCode).toBeGreaterThanOrEqual(403);
+  });
+
   it('nova versão, comparação e token recusado', async () => {
     const c2 = config();
     c2.entities[0]!.fields[2]!.value = 'institucional';

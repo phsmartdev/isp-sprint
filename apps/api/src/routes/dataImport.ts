@@ -218,6 +218,39 @@ export const dataImportRoutes = [
     },
   }),
   defineRoute({
+    method: 'POST', url: '/admin/import/custom-field', summary: 'Cria um campo personalizado no BKT RevOps a partir do mapeamento (conta: ficha do cliente; oportunidade: em todas as jornadas ativas)', ...M,
+    body: z.object({ entity: z.enum(['conta', 'oportunidade']), label: z.string().trim().min(2).max(60), type: z.enum(['texto', 'texto_longo', 'numero', 'moeda', 'data', 'sim_nao']).default('texto') }),
+    handler: async ({ app, auth, body, req, reply }) => {
+      need(auth, 'modelos');
+      const slug = body.label.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'c_$1').slice(0, 40) || 'campo';
+      const key = await app.db.transaction(async (tx) => {
+        if (body.entity === 'conta') {
+          const rows = await tx.select({ key: s.customerFields.key, label: s.customerFields.label, active: s.customerFields.active, position: s.customerFields.position }).from(s.customerFields).where(eq(s.customerFields.tenantId, auth.tenantId));
+          const same = rows.find((r) => r.active && r.label.trim().toLowerCase() === body.label.toLowerCase());
+          if (same) return same.key;
+          let k = slug; for (let i = 2; rows.some((r) => r.key === k); i++) k = `${slug}_${i}`;
+          await tx.insert(s.customerFields).values({ tenantId: auth.tenantId, key: k, label: body.label, type: body.type, options: [], required: false, position: Math.max(0, ...rows.map((r) => r.position)) + 1, active: true });
+          return k;
+        }
+        const pipes = await tx.select({ id: s.pipelines.id }).from(s.pipelines).where(and(eq(s.pipelines.tenantId, auth.tenantId), eq(s.pipelines.active, true)));
+        if (!pipes.length) throw unprocessable('Nenhuma jornada ativa para receber o campo.');
+        const rows = await tx.select({ key: s.pipelineFields.key, label: s.pipelineFields.label, active: s.pipelineFields.active, pipelineId: s.pipelineFields.pipelineId, position: s.pipelineFields.position }).from(s.pipelineFields).where(eq(s.pipelineFields.tenantId, auth.tenantId));
+        const same = rows.find((r) => r.active && r.label.trim().toLowerCase() === body.label.toLowerCase());
+        const k = same?.key ?? (() => { let x = slug; for (let i = 2; rows.some((r) => r.key === x); i++) x = `${slug}_${i}`; return x; })();
+        for (const p of pipes) {
+          if (rows.some((r) => r.pipelineId === p.id && r.key === k && r.active)) continue;
+          const pos = Math.max(0, ...rows.filter((r) => r.pipelineId === p.id).map((r) => r.position)) + 1;
+          await tx.insert(s.pipelineFields).values({ tenantId: auth.tenantId, pipelineId: p.id, key: k, label: body.label, type: body.type, options: [], required: false, position: pos, active: true })
+            .onConflictDoUpdate({ target: [s.pipelineFields.pipelineId, s.pipelineFields.key], set: { label: body.label, type: body.type, active: true } });
+        }
+        return k;
+      });
+      await audit(app.db, req, { action: 'import.custom_field', entityType: 'tenant', entityId: auth.tenantId, metadata: { entity: body.entity, key, label: body.label, type: body.type } });
+      reply.code(201);
+      return { key: `custom.${key}`, schema: await importSchema(app.db, auth.tenantId) };
+    },
+  }),
+  defineRoute({
     method: 'GET', url: '/admin/import/connectors/:id/discover', summary: 'Descoberta: campos reais da origem (tipo, exemplos, preenchimento)', ...M, params: IdParams,
     query: z.object({ entity: z.string().max(80).optional() }),
     handler: async ({ app, auth, params, query }) => {
