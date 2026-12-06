@@ -101,3 +101,24 @@ describe('modelo', () => {
     expect(q).toMatchObject({ registros: 50, relacionamentos: 50, duplicidades: 1, legado: 1, impeditivos: 1, porCampo: [{ field: 'oportunidade.valueCents', count: 1 }] });
   });
 });
+
+import { enumMismatch, friendlySourceLabel, quickFieldMapping, TARGET_FIELDS } from './dataImport';
+describe('mapeamento simples', () => {
+  it('rótulos legíveis dos campos da origem', () => {
+    expect(friendlySourceLabel('deal_custom_fields[custom_field.label=Modalidade].value')).toBe('Modalidade (campo personalizado)');
+    expect(friendlySourceLabel('organization.name')).toBe('Empresa');
+    expect(friendlySourceLabel('user.email')).toBe('Responsável › E-mail');
+    expect(friendlySourceLabel('amount_total')).toBe('Valor total');
+    expect(friendlySourceLabel('_ctx.deal_id')).toBe('Negociação de onde veio');
+  });
+  it('a transformação sai do tipo do destino e do exemplo real', () => {
+    const f = (k: string, e: 'oportunidade' | 'conta' = 'oportunidade') => TARGET_FIELDS[e].find((x) => x.key === k)!;
+    expect(quickFieldMapping(f('valueCents'), 'amount_total', '1500.5', [], 'a').transforms).toEqual([{ op: 'cents', decimal: '.', unit: 'reais' }]);
+    expect(quickFieldMapping(f('valueCents'), 'Valor', '1.500,50', [], 'a').transforms).toEqual([{ op: 'cents', decimal: ',', unit: 'reais' }]);
+    expect(quickFieldMapping(f('createdAt'), 'Data', '10/02/2025', [], 'a').transforms).toEqual([{ op: 'date', format: 'dd/mm/yyyy' }]);
+    expect(quickFieldMapping(f('document', 'conta'), 'cnpj', '12.345.678/0001-90', [], 'a').transforms).toEqual([{ op: 'document' }]);
+    const st = quickFieldMapping(f('stage'), 'deal_stage._id', 's1', [{ key: 'etapas', label: 'x', refKind: 'etapa', rows: [], fallback: { kind: 'revisar' } }], 'a');
+    expect(st).toMatchObject({ kind: 'equivalencia', table: 'etapas', approved: true });
+    expect(enumMismatch(f('segment', 'conta'), ['Empresarial', 'Pequena empresa'])).toEqual(['Pequena empresa']);
+  });
+});

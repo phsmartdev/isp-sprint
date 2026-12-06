@@ -648,3 +648,19 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
     - A tarefa "Revisão semestral do IPC e da Classe Estratégica" orienta reavaliar o IPC e conferir a classe (troca só pelo Comercial ou pela Diretoria).
     - Salvar o IPC conclui a tarefa. O aviso de classe vencida também passa a 180 dias.
 - **Consequência:** sem migração. Testes em `csAccountView.test.ts`.
+
+## ADR-101 — Data Import Engine: mapeamento simples, campo novo na hora e validação automática (06/12/2026)
+- **Contexto:** pedido do Paulo. A importação do RD exigia muitos passos técnicos e não deixava escolher, para cada campo da origem, o destino no BKT RevOps.
+- **Decisão:**
+  - **Mapeamento simples, o novo padrão** (`SimpleMapping`). Mostra uma linha por campo da origem, com nome em português (`friendlySourceLabel`: "Modalidade (campo personalizado)", "Empresa", "Responsável › E-mail"), exemplos reais e percentual preenchido.
+    - O seletor "Vai para no BKT RevOps" lista todos os campos da entidade, com os personalizados à parte, e avisa quando o campo já recebe outro dado.
+    - Escolher o destino já aprova a ligação. A transformação sai do tipo do destino e do exemplo real (`quickFieldMapping`: dinheiro com vírgula ou ponto, data, documento, telefone, e-mail, sim/não).
+    - Sugestões com confiança de 80% ou mais e sem empate entram aprovadas. As duvidosas ficam em amarelo, com "Está certo".
+    - Campos obrigatórios sem ligação aparecem no topo, com valor fixo quando é lista.
+    - Valores de lista diferentes dos do RevOps abrem "Traduzir valores" (tabela de equivalência com select por valor). Etapa, origem e filial criam a tabela de tradução sozinhas.
+    - Dados da origem que ainda não entram (abas de planilha, entidades sem sugestão) podem ser incluídos escolhendo o que são, com palpite pelo nome.
+  - **Campo novo na hora:** "+ Criar campo novo no BKT RevOps…" (`POST /admin/import/custom-field`).
+    - Conta: campo da ficha do cliente. Oportunidade: campo em todas as jornadas ativas.
+    - O mesmo nome reaproveita o campo existente. O destino já fica ligado.
+  - O modo avançado (`MappingEditor`) continua disponível para composições, condições e transformações.
+  - A validação roda sozinha ao chegar na etapa e de novo após qualquer mudança no mapeamento.
