@@ -140,6 +140,13 @@ export const zenithApi = {
     const n = numero.replace(/\s/g, '');
     return rows.find((x) => (x.numero_original ?? x.numero ?? '').replace(/\s/g, '') === n) ?? null;
   },
+  /** Tipos de SLA aceitos pelo Zenith: choices de tipo_sla na descrição do POST /api/contratos/ (OPTIONS do Django REST). */
+  async slaTypes(c: ZenithCfg): Promise<{ value: string; label: string }[]> {
+    const meta = await call<{ actions?: { POST?: { tipo_sla?: { choices?: { value: unknown; display_name?: unknown }[] } } } }>(c, 'OPTIONS', '/api/contratos/');
+    return (meta?.actions?.POST?.tipo_sla?.choices ?? [])
+      .filter((x) => typeof x.value === 'string' && x.value)
+      .map((x) => ({ value: String(x.value), label: typeof x.display_name === 'string' && x.display_name.trim() ? x.display_name.trim() : String(x.value) }));
+  },
   getContrato: (c: ZenithCfg, id: number) => call<ZContrato>(c, 'GET', `/api/contratos/${id}/`),
   createContrato: (c: ZenithCfg, b: Record<string, unknown>) => call<ZContrato>(c, 'POST', '/api/contratos/', b),
   updateContrato: (c: ZenithCfg, id: number, b: Record<string, unknown>) => call<ZContrato>(c, 'PATCH', `/api/contratos/${id}/`, b),

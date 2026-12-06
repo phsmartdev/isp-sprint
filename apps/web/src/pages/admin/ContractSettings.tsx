@@ -158,27 +158,28 @@ function ContractViewSettings() {
   );
 }
 
-/** Lista do cadastro Zenith: tipos de SLA (iguais aos do Zenith). A empresa detentora vem da filial. */
+/** Tipos de SLA do cadastro Zenith: lidos do próprio Zenith (só leitura aqui). A empresa detentora vem da filial. */
 function ZenithLists() {
   const qc = useQueryClient();
   const toast = useToast();
-  const q = useQuery({ queryKey: ['contracts', 'zenith-lists'], queryFn: () => api<{ holders: string[]; slaTypes: string[] }>('/contracts/zenith-lists') });
-  const [v, setV] = useState<{ holders: string; slaTypes: string } | null>(null);
-  useEffect(() => { if (q.data && !v) setV({ holders: q.data.holders.join('\n'), slaTypes: q.data.slaTypes.join('\n') }); }, [q.data, v]);
-  const lines = (t: string) => t.split('\n').map((x) => x.trim()).filter(Boolean);
-  const save = useMutation({ mutationFn: () => api('/admin/contract-settings/zenith', { method: 'PUT', body: { holders: lines(v!.holders), slaTypes: lines(v!.slaTypes) } }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['contracts', 'zenith-lists'] }); toast({ tone: 'success', message: 'Listas do Zenith salvas' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
-  if (!v) return <div className="card"><LoadingRows /></div>;
+  const q = useQuery({ queryKey: ['contracts', 'zenith-lists'], queryFn: () => api<ZenithListsData>('/contracts/zenith-lists') });
+  const reload = useMutation({
+    mutationFn: () => api<ZenithListsData>('/contracts/zenith-lists?fresh=1'),
+    onSuccess: (d) => { qc.setQueryData(['contracts', 'zenith-lists'], d); toast(d.slaSource === 'zenith' ? { tone: 'success', message: 'Tipos de SLA atualizados a partir do Zenith' } : { tone: 'error', message: 'Não foi possível consultar o Zenith: confira a integração em Configurações → Integrações' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  if (!q.data) return <div className="card"><LoadingRows /></div>;
   return (
     <section className="card p-5" aria-label="Cadastro Zenith">
       <h2 className="text-lg font-bold text-ink">Cadastro Zenith</h2>
-      <p className="mb-4 max-w-3xl text-sm text-muted">Tipos de SLA com os mesmos nomes do Zenith, um por linha. A empresa detentora do contrato é a filial da oportunidade (Configurações → Filiais).</p>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <FormField label="Tipos de SLA" htmlFor="zl-s" hint="Lista fechada no contrato. Mantenha “Nenhum SLA definido”."><Textarea id="zl-s" rows={5} value={v.slaTypes} onChange={(e) => setV({ ...v, slaTypes: e.target.value })} /></FormField>
-      </div>
-      <div className="mt-3 flex justify-end"><Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar listas</Button></div>
+      <p className="mb-3 max-w-3xl text-sm text-muted">Os tipos de SLA do contrato vêm do Zenith; para mudar a lista, altere lá. A empresa detentora do contrato é a filial da oportunidade (Configurações → Filiais).</p>
+      <p className="text-sm font-semibold text-ink">Tipos de SLA {q.data.slaSource === 'zenith' ? 'no Zenith' : '(lista padrão: o Zenith não respondeu)'}</p>
+      <ul className="mt-1 list-disc pl-5 text-sm text-ink">{q.data.slaTypes.map((t) => <li key={t.value}>{t.label} <span className="text-xs text-muted">({t.value})</span></li>)}</ul>
+      <div className="mt-3 flex justify-end"><Button loading={reload.isPending} onClick={() => reload.mutate()}>Atualizar do Zenith</Button></div>
     </section>
   );
 }
+type ZenithListsData = { holders: string[]; slaTypes: { value: string; label: string }[]; slaSource: 'zenith' | 'padrao' };
 
 /**
  * Parametrização da comunicação: para cada tipo de alerta e notificação, os canais que a ferramenta usa

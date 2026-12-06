@@ -8,14 +8,19 @@ const ok = <R extends { statusCode: number; body: string }>(r: R, code = 200) =>
 beforeAll(async () => { ctx = await makeApp(); [carlos, lucas] = (await Promise.all(['carlos', 'lucas'].map((n) => login(ctx.app, `${n}@yepnet.test`)))) as [Client, Client]; });
 afterAll(async () => { await ctx.close(); });
 
-const zenith = { modality: 'convencional', holderCompany: 'Empresa Detentora Fictícia', alias: 'Enlaces corporativos', managedNetwork: false, publicIp: true, unlimitedBalance: false, cdiUnits: 2, cdmUnits: 1, slaType: 'SLA Fictício', techContact: { name: 'Técnico Fictício', email: 'tec@exemplo.test', phone: null }, adminContact: { name: 'Administrativo Fictício', email: null, phone: '79 90000-0000' } };
+const zenith = { modality: 'convencional', holderCompany: 'Empresa Detentora Fictícia', alias: 'Enlaces corporativos', managedNetwork: false, publicIp: true, unlimitedBalance: false, cdiUnits: 2, cdmUnits: 1, slaType: 'TEMPO', slaHours: { unico: 4 }, techContact: { name: 'Técnico Fictício', email: 'tec@exemplo.test', phone: null }, adminContact: { name: 'Administrativo Fictício', email: null, phone: '79 90000-0000' } };
 
 describe('Zenith', () => {
-  it('listas: só a administração altera; padrão traz "Nenhum SLA definido"', async () => {
-    expect((await lucas.get('/contracts/zenith-lists')).json().slaTypes).toContain('Nenhum SLA definido');
-    expect((await lucas.put('/admin/contract-settings/zenith', { holders: ['X'], slaTypes: ['Y'] })).statusCode).toBe(403);
-    ok(await carlos.put('/admin/contract-settings/zenith', { holders: ['Empresa Detentora Fictícia'], slaTypes: ['Nenhum SLA definido', 'SLA Fictício'] }));
-    expect((await lucas.get('/contracts/zenith-lists')).json()).toEqual({ holders: ['Empresa Detentora Fictícia'], slaTypes: ['Nenhum SLA definido', 'SLA Fictício'] });
+  it('listas: tipos de SLA vêm do Zenith (padrão quando ele não responde); só a administração altera as empresas', async () => {
+    const l = (await lucas.get('/contracts/zenith-lists')).json();
+    expect(l.slaSource).toBe('padrao'); // integração desligada nos testes
+    expect(l.slaTypes.map((t: { value: string }) => t.value)).toEqual(['NENHUM', 'REGIAO', 'TEMPO', 'CRITICIDADE']);
+    expect((await lucas.put('/admin/contract-settings/zenith', { holders: ['X'] })).statusCode).toBe(403);
+    // slaTypes enviados por clientes antigos são ignorados
+    ok(await carlos.put('/admin/contract-settings/zenith', { holders: ['Empresa Detentora Fictícia'], slaTypes: ['SLA Fictício'] }));
+    const after = (await lucas.get('/contracts/zenith-lists')).json();
+    expect(after.holders).toEqual(['Empresa Detentora Fictícia']);
+    expect(after.slaTypes.map((t: { value: string }) => t.value)).not.toContain('SLA Fictício');
     // não apaga os outros parâmetros de contratos
     expect((await carlos.get('/admin/contract-settings')).json().renewalAlertDays).toBeGreaterThan(0);
   });

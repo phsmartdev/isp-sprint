@@ -65,7 +65,7 @@ describe('Zenith · envio pela API', () => {
     id = ok(await carlos.post('/contracts', { opportunityId: won, billingType: 'recorrente', commercialOwnerId: lucas.me.user.id, version }), 201).json().id;
     const m = ok(await carlos.get(`/contracts/${id}/zenith`)).json();
     expect(m).toMatchObject({ ready: true, sending: 'desligado', link: null });
-    expect(m.notSent.join(' ')).toContain('Contatos');
+    expect(m.notSent).toEqual([]); // tipo, metas e contatos agora vão ao Zenith
     // sem integração configurada: o envio explica o que falta
     expect((await carlos.post(`/contracts/${id}/zenith/send`)).statusCode).toBe(422);
   });
@@ -76,6 +76,9 @@ describe('Zenith · envio pela API', () => {
     ok(await carlos.put('/admin/integrations/zenith', { enabled: true, config: { baseUrl: zen.url, username: ZENITH_CREDS.username }, secrets: { password: ZENITH_CREDS.password } }));
     expect(ok(await carlos.post('/admin/integrations/zenith/test')).json()).toMatchObject({ ok: true, message: expect.stringContaining('BKT Soluções') });
     expect((await lucas.post('/admin/integrations/zenith/test')).statusCode).toBe(403);
+    // com a integração ligada, os tipos de SLA do contrato vêm do Zenith
+    const l = ok(await lucas.get('/contracts/zenith-lists?fresh=1')).json();
+    expect(l).toMatchObject({ slaSource: 'zenith', slaTypes: [{ value: 'NENHUM', label: 'Nenhum SLA' }, { value: 'REGIAO', label: 'Por Região' }, { value: 'TEMPO', label: 'Tempo Único' }, { value: 'CRITICIDADE', label: 'Por Criticidade' }] });
   });
 
   it('primeiro envio cria cliente e contrato; o segundo só atualiza (sem duplicar)', async () => {
