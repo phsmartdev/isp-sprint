@@ -15,6 +15,7 @@ import { useAuth } from '../../auth/AuthProvider';
 import { Button, FormField, Input, Select, Textarea } from '../../components/ui/primitives';
 import { Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from '../contracts/shared';
+import { GlpiTicketsPanel } from '../GlpiTickets';
 
 export type SupportItem = {
   id: string; title: string; description: string | null; dueOn: string | null; status: SupportStatus;
@@ -211,6 +212,11 @@ export function SupportPage() {
           {sec('Você já apoiou', d.helped, 'Os apoios confirmados aparecem aqui.')}
         </div>
       )}
+      <div className="mt-8 border-t border-line pt-6">
+        <GlpiTicketsPanel origin={{ kind: 'interno' }} listQuery="internal=true"
+          intro="Chamados internos que você abriu no GLPI (para a própria empresa: TI, infraestrutura, financeiro). Sem entidade de cliente."
+          empty="Precisa do suporte interno? Abra um chamado no GLPI daqui, com anexos." />
+      </div>
       <SupportRequestModal open={asking} onClose={() => setAsking(false)} />
     </div>
   );

@@ -664,3 +664,39 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
     - O mesmo nome reaproveita o campo existente. O destino já fica ligado.
   - O modo avançado (`MappingEditor`) continua disponível para composições, condições e transformações.
   - A validação roda sozinha ao chegar na etapa e de novo após qualquer mudança no mapeamento.
+
+## ADR-102 — GLPI: chamado interno, de conta e de pagamento pelo orçamento (com modelo), e anexos (06/12/2026)
+- **Contexto:** anotações do Paulo.
+  - Abrir chamado de pagamento a partir do orçamento lançado, com modelo de chamado.
+  - Atendimentos/chamados da conta precisam ser IXC e GLPI.
+  - Chamado para a própria BK (interno): sem entidade definida, o chamado é interno.
+  - Incluir anexos.
+- **Decisão:**
+  - **Migração 0213, chamados de qualquer origem:**
+    - `glpi_tickets.opportunity_id` passa a aceitar vazio.
+    - Novos campos `contact_id`, `origin` (oportunidade, conta, orcamento, interno), `budget_line_id`, `budget_payable_id`, `template_id` e `internal`.
+    - Chamados antigos ganham a conta da oportunidade.
+    - Novas tabelas `glpi_ticket_templates` e `glpi_ticket_attachments`.
+  - **Interno:** abrir sem entidade (`entityId` nulo) usa a entidade da própria empresa, configurada na integração (`internalEntityId`, padrão 0, a raiz).
+  - **Rotas:**
+    - `POST /glpi-tickets` abre de qualquer origem, com a mesma visibilidade da origem (oportunidade, conta, centro de custo do orçamento). Interno: quem abriu ou a gestão.
+    - `GET /glpi-tickets?contactId|budgetLineId|internal`.
+    - `GET /glpi/context` devolve as variáveis do modelo, a entidade já usada e os documentos do lançamento.
+    - Acompanhamento, aprovação e releitura valem para qualquer origem.
+    - Busca de entidade, categoria e grupo liberada a todo usuário autenticado.
+  - **Modelos de chamado:**
+    - Configurações → Integrações → GLPI.
+    - Campos: título e descrição com `{{variáveis}}` (`renderGlpiTemplate`), categoria, grupo, tipo, urgência e para quem (interno, cliente, escolher).
+    - "Pagamento de orçamento" é criado sozinho. Variável sem dado vira "—" e a tela avisa quais faltaram.
+  - **Orçamento → lançamento → Financeiro:**
+    - "Abrir chamado de pagamento" escolhe o título (conta a pagar).
+    - Preenche fornecedor, documento, valor, vencimento, NF, parcela, competência, centro de custo e conta.
+    - Marca os documentos do lançamento (NF, pedido, comprovante) para anexar e registra `chamado_pagamento` no histórico do lançamento.
+  - **Conta → Atendimento/OS:** atendimentos e OS do IXC, mais os chamados do GLPI da conta (os abertos na conta e os das oportunidades dela).
+  - **Pedidos de apoio:** "Chamados internos" que a pessoa abriu.
+  - **Anexos:**
+    - A API v2 do GLPI 11 não tem envio de arquivo. Eles vão pela API REST v1 (`initSession` por login e senha, `changeActiveEntities`, `POST /Document` multipart com `itemtype=Ticket` e `items_id`, `killSession`). O App-Token é opcional na integração.
+    - Até 10 arquivos de 10 MB.
+    - O chamado é aberto mesmo se um anexo falhar; o erro fica registrado no anexo e aparece na tela.
+  - A tarefa de SLA de 48h e o retorno da solução valem para todas as origens. Fora de oportunidade, quem abriu recebe "Conferir a solução" ou "Dar retorno ao cliente".
+- **Pendência:** validar com o GLPI real. Os anexos exigem habilitar a API REST e o login com credenciais.

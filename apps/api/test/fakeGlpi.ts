@@ -43,7 +43,8 @@ const filterBy = <T extends { name: string }>(list: T[], filter: string | null) 
 export async function startFakeGlpi(port = 0): Promise<FakeGlpi> {
   const tickets = new Map<number, Ticket>();
   const tokens = new Set<string>();
-  let seq = 100, itemSeq = 500, failNext: number | null = null, recursion = true;
+  const v1Sessions = new Map<string, number>();
+  let seq = 100 + Math.floor(Math.random() * 900_000), itemSeq = 500, failNext: number | null = null, recursion = true;
 
   async function sendHook(item: Record<string, unknown>, hook: { url: string; secret: string; badSignature?: boolean }) {
     const payload = JSON.stringify({ event: 'new', item }, null, 4);
@@ -73,6 +74,30 @@ export async function startFakeGlpi(port = 0): Promise<FakeGlpi> {
         const tk = randomBytes(12).toString('hex');
         tokens.add(tk);
         return json(res, 200, { token_type: 'Bearer', expires_in: 3600, access_token: tk, refresh_token: 'r' });
+      }
+      // API REST v1 (só anexos): sessão por login e senha, entidade ativa, upload multipart ligado ao chamado
+      if (p.startsWith('/apirest.php/')) {
+        const ep = p.slice('/apirest.php'.length);
+        if (ep === '/initSession') {
+          const [us, pw] = Buffer.from((req.headers.authorization ?? '').replace(/^Basic /, ''), 'base64').toString().split(':');
+          if (us !== GLPI_CREDS.username || pw !== GLPI_CREDS.password) return json(res, 401, ['ERROR_GLPI_LOGIN', 'Login ou senha incorretos']);
+          const st = randomBytes(8).toString('hex'); v1Sessions.set(st, 0);
+          return json(res, 200, { session_token: st });
+        }
+        const st = String(req.headers['session-token'] ?? '');
+        if (!v1Sessions.has(st)) return json(res, 401, ['ERROR_SESSION_TOKEN_INVALID', 'Sessão inválida']);
+        if (ep === '/changeActiveEntities') { v1Sessions.set(st, Number(JSON.parse(raw).entities_id)); return json(res, 200, true); }
+        if (ep === '/killSession') { v1Sessions.delete(st); return json(res, 200, true); }
+        if (ep === '/Document' && req.method === 'POST') {
+          const man = JSON.parse(raw.match(/name="uploadManifest"\r\n\r\n([^\r]*)/)?.[1] ?? '{}').input ?? {};
+          const fn = raw.match(/filename="([^"]+)"/)?.[1];
+          const t = tickets.get(Number(man.items_id));
+          if (!t || !fn || t.entity !== v1Sessions.get(st)) return json(res, 400, ['ERROR_GLPI_ADD', 'Documento não pôde ser ligado ao chamado']);
+          const id = ++itemSeq;
+          t.timeline.push({ type: 'Document', item: { id, name: man.name, filename: fn, date: now() } });
+          return json(res, 201, { id, message: 'Document move succeeded.' });
+        }
+        return json(res, 404, ['ERROR_RESOURCE_NOT_FOUND_NOR_COMMONDBTM', '']);
       }
       if (!p.startsWith('/api.php/')) return json(res, 404, { status: 'ERROR_ROUTE_NOT_FOUND' });
       const auth = (req.headers.authorization ?? '').replace(/^Bearer /, '');

@@ -5207,8 +5207,18 @@ export const glpiTickets = pgTable(
   {
     id: id(),
     tenantId: tenantId(),
-    opportunityId: uuid('opportunity_id').notNull().references(() => opportunities.id),
+    /** negociação de onde o chamado saiu (chamado de conta, de orçamento ou interno não tem) */
+    opportunityId: uuid('opportunity_id').references(() => opportunities.id),
     customerId: uuid('customer_id').references(() => customers.id),
+    /** conta do RevOps a que o chamado pertence (aba Atendimento/OS da conta) */
+    contactId: uuid('contact_id').references(() => contacts.id),
+    /** de onde foi aberto: oportunidade, conta, orcamento (pagamento) ou interno */
+    origin: text('origin').notNull().default('oportunidade'),
+    budgetLineId: uuid('budget_line_id').references(() => budgetLines.id),
+    budgetPayableId: uuid('budget_payable_id').references(() => budgetPayables.id),
+    templateId: uuid('template_id'),
+    /** aberto para a própria empresa (entidade interna), sem entidade de cliente */
+    internal: boolean('internal').notNull().default(false),
     glpiId: integer('glpi_id').notNull(),
     entityId: integer('entity_id').notNull(),
     entityName: text('entity_name'),
@@ -5235,8 +5245,54 @@ export const glpiTickets = pgTable(
   (t) => ({
     uq: uniqueIndex('glpi_tickets_uq').on(t.tenantId, t.glpiId),
     opp: index('glpi_tickets_opp_idx').on(t.opportunityId),
+    contactIdx: index('glpi_tickets_contact_idx').on(t.tenantId, t.contactId),
+    budgetIdx: index('glpi_tickets_budget_idx').on(t.tenantId, t.budgetLineId),
+    originCk: check('glpi_tickets_origin_ck', inList('origin', ['oportunidade', 'conta', 'orcamento', 'interno'])),
   }),
 );
+
+/** Modelos de chamado do GLPI (ex.: "Pagamento de orçamento"): título e descrição com {{variáveis}}, categoria, grupo e entidade. */
+export const glpiTicketTemplates = pgTable('glpi_ticket_templates', {
+  id: id(),
+  tenantId: tenantId(),
+  name: text('name').notNull(),
+  /** para que serve: pagamento (orçamento), geral (qualquer origem) */
+  purpose: text('purpose').notNull().default('geral'),
+  title: text('title').notNull(),
+  content: text('content').notNull(),
+  categoryId: integer('category_id'),
+  categoryName: text('category_name'),
+  groupId: integer('group_id'),
+  groupName: text('group_name'),
+  type: integer('type').notNull().default(2),
+  urgency: integer('urgency').notNull().default(3),
+  /** interno = entidade da própria empresa; cliente = entidade do cliente; escolher = a pessoa escolhe */
+  entityMode: text('entity_mode').notNull().default('interno'),
+  active: boolean('active').notNull().default(true),
+  createdBy: uuid('created_by').references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => ({
+  idx: index('glpi_ticket_templates_idx').on(t.tenantId, t.purpose),
+  purposeCk: check('glpi_ticket_templates_purpose_ck', inList('purpose', ['pagamento', 'geral'])),
+  entityCk: check('glpi_ticket_templates_entity_ck', inList('entity_mode', ['interno', 'cliente', 'escolher'])),
+}));
+
+/** Anexos enviados ao GLPI com o chamado (o arquivo vai para o GLPI; aqui fica o registro e o resultado do envio). */
+export const glpiTicketAttachments = pgTable('glpi_ticket_attachments', {
+  id: id(),
+  tenantId: tenantId(),
+  ticketId: uuid('ticket_id').notNull().references(() => glpiTickets.id),
+  name: text('name').notNull(),
+  mime: text('mime').notNull(),
+  size: integer('size').notNull(),
+  /** documento do orçamento que foi anexado (quando veio de lá) */
+  budgetDocumentId: uuid('budget_document_id'),
+  glpiDocumentId: integer('glpi_document_id'),
+  error: text('error'),
+  createdBy: uuid('created_by').references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => ({ idx: index('glpi_ticket_attachments_idx').on(t.ticketId) }));
 
 /** Retornos do chamado (acompanhamentos, tarefas, solução, documentos, mudanças de situação). Append-only. */
 export const glpiTicketEvents = pgTable(

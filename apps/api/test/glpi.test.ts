@@ -25,7 +25,12 @@ beforeAll(async () => {
   glpi = await startFakeGlpi();
   [carlos, lucas, rafael] = (await Promise.all(['carlos', 'lucas', 'rafael'].map((n) => login(ctx.app, `${n}@yepnet.test`)))) as [Client, Client, Client];
   const list = ok(await lucas.get('/opportunities?scope=minhas&pageSize=5')).json();
-  oppId = (list.items.find((o: { customerId: string | null }) => o.customerId) ?? list.items[0]).id;
+  void list;
+  {
+    // base nova (sem oportunidades do Lucas): cria uma para o teste
+    const plan = (await carlos.get('/meta/lookups')).json().plans[0];
+    oppId = ok(await lucas.post('/opportunities', { newContact: { name: `Prefeitura GLPI ${Date.now().toString(36)}`, segment: 'governamental' }, planId: plan.id, cableMeters: 50, saleType: 'ativa' }), 201).json().id;
+  }
 });
 afterAll(async () => { await ctx.db.execute(sql`update integrations set enabled = false where kind = 'glpi'`); await glpi.close(); await ctx.close(); });
 
@@ -37,7 +42,7 @@ describe('GLPI', () => {
     ok(await carlos.put('/admin/integrations/glpi', { enabled: true, config: { baseUrl: glpi.url, clientId: GLPI_CREDS.clientId, username: GLPI_CREDS.username }, secrets: { clientSecret: GLPI_CREDS.clientSecret } }));
     expect(ok(await carlos.post('/admin/integrations/glpi/test')).json()).toMatchObject({ ok: true, message: expect.stringMatching(/3 entidade/) });
     const adm = ok(await carlos.get('/admin/integrations')).json().items.find((i: { kind: string }) => i.kind === 'glpi');
-    expect(adm.secretsSet).toEqual({ clientSecret: true, password: true, webhookSecret: true });
+    expect(adm.secretsSet).toEqual({ clientSecret: true, password: true, webhookSecret: true, appToken: false });
     expect(JSON.stringify(adm)).not.toContain(GLPI_CREDS.password);
     hookToken = adm.webhookUrl.split('/').pop();
     expect(ok(await lucas.get('/glpi/status')).json()).toMatchObject({ ready: true });

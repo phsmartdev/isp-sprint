@@ -1492,6 +1492,13 @@
       "when": 1796529328418,
       "tag": "0212_wa_aviso_abertura",
       "breakpoints": true
+    },
+    {
+      "idx": 213,
+      "version": "7",
+      "when": 1796576144429,
+      "tag": "0213_glpi_chamados_internos_anexos",
+      "breakpoints": true
     }
   ]
 }
