@@ -38,6 +38,8 @@ export const WA_EVENT_INFO: Record<WaEvent, { label: string; desc: string; hasDe
     vars: [
       { key: 'chamado.numero', label: 'Número do chamado', sample: '48213' },
       { key: 'chamado.titulo', label: 'Título do chamado', sample: 'Lentidão no link da unidade Centro' },
+      { key: 'chamado.detalhes', label: 'Descrição do chamado (até 1000 caracteres)', sample: 'Desde ontem o link da unidade Centro está lento.\nCircuito: 123' },
+      { key: 'chamado.aberto_por', label: 'Quem abriu o chamado', sample: 'Maria Souza' },
       { key: 'cliente.nome', label: 'Cliente (entidade)', sample: 'Prefeitura de Exemplo' },
       { key: 'grupo.nome', label: 'Grupo atribuído', sample: 'Comercial Corporativo' },
       { key: 'responsavel.nome', label: 'Responsável no GLPI', sample: 'Carlos Souza' },

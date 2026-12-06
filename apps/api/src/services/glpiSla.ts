@@ -11,7 +11,7 @@
  */
 import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import {
-  ALERT_STAGE_LABELS, DEFAULT_SLA_SETTINGS, dueText, glpiContentText, glpiStatusLabel, isOpenStatus, localParts, slaDueAlerts, ticketDue, ticketSituation,
+  ALERT_STAGE_LABELS, DEFAULT_SLA_SETTINGS, GLPI_WA_DETAILS_MAX, dueText, glpiContentText, glpiWaDetails, glpiStatusLabel, isOpenStatus, localParts, slaDueAlerts, ticketDue, ticketSituation,
   type AlertStage, type SlaSettings,
 } from '@isp/domain';
 import type { Config } from '../config';
@@ -233,12 +233,12 @@ const fmtWhen = (d: Date | null, tz: string) => (d ? new Intl.DateTimeFormat('pt
 const STAGE_COLOR: Record<AlertStage, string> = { chegou: '#2F5986', sem_dono: '#C62828', vence: '#B7791F', venceu: '#C62828', escalado: '#2D3339' };
 
 /** Até quantos caracteres da descrição vão no WhatsApp do chamado novo (o resto fica no link do GLPI). */
-export const WA_DETAILS_MAX = 1000;
+export const WA_DETAILS_MAX = GLPI_WA_DETAILS_MAX;
 /** Bloco "Detalhes" do WhatsApp: quem abriu e a descrição do chamado, cortada em WA_DETAILS_MAX. */
 export function waDetails(content: string | null | undefined, requester?: string | null) {
   const t = (content ?? '').trim();
   if (!t && !requester) return '';
-  const body = t.length > WA_DETAILS_MAX ? `${t.slice(0, WA_DETAILS_MAX - 1).trimEnd()}… _(continua no GLPI)_` : t;
+  const body = glpiWaDetails(t);
   return `\n\n*Detalhes*${requester ? `\nAberto por: ${requester}` : ''}${body ? `\n${body}` : ''}`;
 }
 

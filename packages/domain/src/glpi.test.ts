@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { glpiTicketHeader, glpiBody, glpiOpen, glpiValidationError, pendingValidations, glpiStatusLabel, glpiTicketErrors, glpiTicketUrl, glpiContentText, htmlToText, parseTimeline, textToHtml, webhookTicketId } from './glpi';
+import { glpiTicketHeader, glpiBody, glpiOpen, glpiValidationError, pendingValidations, glpiStatusLabel, glpiTicketErrors, glpiTicketUrl, glpiContentText, glpiWaDetails, htmlToText, parseTimeline, textToHtml, webhookTicketId } from './glpi';
 
 describe('GLPI', () => {
   it('valida o chamado antes de enviar', () => {
@@ -66,5 +66,17 @@ describe('descrição do chamado em texto (aviso de chamado novo)', () => {
     const cut = glpiContentText(`<p>${'y'.repeat(50)}</p>`, 20);
     expect(cut).toHaveLength(20);
     expect(cut.endsWith('…')).toBe(true);
+  });
+});
+
+describe('descrição do chamado nos modelos de WhatsApp', () => {
+  it('variáveis {{chamado.detalhes}} e {{chamado.aberto_por}} existem e a descrição longa é cortada', async () => {
+    const { unknownWaVars, renderWa } = await import('./waEscalation');
+    expect(unknownWaVars('glpi_chamado', 'Assunto: {{chamado.titulo}}\n{{chamado.detalhes}}\nAberto por {{chamado.aberto_por}}')).toEqual([]);
+    expect(renderWa('*Detalhes*\n{{chamado.detalhes}}', { 'chamado.detalhes': glpiWaDetails('Link lento') })).toBe('*Detalhes*\nLink lento');
+    const cut = glpiWaDetails('z'.repeat(1500));
+    expect(cut.endsWith('… _(continua no GLPI)_')).toBe(true);
+    expect(cut.startsWith('z'.repeat(999))).toBe(true);
+    expect(glpiWaDetails(null)).toBe('');
   });
 });
