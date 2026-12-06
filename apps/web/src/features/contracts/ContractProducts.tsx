@@ -10,7 +10,7 @@ import { useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { CONTRACT_ITEM_KINDS, CONTRACT_ITEM_KIND_LABELS, itemKindOf, type ContractItemKind } from '@isp/domain';
-import { ClipboardPaste, FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
+import { ClipboardPaste, FileSpreadsheet, Pencil, Plus, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { fmtBRL } from '../../lib/format';
 import { Button, Input, Notice, Select, Textarea } from '../../components/ui/primitives';
@@ -33,6 +33,7 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [ask, setAsk] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
   // importação preparada pela IA (MCP): abre a mesma conferência, com as linhas dela
   const drafts = useImportDrafts(contractId, canEdit);
   const itemDrafts = (drafts.data?.drafts ?? []).filter((x) => x.target === 'itens_contrato');
@@ -111,6 +112,7 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
         {withCommitments && <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5" checked={withLines} onChange={(e) => setWithLines(e.target.checked)} /><span>Excluir também do Controle de Empenhos (itens sem medição saem com as quantidades nas NEs)</span></label>}
       </ConfirmDialog>
       {canEdit && <DraftBanner contractId={contractId} drafts={itemDrafts} onOpen={setDraft} />}
+      {editing != null && items[editing] && <EditProductModal contractId={contractId} index={editing} item={items[editing]!} line={rows[editing]?.l} withCommitments={withCommitments} onClose={() => setEditing(null)} />}
       {(adding || draft) && <AddProductsModal contractId={contractId} items={items} d={d} draft={draft} onClose={() => { setAdding(false); setDraft(null); }} />}
       {!items.length ? <p className="text-sm text-muted">Nenhum item.{canEdit ? ' Use “Inserir itens” para digitar, colar do Excel ou importar a planilha de itens do contrato.' : ''}</p> : (
         <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm">
@@ -118,6 +120,7 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
             {canEdit && <th className="w-8 px-3 py-2"><input type="checkbox" aria-label="Selecionar todos os produtos visíveis" checked={shown.length > 0 && shown.every((r) => sel.has(r.k))} onChange={(e) => setSel(e.target.checked ? new Set([...sel, ...shown.map((r) => r.k)]) : new Set([...sel].filter((k) => !shown.some((r) => r.k === k))))} /></th>}
             <th className="w-14 px-2 py-2 font-medium">Item</th><th className="px-3 py-2 font-medium">Especificação</th><th className="px-2 py-2 font-medium">Und</th><th className="px-3 py-2 text-right font-medium">Qtd.</th><th className="px-3 py-2 text-right font-medium">Unitário</th><th className="px-3 py-2 text-right font-medium">Total</th>
             {hasNe && <><th className="px-3 py-2 text-right font-medium">Empenhado {year}</th><th className="px-3 py-2 text-right font-medium">Falta empenhar</th><th className="px-3 py-2 font-medium">Notas de empenho</th></>}
+            {canEdit && <th className="w-8 px-1 py-2"><span className="sr-only">Editar</span></th>}
           </tr></thead>
           <tbody>{page.map(({ k, it, l, nes, q4, v4, left4, leftV4, totalCents: t }) => (
             <tr key={k} className={clsx('border-t border-line align-top', sel.has(k) && 'bg-primary-soft')}>
@@ -133,6 +136,7 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
                 <td className={clsx('num px-3 py-2 text-right', left4 > 0 ? 'text-[#C2610C]' : 'text-muted')}>{left4 > 0 ? <>{fmtBRL(Math.round(leftV4 / 100))}<span className="block text-2xs">{qty(left4)} {l.unit}</span></> : 'Empenhado'}</td>
                 <td className="px-3 py-2 text-xs">{nes.length ? nes.map(({ c, q4: nq }) => <span key={c.id} className="block whitespace-nowrap"><b>{c.number}</b> · {c.fiscalYear}{c.carriedToYear ? `→${c.carriedToYear}` : ''} · {qty(nq)}</span>) : <span className="text-muted">—</span>}</td>
               </>)}
+              {canEdit && <td className="px-1 py-1.5"><button type="button" className="rounded p-1 text-muted hover:bg-surface-2 hover:text-primary" aria-label={`Editar ${it.description}`} title="Editar produto" onClick={() => setEditing(k)}><Pencil className="h-4 w-4" /></button></td>}
             </tr>
           ))}</tbody>
         </table></div>
@@ -140,6 +144,45 @@ export function ContractProducts({ contractId, items, withCommitments, onOpenCon
       {shown.length > page.length && <div className="mt-2 flex gap-2"><Button size="sm" variant="ghost" onClick={() => setLimit((x) => x + PAGE)}>Mostrar mais {Math.min(PAGE, shown.length - page.length)}</Button><Button size="sm" variant="ghost" onClick={() => setLimit(shown.length)}>Mostrar todos ({shown.length})</Button></div>}
       {hasNe && onOpenControl && <button type="button" className="mt-2 text-xs font-semibold text-primary hover:underline" onClick={onOpenControl}>Lançar ou reforçar empenho no Controle de Empenhos</button>}
     </div>
+  );
+}
+
+/**
+ * Editar um produto do contrato: gera uma versão nova do cadastro e o item do Controle de Empenhos (mesma especificação)
+ * acompanha: especificação, unidade, item/ARP, tipo, quantidade e valor. Com medição, quantidade e valor só por aditivo;
+ * a quantidade não fica abaixo do que já foi empenhado no exercício (o servidor confere).
+ */
+function EditProductModal({ contractId, index, item, line, withCommitments, onClose }: { contractId: string; index: number; item: Item; line?: Line; withCommitments: boolean; onClose: () => void }) {
+  const toast = useToast();
+  const refresh = useRefresh(contractId);
+  const [v, setV] = useState({ itemNumber: item.itemNumber ?? line?.itemNumber ?? '', arp: item.arpItemNumber ?? line?.arpItemNumber ?? '', description: item.description, unit: item.unit ?? line?.unit ?? '', kind: itemKindOf(item), qty: br(item.qty), price: br(item.unitCents / 100), reason: '' });
+  const set = (p: Partial<typeof v>) => setV((x) => ({ ...x, ...p }));
+  const q = parseNum(v.qty) ?? 0;
+  const p = parseNum(v.price);
+  const ok = v.description.trim().length >= 2 && q > 0 && p != null && p >= 0;
+  const save = useMutation({
+    mutationFn: () => api<{ lineChanges: string[] }>(`/contracts/${contractId}/products/${index}`, { method: 'PATCH', body: { expected: item.description, description: v.description.trim(), kind: v.kind, qty: q, unitCents: Math.round(p! * 100), itemNumber: v.itemNumber.trim() || null, arpItemNumber: v.arp.trim() || null, unit: v.unit.trim() || null, ...(v.reason.trim() ? { reason: v.reason.trim() } : {}) } }),
+    onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `Produto atualizado${r.lineChanges.length ? ' e Controle de Empenhos ajustado' : ''}` }); onClose(); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  const ci = 'h-9';
+  return (
+    <Modal open onClose={onClose} size="lg" title="Editar produto ou serviço"
+      footer={<><span className="mr-auto text-sm">Total <b className="num">{fmtBRL(Math.round(q * (p ?? 0) * 100))}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!ok} loading={save.isPending} onClick={() => save.mutate()}>Salvar</Button></>}>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <label className="text-xs text-muted">Item<Input aria-label="Item" className={ci} value={v.itemNumber} onChange={(e) => set({ itemNumber: e.target.value })} /></label>
+        <label className="text-xs text-muted">ARP<Input aria-label="ARP" className={ci} value={v.arp} onChange={(e) => set({ arp: e.target.value })} /></label>
+        <label className="text-xs text-muted">Und<Input aria-label="Unidade" className={ci} value={v.unit} onChange={(e) => set({ unit: e.target.value })} placeholder="UN" /></label>
+        <label className="text-xs text-muted">Tipo<Select aria-label="Tipo" className={ci} value={v.kind} onChange={(e) => set({ kind: e.target.value as ContractItemKind })}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select></label>
+        <label className="col-span-2 text-xs text-muted sm:col-span-4">Especificação<Textarea aria-label="Especificação" rows={3} value={v.description} onChange={(e) => set({ description: e.target.value })} /></label>
+        <label className="col-span-1 text-xs text-muted sm:col-span-2">{v.kind === 'recorrente' ? 'Quantidade mensal' : 'Quantidade contratada'}<Input aria-label="Quantidade" inputMode="decimal" className={clsx(ci, 'num text-right', !q && 'border-danger')} value={v.qty} onChange={(e) => set({ qty: e.target.value })} /></label>
+        <label className="col-span-1 text-xs text-muted sm:col-span-2">{v.kind === 'recorrente' ? 'Valor mensal (R$)' : 'Valor unitário (R$)'}<Input aria-label="Valor unitário" inputMode="decimal" className={clsx(ci, 'num text-right', p == null && 'border-danger')} value={v.price} onChange={(e) => set({ price: e.target.value })} /></label>
+        <label className="col-span-2 text-xs text-muted sm:col-span-4">Motivo (vai no histórico de versões)<Input aria-label="Motivo" className={ci} value={v.reason} onChange={(e) => set({ reason: e.target.value })} placeholder="Ex.: correção da especificação conforme ARP" /></label>
+      </div>
+      {withCommitments && (line
+        ? <p className="mt-3 text-xs text-muted">O item {line.itemNumber} do Controle de Empenhos acompanha a mudança. As NEs já lançadas mantêm o preço da emissão. Se o item já tiver medição, quantidade e valor mudam só por aditivo ou reajuste.</p>
+        : <p className="mt-3 text-xs text-[#C2610C]">Este produto ainda não está no Controle de Empenhos: ao salvar, ele entra lá com os dados acima.</p>)}
+    </Modal>
   );
 }
 

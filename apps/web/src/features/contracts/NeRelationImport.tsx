@@ -115,6 +115,11 @@ export function RelationImportModal({ d, contractId, rows, onClose, onDone }: { 
   const [defaultDate, setDefaultDate] = useState(d.today);
   const [sourceId, setSourceId] = useState('');
   const [consumption, setConsumption] = useState(true);
+  // a relação pode vir com todas as notas do cliente: só as marcadas (e as linhas marcadas) são lançadas como empenho do período
+  const [offNe, setOffNe] = useState<Set<string>>(new Set());
+  const [offRow, setOffRow] = useState<Set<number>>(new Set());
+  const active = (r: RelRow, i: number) => !offNe.has(r.ne) && !offRow.has(i);
+  const flip = <T,>(s: Set<T>, k: T) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; };
   const productOf = (r: RelRow) => products.find((x) => x.key === prodKey(r))!;
   const lineFor = (r: RelRow): { lineId?: string; newLineKey?: string } | null => {
     const p = productOf(r);
@@ -124,7 +129,7 @@ export function RelationImportModal({ d, contractId, rows, onClose, onDone }: { 
   };
   const lineLabel = (r: RelRow) => { const t = lineFor(r); if (!t) return null; if (t.newLineKey) { const x = res[t.newLineKey]; return x?.mode === 'new' ? `novo item ${x.itemNumber}` : ''; } const l = d.lines.find((y) => y.id === t.lineId)!; return `item ${l.itemNumber}${l.arpItemNumber ? ` / ARP ${l.arpItemNumber}` : ''}`; };
   // valores conferidos de cada linha (com os ajustes)
-  const val = rows.map((r, i) => { const e = edits[i]!; const qty = parseNum(e.qty) ?? 0; const price = parseNum(e.price); const saldo = e.saldo.trim() === '' ? null : parseNum(e.saldo); return { r, i, qty, price, saldo, ok: !!lineFor(r) }; });
+  const val = rows.map((r, i) => { const e = edits[i]!; const qty = parseNum(e.qty) ?? 0; const price = parseNum(e.price); const saldo = e.saldo.trim() === '' ? null : parseNum(e.saldo); return { r, i, qty, price, saldo, on: active(r, i), ok: !!lineFor(r) && active(r, i) }; });
   const rowErr = (v: (typeof val)[number]) => !v.ok ? null : v.qty <= 0 ? 'quantidade' : v.price == null || v.price < 0 ? 'preço' : v.saldo != null && (v.saldo < 0 || v.saldo > v.qty) ? 'saldo maior que a qtd' : null;
   // mesmo item do contrato com dois preços na mesma NE não dá (o item da NE tem um preço só)
   const priceClash = nes.filter((n) => { const m = new Map<string, number>(); return val.filter((v) => v.r.ne === n.number && v.ok && v.price != null).some((v) => { const t = lineFor(v.r)!; const k = t.lineId ?? t.newLineKey!; const p = m.get(k); if (p != null && p !== v.price) return true; m.set(k, v.price!); return false; }); }).map((n) => n.number);
@@ -136,14 +141,16 @@ export function RelationImportModal({ d, contractId, rows, onClose, onDone }: { 
     for (const v of val) { const t = v.ok ? lineFor(v.r) : null; if (!t?.lineId || existing.has(v.r.ne)) continue; const ne = nes.find((n) => n.number === v.r.ne)!; const fy = fyOf(ne.number, issuedFor(ne)); const k = `${t.lineId}|${fy}`; sum.set(k, { q: (sum.get(k)?.q ?? 0) + v.qty, fy }); }
     return new Set([...sum].filter(([k, x]) => Math.round(x.q * 10_000) > leftToCommit(d, k.split('|')[0]!, x.fy)).map(([k]) => k.split('|')[0]!));
   }, [val, res, defaultDate]); // eslint-disable-line react-hooks/exhaustive-deps
-  const newLines = outside.flatMap((p) => { const x = res[p.key]; if (x?.mode !== 'new') return []; const r = p.rows[0]!; const i = rows.indexOf(r); return [{ key: p.key, itemNumber: x.itemNumber.trim(), arpItemNumber: r.arp || null, description: r.spec || `Item ${x.itemNumber}`, unit: r.unit, classification: x.classification, qty: parseNum(x.qty) ?? 0, price: parseNum(edits[i]!.price) ?? r.price ?? 0 }]; });
+  const newLines = outside.flatMap((p) => { const x = res[p.key]; if (x?.mode !== 'new' || !p.rows.some((r) => active(r, rows.indexOf(r)))) return []; const r = p.rows[0]!; const i = rows.indexOf(r); return [{ key: p.key, itemNumber: x.itemNumber.trim(), arpItemNumber: r.arp || null, description: r.spec || `Item ${x.itemNumber}`, unit: r.unit, classification: x.classification, qty: parseNum(x.qty) ?? 0, price: parseNum(edits[i]!.price) ?? r.price ?? 0 }]; });
   const newProblems = newLines.filter((l) => !l.itemNumber || l.qty <= 0 || used.has(`${l.itemNumber.toLowerCase()}|${(l.arpItemNumber ?? '').toLowerCase()}`) || l.description.length < 2);
-  const toSend = nes.filter((n) => !n.already).map((ne) => {
+  const toSend = nes.filter((n) => !n.already && !offNe.has(n.number)).map((ne) => {
     const src = ne.rows.find((r) => r.source)?.source;
     const items = val.filter((v) => v.r.ne === ne.number).flatMap((v) => { const t = lineFor(v.r); return t ? [{ ...t, qty: v.qty, code: v.r.code || null, itemNumber: v.r.item || null, saldo: v.saldo, ...(v.price != null ? { price: v.price } : {}) }] : []; });
     return { number: ne.number, issuedOn: issuedFor(ne), fiscalYear: fyOf(ne.number, issuedFor(ne)), ...(d.sources.length ? { sourceId: d.sources.find((x) => normDesc(x.name) === normDesc(src ?? ''))?.id ?? (sourceId || null) } : { source: src || null }), budgetLine: ne.rows.find((r) => r.budget)?.budget || null, notes: ne.rows.find((r) => r.notes)?.notes || 'Importada da relação de itens', items };
   }).filter((x) => x.items.length);
-  const skipped = rows.filter((r) => !lineFor(r)).length;
+  const skipped = rows.filter((r, i) => active(r, i) && !lineFor(r)).length;
+  const years = [...new Set(nes.map((n) => fyOf(n.number, issuedFor(n))))].sort();
+  const onlyYear = (y: number | null) => setOffNe(new Set(nes.filter((n) => y != null && fyOf(n.number, issuedFor(n)) !== y).map((n) => n.number)));
   const sent = val.filter((v) => v.ok && !existing.has(v.r.ne));
   const cents = (q: number, p: number | null) => Math.round(q * (p ?? 0) * 100);
   const totalC = sent.reduce((a, v) => a + cents(v.qty, v.price), 0);
@@ -160,16 +167,16 @@ export function RelationImportModal({ d, contractId, rows, onClose, onDone }: { 
   if (step === 'review') return (
     <Modal open onClose={onClose} size="xl" title="Conferir a relação de itens antes de importar"
       footer={<><span className="mr-auto text-sm">{toSend.length} NE(s) · total <b className="num">{money(totalC * 100)}</b> · saldo <b className="num">{money(saldoC * 100)}</b></span><Button onClick={() => setStep('map')}>Voltar</Button><Button variant="primary" disabled={!toSend.length || errors > 0 || newProblems.length > 0 || needSource || priceClash.length > 0} title={errors ? `${errors} linha(s) com problema` : undefined} loading={save.isPending} onClick={() => save.mutate()}>Confirmar importação</Button></>}>
-      <p className="mb-2 text-sm text-muted">Confira linha a linha como na planilha. Ajuste <b>valor unitário</b>, <b>quantidade</b> e <b>saldo</b> antes de lançar; o total é recalculado. A coluna “Item do contrato” mostra para onde cada linha vai.</p>
+      <p className="mb-2 text-sm text-muted">Desmarque as linhas que não são empenho deste período (a nota pode vir com itens que não valem agora). Confira linha a linha como na planilha. Ajuste <b>valor unitário</b>, <b>quantidade</b> e <b>saldo</b> antes de lançar; o total é recalculado. A coluna “Item do contrato” mostra para onde cada linha vai.</p>
       {priceClash.length > 0 && <div className="mb-2"><Notice tone="warning">O mesmo item do contrato aparece com preços diferentes em {priceClash.join(', ')}: deixe um preço só por item em cada NE.</Notice></div>}
       {overLines.size > 0 && <div className="mb-2"><Notice tone="warning">Linhas em laranja passam do saldo do contrato no exercício: reduza a quantidade ou ajuste o item do contrato (aditivo) antes, senão a importação é recusada.</Notice></div>}
       <div className="max-h-[60vh] overflow-auto border border-line">
         <table className="w-full min-w-[1000px] border-collapse text-xs">
           <thead className="sticky top-0 z-10 text-center">
-            <tr className="bg-surface-2 text-[11px] font-bold uppercase text-primary"><th colSpan={8} className="border border-line px-2 py-1">Relação de itens</th><th colSpan={2} className="border border-line px-2 py-1">Empenho</th><th colSpan={2} className="border border-line px-2 py-1">Saldo</th></tr>
+            <tr className="bg-surface-2 text-[11px] font-bold uppercase text-primary"><th rowSpan={2} className="w-8 border border-line px-1 py-1" title="Lançar a linha"><span className="sr-only">Lançar</span>✓</th><th colSpan={8} className="border border-line px-2 py-1">Relação de itens</th><th colSpan={2} className="border border-line px-2 py-1">Empenho</th><th colSpan={2} className="border border-line px-2 py-1">Saldo</th></tr>
             <tr className="bg-surface-2 text-muted"><th className="border border-line px-1.5 py-1">Nº do empenho</th><th className="border border-line px-1.5 py-1">Código</th><th className="border border-line px-1.5 py-1">Item SEED</th><th className="border border-line px-1.5 py-1">Item ARP</th><th className="border border-line px-1.5 py-1">Especificação</th><th className="border border-line px-1.5 py-1">Item do contrato</th><th className="border border-line px-1.5 py-1">Und</th><th className="border border-line px-1.5 py-1">Valor unitário</th><th className="border border-line px-1.5 py-1">Qtd</th><th className="border border-line px-1.5 py-1">Total</th><th className="border border-line px-1.5 py-1">Saldo</th><th className="border border-line px-1.5 py-1">Total</th></tr>
           </thead>
-          <tbody>{val.map((v) => {
+          <tbody>{val.filter((v) => !offNe.has(v.r.ne)).map((v) => {
             const e = edits[v.i]!;
             const lbl = lineLabel(v.r);
             const already = existing.has(v.r.ne);
@@ -179,7 +186,8 @@ export function RelationImportModal({ d, contractId, rows, onClose, onDone }: { 
             const over = !!ln && overLines.has(ln.id) && !already;
             const diff = ln && v.price != null && Math.round(v.price * 10_000) !== ln.price4;
             return (
-              <tr key={v.i} className={clsx(already || !v.ok ? 'text-muted line-through' : over ? 'bg-[#FFF4E5]' : err ? 'bg-danger/5' : '')}>
+              <tr key={v.i} className={clsx(already || !v.ok ? 'text-muted line-through opacity-70' : over ? 'bg-[#FFF4E5]' : err ? 'bg-danger/5' : '')}>
+                <td className="border border-line px-1 py-1 text-center"><input type="checkbox" aria-label={`Lançar linha ${v.r.row}`} disabled={already} checked={v.on && !already} onChange={() => setOffRow((s) => flip(s, v.i))} /></td>
                 <td className="border border-line px-1.5 py-1 whitespace-nowrap">{v.r.ne}</td>
                 <td className="border border-line px-1.5 py-1 whitespace-nowrap">{v.r.code}</td>
                 <td className="border border-line px-1.5 py-1 text-center">{v.r.item}</td>
@@ -195,7 +203,7 @@ export function RelationImportModal({ d, contractId, rows, onClose, onDone }: { 
               </tr>
             );
           })}</tbody>
-          <tfoot className="sticky bottom-0 bg-surface-2 font-semibold"><tr><td colSpan={8} className="border border-line px-1.5 py-1 text-right">Total ({sent.length} linha(s))</td><td className="num border border-line px-1.5 py-1 text-right">{sent.reduce((a, v) => a + v.qty, 0).toLocaleString('pt-BR')}</td><td className="num border border-line px-1.5 py-1 text-right">{money(totalC * 100)}</td><td className="border border-line" /><td className="num border border-line px-1.5 py-1 text-right">{money(saldoC * 100)}</td></tr></tfoot>
+          <tfoot className="sticky bottom-0 bg-surface-2 font-semibold"><tr><td colSpan={9} className="border border-line px-1.5 py-1 text-right">Total ({sent.length} linha(s))</td><td className="num border border-line px-1.5 py-1 text-right">{sent.reduce((a, v) => a + v.qty, 0).toLocaleString('pt-BR')}</td><td className="num border border-line px-1.5 py-1 text-right">{money(totalC * 100)}</td><td className="border border-line" /><td className="num border border-line px-1.5 py-1 text-right">{money(saldoC * 100)}</td></tr></tfoot>
         </table>
       </div>
       <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5" checked={consumption} onChange={(x) => setConsumption(x.target.checked)} /><span>Registrar o consumo já feito (<b>Qtd − Saldo</b>) como medição atestada “Consumo anterior”, para o saldo de cada NE bater com a planilha.</span></label>
@@ -248,18 +256,23 @@ export function RelationImportModal({ d, contractId, rows, onClose, onDone }: { 
       )}
       <section>
         <div className="mb-2 flex flex-wrap items-end gap-3">
-          <h3 className="mr-auto text-sm font-bold text-ink">Notas de empenho</h3>
+          <div className="mr-auto">
+            <h3 className="text-sm font-bold text-ink">Notas de empenho</h3>
+            <p className="text-xs text-muted">Marque só as que são empenho de fato para o período; as outras ficam de fora.</p>
+            {years.length > 1 && <div className="mt-1 flex flex-wrap gap-1.5">{years.map((y) => <Button key={y} size="sm" variant="ghost" onClick={() => onlyYear(y)}>Só {y}</Button>)}<Button size="sm" variant="ghost" onClick={() => onlyYear(null)}>Todas</Button></div>}
+          </div>
           <FormField label="Emissão (se a planilha não trouxer)" htmlFor="rel-date"><Input id="rel-date" type="date" className="h-8" value={defaultDate} onChange={(e) => setDefaultDate(e.target.value)} /></FormField>
           {d.sources.length > 0 && <FormField label={d.settings.allocation === 'rateio' ? 'Fonte de receita (obrigatória)' : 'Fonte de receita'} htmlFor="rel-src"><Select id="rel-src" className="h-8" value={sourceId} onChange={(e) => setSourceId(e.target.value)}><option value="">—</option>{d.sources.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></FormField>}
         </div>
         <div className="max-h-[30vh] overflow-auto border border-line">
           <table className="w-full min-w-[560px] text-sm">
-            <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="px-2 py-1.5">Nº do empenho</th><th className="px-2 py-1.5">Exercício</th><th className="px-2 py-1.5">Emissão</th><th className="px-2 py-1.5 text-right">Itens</th><th className="px-2 py-1.5 text-right">Total</th></tr></thead>
+            <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="w-8 px-2 py-1.5"><input type="checkbox" aria-label="Lançar todas as notas" checked={nes.every((n) => n.already || !offNe.has(n.number))} onChange={(e) => setOffNe(e.target.checked ? new Set() : new Set(nes.map((n) => n.number)))} /></th><th className="px-2 py-1.5">Nº do empenho</th><th className="px-2 py-1.5">Exercício</th><th className="px-2 py-1.5">Emissão</th><th className="px-2 py-1.5 text-right">Itens</th><th className="px-2 py-1.5 text-right">Total</th></tr></thead>
             <tbody>{nes.map((n) => {
-              const vs = val.filter((v) => v.r.ne === n.number && v.ok);
+              const vs = val.filter((v) => v.r.ne === n.number && !!lineFor(v.r) && !offRow.has(v.i));
               return (
-                <tr key={n.number} className={clsx('border-t border-line', n.already && 'text-muted')}>
-                  <td className="px-2 py-1.5 font-semibold">{n.number}{n.already && <Chip className="ml-1.5">já lançada · ignorada</Chip>}</td>
+                <tr key={n.number} className={clsx('border-t border-line', (n.already || offNe.has(n.number)) && 'text-muted')}>
+                  <td className="px-2 py-1.5"><input type="checkbox" aria-label={`Lançar ${n.number}`} disabled={n.already} checked={!n.already && !offNe.has(n.number)} onChange={() => setOffNe((s) => flip(s, n.number))} /></td>
+                  <td className="px-2 py-1.5 font-semibold">{n.number}{n.already ? <Chip className="ml-1.5">já lançada · ignorada</Chip> : offNe.has(n.number) ? <Chip className="ml-1.5">fora do período</Chip> : null}</td>
                   <td className="px-2 py-1.5">{fyOf(n.number, issuedFor(n))}</td>
                   <td className="px-2 py-1.5">{issuedFor(n).split('-').reverse().join('/')}</td>
                   <td className="num px-2 py-1.5 text-right">{vs.length}{vs.length < n.rows.length ? <span className="text-2xs text-[#C2610C]"> de {n.rows.length}</span> : null}</td>
