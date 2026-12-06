@@ -30,7 +30,11 @@ import { decryptSecret } from './email';
 import { integrationRow, logEvent } from './integrations';
 import { unprocessable } from '../http/errors';
 
-export type GlpiCfg = { tenantId: string; baseUrl: string; clientId: string; clientSecret: string; username: string; password: string; webhookSecret: string | null };
+export type GlpiCfg = { tenantId: string; baseUrl: string; clientId: string; clientSecret: string; username: string; password: string; webhookSecret: string | null;
+  /** entidade da própria empresa no GLPI: chamado sem entidade de cliente é aberto nela (padrão 0 = entidade raiz) */
+  internalEntityId?: number;
+  /** App-Token da API REST v1 (só para anexos, quando o GLPI exige) */
+  appToken?: string | null };
 export class GlpiError extends Error {
   constructor(message: string, public readonly status = 502) { super(message); }
 }
@@ -59,7 +63,8 @@ export async function glpiConfig(db: DbOrTx, tenantId: string, opts: { requireEn
   const password = sec('password');
   if ((opts.requireEnabled ?? true) && !r.enabled) throw unprocessable('A integração com o GLPI está desligada. Ligue em Configurações → Integrações.');
   if (!r.config.baseUrl || !r.config.clientId || !clientSecret || !r.config.username || !password) throw unprocessable('Integração com o GLPI incompleta: informe endereço, cliente OAuth, usuário e senha em Configurações → Integrações.');
-  return { tenantId, baseUrl: assertGlpiUrl(r.config.baseUrl), clientId: r.config.clientId, clientSecret, username: r.config.username, password, webhookSecret: sec('webhookSecret') };
+  const ie = Number(r.config.internalEntityId ?? '0');
+  return { tenantId, baseUrl: assertGlpiUrl(r.config.baseUrl), clientId: r.config.clientId, clientSecret, username: r.config.username, password, webhookSecret: sec('webhookSecret'), internalEntityId: Number.isInteger(ie) && ie >= 0 ? ie : 0, appToken: sec('appToken') };
 }
 
 // ------------------------------------------------------------------ chamadas
@@ -251,17 +256,27 @@ export const GLPI_SLA_HOURS = 48;
 export const glpiSlaTaskTitle = (glpiId: number, title: string) => `Acompanhar chamado GLPI #${glpiId}: ${title}`.slice(0, 200);
 
 async function taskForOwner(db: DbOrTx, row: TicketRow, status: number) {
-  // chamado solucionado: a tarefa de SLA (48h) aberta junto com ele está cumprida
+  // chamado solucionado: a tarefa de SLA (48h) aberta junto com ele está cumprida (o número do chamado é único na empresa)
   await db.update(s.activities).set({ status: 'concluida', completedAt: new Date(), updatedAt: new Date() }).where(and(
-    eq(s.activities.tenantId, row.tenantId), eq(s.activities.opportunityId, row.opportunityId), sqlLike(s.activities.title, `Acompanhar chamado GLPI #${row.glpiId}:%`),
+    eq(s.activities.tenantId, row.tenantId), sqlLike(s.activities.title, `Acompanhar chamado GLPI #${row.glpiId}:%`),
     notInArray(s.activities.status, ['concluida', 'cancelada']),
   ));
-  const [o] = await db.select({ ownerId: s.opportunities.ownerId, code: s.opportunities.code, contactId: s.opportunities.contactId }).from(s.opportunities).where(eq(s.opportunities.id, row.opportunityId)).limit(1);
-  if (!o) return;
+  const word = status === 6 ? 'fechado' : 'solucionado';
+  if (row.opportunityId) {
+    const [o] = await db.select({ ownerId: s.opportunities.ownerId, code: s.opportunities.code, contactId: s.opportunities.contactId }).from(s.opportunities).where(eq(s.opportunities.id, row.opportunityId)).limit(1);
+    if (!o) return;
+    await db.insert(s.activities).values({
+      tenantId: row.tenantId, type: 'tarefa', title: `Dar retorno ao cliente: chamado GLPI #${row.glpiId} ${word}`,
+      notes: `“${row.title}”. Veja a solução na aba Chamados GLPI da OP-${o.code}.`, priority: 'media', ownerId: o.ownerId, dueAt: new Date(),
+      opportunityId: row.opportunityId, contactId: o.contactId, createdBy: row.openedBy,
+    });
+    return;
+  }
+  // chamado de conta, de orçamento (pagamento) ou interno: quem abriu confere a solução
   await db.insert(s.activities).values({
-    tenantId: row.tenantId, type: 'tarefa', title: `Dar retorno ao cliente: chamado GLPI #${row.glpiId} ${status === 6 ? 'fechado' : 'solucionado'}`,
-    notes: `“${row.title}”. Veja a solução na aba Chamados GLPI da OP-${o.code}.`, priority: 'media', ownerId: o.ownerId, dueAt: new Date(),
-    opportunityId: row.opportunityId, contactId: o.contactId, createdBy: row.openedBy,
+    tenantId: row.tenantId, type: 'tarefa', title: `${row.contactId ? 'Dar retorno ao cliente' : 'Conferir a solução'}: chamado GLPI #${row.glpiId} ${word}`.slice(0, 200),
+    notes: `“${row.title}”. ${row.origin === 'orcamento' ? 'Chamado de pagamento aberto pelo Orçamento.' : row.contactId ? 'Veja a solução na aba Atendimento/OS da conta.' : 'Chamado interno.'}`, priority: 'media', ownerId: row.openedBy, dueAt: new Date(),
+    contactId: row.contactId, createdBy: row.openedBy,
   });
 }
 
@@ -280,3 +295,45 @@ export async function syncOpenTickets(db: DbOrTx, tenantId: string, max = 40) {
   return { ok, failed };
 }
 
+
+// ------------------------------------------------------------------ anexos (API REST v1)
+/**
+ * Anexos do chamado. A API de alto nível (v2) do GLPI 11 não tem envio de arquivo; o caminho documentado é a API REST v1:
+ *   GET  /apirest.php/initSession            (Authorization: Basic usuário:senha, App-Token quando configurado)
+ *   POST /apirest.php/changeActiveEntities   (a entidade do chamado, para o documento nascer nela)
+ *   POST /apirest.php/Document               (multipart: uploadManifest + filename[0]); itemtype/items_id ligam ao chamado
+ *   GET  /apirest.php/killSession
+ * Exige, no GLPI, "Habilitar API REST" e "Habilitar login com credenciais". Cada arquivo volta com o id do documento ou o erro:
+ * o chamado já foi aberto e não é desfeito se um anexo falhar.
+ */
+export async function glpiUploadDocuments(c: GlpiCfg, ticketId: number, entityId: number, files: { name: string; mime: string; data: Buffer }[]) {
+  const base = `${c.baseUrl}/apirest.php`;
+  const out: { name: string; id: number | null; error: string | null }[] = [];
+  if (!files.length) return out;
+  const auth = { ...(c.appToken ? { 'App-Token': c.appToken } : {}) };
+  const init = await hfetch(`${base}/initSession`, { method: 'GET', headers: { ...auth, authorization: `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}`, accept: 'application/json' } });
+  const ij = (await init.json().catch(() => ({}))) as { session_token?: string } | string[];
+  const session = !Array.isArray(ij) ? ij.session_token : undefined;
+  if (!init.ok || !session) {
+    const why = Array.isArray(ij) ? ij.join(' ') : `HTTP ${init.status}`;
+    return files.map((f) => ({ name: f.name, id: null, error: `O GLPI não abriu a sessão da API REST para anexos (${why}). Ligue "Habilitar API REST" e "login com credenciais" no GLPI${c.appToken ? '' : ' ou informe o App-Token na integração'}.` }));
+  }
+  const h = { ...auth, 'Session-Token': session, accept: 'application/json' };
+  try {
+    await hfetch(`${base}/changeActiveEntities`, { method: 'POST', headers: { ...h, 'content-type': 'application/json' }, body: JSON.stringify({ entities_id: entityId, is_recursive: true }) }).catch(() => null);
+    for (const f of files) {
+      try {
+        const fd = new FormData();
+        fd.append('uploadManifest', JSON.stringify({ input: { name: f.name, _filename: [f.name], itemtype: 'Ticket', items_id: ticketId, entities_id: entityId } }));
+        fd.append('filename[0]', new Blob([new Uint8Array(f.data)], { type: f.mime || 'application/octet-stream' }), f.name);
+        const r = await hfetch(`${base}/Document`, { method: 'POST', headers: h, body: fd });
+        const j = (await r.json().catch(() => null)) as { id?: number } | string[] | null;
+        if (r.ok && j && !Array.isArray(j) && j.id) out.push({ name: f.name, id: j.id, error: null });
+        else out.push({ name: f.name, id: null, error: `O GLPI recusou o arquivo (${Array.isArray(j) ? j.join(' ') : `HTTP ${r.status}`}).` });
+      } catch (e) { out.push({ name: f.name, id: null, error: (e as Error).message }); }
+    }
+  } finally {
+    await hfetch(`${base}/killSession`, { method: 'GET', headers: h }).catch(() => null);
+  }
+  return out;
+}

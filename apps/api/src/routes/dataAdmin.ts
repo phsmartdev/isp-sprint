@@ -203,6 +203,7 @@ export const dataAdminRoutes = [
           await tx.delete(s.negotiationMessages).where(sc(s.negotiationMessages));
           // chamados do GLPI ligados às oportunidades (o chamado continua existindo no GLPI)
           await tx.delete(s.glpiTicketEvents).where(sc(s.glpiTicketEvents));
+          await tx.delete(s.glpiTicketAttachments).where(sc(s.glpiTicketAttachments));
           await tx.delete(s.glpiTickets).where(sc(s.glpiTickets));
           await tx.delete(s.approvalRoutings).where(inArray(s.approvalRoutings.requestId, tx.select({ id: s.approvalRequests.id }).from(s.approvalRequests).where(sc(s.approvalRequests))));
           await tx.delete(s.approvalDecisions).where(sc(s.approvalDecisions));

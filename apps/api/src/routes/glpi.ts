@@ -3,7 +3,7 @@ import { drainAutomationQueue } from '../services/automationQueue';
 import { timingSafeEqual } from 'node:crypto';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
-import { GLPI_VALIDATION_DECISIONS, glpiBody, glpiOpen, glpiStatusLabel, glpiTicketErrors, glpiTicketUrl, glpiValidationError, glpiValidationHeader, pendingValidations, webhookTicketId } from '@isp/domain';
+import { GLPI_TEMPLATE_VARS, GLPI_VALIDATION_DECISIONS, glpiBody, glpiOpen, glpiStatusLabel, glpiTicketErrors, glpiTicketUrl, glpiValidationError, glpiValidationHeader, pendingValidations, webhookTicketId } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { AppError, forbidden, notFound, unauthorized, unprocessable } from '../http/errors';
 import { level } from '../services/scope';
@@ -12,31 +12,128 @@ import type { DB } from '../db/client';
 import { audit } from '../services/audit';
 import { loadOpportunity } from '../services/opportunities';
 import { integrationRow, logEvent } from '../services/integrations';
+import { ENTITY_SYSTEM, assertTicketAccess, glpiContext, glpiTemplates, openGlpiTicket, viaGlpi, type GlpiOrigin } from '../services/glpiOpen';
 import { GLPI_SLA_HOURS, glpiSlaTaskTitle, crcAnswer, GlpiError, glpiAnswerValidation, glpiCategories, glpiConfig, glpiCreateTicket, glpiEntities, glpiFollowup, glpiGroups, syncTicket, validWebhookSignature, type GlpiCfg } from '../services/glpi';
 
-const ENTITY_SYSTEM = 'glpi_entidade';
 const TicketParams = z.object({ id: z.string().uuid('ID inválido') });
 const HookParams = z.object({ token: z.string().min(20).max(64) });
 const Search = z.object({ q: z.string().trim().max(80).optional() });
 
-/** Erro do GLPI vira resposta clara para a tela (sem vazar detalhes internos além da mensagem). */
-async function viaGlpi<T>(fn: () => Promise<T>): Promise<T> {
-  try { return await fn(); } catch (e) {
-    if (e instanceof GlpiError) throw new AppError(e.status === 404 ? 404 : 502, 'Falha no GLPI', e.message);
-    throw e;
-  }
-}
-
 async function ticketFor(app: { db: DB }, auth: Parameters<typeof loadOpportunity>[1], id: string) {
   const [t] = await app.db.select().from(s.glpiTickets).where(and(eq(s.glpiTickets.id, id), eq(s.glpiTickets.tenantId, auth.tenantId))).limit(1);
   if (!t) throw notFound('Chamado não encontrado.');
-  const opp = await loadOpportunity(app.db, auth, t.opportunityId); // visibilidade da oportunidade vale para o chamado
-  return { t, opp };
+  await assertTicketAccess(app.db, auth, t); // visibilidade da origem (oportunidade, conta, orçamento) vale para o chamado
+  return { t };
 }
+
+/** Campos da abertura (oportunidade, conta, orçamento ou interno). Sem entidade = chamado interno da própria empresa. */
+const OpenFields = {
+  entityId: z.number().int().min(0).nullable().optional(), entityName: z.string().trim().max(300).nullable().optional(),
+  categoryId: z.number().int().positive().nullable().optional(), categoryName: z.string().trim().max(300).nullable().optional(),
+  groupId: z.number().int().positive().nullable().optional(), groupName: z.string().trim().max(300).nullable().optional(),
+  type: z.number().int(), urgency: z.number().int(), title: z.string().trim().max(250), content: z.string().trim().max(20_000),
+  rememberEntity: z.boolean().default(true), templateId: z.string().uuid().nullable().optional(),
+  files: z.array(z.object({ name: z.string().trim().min(1).max(200), mime: z.string().max(150).default('application/octet-stream'), base64: z.string().min(1).max(14_500_000) })).max(10).default([]),
+  budgetDocumentIds: z.array(z.string().uuid()).max(10).default([]),
+};
+const Origin = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('oportunidade'), id: z.string().uuid() }),
+  z.object({ kind: z.literal('conta'), id: z.string().uuid() }),
+  z.object({ kind: z.literal('orcamento'), id: z.string().uuid(), payableId: z.string().uuid().nullable().optional() }),
+  z.object({ kind: z.literal('interno') }),
+]);
+/** Chamado para a tela: situação, retornos e anexos. */
+async function ticketsView(db: DB, tenantId: string, rows: { t: typeof s.glpiTickets.$inferSelect; openedByName: string }[]) {
+  const ids = rows.map((r) => r.t.id);
+  const events = ids.length ? await db.select({ e: s.glpiTicketEvents, actorName: s.users.name }).from(s.glpiTicketEvents).leftJoin(s.users, eq(s.users.id, s.glpiTicketEvents.actorId)).where(inArray(s.glpiTicketEvents.ticketId, ids)).orderBy(asc(s.glpiTicketEvents.occurredAt), asc(s.glpiTicketEvents.createdAt)) : [];
+  const atts = ids.length ? await db.select({ ticketId: s.glpiTicketAttachments.ticketId, name: s.glpiTicketAttachments.name, size: s.glpiTicketAttachments.size, glpiDocumentId: s.glpiTicketAttachments.glpiDocumentId, error: s.glpiTicketAttachments.error }).from(s.glpiTicketAttachments).where(inArray(s.glpiTicketAttachments.ticketId, ids)) : [];
+  const r = await integrationRow(db, tenantId, 'glpi');
+  const base = r.config.baseUrl ?? null;
+  return rows.map(({ t, openedByName }) => ({
+    id: t.id, glpiId: t.glpiId, title: t.title, entityName: t.entityName, categoryName: t.categoryName, groupName: t.groupName, type: t.type, urgency: t.urgency,
+    origin: t.origin, internal: t.internal, opportunityId: t.opportunityId, budgetLineId: t.budgetLineId,
+    status: t.status, statusName: t.statusName ?? glpiStatusLabel(t.status), open: glpiOpen(t.status), solvedAt: t.solvedAt, closedAt: t.closedAt,
+    lastSyncAt: t.lastSyncAt, syncError: t.syncError, unseen: t.unseen, openedByName, createdAt: t.createdAt, url: base ? glpiTicketUrl(base, t.glpiId) : null,
+    attachments: atts.filter((a) => a.ticketId === t.id).map(({ ticketId: _t, ...a }) => a),
+    events: events.filter((x) => x.e.ticketId === t.id && !(x.e.kind === 'Validation' && x.e.validationId == null)).map(({ e, actorName }) => ({ id: e.id, kind: e.kind, direction: e.direction, author: e.direction === 'saida' ? actorName : e.author, text: e.text, isPrivate: e.isPrivate, occurredAt: e.occurredAt, validationId: e.validationId, validationStatus: e.validationStatus })),
+  }));
+}
+const TemplateBody = z.object({
+  name: z.string().trim().min(3).max(120), purpose: z.enum(['pagamento', 'geral']).default('geral'), title: z.string().trim().min(3).max(250), content: z.string().trim().min(10).max(20_000),
+  categoryId: z.number().int().positive().nullable().optional(), categoryName: z.string().trim().max(300).nullable().optional(),
+  groupId: z.number().int().positive().nullable().optional(), groupName: z.string().trim().max(300).nullable().optional(),
+  type: z.number().int().default(2), urgency: z.number().int().min(1).max(5).default(3), entityMode: z.enum(['interno', 'cliente', 'escolher']).default('interno'), active: z.boolean().default(true),
+});
 
 export const glpiRoutes = [
   defineRoute({
-    method: 'GET', url: '/glpi/status', summary: 'A integração com o GLPI está pronta para abrir chamados?', tag: 'GLPI', module: 'oportunidades',
+    method: 'GET', url: '/glpi/templates', summary: 'Modelos de chamado do GLPI (ex.: Pagamento de orçamento), com as variáveis', tag: 'GLPI', anyAuthenticated: true,
+    query: z.object({ purpose: z.enum(['pagamento', 'geral']).optional(), all: z.coerce.boolean().optional() }),
+    handler: async ({ app, auth, query }) => {
+      const items = await glpiTemplates(app.db, auth.tenantId, query.purpose);
+      const all = query.all && auth.access.configuracoes === 'total' ? await app.db.select().from(s.glpiTicketTemplates).where(eq(s.glpiTicketTemplates.tenantId, auth.tenantId)).orderBy(s.glpiTicketTemplates.name) : items;
+      return { items: all, vars: GLPI_TEMPLATE_VARS };
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/admin/glpi/templates', summary: 'Cria modelo de chamado do GLPI', tag: 'GLPI', module: 'configuracoes', min: 'total', body: TemplateBody,
+    handler: async ({ app, auth, body, req, reply }) => {
+      const [t] = await app.db.insert(s.glpiTicketTemplates).values({ tenantId: auth.tenantId, ...body, createdBy: auth.userId }).returning();
+      await audit(app.db, req, { action: 'glpi.template_create', entityType: 'glpi_template', entityId: t!.id, metadata: { name: body.name } });
+      reply.code(201);
+      return t;
+    },
+  }),
+  defineRoute({
+    method: 'PATCH', url: '/admin/glpi/templates/:id', summary: 'Altera (ou desativa) modelo de chamado do GLPI', tag: 'GLPI', module: 'configuracoes', min: 'total', params: IdParams, body: TemplateBody.partial(),
+    handler: async ({ app, auth, params, body, req }) => {
+      const [t] = await app.db.update(s.glpiTicketTemplates).set({ ...body, updatedAt: new Date() }).where(and(eq(s.glpiTicketTemplates.id, params.id), eq(s.glpiTicketTemplates.tenantId, auth.tenantId))).returning();
+      if (!t) throw notFound('Modelo não encontrado.');
+      await audit(app.db, req, { action: 'glpi.template_update', entityType: 'glpi_template', entityId: t.id, metadata: { changed: Object.keys(body) } });
+      return t;
+    },
+  }),
+  defineRoute({
+    method: 'GET', url: '/glpi/context', summary: 'Contexto para abrir chamado (variáveis do modelo, entidade já usada, documentos do lançamento do orçamento)', tag: 'GLPI', anyAuthenticated: true,
+    query: z.object({ kind: z.enum(['oportunidade', 'conta', 'orcamento', 'interno']), id: z.string().uuid().optional(), payableId: z.string().uuid().optional() }),
+    handler: async ({ app, auth, query }) => {
+      if (query.kind !== 'interno' && !query.id) throw unprocessable('Informe a origem do chamado.');
+      const origin = (query.kind === 'interno' ? { kind: 'interno' } : query.kind === 'orcamento' ? { kind: 'orcamento', id: query.id!, payableId: query.payableId ?? null } : { kind: query.kind, id: query.id! }) as GlpiOrigin;
+      const x = await glpiContext(app.db, auth, origin);
+      return { vars: x.vars, linked: x.linked, docs: x.docs };
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/glpi-tickets', bodyLimit: 60_000_000, summary: 'Abre chamado no GLPI de uma oportunidade, conta, lançamento do orçamento (pagamento) ou interno; sem entidade = interno; com anexos', tag: 'GLPI', anyAuthenticated: true,
+    body: z.object({ origin: Origin, ...OpenFields }),
+    handler: async ({ app, auth, body, req, reply }) => {
+      const r = await openGlpiTicket(app.db, auth, body);
+      await audit(app.db, req, { action: 'glpi.ticket_open', entityType: body.origin.kind === 'oportunidade' ? 'opportunity' : body.origin.kind === 'conta' ? 'contact' : body.origin.kind === 'orcamento' ? 'budget_line' : 'glpi_ticket', entityId: 'id' in body.origin ? body.origin.id : r.id, metadata: { glpiId: r.glpiId, internal: r.internal, attachments: r.attachments, origin: body.origin.kind } });
+      reply.code(201);
+      return { id: r.id, glpiId: r.glpiId, slaHours: r.slaHours, internal: r.internal, attachments: r.attachments, warning: r.warning };
+    },
+  }),
+  defineRoute({
+    method: 'GET', url: '/glpi-tickets', summary: 'Chamados do GLPI de uma conta (todas as origens: conta e oportunidades dela), de um lançamento do orçamento ou os internos abertos por mim', tag: 'GLPI', anyAuthenticated: true,
+    query: z.object({ contactId: z.string().uuid().optional(), budgetLineId: z.string().uuid().optional(), internal: z.coerce.boolean().optional() }),
+    handler: async ({ app, auth, query }) => {
+      const base = app.db.select({ t: s.glpiTickets, openedByName: s.users.name }).from(s.glpiTickets).innerJoin(s.users, eq(s.users.id, s.glpiTickets.openedBy));
+      let rows: { t: typeof s.glpiTickets.$inferSelect; openedByName: string }[] = [];
+      if (query.contactId) {
+        await glpiContext(app.db, auth, { kind: 'conta', id: query.contactId });
+        rows = await base.where(and(eq(s.glpiTickets.tenantId, auth.tenantId), eq(s.glpiTickets.contactId, query.contactId))).orderBy(desc(s.glpiTickets.createdAt)).limit(200);
+      } else if (query.budgetLineId) {
+        await glpiContext(app.db, auth, { kind: 'orcamento', id: query.budgetLineId });
+        rows = await base.where(and(eq(s.glpiTickets.tenantId, auth.tenantId), eq(s.glpiTickets.budgetLineId, query.budgetLineId))).orderBy(desc(s.glpiTickets.createdAt)).limit(200);
+      } else {
+        rows = await base.where(and(eq(s.glpiTickets.tenantId, auth.tenantId), eq(s.glpiTickets.internal, true), eq(s.glpiTickets.openedBy, auth.userId))).orderBy(desc(s.glpiTickets.createdAt)).limit(200);
+      }
+      return { items: await ticketsView(app.db, auth.tenantId, rows) };
+    },
+  }),
+
+  defineRoute({
+    method: 'GET', url: '/glpi/status', summary: 'A integração com o GLPI está pronta para abrir chamados?', tag: 'GLPI', anyAuthenticated: true,
     handler: async ({ app, auth }) => {
       const r = await integrationRow(app.db, auth.tenantId, 'glpi');
       try { const c = await glpiConfig(app.db, auth.tenantId); return { ready: true, baseUrl: c.baseUrl, message: null }; }
@@ -44,7 +141,7 @@ export const glpiRoutes = [
     },
   }),
   defineRoute({
-    method: 'GET', url: '/glpi/entities', summary: 'Entidades do GLPI (busca por nome) e a já vinculada ao cliente da oportunidade', tag: 'GLPI', module: 'oportunidades',
+    method: 'GET', url: '/glpi/entities', summary: 'Entidades do GLPI (busca por nome) e a já vinculada ao cliente da oportunidade', tag: 'GLPI', anyAuthenticated: true,
     query: Search.extend({ opportunityId: z.string().uuid().optional() }),
     handler: async ({ app, auth, query }) => {
       const c = await glpiConfig(app.db, auth.tenantId);
@@ -64,14 +161,14 @@ export const glpiRoutes = [
     },
   }),
   defineRoute({
-    method: 'GET', url: '/glpi/categories', summary: 'Categorias de chamado do GLPI', tag: 'GLPI', module: 'oportunidades', query: Search,
+    method: 'GET', url: '/glpi/categories', summary: 'Categorias de chamado do GLPI', tag: 'GLPI', anyAuthenticated: true, query: Search,
     handler: async ({ app, auth, query }) => {
       const c = await glpiConfig(app.db, auth.tenantId);
       return { items: (await viaGlpi(() => glpiCategories(c, query.q))).map((e) => ({ id: e.id, name: e.completename || e.name })) };
     },
   }),
   defineRoute({
-    method: 'GET', url: '/glpi/groups', summary: 'Grupos técnicos do GLPI (para atribuir o chamado)', tag: 'GLPI', module: 'oportunidades', query: Search,
+    method: 'GET', url: '/glpi/groups', summary: 'Grupos técnicos do GLPI (para atribuir o chamado)', tag: 'GLPI', anyAuthenticated: true, query: Search,
     handler: async ({ app, auth, query }) => {
       const c = await glpiConfig(app.db, auth.tenantId);
       return { items: (await viaGlpi(() => glpiGroups(c, query.q))).map((e) => ({ id: e.id, name: e.completename || e.name })) };
@@ -84,22 +181,10 @@ export const glpiRoutes = [
       const opp = await loadOpportunity(app.db, auth, params.id);
       const rows = await app.db.select({ t: s.glpiTickets, openedByName: s.users.name }).from(s.glpiTickets).innerJoin(s.users, eq(s.users.id, s.glpiTickets.openedBy))
         .where(and(eq(s.glpiTickets.tenantId, auth.tenantId), eq(s.glpiTickets.opportunityId, opp.id))).orderBy(desc(s.glpiTickets.createdAt));
-      const ids = rows.map((r) => r.t.id);
-      const events = ids.length ? await app.db.select({ e: s.glpiTicketEvents, actorName: s.users.name }).from(s.glpiTicketEvents).leftJoin(s.users, eq(s.users.id, s.glpiTicketEvents.actorId)).where(inArray(s.glpiTicketEvents.ticketId, ids)).orderBy(asc(s.glpiTicketEvents.occurredAt), asc(s.glpiTicketEvents.createdAt)) : [];
-      const r = await integrationRow(app.db, auth.tenantId, 'glpi');
-      const base = r.config.baseUrl ?? null;
       // quem é dono da oportunidade (ou abriu o chamado) "viu" os retornos ao abrir a aba
       const mine = rows.filter((x) => x.t.unseen > 0 && (opp.ownerId === auth.userId || x.t.openedBy === auth.userId)).map((x) => x.t.id);
       if (mine.length) await app.db.update(s.glpiTickets).set({ unseen: 0 }).where(inArray(s.glpiTickets.id, mine));
-      return {
-        items: rows.map(({ t, openedByName }) => ({
-          id: t.id, glpiId: t.glpiId, title: t.title, entityName: t.entityName, categoryName: t.categoryName, groupName: t.groupName, type: t.type, urgency: t.urgency,
-          status: t.status, statusName: t.statusName ?? glpiStatusLabel(t.status), open: glpiOpen(t.status), solvedAt: t.solvedAt, closedAt: t.closedAt,
-          lastSyncAt: t.lastSyncAt, syncError: t.syncError, unseen: t.unseen, openedByName, createdAt: t.createdAt, url: base ? glpiTicketUrl(base, t.glpiId) : null,
-          // validações lidas antes de 23/10 (sem id/situação) ficam no histórico, mas não aparecem: a releitura trouxe a versão completa
-          events: events.filter((x) => x.e.ticketId === t.id && !(x.e.kind === 'Validation' && x.e.validationId == null)).map(({ e, actorName }) => ({ id: e.id, kind: e.kind, direction: e.direction, author: e.direction === 'saida' ? actorName : e.author, text: e.text, isPrivate: e.isPrivate, occurredAt: e.occurredAt, validationId: e.validationId, validationStatus: e.validationStatus })),
-        })),
-      };
+      return { items: await ticketsView(app.db, auth.tenantId, rows) };
     },
   }),
   defineRoute({
@@ -113,48 +198,17 @@ export const glpiRoutes = [
   defineRoute({
     method: 'POST', url: '/opportunities/:id/glpi-tickets', summary: 'Abre chamado no GLPI na entidade do cliente, ligado a esta oportunidade', tag: 'GLPI', module: 'oportunidades', params: IdParams,
     body: z.object({
-      entityId: z.number().int().min(0), entityName: z.string().trim().max(300).nullable().optional(),
-      categoryId: z.number().int().positive().nullable().optional(), categoryName: z.string().trim().max(300).nullable().optional(),
-      groupId: z.number().int().positive().nullable().optional(), groupName: z.string().trim().max(300).nullable().optional(),
-      type: z.number().int(), urgency: z.number().int(), title: z.string().trim().max(250), content: z.string().trim().max(20_000),
-      rememberEntity: z.boolean().default(true),
+      ...OpenFields,
     }),
     handler: async ({ app, auth, params, body, req, reply }) => {
-      const opp = await loadOpportunity(app.db, auth, params.id);
-      const errs = glpiTicketErrors(body);
-      if (errs.length) throw unprocessable(errs[0]!.message, errs);
-      const c = await glpiConfig(app.db, auth.tenantId);
-      const [me] = await app.db.select({ name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, auth.userId)).limit(1);
-      const content = `${body.content}\n\n—\nAberto no RevOps por ${me?.name ?? 'usuário'} (${me?.email ?? ''}) na oportunidade OP-${opp.code} · ${opp.contactName}.`;
-      const created = await viaGlpi(() => glpiCreateTicket(c, { ...body, content, author: me?.name ?? 'usuário' }));
-      const [row] = await app.db.transaction(async (tx) => {
-        const r = await tx.insert(s.glpiTickets).values({
-          tenantId: auth.tenantId, opportunityId: opp.id, customerId: opp.customerId, glpiId: created.id, entityId: body.entityId, entityName: body.entityName ?? null,
-          categoryId: body.categoryId ?? null, categoryName: body.categoryName ?? null, groupId: created.groupWarning ? null : body.groupId ?? null, groupName: created.groupWarning ? null : body.groupName ?? null,
-          type: body.type, urgency: body.urgency, title: body.title, status: 1, statusName: glpiStatusLabel(1), openedBy: auth.userId,
-        }).returning();
-        await tx.insert(s.glpiTicketEvents).values({ tenantId: auth.tenantId, ticketId: r[0]!.id, kind: 'Abertura', externalId: `Abertura:${created.id}`, direction: 'saida', author: null, text: body.content, occurredAt: new Date(Math.floor(Date.now() / 1000) * 1000), actorId: auth.userId });
-        // tarefa automática de acompanhamento com SLA de 48h (pedido do Paulo, 30/11): concluída sozinha quando o chamado é solucionado
-        const [task] = await tx.insert(s.activities).values({
-          tenantId: auth.tenantId, type: 'tarefa', title: glpiSlaTaskTitle(created.id, body.title), priority: body.urgency >= 4 ? 'alta' : 'media',
-          notes: `SLA de 48h para o chamado GLPI #${created.id}${body.groupName ? ` (grupo ${body.groupName})` : ''}. Acompanhe na aba Chamados da OP-${opp.code}.`,
-          dueAt: new Date(Date.now() + GLPI_SLA_HOURS * 3_600_000), ownerId: opp.ownerId ?? auth.userId, opportunityId: opp.id, contactId: opp.contactId, createdBy: auth.userId,
-        }).returning({ id: s.activities.id });
-        await tx.insert(s.activityEvents).values({ tenantId: auth.tenantId, activityId: task!.id, type: 'created', actorId: auth.userId, payload: { glpiId: created.id, slaHours: GLPI_SLA_HOURS } });
-        await tx.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: opp.id, type: 'glpi_ticket_opened', actorId: auth.userId, toValue: `#${created.id}`, reason: body.title.slice(0, 500), payload: { glpiId: created.id, entityId: body.entityId, entityName: body.entityName ?? null }, sourceSystem: 'crm' });
-        if (body.rememberEntity && opp.customerId) {
-          await tx.delete(s.customerExternalIds).where(and(eq(s.customerExternalIds.tenantId, auth.tenantId), eq(s.customerExternalIds.customerId, opp.customerId), eq(s.customerExternalIds.system, ENTITY_SYSTEM)));
-          await tx.insert(s.customerExternalIds).values({ tenantId: auth.tenantId, customerId: opp.customerId, system: ENTITY_SYSTEM, externalId: String(body.entityId) }).onConflictDoNothing();
-        }
-        return r;
-      });
-      await audit(app.db, req, { action: 'glpi.ticket_open', entityType: 'opportunity', entityId: opp.id, metadata: { glpiId: created.id, entityId: body.entityId } });
+      const r = await openGlpiTicket(app.db, auth, { ...body, origin: { kind: 'oportunidade', id: params.id } });
+      await audit(app.db, req, { action: 'glpi.ticket_open', entityType: 'opportunity', entityId: params.id, metadata: { glpiId: r.glpiId, entityId: body.entityId ?? null, internal: r.internal, attachments: r.attachments } });
       reply.code(201);
-      return { id: row!.id, glpiId: created.id, slaHours: GLPI_SLA_HOURS, warning: created.groupWarning ? `Chamado aberto, mas o grupo não foi atribuído: ${created.groupWarning}` : null };
+      return { id: r.id, glpiId: r.glpiId, slaHours: r.slaHours, warning: r.warning };
     },
   }),
   defineRoute({
-    method: 'POST', url: '/glpi-tickets/:id/followups', summary: 'Envia um acompanhamento ao chamado (público ou privado, como no GLPI)', tag: 'GLPI', module: 'oportunidades', params: TicketParams,
+    method: 'POST', url: '/glpi-tickets/:id/followups', summary: 'Envia um acompanhamento ao chamado (público ou privado, como no GLPI)', tag: 'GLPI', anyAuthenticated: true, params: TicketParams,
     body: z.object({ text: z.string().trim().min(3).max(10_000), isPrivate: z.boolean().default(false) }),
     handler: async ({ app, auth, params, body, reply }) => {
       const { t } = await ticketFor(app, auth, params.id);
@@ -168,13 +222,16 @@ export const glpiRoutes = [
     },
   }),
   defineRoute({
-    method: 'POST', url: '/glpi-tickets/:id/validations/:validationId', summary: 'Aprova ou recusa, a partir da negociação, uma aprovação pedida no GLPI', tag: 'GLPI', module: 'oportunidades',
+    method: 'POST', url: '/glpi-tickets/:id/validations/:validationId', summary: 'Aprova ou recusa, a partir da negociação, uma aprovação pedida no GLPI', tag: 'GLPI', anyAuthenticated: true,
     params: z.object({ id: z.string().uuid(), validationId: z.coerce.number().int().positive() }),
     body: z.object({ decision: z.enum(GLPI_VALIDATION_DECISIONS), comment: z.string().trim().max(4000).optional() }),
     handler: async ({ app, auth, params, body, req }) => {
-      const { t, opp } = await ticketFor(app, auth, params.id);
-      // aprovar é decisão comercial: dono da oportunidade ou quem gerencia oportunidades da equipe
-      if (opp.ownerId !== auth.userId && !['equipe', 'total'].includes(level(auth, 'oportunidades'))) throw forbidden('Só o dono da oportunidade ou a gestão comercial responde aprovações do GLPI.');
+      const { t } = await ticketFor(app, auth, params.id);
+      // aprovar é decisão comercial: dono da oportunidade ou quem gerencia oportunidades da equipe; fora de oportunidade, quem abriu
+      if (t.opportunityId) {
+        const opp = await loadOpportunity(app.db, auth, t.opportunityId);
+        if (opp.ownerId !== auth.userId && !['equipe', 'total'].includes(level(auth, 'oportunidades'))) throw forbidden('Só o dono da oportunidade ou a gestão comercial responde aprovações do GLPI.');
+      } else if (t.openedBy !== auth.userId && !auth.profiles.some((p) => ['administrador', 'diretoria', 'gerencia'].includes(p))) throw forbidden('Só quem abriu o chamado ou a gestão responde aprovações do GLPI.');
       const err = glpiValidationError(body.decision, body.comment);
       if (err) throw unprocessable(err, [{ path: 'comment', message: err }]);
       const evs = await app.db.select({ validationId: s.glpiTicketEvents.validationId, validationStatus: s.glpiTicketEvents.validationStatus, occurredAt: s.glpiTicketEvents.occurredAt }).from(s.glpiTicketEvents).where(and(eq(s.glpiTicketEvents.ticketId, t.id), eq(s.glpiTicketEvents.validationId, params.validationId)));
@@ -188,12 +245,12 @@ export const glpiRoutes = [
       // registra a decisão com quem decidiu e o que escreveu; a releitura do GLPI traz o mesmo id e não duplica
       const st = approve ? 3 : 4;
       await app.db.insert(s.glpiTicketEvents).values({ tenantId: auth.tenantId, ticketId: t.id, kind: 'Validation', externalId: `Validation:${params.validationId}:${st}`, direction: 'saida', text: body.comment ?? '', occurredAt: new Date(Math.floor(Date.now() / 1000) * 1000), actorId: auth.userId, validationId: params.validationId, validationStatus: st }).onConflictDoNothing();
-      await audit(app.db, req, { action: approve ? 'glpi.validation_approve' : 'glpi.validation_refuse', entityType: 'opportunity', entityId: t.opportunityId, metadata: { glpiId: t.glpiId, validationId: params.validationId, comment: body.comment ?? null } });
+      await audit(app.db, req, { action: approve ? 'glpi.validation_approve' : 'glpi.validation_refuse', entityType: t.opportunityId ? 'opportunity' : 'glpi_ticket', entityId: t.opportunityId ?? t.id, metadata: { glpiId: t.glpiId, validationId: params.validationId, comment: body.comment ?? null } });
       return viaGlpi(() => syncTicket(app.db, c, t));
     },
   }),
   defineRoute({
-    method: 'POST', url: '/glpi-tickets/:id/sync', summary: 'Relê o chamado no GLPI agora', tag: 'GLPI', module: 'oportunidades', params: TicketParams,
+    method: 'POST', url: '/glpi-tickets/:id/sync', summary: 'Relê o chamado no GLPI agora', tag: 'GLPI', anyAuthenticated: true, params: TicketParams,
     handler: async ({ app, auth, params }) => {
       const { t } = await ticketFor(app, auth, params.id);
       const c = await glpiConfig(app.db, auth.tenantId);

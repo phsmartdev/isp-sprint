@@ -19,6 +19,7 @@ import { compactBRL, LineChart } from '../../components/charts/charts';
 import { Button, Chip, type Tone, EmptyState, ErrorState, FormField, Input, LoadingRows, Notice, Select, Tabs, Textarea } from '../../components/ui/primitives';
 import { Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { AccountSelect, errMsg, type Structure } from '../../features/budget/shared';
+import { GlpiTicketsPanel } from '../../features/GlpiTickets';
 
 // ------------------------------------------------------------------ tipos da API
 type Figures = { planned: number; original: number; approved: number; reserved: number; committed: number; realized: number; paid: number; charges: number; consumption: number; balance: number; deviation: number | null; deviationPct: number | null; economy: number; excess: number; pending: number };
@@ -761,6 +762,10 @@ function FinanceTab({ p }: { p: Panel }) {
   return (
     <div className="space-y-4">
       {!p.can.finance && <Notice>Títulos, pagamentos, estornos e conciliação são registrados pelo setor Financeiro. O registro de execução pelo gestor não confirma pagamento.</Notice>}
+      <GlpiTicketsPanel origin={{ kind: 'orcamento', id: l.id }} listQuery={`budgetLineId=${l.id}`}
+        payables={p.payables.filter((x) => x.openCents > 0).map((x) => ({ id: x.id, label: `${x.invoiceNumber ? `NF ${x.invoiceNumber} · ` : ''}parcela ${x.installment}/${x.installments} · ${fmtBRL(x.amountCents)} · vence ${fmtDate(x.dueOn)}` }))}
+        intro="Peça o pagamento ao Financeiro pelo GLPI com o modelo de chamado: os dados do lançamento e do título entram sozinhos, e a nota fiscal e o boleto vão anexados."
+        empty="Nenhum chamado de pagamento aberto para este lançamento." />
       {p.payables.length ? p.payables.map((x) => {
         const f = pay[x.id];
         return (

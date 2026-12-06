@@ -152,3 +152,61 @@ export function webhookTicketId(payload: unknown): number | null {
 
 /** Endereço do chamado na interface do GLPI. */
 export const glpiTicketUrl = (baseUrl: string, id: number) => `${baseUrl.replace(/\/+$/, '')}/front/ticket.form.php?id=${id}`;
+
+// ------------------------------------------------------------------ modelos de chamado e anexos (06/12/2026)
+/** Variáveis dos modelos de chamado. As de pagamento vêm do lançamento do orçamento e do título (conta a pagar). */
+export const GLPI_TEMPLATE_VARS: { key: string; label: string; purpose: 'pagamento' | 'geral' }[] = [
+  { key: 'solicitante', label: 'Quem abre o chamado', purpose: 'geral' },
+  { key: 'data_hoje', label: 'Data de hoje', purpose: 'geral' },
+  { key: 'conta', label: 'Conta (cliente)', purpose: 'geral' },
+  { key: 'oportunidade', label: 'Oportunidade (código e título)', purpose: 'geral' },
+  { key: 'lancamento', label: 'Lançamento do orçamento (código)', purpose: 'pagamento' },
+  { key: 'descricao', label: 'O que é (descrição do lançamento)', purpose: 'pagamento' },
+  { key: 'centro_custo', label: 'Centro de custo', purpose: 'pagamento' },
+  { key: 'conta_orcamentaria', label: 'Conta orçamentária', purpose: 'pagamento' },
+  { key: 'fornecedor', label: 'Fornecedor', purpose: 'pagamento' },
+  { key: 'documento_fornecedor', label: 'CNPJ/CPF do fornecedor', purpose: 'pagamento' },
+  { key: 'valor', label: 'Valor a pagar', purpose: 'pagamento' },
+  { key: 'vencimento', label: 'Vencimento', purpose: 'pagamento' },
+  { key: 'nota_fiscal', label: 'Nota fiscal', purpose: 'pagamento' },
+  { key: 'parcela', label: 'Parcela (ex.: 1/3)', purpose: 'pagamento' },
+  { key: 'competencia', label: 'Competência', purpose: 'pagamento' },
+  { key: 'valor_aprovado', label: 'Valor aprovado no orçamento', purpose: 'pagamento' },
+];
+
+/** Troca {{variavel}} pelos valores; variável sem valor vira "—" (nada é inventado) e a lista das que faltaram volta junto. */
+export function renderGlpiTemplate(text: string, vars: Record<string, string | null | undefined>): { text: string; missing: string[] } {
+  const missing = new Set<string>();
+  const out = text.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (_, k: string) => {
+    const v = vars[k];
+    if (v == null || String(v).trim() === '') { missing.add(k); return '—'; }
+    return String(v);
+  });
+  return { text: out, missing: [...missing] };
+}
+
+/** Modelo padrão de "Pagamento de orçamento" (o admin ajusta categoria, grupo e textos). */
+export const DEFAULT_PAYMENT_TEMPLATE = {
+  name: 'Pagamento de orçamento',
+  purpose: 'pagamento' as const,
+  title: 'Pagamento: {{fornecedor}} · {{valor}} · vence {{vencimento}}',
+  content: [
+    'Solicito o pagamento abaixo, já lançado e aprovado no orçamento.',
+    '',
+    'Lançamento: {{lancamento}} — {{descricao}}',
+    'Centro de custo: {{centro_custo}} · Conta: {{conta_orcamentaria}}',
+    'Fornecedor: {{fornecedor}} ({{documento_fornecedor}})',
+    'Nota fiscal: {{nota_fiscal}} · Parcela {{parcela}} · Competência {{competencia}}',
+    'Valor: {{valor}} · Vencimento: {{vencimento}}',
+    '',
+    'Documentos (nota fiscal, boleto) em anexo.',
+    'Solicitante: {{solicitante}}',
+  ].join('\n'),
+  type: 2,
+  urgency: 3,
+  entityMode: 'interno' as const,
+};
+
+/** Limites dos anexos enviados ao GLPI pelo RevOps. */
+export const GLPI_ATTACHMENT_MAX_FILES = 10;
+export const GLPI_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
