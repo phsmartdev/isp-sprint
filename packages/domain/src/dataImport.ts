@@ -143,7 +143,8 @@ export const DEFAULT_EXECUTION = { batchSize: 50, largeVolume: 500 };
 export type ImportScope =
   | { mode: 'uma_oportunidade'; accountId: string; opportunityId: string }
   | { mode: 'uma_conta'; accountId: string }
-  | { mode: 'base_completa' }
+  /** carga completa: `avulsos` traz também os contatos que não estão em negociação nenhuma */
+  | { mode: 'base_completa'; avulsos?: boolean }
   | { mode: 'personalizado'; accountIds: string[]; opportunityIds: string[]; ownerIds: string[]; pipelineIds: string[]; stageIds: string[]; status: ('aberta' | 'ganha' | 'perdida')[]; createdFrom: string | null; createdTo: string | null; closedFrom: string | null; closedTo: string | null; imported: 'todos' | 'importados' | 'nao_importados' };
 export const SCOPE_LABELS: Record<ImportScope['mode'], string> = { uma_oportunidade: 'Uma conta e uma oportunidade', uma_conta: 'Uma conta e todas as oportunidades', base_completa: 'Todas as contas e oportunidades', personalizado: 'Seleção personalizada' };
 

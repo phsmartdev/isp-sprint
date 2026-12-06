@@ -1,13 +1,18 @@
 import { loadConfig } from './config';
 import { createDb } from './db/client';
 import { buildApp } from './app';
+import { importWorkerEnabled, startImportWorker } from './services/importWorker';
 
 const config = loadConfig();
 const { db, pool } = createDb(config.databaseUrl);
 const app = await buildApp({ config, db });
 
+// carga do RD Station (e demais importações) andando sozinha no servidor, com a tela fechada
+const stopImport = importWorkerEnabled() ? startImportWorker(db, app.log) : () => {};
+
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, 'encerrando');
+  stopImport();
   await app.close();
   await pool.end();
   process.exit(0);

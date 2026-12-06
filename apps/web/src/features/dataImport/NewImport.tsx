@@ -150,7 +150,10 @@ export function NewImport({ initialTemplateId, initialConnectorId }: { initialTe
               {scope.mode === 'uma_oportunidade' && scope.accountId && <div><p className="mb-1 text-sm font-semibold">Oportunidade {scope.opportunityId && <Chip tone="blue">{scope.opportunityId}</Chip>}</p><Picker connectorId={conn.id} kind="oportunidade" accountId={scope.accountId} label="Oportunidades desta empresa" picked={[scope.opportunityId]} onPick={(o) => setScope({ ...scope, opportunityId: o.id })} /></div>}
             </div>
           )}
-          {scope.mode === 'base_completa' && <Notice>Toda a base da origem. As negociações são buscadas etapa por etapa (a API do RD Station lista só 10 mil por filtro). A conferência exata da seleção sai na simulação.</Notice>}
+          {scope.mode === 'base_completa' && <div className="space-y-2">
+            <Notice>Carga completa da origem: empresas, negociações (etapa por etapa, pausadas incluídas) e o que cada negociação traz (contatos, tarefas e anotações). Quando um filtro passa de 10 mil registros, a busca é dividida sozinha (por período de criação ou responsável). No fim sai a reconciliação: o que veio da origem × o que entrou.</Notice>
+            <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 accent-primary" checked={!!scope.avulsos} onChange={(e) => setScope({ mode: 'base_completa', avulsos: e.target.checked })} /><span>Trazer também os contatos que não estão em nenhuma negociação</span></label>
+          </div>}
           {scope.mode === 'personalizado' && <PersonalScope connectorId={conn.id} scope={scope} set={setScope} />}
           <p className="rounded-md border border-line bg-surface p-3 text-sm"><b>Conferência:</b> {scopeText(scope)}. Dependências (empresa, contatos, tarefas e anotações das oportunidades) entram automaticamente e aparecem, com o motivo, na simulação.</p>
         </section>

@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, Square } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Pause, Play, RotateCcw, Square } from 'lucide-react';
 import { RECORD_ACTION_LABELS, TARGET_ENTITIES, TARGET_ENTITY_LABELS, type ImportConfig, type Quality, type TargetEntity } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
@@ -15,6 +15,8 @@ import { errMsg } from '../contracts/shared';
 import { ACTION_LABEL, ACTION_TONE, Counters, ModeChip, RunStatusChip, pretty, scopeText, useImportSchema, useRunDriver, type Caps, type RecordItem, type RunSummary } from './shared';
 
 export type RunDetail = {
+  /** a execução anda no servidor (VM), com a tela fechada */
+  background?: boolean;
   run: RunSummary; can: Caps; config: ImportConfig; quality: Quality; byEntity: Record<string, Record<string, number>>;
   comparison: { action: string; simulacao: number; importacao: number }[] | null; jobs: Record<string, number>; failedJobs: { job: Record<string, unknown>; error: string | null; attempts: number }[];
   selection: { selecionados: number; dependencias: { entity: string; reason: string; n: number }[] };
@@ -164,13 +166,46 @@ function RecordBrowser({ runId, mode, canDecide }: { runId: string; mode: 'simul
   );
 }
 
+type Recon = { entities: { source: string; fetched: number; targets: { target: string; criar: number; atualizar: number; ignorar: number; revisar: number; erro: number; linked: number }[] }[]; jobs: Record<string, number>; gaps: string[]; complete: boolean };
+const SOURCE_LABELS: Record<string, string> = { organizations: 'Empresas', deals: 'Negociações', contacts: 'Contatos', tasks: 'Tarefas', activities: 'Anotações' };
+
+/** Reconciliação da carga: o que veio da origem × o que entrou, e as lacunas que impedem dizer que a base está completa. */
+function Reconciliation({ runId, done }: { runId: string; done: boolean }) {
+  const q = useQuery({ queryKey: ['import', 'run', runId, 'recon'], queryFn: () => api<Recon>(`/admin/import/runs/${runId}/reconciliation`) });
+  if (!q.data) return null;
+  const d = q.data;
+  const open = d.entities.some((e) => e.targets.some((t) => t.revisar + t.erro > 0));
+  return (
+    <section aria-label="Reconciliação" className="rounded-md border border-line bg-surface p-3">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h3 className="font-bold text-ink">Reconciliação com a origem</h3>
+        {done && (d.complete ? <Chip tone="green">Completa: tudo o que veio foi tratado</Chip> : <Chip tone="orange">Com lacunas</Chip>)}
+        {open && <a className="ml-auto inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline" href={`/api/v1/admin/import/runs/${runId}/reconciliation?format=csv`}><Download className="h-4 w-4" />Baixar pendentes (CSV)</a>}
+      </div>
+      <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm">
+        <thead className="text-xs text-muted"><tr><th className="py-1 text-left font-medium">Na origem</th><th className="py-1 text-right font-medium">Buscados</th><th className="py-1 pl-4 text-left font-medium">Destino</th><th className="py-1 text-right font-medium">Novos</th><th className="py-1 text-right font-medium">Atualizados</th><th className="py-1 text-right font-medium">Ignorados</th><th className="py-1 text-right font-medium">Revisão</th><th className="py-1 text-right font-medium">Erro</th><th className="py-1 text-right font-medium" title="Vínculos origem → BKT RevOps acumulados em todas as importações">Já vinculados</th></tr></thead>
+        <tbody>{d.entities.flatMap((e) => (e.targets.length ? e.targets : [null]).map((t, i) => (
+          <tr key={`${e.source}-${t?.target ?? i}`} className="border-t border-line">
+            <td className="py-1">{i === 0 ? SOURCE_LABELS[e.source] ?? e.source : ''}</td>
+            <td className="num py-1 text-right">{i === 0 ? e.fetched.toLocaleString('pt-BR') : ''}</td>
+            <td className="py-1 pl-4">{t ? TARGET_ENTITY_LABELS[t.target as TargetEntity] ?? t.target : <span className="text-muted">não importado</span>}</td>
+            {t ? <><td className="num py-1 text-right">{t.criar}</td><td className="num py-1 text-right">{t.atualizar}</td><td className="num py-1 text-right">{t.ignorar}</td><td className={clsx('num py-1 text-right', t.revisar && 'font-semibold text-[#9A4B07]')}>{t.revisar}</td><td className={clsx('num py-1 text-right', t.erro && 'font-semibold text-danger')}>{t.erro}</td><td className="num py-1 text-right text-muted">{t.linked}</td></> : <td colSpan={6} />}
+          </tr>
+        )))}</tbody>
+      </table></div>
+      {!!d.gaps.length && <ul className="mt-2 list-disc pl-5 text-xs text-[#9A4B07]">{d.gaps.map((g) => <li key={g}>{g}</li>)}</ul>}
+    </section>
+  );
+}
+
 export function RunPanel({ runId, autoDrive = true }: { runId: string; autoDrive?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const q = useQuery({ queryKey: ['import', 'run', runId], queryFn: () => api<RunDetail>(`/admin/import/runs/${runId}`) });
+  const q = useQuery({ queryKey: ['import', 'run', runId], queryFn: () => api<RunDetail>(`/admin/import/runs/${runId}`), refetchInterval: (x) => (x.state.data?.background && ['na_fila', 'em_andamento'].includes(x.state.data.run.status) ? 4000 : false) });
   const running = !!q.data && ['na_fila', 'em_andamento'].includes(q.data.run.status);
   const canDrive = !!q.data && (q.data.run.mode === 'simulacao' ? q.data.can.simular : q.data.can.executar);
-  const driveErr = useRunDriver(runId, autoDrive && running && canDrive);
+  // no servidor próprio a execução anda sozinha: a tela só acompanha
+  const driveErr = useRunDriver(runId, autoDrive && running && canDrive && !q.data?.background);
   const control = useMutation({ mutationFn: (action: string) => api(`/admin/import/runs/${runId}/control`, { method: 'POST', body: { action } }), onSuccess: () => qc.invalidateQueries({ queryKey: ['import'] }), onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   if (q.isLoading) return <LoadingRows rows={6} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
@@ -195,7 +230,7 @@ export function RunPanel({ runId, autoDrive = true }: { runId: string; autoDrive
         <div aria-label="Progresso" className="space-y-1">
           <p className="text-sm text-text">{r.phase === 'extracao' ? `Buscando na origem: ${d.jobs.feito ?? 0} busca(s) feitas, ${d.jobs.pendente ?? 0} na fila` : `Processando ${r.counters.processados} de ${r.counters.identificados}`}</p>
           <div className="h-2 overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-valuenow={r.phase === 'processamento' ? pct : undefined} aria-valuemin={0} aria-valuemax={100}><div className={clsx('h-full bg-primary transition-all', r.phase === 'extracao' && 'w-1/4 animate-pulse')} style={r.phase === 'processamento' ? { width: `${pct}%` } : undefined} /></div>
-          {!canDrive && <p className="text-xs text-muted">Quem iniciou conduz o processamento.</p>}
+          {d.background ? <p className="text-xs text-muted">Segue no servidor mesmo com a tela fechada; pode sair e voltar depois.</p> : !canDrive && <p className="text-xs text-muted">Quem iniciou conduz o processamento.</p>}
         </div>
       )}
       {driveErr && <Notice tone="warning">{driveErr}</Notice>}
@@ -222,6 +257,7 @@ export function RunPanel({ runId, autoDrive = true }: { runId: string; autoDrive
           {!!d.failedJobs.length && <><p className="mt-2 text-xs font-semibold text-danger">Buscas que falharam</p><ul className="text-xs">{d.failedJobs.map((j, i) => <li key={i}>{String(j.job.path ?? j.job.entity)} — {j.error} ({j.attempts}×)</li>)}</ul></>}
         </div>
       </section>
+      {(done || r.phase === 'processamento') && <Reconciliation runId={runId} done={done} />}
       {done && r.mode === 'simulacao' && <ReviewGroups runId={runId} canDecide={d.can.simular} />}
       {(done || r.phase !== 'extracao') && <RecordBrowser runId={runId} mode={r.mode} canDecide={d.can.simular} />}
     </div>
