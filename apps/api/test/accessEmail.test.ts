@@ -55,7 +55,12 @@ describe('e-mail de cadastro do usuário', () => {
     expect(m.html).toMatch(/href="[^"]*\/login"/);
     expect(m.html).toMatch(/href="[^"]*\/playbooks"/);
     expect(m.html).toContain('src="cid:assinatura@revops"');
-    expect(m.attachments).toEqual([expect.objectContaining({ cid: 'assinatura@revops', contentType: 'image/png' })]);
+    // logo embutida (não depende de baixar imagem externa) + assinatura
+    expect(m.attachments).toEqual([expect.objectContaining({ cid: 'bkt-logo@revops', contentType: 'image/png' }), expect.objectContaining({ cid: 'assinatura@revops', contentType: 'image/png' })]);
+    expect(m.html).toContain('src="cid:bkt-logo@revops"');
+    expect(m.subject).toBe('Seu acesso ao RevOps CRM');
+    expect(m.html).toContain('RevOps CRM');
+    expect(m.html).not.toContain('RevOps da');
     // versão em texto: dados de acesso, wiki e a assinatura em texto
     expect(m.text).toContain(r.temporaryPassword);
     expect(m.text).toContain('Carlos Silva');

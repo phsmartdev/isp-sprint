@@ -1,5 +1,6 @@
 /** Alertas automáticos por e-mail. Respeitam as chaves em Configurações → Notificações. */
 import { accessEmailHtml, accessPlainText } from './accessEmail';
+import { BRAND_LOGO_CID, brandLogoAttachment } from './brandLogo';
 import { signatureAttachment, signatureHtml, signatureOf } from './mailSignature';
 import { and, eq, isNull, lte, sql } from 'drizzle-orm';
 import type { Config } from '../config';
@@ -62,10 +63,10 @@ export async function notifyUserAccess(db: DbOrTx, config: Config, auth: AuthCon
   // assinatura de quem cadastrou, a mesma do E-mail (imagem embutida, como a programada na caixa do Gmail)
   const sig = await signatureOf(db, auth.userId);
   const sigHtml = signatureHtml(sig);
-  const html = accessEmailHtml({ kind, name: user.name, email: user.email, password, loginUrl, wikiUrl, logoUrl: publicLink(config, '/brand/bkt-logo.png'), company, message: mail.text, signatureHtml: sigHtml || undefined });
+  const html = accessEmailHtml({ kind, name: user.name, email: user.email, password, loginUrl, wikiUrl, logoUrl: `cid:${BRAND_LOGO_CID}`, company, message: mail.text, signatureHtml: sigHtml || undefined });
   const plain = accessPlainText(mail.text, { loginUrl, email: user.email, password });
   const text = sig.text ? `${plain.trimEnd()}\n\n-- \n${sig.text}` : plain;
-  const r = await sendAlert(db, { tenantId: auth.tenantId, kind, to: user.email, subject: mail.subject, text, html, attachments: signatureAttachment(sig), createdBy: auth.userId });
+  const r = await sendAlert(db, { tenantId: auth.tenantId, kind, to: user.email, subject: mail.subject, text, html, attachments: [brandLogoAttachment(), ...signatureAttachment(sig)], createdBy: auth.userId });
   return !!r?.ok;
 }
 

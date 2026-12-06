@@ -1,5 +1,5 @@
 /**
- * E-mail de acesso (cadastro e nova senha) no padrão visual do RevOps: cabeçalho claro com a marca BKT | RevOps e
+ * E-mail de acesso (cadastro e nova senha) no padrão visual do RevOps: cabeçalho claro com a marca BKT | RevOps CRM e
  * filete azul, cantos retos, azul #2F5986. A mensagem vem do modelo editável (Configurações → Modelos → E-mails); o
  * quadro com link, usuário e senha temporária é sempre montado pelo sistema. HTML de e-mail (tabelas e estilos em linha), sem depender de fontes ou imagens externas
  * para ser lido: a logo tem texto alternativo e o restante é texto.
@@ -40,7 +40,7 @@ export function messageHtml(text: string) {
 
 export function accessEmailHtml(m: AccessEmail) {
   const invite = m.kind === 'convite_usuario';
-  const title = invite ? 'Seu acesso ao RevOps está pronto' : 'Sua nova senha temporária';
+  const title = invite ? 'Seu acesso ao RevOps CRM está pronto' : 'Sua nova senha temporária';
   const preheader = invite ? 'Seu usuário, a senha temporária e o link para entrar.' : 'Use a senha temporária e troque no primeiro acesso.';
   return `<!doctype html>
 <html lang="pt-BR">
@@ -64,7 +64,7 @@ export function accessEmailHtml(m: AccessEmail) {
     <tr><td class="pad" bgcolor="#FFFFFF" style="background:#FFFFFF;padding:28px 36px 22px;border-bottom:1px solid ${C.line}">
       <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
         <td style="vertical-align:middle"><img src="${esc(m.logoUrl)}" width="104" height="36" alt="BKT" style="display:block;border:0;width:104px;height:36px;font-family:${DISPLAY};font-size:24px;font-weight:700;color:${C.primary}"></td>
-        <td style="vertical-align:middle;padding-left:14px"><span style="display:inline-block;border-left:1px solid ${C.line};padding-left:14px;font-family:${DISPLAY};font-size:14px;font-weight:700;color:${C.primary};letter-spacing:.5px">RevOps</span></td>
+        <td style="vertical-align:middle;padding-left:14px"><span style="display:inline-block;border-left:1px solid ${C.line};padding-left:14px;font-family:${DISPLAY};font-size:14px;font-weight:700;color:${C.primary};letter-spacing:.5px">RevOps CRM</span></td>
       </tr></table>
       <h1 style="margin:22px 0 0;font-family:${DISPLAY};font-size:22px;line-height:1.3;font-weight:700;color:${C.ink};letter-spacing:.5px">${esc(title)}</h1>
     </td></tr>
@@ -84,7 +84,7 @@ export function accessEmailHtml(m: AccessEmail) {
       </table>
     </td></tr>
 
-    <tr><td class="pad" style="padding:24px 36px 8px">${button(m.loginUrl, 'Acessar o RevOps')}</td></tr>
+    <tr><td class="pad" style="padding:24px 36px 8px">${button(m.loginUrl, 'Acessar o RevOps CRM')}</td></tr>
 
     <tr><td class="pad" style="padding:12px 36px 8px">${button(m.wikiUrl, 'Abrir a wiki', false)}</td></tr>
 
@@ -93,10 +93,10 @@ export function accessEmailHtml(m: AccessEmail) {
       ${m.signatureHtml}
     </td></tr>` : ''}
     <tr><td class="pad" style="padding:24px 36px 32px;font-family:${FONT};font-size:12px;line-height:1.6;color:${C.muted}">
-      <p style="margin:0 0 6px">Por segurança, não compartilhe a sua senha. Se você não esperava este e-mail, avise o administrador do RevOps.</p>
+      <p style="margin:0 0 6px">Por segurança, não compartilhe a sua senha. Se você não esperava este e-mail, avise o administrador do RevOps CRM.</p>
       <p style="margin:0">Se o botão não abrir, copie e cole no navegador: <span style="color:${C.primary}">${esc(m.loginUrl)}</span></p>
     </td></tr>
-    <tr><td bgcolor="${C.soft}" style="background:${C.soft};border-top:1px solid ${C.line};padding:14px 36px;font-family:${FONT};font-size:12px;color:${C.muted}">BKT | RevOps${m.company ? ` · ${esc(m.company)}` : ''}</td></tr>
+    <tr><td bgcolor="${C.soft}" style="background:${C.soft};border-top:1px solid ${C.line};padding:14px 36px;font-family:${FONT};font-size:12px;color:${C.muted}">BKT | RevOps CRM</td></tr>
   </table>
 </td></tr>
 </table>
