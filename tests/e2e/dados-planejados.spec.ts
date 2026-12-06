@@ -81,15 +81,18 @@ test('Dados Planejados: liga a pessoa ao GLPI no cadastro, configura o SLA unive
 
   const rows = page.getByTestId('pending-row');
   await expect(rows.filter({ hasText: `#${late}` })).toContainText('Atrasado');
-  await expect(rows.filter({ hasText: `#${late}` })).toContainText('lucas.lima');
+  // sem nome de quem é responsável (a tela pode ficar exposta no modo TV)
+  await expect(rows.filter({ hasText: `#${late}` })).toContainText('Com responsável');
+  await expect(rows.filter({ hasText: `#${late}` })).not.toContainText('lucas.lima');
   await expect(rows.filter({ hasText: `#${free}` })).toContainText('Sem responsável');
   await expect(rows.first()).toContainText(`#${late}`); // atrasados primeiro
   await expect(page.getByRole('alert', { name: 'Alerta' })).toContainText('em atraso');
   await expect(page.getByRole('link', { name: 'Abrir no GLPI' }).first()).toHaveAttribute('href', new RegExp(`ticket\\.form\\.php\\?id=${late}`));
   await expect(page.getByText('SLA universal: 8 h úteis para solucionar', { exact: false })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Nível de serviço por grupo e pessoa' })).toContainText('Comercial');
+  await expect(page.getByRole('region', { name: 'Nível de serviço por grupo' })).toContainText('Comercial');
+  await expect(page.getByRole('region', { name: 'Nível de serviço por grupo' })).not.toContainText('lucas.lima');
   // aprovações e menções: indicadores e listas
-  await expect(page.getByTestId('approval-row').filter({ hasText: `#${noc}` })).toContainText('Lucas Lima');
+  await expect(page.getByTestId('approval-row').filter({ hasText: `#${noc}` })).toContainText('Pessoa do Comercial');
   await expect(page.getByTestId('mention-row').filter({ hasText: `#${noc}` })).toContainText('Sem resposta');
   await expect(page.getByTestId('kpi-aprovacoes')).toContainText(/Aprovações pendentes[1-9]/);
   await expect(rows.filter({ hasText: `#${noc}` })).toHaveCount(0);
@@ -97,7 +100,7 @@ test('Dados Planejados: liga a pessoa ao GLPI no cadastro, configura o SLA unive
   // visão Requisitados: o que o Comercial abriu, com quem está atendendo
   await page.getByRole('group', { name: 'Visão' }).getByRole('button', { name: 'Requisitados' }).click();
   await expect(page.getByRole('heading', { name: 'Requisitados pelo Comercial' })).toBeVisible();
-  await expect(rows.filter({ hasText: `#${asked}` })).toContainText('tecnico.noc');
+  await expect(rows.filter({ hasText: `#${asked}` })).toContainText('Com responsável');
   await expect(rows.filter({ hasText: `#${late}` })).toHaveCount(0);
   await page.getByRole('group', { name: 'Visão' }).getByRole('button', { name: 'Atribuídos' }).click();
   await expect(page.getByRole('heading', { name: 'Pendências' })).toBeVisible();
@@ -112,7 +115,7 @@ test('Dados Planejados: liga a pessoa ao GLPI no cadastro, configura o SLA unive
   // já entra alternando: Atribuídos → Requisitados a cada 30 s
   await expect(page.getByRole('checkbox', { name: /Alternar abas/ })).toBeChecked();
   await expect(page.getByRole('heading', { name: 'Requisitados pelo Comercial' })).toBeVisible({ timeout: 40_000 });
-  await expect(rows.filter({ hasText: `#${asked}` })).toContainText('tecnico.noc');
+  await expect(rows.filter({ hasText: `#${asked}` })).toContainText('Com responsável');
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/dados-planejados-tv-requisitados.png` });
   await page.getByRole('button', { name: 'Sair (Esc)' }).click();
   await expect(page.getByRole('button', { name: 'Sair (Esc)' })).toHaveCount(0);
