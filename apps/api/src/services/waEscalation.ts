@@ -8,7 +8,7 @@
  */
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import {
-  ALERT_LABELS, APPROVAL_LEVEL_LABELS, DEFAULT_SLA_SETTINGS, WA_EVENTS, WA_LEVELS, WA_LEVEL_LABELS, isOpenStatus, normalizeWaTemplate, renderWa, ticketDue, waLevelAt, waSituation, waSpan,
+  ALERT_LABELS, APPROVAL_LEVEL_LABELS, DEFAULT_SLA_SETTINGS, glpiWaDetails, WA_EVENTS, WA_LEVELS, WA_LEVEL_LABELS, isOpenStatus, normalizeWaTemplate, renderWa, ticketDue, waLevelAt, waSituation, waSpan,
   type AlertKind, type ApprovalLevel, type WaEvent, type WaLevel, type WaTemplate,
 } from '@isp/domain';
 import type { Config } from '../config';
@@ -52,7 +52,7 @@ export async function collectWaSubjects(db: DbOrTx, config: Config, tenantId: st
       return {
         id: `glpi:${r.glpiId}`, label: `Chamado #${r.glpiId} · ${r.title}`.slice(0, 200), firstAt: r.openedAt, dueAt: due, actors,
         vars: {
-          'chamado.numero': String(r.glpiId), 'chamado.titulo': r.title, 'cliente.nome': r.entityName ?? '', 'grupo.nome': r.groupNames.join(', '),
+          'chamado.numero': String(r.glpiId), 'chamado.titulo': r.title, 'chamado.detalhes': glpiWaDetails(r.content), 'chamado.aberto_por': r.requesterName ?? '', 'cliente.nome': r.entityName ?? '', 'grupo.nome': r.groupNames.join(', '),
           'responsavel.nome': r.glpiUserNames.join(', ') || 'sem responsável', 'link.glpi': glpi ? `${glpi.baseUrl}/front/ticket.form.php?id=${r.glpiId}` : '',
           link: publicLink(config, '/dados-planejados'), prazo: fmtWhen(due, tz),
         },

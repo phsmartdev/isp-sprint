@@ -60,6 +60,14 @@ export function glpiContentText(raw: string | null | undefined, max = 4000): str
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 
+/** Até quantos caracteres da descrição do chamado vão no WhatsApp (o resto fica no link do GLPI). */
+export const GLPI_WA_DETAILS_MAX = 1000;
+/** Descrição para o WhatsApp: cortada em GLPI_WA_DETAILS_MAX, avisando que continua no GLPI. */
+export function glpiWaDetails(text: string | null | undefined, max = GLPI_WA_DETAILS_MAX): string {
+  const t = (text ?? '').trim();
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}… _(continua no GLPI)_` : t;
+}
+
 /** Texto digitado no CRM → HTML simples para o GLPI (escapa e quebra linhas). */
 /**
  * Cabeçalhos que identificam, no GLPI, o que foi enviado pela integração e quem do comercial fez (pedidos do Paulo, 23/10).
