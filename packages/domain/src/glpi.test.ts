@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { glpiTicketHeader, glpiBody, glpiOpen, glpiValidationError, pendingValidations, glpiStatusLabel, glpiTicketErrors, glpiTicketUrl, htmlToText, parseTimeline, textToHtml, webhookTicketId } from './glpi';
+import { glpiTicketHeader, glpiBody, glpiOpen, glpiValidationError, pendingValidations, glpiStatusLabel, glpiTicketErrors, glpiTicketUrl, glpiContentText, htmlToText, parseTimeline, textToHtml, webhookTicketId } from './glpi';
 
 describe('GLPI', () => {
   it('valida o chamado antes de enviar', () => {
@@ -54,5 +54,17 @@ describe('GLPI', () => {
     expect(pendingValidations([ev(2, '2026-10-23T12:45:00Z'), ev(3, '2026-10-23T13:00:00Z')])).toHaveLength(0);
     expect(glpiValidationError('recusar', 'não')).toMatch(/motivo/);
     expect(glpiValidationError('aprovar', '')).toBeNull();
+  });
+});
+
+describe('descrição do chamado em texto (aviso de chamado novo)', () => {
+  it('aceita HTML normal ou com as marcas codificadas, troca imagens e corta no limite', () => {
+    expect(glpiContentText('<p>Link lento</p><p>Unidade: Centro<br>Circuito: 123</p>')).toBe('Link lento\nUnidade: Centro\nCircuito: 123');
+    expect(glpiContentText('&lt;p&gt;Sem sinal desde 8h&lt;/p&gt;&lt;p&gt;Ver foto: &lt;img src="x.png" /&gt;&lt;/p&gt;')).toBe('Sem sinal desde 8h\nVer foto: [imagem]');
+    expect(glpiContentText('<p>a &amp; b &lt; c</p>')).toBe('a & b < c');
+    expect(glpiContentText(null)).toBe('');
+    const cut = glpiContentText(`<p>${'y'.repeat(50)}</p>`, 20);
+    expect(cut).toHaveLength(20);
+    expect(cut.endsWith('…')).toBe(true);
   });
 });
