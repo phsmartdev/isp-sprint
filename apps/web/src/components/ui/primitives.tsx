@@ -43,13 +43,16 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 });
 
 // ------------------------------------------------------------------ Form
-export function FormField({ label, error, hint, children, required, htmlFor, className }: { label: string; error?: string; hint?: string; children: ReactNode; required?: boolean; htmlFor: string; className?: string }) {
+export function FormField({ label, labelAction, error, hint, children, required, htmlFor, className }: { label: string; labelAction?: ReactNode; error?: string; hint?: string; children: ReactNode; required?: boolean; htmlFor: string; className?: string }) {
+  const fieldLabel = (
+    <label htmlFor={htmlFor} className="text-sm font-semibold text-ink">
+      {label}
+      {required && <span className="text-danger" aria-hidden> *</span>}
+    </label>
+  );
   return (
     <div className={clsx('flex flex-col gap-1', className)}>
-      <label htmlFor={htmlFor} className="text-sm font-semibold text-ink">
-        {label}
-        {required && <span className="text-danger" aria-hidden> *</span>}
-      </label>
+      {labelAction ? <div className="flex items-center gap-1.5">{fieldLabel}{labelAction}</div> : fieldLabel}
       {children}
       {error ? <p id={`${htmlFor}-error`} role="alert" className="text-sm text-danger">{error}</p> : hint ? <p id={`${htmlFor}-hint`} className="text-xs text-muted">{hint}</p> : null}
     </div>

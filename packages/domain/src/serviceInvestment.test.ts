@@ -60,11 +60,11 @@ describe('inferência configurável', () => {
       expect(main.serviceCostBp).toBe(serviceCostBp);
       const monthly = kind === 'recorrencia' || kind === 'locacao';
       expect(main.serviceInvestmentCents).toBe(monthly ? 0 : extra);
-      expect(main.serviceMonthlyCents).toBe(monthly ? Math.min(extra, 250000) : 0);
-      expect(main.serviceMonthlyLimited).toBe(monthly && extra > 250000);
+      expect(main.serviceMonthlyCents).toBe(monthly ? Math.min(extra, 200000) : 0);
+      expect(main.serviceMonthlyLimited).toBe(monthly && extra > 200000);
       expect(main.initialCents).toBe(816000 + (monthly ? 0 : extra));
       expect(product.baskets!.find((b) => b.baseCents === 800000)).toMatchObject({
-        serviceCostBp, serviceInvestmentCents: monthly ? 0 : extra, serviceMonthlyCents: monthly ? Math.min(extra, 250000) : 0, investmentCents: 816000 + (monthly ? 0 : extra),
+        serviceCostBp, serviceInvestmentCents: monthly ? 0 : extra, serviceMonthlyCents: monthly ? Math.min(extra, 200000) : 0, investmentCents: 816000 + (monthly ? 0 : extra),
       });
       expect(product.global.netPct!).toBeGreaterThanOrEqual(19.99);
       if (kind !== 'venda' && extra > 0) {

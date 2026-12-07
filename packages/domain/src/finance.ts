@@ -52,7 +52,7 @@ export const ENGINE_VERSION = 'FINANCE-3.11.2';
 /** Acréscimo de investimento dos serviços; independente de contingência, margem e despesas fixas. */
 export const SERVICE_INVESTMENT_BP = 3500;
 export const serviceInvestmentExtra = (baseCents: number, serviceCostBp?: number | null) => Math.round(baseCents * (serviceCostBp ?? SERVICE_INVESTMENT_BP) / 10_000);
-export const SERVICE_MONTHLY_CAP_CENTS = 250_000;
+export const SERVICE_MONTHLY_CAP_CENTS = 200_000;
 export const serviceMonthlyInference = (baseCents: number, serviceCostBp?: number | null) =>
   Math.min(serviceInvestmentExtra(baseCents, serviceCostBp), SERVICE_MONTHLY_CAP_CENTS);
 
@@ -1461,7 +1461,7 @@ function marginAt(r: EconResult, P: number) {
 function monthlyInferenceMemory(r: EconResult, fmt: (c: number) => string): string {
   if (!r.serviceMonthlyCents && !r.serviceMonthlyLimited) return '';
   const rate = ((r.serviceCostBp ?? SERVICE_INVESTMENT_BP) / 100).toLocaleString('pt-BR');
-  const cap = r.serviceMonthlyLimited ? ', com teto mensal de ' + fmt(SERVICE_MONTHLY_CAP_CENTS) + ' aplicado' : '';
+  const cap = r.serviceMonthlyLimited ? ', com teto mensal aplicado' : '';
   return ` + inferência custo de serviço (${rate}% da base${cap}) ${fmt(r.serviceMonthlyCents ?? 0)}/mês`;
 }
 

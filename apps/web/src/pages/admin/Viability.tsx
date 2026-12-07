@@ -6,11 +6,12 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
-import { PAYBACK_TERMS, type PaybackByTerm, COST_IMPACTS, COST_IMPACT_LABELS, toCents, type CostImpact } from '@isp/domain';
+import { PAYBACK_TERMS, type PaybackByTerm, COST_IMPACTS, COST_IMPACT_LABELS, SERVICE_MONTHLY_CAP_CENTS, toCents, type CostImpact } from '@isp/domain';
 import { api, ApiError } from '../../lib/api';
 import { fmtBRL, fmtDate, fmtDateTime } from '../../lib/format';
 import { Button, Chip, FormField, Input, LoadingRows, Notice, Select } from '../../components/ui/primitives';
 import { useToast } from '../../components/ui/overlay';
+import { paybackHelp, viabilityHelp, ViabilityHelp } from './ViabilityHelp';
 
 const dec = (n: number | null | undefined) => (n === null || n === undefined ? '' : (n / 100).toFixed(2).replace('.', ',').replace(/,00$/, ''));
 const numOrNull = (s: string) => (s.trim() === '' ? null : toCents(s));
@@ -37,7 +38,7 @@ type EconVersion = Record<EconKey, number | undefined> & { paybackByTerm?: Payba
 type EconData = { current: (EconVersion & { id: string; validFrom: string }) | null; versions: { id: string; validFrom: string; createdAt: string; createdByName: string | null; values: EconVersion }[]; today: string };
 
 /** Campos em grupos, na ordem em que o cálculo os usa. */
-type Field = { key: EconKey | 'horizonMaxMonths' | 'paymentTermDays'; label: string; hint: string; months?: boolean; days?: boolean; factor?: boolean; optional?: boolean };
+type Field = { key: Extract<EconKey | 'horizonMaxMonths' | 'paymentTermDays', keyof typeof viabilityHelp>; label: string; hint: string; months?: boolean; days?: boolean; factor?: boolean; optional?: boolean };
 const GROUPS: { title: string; desc: string; fields: Field[] }[] = [
   { title: 'Divisor do markup (sai da nota)', desc: 'Preço = custos ÷ (1 − tributos da cesta − despesas variáveis − margem). Os tributos vêm do documento fiscal de maior tributo de cada cesta. Não há comissão.', fields: [
     { key: 'variableExpenseBp', label: 'Despesas variáveis', hint: 'Sobre o preço (ex.: taxas de cobrança); em branco = 0. O vendedor pode ajustar', optional: true },
@@ -45,11 +46,11 @@ const GROUPS: { title: string; desc: string; fields: Field[] }[] = [
   { title: 'Perdas no fluxo de caixa', desc: 'Glosa e inadimplência reduzem o caixa e são consideradas no preço necessário para alcançar a margem líquida esperada.', fields: [
     { key: 'lossPrivateBp', label: 'Glosa, setor privado', hint: 'Retenção ou não aceite parcial das faturas (SLA, disputas)' },
     { key: 'lossPublicBp', label: 'Glosa, setor público', hint: 'Conta governamental, natureza pública ou licitação' },
-    { key: 'badDebtBp', label: 'Inadimplência', hint: 'Perda ou atraso esperado sobre o faturamento' },
+    { key: 'badDebtBp', label: 'Inadimplência', hint: 'Perda esperada sobre o faturamento' },
   ] },
   { title: 'Acréscimos sobre os custos', desc: 'Folga somada aos custos informados na oportunidade.', fields: [
     { key: 'contingencyCapexBp', label: 'Sobre o investimento', hint: 'Somada ao investimento inicial (CAPEX)' },
-    { key: 'serviceCostBp', label: 'Inferência custo de serviço', hint: 'Sobre o investimento-base dos serviços: na Instalação, uma vez; na Implantação, mensalmente, com teto de R$ 2.500 por negociação. Percentual independente da contingência; não incide no Fornecimento' },
+    { key: 'serviceCostBp', label: 'Inferência custo de serviço', hint: `Sobre o investimento-base dos serviços: na Instalação, uma vez; na Implantação, até ${fmtBRL(SERVICE_MONTHLY_CAP_CENTS)}/mês por negociação. Percentual independente da contingência; não incide no Fornecimento` },
     { key: 'contingencyOpexBp', label: 'Sobre os custos mensais', hint: 'Somada aos custos operacionais (OPEX)' },
   ] },
   { title: 'Margem operacional e líquida', desc: 'Da margem de contribuição saem glosa e inadimplência; do resultado positivo, o IR/CSLL (não entra na nota fiscal: fica coberto pela margem).', fields: [
@@ -59,21 +60,20 @@ const GROUPS: { title: string; desc: string; fields: Field[] }[] = [
     { key: 'netMarginMinPrivateBp', label: 'Margem líquida mínima (viável acima de) · Privado', hint: 'Preencha os dois limites privados. Com ambos em branco, vale a faixa pública.', optional: true },
     { key: 'netMarginMaxPrivateBp', label: 'Margem líquida máxima (viável abaixo de) · Privado', hint: 'Limite superior da margem líquida do contrato privado', optional: true },
     { key: 'netMarginTargetBp', label: 'Margem líquida esperada · Público', hint: 'Recomendação para o setor público, dentro da faixa de margem líquida' },
-    { key: 'netMarginTargetPrivateBp', label: 'Margem líquida esperada · Privado', hint: 'Recomendação para o setor privado, dentro da mesma faixa' },
+    { key: 'netMarginTargetPrivateBp', label: 'Margem líquida esperada · Privado', hint: 'Recomendação para o setor privado, dentro da faixa aplicável' },
   ] },
   { title: 'Premissas da projeção de caixa', desc: 'Alimentam o fluxo de caixa: VPL, TIR e payback descontado.', fields: [
     { key: 'tmaAnnualBp', label: 'TMA anual', hint: 'Custo de capital; a mensal é (1 + anual)^(1/12) − 1' },
     { key: 'inflationAnnualBp', label: 'Inflação anual (reajuste)', hint: 'IPCA/IGP-M; a receita sobe a partir do 13º mês' },
     { key: 'horizonMaxMonths', label: 'Prazo máximo de previsão', hint: 'Horizonte da projeção (ex.: 24, 36 ou 60)', months: true },
-    { key: 'paymentTermDays', label: 'Prazo médio de pagamento do órgão', hint: 'Só informativo: soma ao payback contábil para mostrar o payback de caixa (não muda o preço)', days: true, optional: true },
+    { key: 'paymentTermDays', label: 'Prazo médio de pagamento do órgão', hint: 'Usado apenas no payback de caixa da análise de licitação', days: true, optional: true },
   ] },
-  { title: 'Comparativo com o modelo histórico', desc: 'Opcional. A memória de cálculo mostra o preço pela regra antiga e a margem real que ela deixa. Não entra na decisão.', fields: [
+  { title: 'Comparativo com o modelo histórico', desc: 'A memória de cálculo mostra o preço pela regra antiga e sua margem após tributos percentuais e despesas variáveis. É apenas uma referência.', fields: [
     { key: 'legacyOneTimeX100', label: 'Fator da venda pontual', hint: 'Sobre o investimento (ex.: 2,5)', factor: true, optional: true },
     { key: 'legacyRecurringX100', label: 'Fator da recorrente', hint: 'Sobre o custo mensal (ex.: 3,2)', factor: true, optional: true },
   ] },
 ];
 
-/** TMA é ao mês: mostra o equivalente anual e avisa valores que costumam ser digitados como anuais. */
 /** TMA é anual: mostra a mensal equivalente e avisa valores que parecem mensais digitados como anuais ou vice-versa. */
 const tmaHint = (bp: number | null, base: string) => {
   if (bp == null) return base;
@@ -130,21 +130,21 @@ function EconEngine() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-md font-bold text-ink">Motor financeiro</h3>
-          <p className="max-w-3xl text-sm text-muted">Parâmetros da aba Viabilidade econômica. Cada publicação vale a partir da data escolhida; cálculos já salvos não mudam. As fórmulas que usam estes parâmetros ficam no <Link to="/settings/financial-studio" className="font-semibold text-primary hover:underline">Financial Studio</Link>.</p>
+          <p className="max-w-3xl text-sm text-muted">Parâmetros da aba Viabilidade econômica. Cada publicação vale a partir da data escolhida. As ajudas descrevem as fórmulas padrão. Consulte as versões de fórmulas no <Link to="/settings/financial-studio" className="font-semibold text-primary hover:underline">Financial Studio</Link>.</p>
         </div>
         {cur ? <Chip tone="green">Em vigor desde {fmtDate(cur.validFrom)}</Chip> : <Chip tone="orange">Nada publicado</Chip>}
       </div>
       {!cur && <div className="mt-3"><Notice tone="warning">A viabilidade econômica não calcula até você preencher e publicar.</Notice></div>}
 
       <p className="mt-4 rounded-md bg-surface-2 px-3 py-2 text-xs text-text" aria-label="Como o cálculo usa os parâmetros">
-        O preço sugerido é calculado para entregar a <b>margem líquida esperada</b> no contrato inteiro. A contribuição é um resultado; tributos, custos, reajustes, perdas, despesas fixas e IR/CSLL entram nessa conta.
+        O preço sugerido busca a <b>margem líquida esperada</b> no contrato inteiro. A mensalidade pode subir para cumprir o prazo de retorno. Despesas fixas são publicadas em zero nesta tela <ViabilityHelp label="Despesas fixas" pages={viabilityHelp.overheadBp} />.
       </p>
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
         {GROUPS.map((g) => (
           <Group key={g.title} title={g.title} desc={g.desc}>
             {g.fields.map((f) => (
-              <FormField key={f.key} label={f.label} htmlFor={`ec-${f.key}`} hint={f.key === 'tmaAnnualBp' ? tmaHint(e.tmaAnnualBp, f.hint) : f.hint}>
+              <FormField key={f.key} label={f.label} labelAction={<ViabilityHelp label={f.label} pages={viabilityHelp[f.key]} />} htmlFor={`ec-${f.key}`} hint={f.key === 'tmaAnnualBp' ? tmaHint(e.tmaAnnualBp, f.hint) : f.hint}>
                 <NumInput id={`ec-${f.key}`} label={f.label} int={f.months || f.days} value={e[f.key]} suffix={f.months ? 'meses' : f.days ? 'dias' : f.factor ? '× o custo' : '%'} onChange={(v) => set({ [f.key]: v } as Partial<EconForm>)} />
               </FormField>
             ))}
@@ -154,19 +154,30 @@ function EconEngine() {
 
       <fieldset className="mt-4 rounded-md border border-line p-4">
         <legend className="px-1 text-sm font-bold text-ink">Política de aprovação</legend>
-        <p className="mb-3 text-xs text-muted">O teto de payback de Aluguel e Recorrência depende da vigência e do setor. A aprovação automática exige VPL positivo, TIR acima da TMA, margem no piso ou acima e payback descontado dentro do teto.</p>
+        <p className="mb-3 text-xs text-muted">O teto de payback de Aluguel e Recorrência depende da vigência e do setor. O motor usa esse teto para precificar e checar o retorno na aprovação automática.</p>
         <table className="text-sm">
           <thead className="text-left text-xs text-muted"><tr><th className="pr-5">Vigência</th><th className="pr-5">Público</th><th>Privado</th></tr></thead>
           <tbody>{PAYBACK_TERMS.map((term) => <tr key={term}><th className="py-2 pr-5 text-left font-medium">{term} meses</th>
-            {(['public', 'private'] as const).map((sector) => <td key={sector} className="py-2 pr-5">
-              <Input type="number" min={1} max={120} className="h-8 w-20" aria-label={`Teto ${sector === 'public' ? 'público' : 'privado'} de ${term} meses`} value={e.paybackByTerm[term][sector] ?? ''} onChange={(ev) => set({ paybackByTerm: { ...e.paybackByTerm, [term]: { ...e.paybackByTerm[term], [sector]: ev.target.value ? Number(ev.target.value) : null } } })} />
-            </td>)}
+            {(['public', 'private'] as const).map((sector) => {
+              const label = `Teto ${sector === 'public' ? 'público' : 'privado'} de ${term} meses`;
+              return (
+                <td key={sector} className="py-2 pr-5">
+                  <span className="flex items-center gap-1.5">
+                    <Input type="number" min={1} max={120} className="h-8 w-20" aria-label={label} value={e.paybackByTerm[term][sector] ?? ''} onChange={(ev) => set({ paybackByTerm: { ...e.paybackByTerm, [term]: { ...e.paybackByTerm[term], [sector]: ev.target.value ? Number(ev.target.value) : null } } })} />
+                    <ViabilityHelp label={label} pages={paybackHelp(term, sector)} />
+                  </span>
+                </td>
+              );
+            })}
           </tr>)}</tbody>
         </table>
-        <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={e.blockOutsidePolicy} onChange={(ev) => set({ blockOutsidePolicy: ev.target.checked })} />Bloquear o pedido de aprovação quando a venda estiver fora da política ou inviável</label>
+        <div className="mt-3 flex items-start gap-1.5">
+          <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 h-4 w-4 accent-primary" checked={e.blockOutsidePolicy} onChange={(ev) => set({ blockOutsidePolicy: ev.target.checked })} />Bloquear o pedido de aprovação quando a venda estiver fora da política ou inviável</label>
+          <ViabilityHelp label="Bloquear o pedido de aprovação" pages={viabilityHelp.blockOutsidePolicy} />
+        </div>
       </fieldset>
       <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-line pt-4">
-        <FormField label="Vale a partir de" htmlFor="ec-from" hint="Hoje ou uma data futura"><Input id="ec-from" type="date" className="w-[170px]" min={q.data.today} value={e.validFrom} onChange={(ev) => set({ validFrom: ev.target.value })} /></FormField>
+        <FormField label="Vale a partir de" labelAction={<ViabilityHelp label="Vale a partir de" pages={viabilityHelp.validFrom} />} htmlFor="ec-from" hint="Hoje ou uma data futura"><Input id="ec-from" type="date" className="w-[170px]" min={q.data.today} value={e.validFrom} onChange={(ev) => set({ validFrom: ev.target.value })} /></FormField>
         <div className="flex flex-wrap items-center gap-3">
           {missing.length > 0 && <span className="max-w-md text-xs text-[#C2610C]">Falta: {missing.join(', ')} (0 é um valor válido).</span>}
           {invalidPayback && <span className="max-w-md text-xs text-warning">Preencha os seis tetos de payback com números inteiros de 1 a 120 meses.</span>}
@@ -218,6 +229,16 @@ function EconEngine() {
 
 type CostItem = { id: string | null; name: string; kind: 'investimento' | 'mensal'; unit: string; impact?: CostImpact | null; active: boolean; unitCents?: number | null; priceFrom?: string | null; prices?: { id: string; unitCents: number; validFrom: string; createdAt: string; createdByName: string | null }[] };
 
+const COST_COLUMNS = [
+  ['Item', 'costName'],
+  ['Tipo', 'costKind'],
+  ['Unidade', 'costUnit'],
+  ['Impacta o quê?', 'costImpact'],
+  ['Preço vigente', 'costCurrentPrice'],
+  ['Novo preço', 'costNewPrice'],
+  ['Vigência do novo preço', 'costPriceDate'],
+] as const;
+
 /** Catálogo de custos: itens de investimento e mensais com preço de custo por vigência (o histórico fica guardado). */
 function CostCatalog() {
   const qc = useQueryClient();
@@ -245,7 +266,16 @@ function CostCatalog() {
       {!!rows.length && (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1060px] text-sm">
-            <thead className="text-xs text-muted"><tr>{['Item', 'Tipo', 'Unidade', 'Impacta o quê?', 'Preço vigente', 'Novo preço', 'Ativo'].map((h) => <th key={h} className="py-1 pr-2 text-left font-medium">{h}</th>)}</tr></thead>
+            <thead className="text-xs text-muted"><tr>{COST_COLUMNS.map(([label, key]) => (
+              <th key={key} className="py-1 pr-2 text-left font-medium">
+                <span className="inline-flex items-center gap-1.5">{label}<ViabilityHelp label={label} pages={viabilityHelp[key]} /></span>
+              </th>
+            ))}
+              <th scope="col"><span className="sr-only">Publicar preço</span></th>
+              <th scope="col" className="py-1 text-left font-medium">
+                <span className="inline-flex items-center gap-1.5">Ativo<ViabilityHelp label="Ativo" pages={viabilityHelp.costActive} /></span>
+              </th>
+            </tr></thead>
             <tbody>{rows.map((r, i) => (
               <tr key={r.id ?? `n${i}`} className="border-t border-line align-middle">
                 <td className="py-1.5 pr-2"><Input aria-label={`Item ${i + 1}`} className="h-9 min-w-[200px]" value={r.name} onChange={(e) => set(i, { name: e.target.value })} placeholder="Ex.: Roteador corporativo" /></td>
@@ -258,13 +288,9 @@ function CostCatalog() {
                   </Select>
                 )}</td>
                 <td className="num py-1.5 pr-2" title={(r.prices ?? []).map((p) => `${fmtDate(p.validFrom)}: ${fmtBRL(p.unitCents)} (${p.createdByName ?? '—'})`).join('\n') || undefined}>{r.unitCents != null ? <>{fmtBRL(r.unitCents)}<span className="block text-2xs text-muted">desde {fmtDate(r.priceFrom)}{(r.prices?.length ?? 0) > 1 ? ` · ${r.prices!.length} preços` : ''}</span></> : <span className="text-[#C2610C]">sem preço</span>}</td>
-                <td className="py-1.5 pr-2">{r.id ? (
-                  <span className="flex items-center gap-1">
-                    <Input aria-label={`Novo preço do item ${i + 1}`} inputMode="decimal" className="h-9 w-[110px]" placeholder="0,00" value={price[r.id]?.value ?? ''} onChange={(e) => setPrice({ ...price, [r.id!]: { value: e.target.value, from: price[r.id!]?.from ?? q.data!.today } })} />
-                    <Input aria-label={`Vigência do novo preço do item ${i + 1}`} type="date" min={q.data.today} className="h-9 w-[150px]" value={price[r.id]?.from ?? q.data.today} onChange={(e) => setPrice({ ...price, [r.id!]: { value: price[r.id!]?.value ?? '', from: e.target.value } })} />
-                    <Button size="sm" disabled={!price[r.id]?.value?.trim()} loading={publish.isPending && publish.variables === r.id} onClick={() => publish.mutate(r.id!)}>Publicar</Button>
-                  </span>
-                ) : <span className="text-xs text-muted">salve o item primeiro</span>}</td>
+                <td className="py-1.5 pr-2">{r.id ? <Input aria-label={`Novo preço do item ${i + 1}`} inputMode="decimal" className="h-9 w-[110px]" placeholder="0,00" value={price[r.id]?.value ?? ''} onChange={(e) => setPrice({ ...price, [r.id!]: { value: e.target.value, from: price[r.id!]?.from ?? q.data!.today } })} /> : <span className="text-xs text-muted">salve o item primeiro</span>}</td>
+                <td className="py-1.5 pr-2">{r.id && <Input aria-label={`Vigência do novo preço do item ${i + 1}`} type="date" min={q.data.today} className="h-9 w-[150px]" value={price[r.id]?.from ?? q.data.today} onChange={(e) => setPrice({ ...price, [r.id!]: { value: price[r.id!]?.value ?? '', from: e.target.value } })} />}</td>
+                <td className="py-1.5 pr-2">{r.id && <Button size="sm" disabled={!price[r.id]?.value?.trim()} loading={publish.isPending && publish.variables === r.id} onClick={() => publish.mutate(r.id!)}>Publicar</Button>}</td>
                 <td className="py-1.5"><input type="checkbox" aria-label={`Item ${i + 1} ativo`} className="h-4 w-4 accent-primary" checked={r.active} onChange={(e) => set(i, { active: e.target.checked })} /></td>
               </tr>
             ))}</tbody>

@@ -82,20 +82,20 @@ describe('preço mensal: caixa, inferência e margem negociada', () => {
     const args = scenario(6, 3500, kind), result = financeEngine(args);
     expect(result.initialCents).toBe(816000);
     expect(result.serviceInvestmentCents).toBe(0);
-    expect(result.serviceMonthlyCents).toBe(250000);
+    expect(result.serviceMonthlyCents).toBe(200000);
     expect(result.serviceMonthlyLimited).toBe(true);
-    expect(result.monthlyCostCents).toBe(260500);
+    expect(result.monthlyCostCents).toBe(210500);
     expect(result.opexContingencyCents).toBe(500);
-    expect(result.statement!.month.opex).toBe(260500);
-    expect(result.statement!.after!.opex).toBe(260500);
-    expect(result.statement!.total.opex).toBe(3126000);
-    expect(b2gFromEconomics(args, undefined, result).global.costCents).toBe(3942000);
-    expect(JSON.stringify(econMemory(result, String))).toContain('250000/mês');
+    expect(result.statement!.month.opex).toBe(210500);
+    expect(result.statement!.after!.opex).toBe(210500);
+    expect(result.statement!.total.opex).toBe(2526000);
+    expect(b2gFromEconomics(args, undefined, result).global.costCents).toBe(3342000);
+    expect(JSON.stringify(econMemory(result, String))).toContain('com teto mensal aplicado) 200000/mês');
   });
   it.each([
-    [1_200_000, 2000, 240000, false],
-    [1_000_000, 2500, 250000, false],
-    [600000, 5000, 250000, true],
+    [999995, 2000, 199999, false],
+    [1_000_000, 2000, 200000, false],
+    [1_000_005, 2000, 200000, true],
   ])('limita pelo valor inferido para base %i e taxa %i', (unitCents, rate, expected, limited) => {
     const args = scenario(6, rate);
     const result = financeEngine({ ...args, input: { ...args.input, capex: [{ ...args.input.capex[0]!, unitCents }] } });
@@ -109,8 +109,8 @@ describe('preço mensal: caixa, inferência e margem negociada', () => {
       capex: [...args.input.capex, { ...args.input.capex[0]!, kind: 'locacao' as const }],
     };
     const result = financeEngine({ ...args, input, items: [...args.items, { ...args.items[0]!, kind: 'locacao' }] });
-    expect(result.serviceMonthlyCents).toBe(250000);
-    expect(result.deal?.cells.map((cell) => cell.result.serviceMonthlyCents)).toEqual([125000, 125000]);
+    expect(result.serviceMonthlyCents).toBe(200000);
+    expect(result.deal?.cells.map((cell) => cell.result.serviceMonthlyCents)).toEqual([100000, 100000]);
   });
   it('Serviço único mantém a inferência uma única vez', () => {
     const result = financeEngine(scenario(6, 3500, 'servico'));
@@ -134,7 +134,7 @@ describe('preço mensal: caixa, inferência e margem negociada', () => {
       const a = scenario(6, serviceCostBp);
       const r = financeEngine(a);
       expect(r.serviceCostBp).toBe(serviceCostBp);
-      expect(r.serviceMonthlyCents).toBe(Math.min(Math.round(800000 * serviceCostBp / 10000), 250000));
+      expect(r.serviceMonthlyCents).toBe(Math.min(Math.round(800000 * serviceCostBp / 10000), 200000));
       expect(r.decision!.netMarginPct!).toBeGreaterThanOrEqual(19.99);
       expect(r.kpi!.paybackMonths!).toBeLessThanOrEqual(6.0001);
       if (!r.paybackAdjusted) expect(r.decision!.netMarginPct!).toBeCloseTo(20, 2);
