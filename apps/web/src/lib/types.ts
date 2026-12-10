@@ -126,7 +126,6 @@ export type Opportunity = {
   engineeringStatus: 'nao_necessaria' | 'pendente' | 'aprovada' | 'reprovada';
   engineeringTicket: string | null;
   handoffStage: string | null;
-  contractId: string | null;
   approvalStatus?: string | null;
   branchId: string | null;
   /** Tipo de venda (opção de formulário do funil). */

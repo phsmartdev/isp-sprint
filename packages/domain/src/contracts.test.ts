@@ -208,6 +208,15 @@ describe('abas e painel de contratos', () => {
 });
 
 describe('valores do contrato pelos itens', () => {
+  it('separa franquia mensal e vigência, com precisão de quatro casas no preço', async () => {
+    const { contractItemAmounts } = await import('./contracts');
+    expect(contractItemAmounts({qty: 1, unitCents: 10000}, 12))
+      .toEqual({monthlyQty: 1, monthlyCents: 10000, quantityInTerm: 12, valueInTermCents: 120000});
+    expect(contractItemAmounts({qty: 1, unitCents: 10000}, null))
+      .toEqual({monthlyQty: 1, monthlyCents: 10000, quantityInTerm: null, valueInTermCents: null});
+    expect(contractItemAmounts({qty: 0.5, unitCents: 112.34}, 12).valueInTermCents).toBe(674);
+    expect(contractItemAmounts({qty: 2, unitCents: 10000, kind: 'venda'}, 12).quantityInTerm).toBe(2);
+  });
   it('mensal soma só recorrentes; global = mensal × prazo + únicos uma vez', async () => {
     const { contractValuesFromItems } = await import('./contracts');
     const items = [{ qty: 2, unitCents: 50000 }, { qty: 1, unitCents: 30000, recurring: true }, { qty: 1, unitCents: 200000, recurring: false }];

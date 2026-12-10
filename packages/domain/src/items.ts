@@ -128,24 +128,20 @@ export function parseItemsTable(rows: (string | number | null)[][]): { items: It
 
 // ------------------------------------------------------------------ itens do contrato a partir da oportunidade ou de planilha
 /** Item do contrato: quantidade inteira, valor unitário e cobrança mensal (recorrente) ou única. */
-export type ContractItemDraft = { planId: string | null; description: string; qty: number; unitCents: number; kind: 'recorrente' | 'venda' | 'consumo' };
+export type ContractItemDraft = { planId: string | null; description: string; qty: number; unitCents: number; kind: 'recorrente' | 'venda' | 'consumo'; unit?: string | null };
 
-const fmtQty = (milli: number) => (milli / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
-/**
- * Converte um item da oportunidade (quantidade em milésimos, desconto, acréscimo, lance) para o contrato.
- * Vale o lance quando houver (licitação). Quantidade fracionada ou total que não divide por igual vira 1 × total,
- * com a quantidade original na descrição (o valor da linha nunca muda).
- */
+/** Converte o item para o contrato preservando a quantidade real e a unidade. */
 export function contractItemFromOpportunity(i: { description: string; unit?: string | null; qtyMilli: number; unitCents: number; discountCents?: number; surchargeCents?: number; bidUnitCents?: number | null; dealKind?: string | null }): ContractItemDraft {
   const unitCents = i.bidUnitCents ?? i.unitCents;
   const total = itemTotal({ qtyMilli: i.qtyMilli, unitCents, discountCents: i.discountCents ?? 0, surchargeCents: i.surchargeCents ?? 0 });
   // venda/serviço = pagamento único; valor em R$ (unidade "R$") = consumo; recorrência/locação = recorrente
   const kind: ContractItemDraft['kind'] = i.dealKind === 'consumo' ? 'consumo' : i.dealKind === 'venda' || i.dealKind === 'servico' ? 'venda' : i.unit === 'rs' && i.dealKind !== 'recorrencia' && i.dealKind !== 'locacao' ? 'consumo' : 'recorrente';
-  const whole = i.qtyMilli % 1000 === 0 && i.qtyMilli > 0 ? i.qtyMilli / 1000 : null;
+  const qty = i.qtyMilli / 1000;
   const description = i.description.trim().slice(0, 200);
-  if (whole && total % whole === 0) return { planId: null, description, qty: whole, unitCents: total / whole, kind };
-  const unitLabel = i.unit && i.unit !== 'un' ? ` ${ITEM_UNIT_LABELS[i.unit as ItemUnit] ?? i.unit}` : '';
-  return { planId: null, description: `${description} (${fmtQty(i.qtyMilli)}${unitLabel})`.slice(0, 200), qty: 1, unitCents: total, kind };
+  const effectiveUnitCents = qty > 0 && (i.discountCents || i.surchargeCents) ? Math.round(total / qty * 100) / 100 : unitCents;
+  return { planId: null, description, qty, unitCents: effectiveUnitCents, kind,
+    ...(i.unit ? { unit: ITEM_UNIT_LABELS[i.unit as ItemUnit] ?? i.unit } : {}) };
+
 }
 
 /** Classificação pelo texto: "Recorrente"/"Mensal"/"Locação"; "Venda"/"Única"/"Instalação"; "Consumo"/"Medição"/"Sob demanda". */
@@ -163,22 +159,59 @@ export function parseItemKind(raw: unknown): ContractItemDraft['kind'] | null {
  * (Descrição, Quantidade e Valor unitário obrigatórias, em qualquer ordem) e a coluna opcional "Classificação"
  * (Recorrente, Venda ou Consumo; sem a coluna, o item é recorrente). Linhas recusadas voltam com o motivo.
  */
-export function parseContractItemsTable(rows: (string | number | null)[][]): { items: ContractItemDraft[]; errors: { row: number; message: string }[]; missing: string[] } {
+export function parseContractItemsTable(rows: (string | number | null)[][]) {
   const clean = rows.filter((r) => r.some((c) => String(c ?? '').trim()));
   const head = (clean[0] ?? []).map(itemHeader);
   const ci = head.findIndex((h) => /^(classificacao|cobranca|tipo de cobranca|forma de cobranca|recorrencia|periodicidade|tipo)$/.test(h));
-  const base = parseItemsTable(ci < 0 ? clean : clean.map((r) => r.filter((_, j) => j !== ci)));
-  if (base.missing.length) return { items: [], errors: [], missing: base.missing };
-  // as linhas aceitas mantêm a ordem: casa cada item com a sua linha de origem para ler a cobrança
-  const rejected = new Set(base.errors.map((e) => e.row));
-  const sourceRows = clean.slice(1).map((r, k) => ({ r, row: k + 2 })).filter((x) => !rejected.has(x.row));
-  const errors = [...base.errors];
+  const monthly = head.findIndex((h) => /^(quantidade mensal|qtd mensal|qtde mensal|franquia mensal)/.test(h));
+  const term = head.findIndex((h) => /^(quantidade|qtd|qtde) (na vigencia|total|contratada)/.test(h));
+  const quantity = head.findIndex((h, i) => i !== monthly && i !== term && COL_MATCH.qty(h));
+  const description = head.findIndex(COL_MATCH.description);
+  const unitValue = head.findIndex(COL_MATCH.unitValue);
+  const unit = head.findIndex(COL_MATCH.unit);
+  const discount = head.findIndex(COL_MATCH.discount);
+  const surcharge = head.findIndex(COL_MATCH.surcharge);
+  const missing = [
+    description < 0 && 'Descrição',
+    monthly < 0 && term < 0 && quantity < 0 && 'Quantidade',
+    unitValue < 0 && 'Valor unitário',
+  ].filter(Boolean) as string[];
+  const errors: { row: number; message: string }[] = [];
   const items: ContractItemDraft[] = [];
-  base.items.forEach((it, k) => {
-    const src = sourceRows[k]!;
-    const kind = ci < 0 ? 'recorrente' : parseItemKind(src.r[ci]) ?? (String(src.r[ci] ?? '').trim() ? null : 'recorrente');
-    if (!kind) { errors.push({ row: src.row, message: 'Classificação deve ser Recorrente, Venda ou Consumo.' }); return; }
-    items.push({ ...contractItemFromOpportunity({ ...it, dealKind: kind === 'recorrente' ? 'recorrencia' : kind }), description: contractItemFromOpportunity(it).description, kind });
-  });
-  return { items, errors: errors.sort((a, b) => a.row - b.row), missing: [] };
+  const quantities: { monthlyConfirmed: boolean; termQty: number | null }[] = [];
+  const numeric = (raw: string | number | null | undefined, currency = false) => {
+    const s = String(raw ?? '').trim().replace(/R\$|\s/g, '');
+    if (!s) return null;
+    const n = typeof raw === 'number' ? raw : Number(s.includes(',') ? s.replace(/\./g, '').replace(',', '.')
+      : currency && /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '') : s);
+    return Number.isFinite(n) && Math.round(n * 10_000) / 10_000 === n ? n : null;
+  };
+  if (!missing.length) {
+    clean.slice(1).forEach((r, k) => {
+      const row = k + 2;
+      const reject = (message: string) => { errors.push({ row, message }); };
+      const name = String(r[description] ?? '').trim();
+      const kind = parseItemKind(r[ci]) ?? (String(r[ci] ?? '').trim() ? null : 'recorrente');
+      if (name.length < 2) return reject('Informe o produto ou serviço.');
+      if (!kind) return reject('Classificação deve ser Recorrente, Venda ou Consumo.');
+      const recurring = kind === 'recorrente';
+      const monthlyQty = numeric(r[monthly]);
+      const termQty = numeric(r[term]);
+      const rawQty = recurring ? monthlyQty ?? numeric(r[quantity]) ?? termQty : termQty ?? numeric(r[quantity]);
+      if (!recurring && (rawQty == null || rawQty <= 0)) return reject('Quantidade inválida.');
+      const rawPrice = numeric(r[unitValue], true);
+      const off = parseMoney(r[discount]);
+      const extra = parseMoney(r[surcharge]);
+      if (rawPrice == null || rawPrice < 0 || off == null || extra == null) return reject('Valor, desconto ou acréscimo inválido.');
+      const qty = rawQty ?? 0;
+      const rawCents = rawPrice * 100;
+      const amount = Math.round(qty * rawCents) - off + extra;
+      if (amount < 0) return reject('O desconto não pode passar do valor da linha.');
+      const unitName = String(r[unit] ?? '').trim();
+      items.push({ planId: null, description: name, qty, unitCents: Math.round((qty && (off || extra) ? amount / qty : rawCents) * 100) / 100, kind,
+        ...(unitName ? { unit: unitName } : {}) });
+      quantities.push({ monthlyConfirmed: !!(monthlyQty && monthlyQty > 0), termQty: termQty && termQty > 0 ? termQty : null });
+    });
+  }
+  return { items, errors, missing, quantities };
 }

@@ -8,16 +8,16 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { AlertTriangle, CalendarClock, CheckCircle2, Download, FileSpreadsheet, Info, Pencil, Plus, Receipt, RotateCcw, Send, ShieldCheck, Trash2, Upload } from 'lucide-react';
-import { fromQ4 as fromQ4n, LINE_CLASSES, LINE_CLASS_LABELS, MEASUREMENT_KINDS, MEASUREMENT_KIND_LABELS, REVISION_REASONS, REVISION_REASON_LABELS, fillSheetPrices, parseCommitmentSheet, type LineClass, type MeasurementKind, type SheetMeasurement, type SheetRow } from '@isp/domain';
+import { cents, commitmentAmountCents, contractItemAmounts, fromQ4 as fromQ4n, q4, value4, LINE_CLASSES, LINE_CLASS_LABELS, MEASUREMENT_KINDS, MEASUREMENT_KIND_LABELS, REVISION_REASONS, REVISION_REASON_LABELS, fillSheetPrices, parseCommitmentSheet, type LineClass, type MeasurementKind, type SheetMeasurement, type SheetRow } from '@isp/domain';
 import { api } from '../../lib/api';
-import { fmtDate } from '../../lib/format';
+import { fmtBRL, fmtDate } from '../../lib/format';
 import { Button, Chip, EmptyState, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { ConfirmDialog, Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { MonthlyReportModal, NeOriginal } from './MonthlyReport';
 import { downloadNeRelationTemplate, readNeRelation, relRowsFromDraft, RelationImportModal, type RelRow } from './NeRelationImport';
 import { DraftBanner, draftFromUrl, useImportDrafts, useResolveDraft, type Draft as ImportDraft } from './ImportDrafts';
 import { errMsg } from './shared';
-import { downloadCsv, leftToCommit, money, monthLabel, parseNum, pctOf, price, qty, useRefresh, validUntil, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
+import { commitmentIssuePrice4, downloadCsv, leftToCommit, money, monthLabel, normDesc, parseNum, pctOf, price, qty, suggestMonthlyQty, useRefresh, validUntil, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
 import { AdjustmentsTab, LineMoveModal, ProjectionsTab, RetroInvoiceModal, RolloverLinkNotice, RolloverModal } from './CommitmentPlanning';
 
 const STATUS_TONE: Record<string, 'neutral' | 'blue' | 'green' | 'yellow' | 'red'> = { elaboracao: 'neutral', enviada: 'blue', atestada: 'yellow', faturada: 'green', cancelada: 'red' };
@@ -292,8 +292,51 @@ function NeChips({ d, lineId }: { d: Data; lineId: string }) {
   );
 }
 
+function FranchiseModal({ d, line, contractId, onClose }: { d: Data; line: Line; contractId: string; onClose: () => void }) {
+  const toast = useToast();
+  const refresh = useRefresh(contractId);
+  const [input, setInput] = useState(line.monthlyQty4 ? String(fromQ4n(line.monthlyQty4)).replace('.', ',') : '');
+  const [reason, setReason] = useState('');
+  const monthly = parseNum(input);
+  const valid = monthly != null && monthly > 0 && Math.round(monthly * 10_000) / 10_000 === monthly;
+  const suggest = suggestMonthlyQty(line.balance.contracted4, d.contract.termMonths);
+  const projected = valid ? contractItemAmounts({ qty: monthly, unitCents: line.price4 / 100 }, d.contract.termMonths) : null;
+  const before = line.monthlyQty4 ? contractItemAmounts({ qty: fromQ4n(line.monthlyQty4), unitCents: line.price4 / 100 }, null).monthlyCents : null;
+  const save = useMutation({
+    mutationFn: () => api(`/contracts/${contractId}/lines/${line.id}`, {
+      method: 'PATCH', body: { monthlyQty: monthly, ...(reason.trim() ? { reason: reason.trim() } : {}) },
+    }),
+    onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Franquia mensal registrada' }); onClose(); },
+  });
+  return (
+    <Modal open onClose={onClose} title={`Franquia mensal · Item ${line.itemNumber}`} size="md"
+      footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!valid || (!!d.contract.validated && reason.trim().length < 5)} loading={save.isPending} onClick={() => save.mutate()}>Confirmar franquia</Button></>}>
+      <div className="space-y-3">
+        <FormField label="Quantidade mensal (franquia)" htmlFor="franchise-qty" hint={line.unit} required>
+          <Input id="franchise-qty" inputMode="decimal" value={input} onChange={(e) => setInput(e.target.value)} />
+        </FormField>
+        {suggest != null && <Button size="sm" onClick={() => setInput(String(suggest).replace('.', ','))}>
+          Usar {qty(Math.round(suggest * 10_000))}/mês se uniforme ({qty(line.balance.contracted4)} ÷ {d.contract.termMonths} meses)
+        </Button>}
+        <dl className="grid grid-cols-2 gap-2 text-sm">
+          <div><dt className="text-muted">Valor mensal atual</dt><dd>{fmtBRL(before)}</dd></div>
+          <div><dt className="text-muted">Valor mensal previsto</dt><dd>{fmtBRL(projected?.monthlyCents)}</dd></div>
+          <div><dt className="text-muted">Quantidade na vigência registrada</dt><dd>{qty(line.balance.contracted4)} {line.unit}</dd></div>
+          <div><dt className="text-muted">Quantidade na vigência se uniforme</dt><dd>{projected?.quantityInTerm == null ? '—' : qty(Math.round(projected.quantityInTerm * 10_000))}</dd></div>
+        </dl>
+        <p className="text-xs text-muted">Esta correção registra a franquia usada nas novas medições. Alterações do escopo de um contrato validado seguem por aditivo.</p>
+        <FormField label="Motivo e referência do contrato ou aditivo" htmlFor="franchise-reason" required={!!d.contract.validated}>
+          <Textarea id="franchise-reason" rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </FormField>
+        {save.isError && <p role="alert" className="text-sm text-danger">{errMsg(save.error)}</p>}
+      </div>
+    </Modal>
+  );
+}
+
 function LineDrawer({ d, line, contractId, onClose }: { d: Data; line: Line; contractId: string; onClose: () => void }) {
   const [amend, setAmend] = useState(false);
+  const [franchise, setFranchise] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
   const toast = useToast();
   const refresh = useRefresh(contractId);
@@ -304,13 +347,24 @@ function LineDrawer({ d, line, contractId, onClose }: { d: Data; line: Line; con
   return (
     <Drawer open onClose={onClose} title={`Item ${line.itemNumber}`} width="lg">
       <p className="text-sm text-text">{line.description}</p>
-      <p className="mt-1 text-xs text-muted">{LINE_CLASS_LABELS[line.classification]} · {qty(line.qty4)} {line.unit} × {price(line.price4)} = {money(line.valueV4)}{line.monthlyQty4 ? ` · mensal ${qty(line.monthlyQty4)}` : ''}</p>
+      <dl className="mt-2 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+        {line.classification === 'recorrente' && <>
+          <div><dt className="text-muted">Quantidade mensal (franquia)</dt><dd>{line.monthlyQty4 ? `${qty(line.monthlyQty4)} ${line.unit}` : 'Franquia mensal não informada'}</dd></div>
+          <div><dt className="text-muted">Prazo em meses</dt><dd>{d.contract.termMonths ?? 'Pendente'}</dd></div>
+          <div><dt className="text-muted">Valor mensal</dt><dd>{line.monthlyQty4 ? fmtBRL(contractItemAmounts({ qty: fromQ4n(line.monthlyQty4), unitCents: line.price4 / 100 }, null).monthlyCents) : '—'}</dd></div>
+        </>}
+        <div><dt className="text-muted">{line.classification === 'recorrente' ? 'Preço unitário mensal' : 'Preço unitário'}</dt><dd>{price(line.price4)}</dd></div>
+        <div><dt className="text-muted">Quantidade na vigência</dt><dd>{qty(line.qty4)} {line.unit}</dd></div>
+        <div><dt className="text-muted">Valor na vigência</dt><dd>{money(line.valueV4)}</dd></div>
+      </dl>
       {d.canManage && (
         <div className="mt-2 flex flex-wrap gap-2">
+          {line.classification === 'recorrente' && <Button size="sm" variant="ghost" onClick={() => setFranchise(true)}>{line.monthlyQty4 ? 'Corrigir franquia mensal' : 'Informar franquia mensal'}</Button>}
           <Button size="sm" variant="ghost" onClick={() => setAmend(true)}>Aditivo de quantidade</Button>
           <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} disabled={measured} title={measured ? 'Já tem medição: use a supressão por aditivo' : undefined} onClick={() => setConfirmDel(true)}>Excluir produto do contrato</Button>
         </div>
       )}
+      {franchise && <FranchiseModal d={d} line={line} contractId={contractId} onClose={() => setFranchise(false)} />}
       <ConfirmDialog open={confirmDel} title={`Excluir o produto ${line.itemNumber ?? ''} do contrato?`} tone="danger" confirmLabel="Excluir produto" loading={del.isPending} onConfirm={() => del.mutate()} onCancel={() => setConfirmDel(false)}>
         {line.description}. Sai também das notas de empenho que o cobrem e das oportunidades que reservavam saldo dele. Produto com medição não pode ser excluído.
       </ConfirmDialog>
@@ -558,7 +612,11 @@ function MeasurementModal({ d, contractId, onClose, revise, edit }: { d: Data; c
   const [v, setV] = useState({ competence: base?.competence ?? d.today.slice(0, 7), kind: (base?.kind ?? 'mensal') as MeasurementKind, title: base?.title ?? `Medição ${monthLabel(d.today.slice(0, 7))}`, reason: 'erro_quantidade', note: '' });
   const [qtys, setQtys] = useState<Record<string, string>>(() => Object.fromEntries((base?.items ?? []).map((x) => [x.lineId, String(x.qty4 / 10_000).replace('.', ',')])));
   const [filter, setFilter] = useState('');
-  const fillMonthly = () => setQtys((q) => ({ ...q, ...Object.fromEntries(d.lines.filter((l) => l.classification === 'recorrente' && l.monthlyQty4).map((l) => [l.id, String(l.monthlyQty4! / 10_000).replace('.', ',')])) }));
+  const recurring = d.lines.filter((l) => l.classification === 'recorrente');
+  const missingFranchise = recurring.filter((l) => !l.monthlyQty4);
+  const fillMonthly = () => setQtys((q) => ({ ...q, ...Object.fromEntries(recurring
+    .filter((l) => l.monthlyQty4 && !q[l.id]?.trim())
+    .map((l) => [l.id, String(fromQ4n(l.monthlyQty4!)).replace('.', ',')])) }));
   const items = Object.entries(qtys).map(([lineId, s]) => ({ lineId, qty: parseNum(s) })).filter((x): x is { lineId: string; qty: number } => !!x.qty && x.qty > 0);
   const total = items.reduce((a, x) => a + Math.round(x.qty * (d.lines.find((l) => l.id === x.lineId)?.price4 ?? 0)), 0);
   const save = useMutation({
@@ -587,9 +645,12 @@ function MeasurementModal({ d, contractId, onClose, revise, edit }: { d: Data; c
       )}
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <Input aria-label="Filtrar itens" className="h-9 max-w-xs" placeholder="Filtrar item…" value={filter} onChange={(e) => setFilter(e.target.value)} />
-        {d.lines.some((l) => l.classification === 'recorrente' && l.monthlyQty4) && <Button size="sm" variant="ghost" onClick={fillMonthly}>Preencher a franquia mensal</Button>}
+        {recurring.some((l) => l.monthlyQty4) && <Button size="sm" variant="ghost" onClick={fillMonthly}>Preencher a franquia mensal</Button>}
         <span className="text-xs text-muted">Informe só a quantidade medida; o sistema calcula o valor e tira do empenho mais antigo do ano.</span>
       </div>
+      {missingFranchise.length > 0 && <div className="mb-2"><Notice tone="warning">
+        Franquia mensal não informada: {missingFranchise.map((l) => `Item ${l.itemNumber} · ${l.description}`).join('; ')}. Informe a quantidade medida manualmente.
+      </Notice></div>}
       <div className="max-h-[50vh] overflow-auto border border-line">
         <table className="w-full text-sm">
           <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="px-2 py-1.5">Item</th><th className="px-2 py-1.5">Especificação</th><th className="px-2 py-1.5 text-right">Saldo do contrato</th><th className="px-2 py-1.5 text-right">Saldo do empenho</th><th className="w-32 px-2 py-1.5 text-right">Qtde medida</th><th className="px-2 py-1.5 text-right">Valor</th></tr></thead>
@@ -666,7 +727,7 @@ function LinesModal({ contractId, onClose }: { contractId: string; onClose: () =
     <Modal open onClose={onClose} size="xl" title="Incluir itens do contrato" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" loading={save.isPending} disabled={!rows.some((r) => r.description.trim() && r.itemNumber.trim())} onClick={() => save.mutate()}>Incluir</Button></>}>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[900px] text-sm">
-          <thead className="text-left text-xs text-muted"><tr><th className="py-1">Item</th><th className="py-1">Especificação</th><th className="py-1">Unidade</th><th className="py-1">Tipo</th><th className="py-1">Qtde</th><th className="py-1">Valor unit. (R$)</th><th className="py-1">Qtde mensal</th></tr></thead>
+          <thead className="text-left text-xs text-muted"><tr><th className="py-1">Item</th><th className="py-1">Especificação</th><th className="py-1">Unidade</th><th className="py-1">Tipo</th><th className="py-1">Quantidade na vigência</th><th className="py-1">Preço unitário (R$)</th><th className="py-1">Quantidade mensal (franquia)</th></tr></thead>
           <tbody>{rows.map((r, i) => (
             <tr key={i}>
               <td className="py-1 pr-1"><Input aria-label={`Item ${i + 1}`} className="h-9 w-16" value={r.itemNumber} onChange={(e) => set(i, { itemNumber: e.target.value })} /></td>
@@ -702,26 +763,55 @@ function CommitmentModal({ d, contractId, onClose, editing, initial, warnings }:
   const blank = (key: number): NeDraft => ({ key, number: '', issuedOn: d.today, fiscalYear: String(year), source: '', sourceId: '', budgetLine: '', notes: '', qtys: {} });
   const fromNe = (c: Commitment): NeDraft => ({ key: 1, number: c.number, issuedOn: c.issuedOn, fiscalYear: String(c.fiscalYear), source: c.sourceId ? '' : c.source ?? '', sourceId: c.sourceId ?? '', budgetLine: c.budgetLine ?? '', notes: c.notes ?? '', qtys: Object.fromEntries(c.items.map((i) => [i.lineId, { qty: String(fromQ4n(i.qty4)).replace('.', ','), code: i.code ?? '' }])) });
   const [mode, setMode] = useState<'nova' | 'reforco'>('nova');
+  const [search, setSearch] = useState('');
+  const [reviewing, setReviewing] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const lineById = useMemo(() => new Map(d.lines.map((line) => [line.id, line])), [d.lines]);
+  const originalPrices = useMemo(() => new Map(editing?.items.map((item) => [item.lineId, item.price4])), [editing]);
+  const term = normDesc(search);
+  const shown = useMemo(() => d.lines.filter((line) => !term
+    || [line.itemNumber, line.arpItemNumber, line.description].some((field) => field && normDesc(field).includes(term))), [d.lines, term]);
   const [nes, setNes] = useState<NeDraft[]>(editing ? [fromNe(editing)] : initial?.length ? initial.map((x) => ({ ...x, fiscalYear: x.fiscalYear || String(fyOf(x) ?? year) })) : [blank(1)]);
   const [open, setOpen] = useState(nes[0]!.key);
   const set = (key: number, p: Partial<NeDraft>) => setNes((xs) => xs.map((x) => (x.key === key ? { ...x, ...p } : x)));
-  const itemsOf = (ne: NeDraft) => Object.entries(ne.qtys).map(([lineId, x]) => ({ lineId, qty: parseNum(x.qty), code: x.code || null })).filter((x): x is { lineId: string; qty: number; code: string | null } => !!x.qty && x.qty > 0);
-  const totalOf = (ne: NeDraft) => itemsOf(ne).reduce((a, x) => a + Math.round(x.qty * (d.lines.find((l) => l.id === x.lineId)?.price4 ?? 0)), 0);
+  const priceFor = (ne: NeDraft, line: Line) => originalPrices.get(line.id) ?? (ne.issuedOn ? commitmentIssuePrice4(line, ne.issuedOn) : null);
+  const itemsOf = (ne: NeDraft) => Object.entries(ne.qtys).flatMap(([lineId, input]) => {
+    const line = lineById.get(lineId);
+    const quantity = parseNum(input.qty);
+    if (!line || !quantity || q4(quantity) <= 0) return [];
+    const price4 = priceFor(ne, line);
+    const amount4 = price4 === null ? null : value4(q4(quantity), price4);
+    return [{ line, quantity, code: input.code.trim() || null, price4, amount4 }];
+  });
+  const totalOf = (ne: NeDraft) => {
+    const items = itemsOf(ne);
+    return items.length && items.every((item) => item.amount4 != null)
+      ? commitmentAmountCents(items.reduce((sum, item) => sum + item.amount4!, 0)) : 0;
+  };
   // saldo para empenhar no exercício da NE, já descontando as NEs anteriores deste lançamento (do mesmo ano ou de anos que ainda valem)
   const leftFor = (ne: NeDraft, lineId: string) => {
     const fy = fyOf(ne) ?? year;
     const before = nes.filter((x) => x.key < ne.key && (fyOf(x) ?? year) >= fy).reduce((a, x) => a + Math.round((parseNum(x.qtys[lineId]?.qty ?? '') ?? 0) * 10_000), 0);
     return leftToCommit(d, lineId, fy, editing?.id) - before - (editing?.items.find((i) => i.lineId === lineId)?.adjust4 ?? 0);
   };
-  const overOf = (ne: NeDraft) => itemsOf(ne).flatMap((x) => { const l = d.lines.find((y) => y.id === x.lineId); if (!l) return []; const left = Math.max(0, leftFor(ne, l.id)); return Math.round(x.qty * 10_000) > left ? [{ l, left }] : []; });
-  const missing = (ne: NeDraft) => [!ne.number.trim() && 'número', !ne.issuedOn && 'data de emissão', !fyOf(ne) && 'exercício', !itemsOf(ne).length && 'itens', d.settings.allocation === 'rateio' && !ne.sourceId && 'fonte de receita', overOf(ne).length > 0 && 'quantidade acima do saldo'].filter(Boolean) as string[];
+  const overOf = (ne: NeDraft) => itemsOf(ne).flatMap((x) => { const left = Math.max(0, leftFor(ne, x.line.id)); return q4(x.quantity) > left ? [{ l: x.line, left }] : []; });
+  const missing = (ne: NeDraft) => [!ne.number.trim() && 'número', !ne.issuedOn && 'data de emissão', !fyOf(ne) && 'exercício', !itemsOf(ne).length && 'itens', Object.values(ne.qtys).some(({ qty: input }) => {
+    const quantity = parseNum(input);
+    return !!input.trim() && (quantity == null || quantity < 0 || quantity > 1_000_000_000 || (quantity > 0 && q4(quantity) === 0));
+  }) && 'quantidade inválida', d.settings.allocation === 'rateio' && !ne.sourceId && 'fonte de receita', overOf(ne).length > 0 && 'quantidade acima do saldo'].filter(Boolean) as string[];
   const problems = nes.map((ne) => ({ ne, m: missing(ne) })).filter((x) => x.m.length);
   const total = nes.reduce((a, ne) => a + totalOf(ne), 0);
-  const payload = (ne: NeDraft) => ({ number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, fiscalYear: fyOf(ne) ?? undefined, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne) });
+  const payload = (ne: NeDraft) => ({ number: ne.number.trim().toUpperCase(), issuedOn: ne.issuedOn, fiscalYear: fyOf(ne) ?? undefined, ...(d.sources.length ? { sourceId: ne.sourceId || null } : { source: ne.source.trim() || null }), budgetLine: ne.budgetLine.trim() || null, notes: ne.notes.trim() || null, items: itemsOf(ne).map(({ line, quantity, code, price4 }) => ({
+    lineId: line.id, qty: quantity, code, expectedPrice4: price4 ?? undefined,
+  })) });
   const save = useMutation({
     mutationFn: () => editing ? api(`/contracts/${contractId}/commitment-control/commitments/${editing.id}`, { method: 'PUT', body: payload(nes[0]!) }) : api(`/contracts/${contractId}/commitment-control/commitments/batch`, { method: 'POST', body: { commitments: nes.map(payload) } }),
     onSuccess: () => { refresh(); toast({ tone: 'success', message: editing ? 'Empenho atualizado' : nes.length > 1 ? `${nes.length} empenhos registrados` : 'Empenho registrado' }); onClose(); },
-    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+    onError: (e) => {
+      refresh();
+      setReviewing(false);
+      toast({ tone: 'error', message: errMsg(e) });
+    },
   });
   const fillAll = (ne: NeDraft) => set(ne.key, { qtys: Object.fromEntries(d.lines.map((l) => [l, Math.max(0, leftFor(ne, l.id))] as const).filter(([, q]) => q > 0).map(([l, q]) => [l.id, { qty: String(q / 10_000).replace('.', ','), code: ne.qtys[l.id]?.code ?? '' }])) });
   const add = () => { const key = Math.max(...nes.map((x) => x.key)) + 1; const prev = nes.find((x) => x.key === open) ?? nes.at(-1)!; setNes((xs) => [...xs, { ...blank(key), fiscalYear: prev.fiscalYear, sourceId: prev.sourceId, source: prev.source, budgetLine: prev.budgetLine }]); setOpen(key); };
@@ -729,9 +819,45 @@ function CommitmentModal({ d, contractId, onClose, editing, initial, warnings }:
   const fy = fyOf(ne) ?? year;
   const years = [year - 1, year, year + 1, year + 2];
   if (mode === 'reforco') return <ReinforceModal d={d} contractId={contractId} onClose={onClose} onBack={() => setMode('nova')} />;
+  if (reviewing) return (
+    <Modal key="review" open onClose={() => { if (!save.isPending) setReviewing(false); }} size="xl" title="Conferir itens da nota de empenho"
+      footer={<>
+        <span className="mr-auto text-sm">Total {nes.length > 1 ? 'das notas' : 'da nota'} <b className="num">{fmtBRL(total)}</b></span>
+        <Button data-autofocus disabled={save.isPending} onClick={() => setReviewing(false)}>Voltar ao lançamento</Button>
+        <Button variant="primary" disabled={!!problems.length} loading={save.isPending} onClick={() => save.mutate()}>
+          {editing ? 'Salvar alterações' : nes.length > 1 ? 'Registrar todos' : 'Registrar'}
+        </Button>
+      </>}>
+      <div className="space-y-4">
+        {nes.map((note) => (
+          <section key={note.key} className="rounded-md border border-line">
+            <header className="flex flex-wrap justify-between gap-2 border-b border-line px-3 py-2">
+              <h3 className="font-semibold">{note.number.trim().toUpperCase()} · {fmtDate(note.issuedOn)} · Exercício {fyOf(note)}</h3>
+              <p className="text-sm">Valor da nota <b className="num">{fmtBRL(totalOf(note))}</b></p>
+            </header>
+            <ul className="divide-y divide-line">
+              {itemsOf(note).map(({ line, quantity, code, price4, amount4 }) => (
+                <li key={line.id} className="px-3 py-2">
+                  <p className="text-sm font-semibold">Item {line.itemNumber}{line.arpItemNumber ? ` · ARP ${line.arpItemNumber}` : ''}</p>
+                  <p className="break-words text-sm">{line.description}</p>
+                  <dl className="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
+                    <div><dt className="text-muted">Código na NE</dt><dd className="break-words">{code ?? '—'}</dd></div>
+                    <div><dt className="text-muted">Unidade</dt><dd>{line.unit}</dd></div>
+                    <div><dt className="text-muted">Quantidade</dt><dd className="num">{qty(q4(quantity))}</dd></div>
+                    <div><dt className="text-muted">Preço unitário</dt><dd className="num">{price4 == null ? '—' : price(price4)}</dd></div>
+                    <div><dt className="text-muted">Subtotal</dt><dd className="num font-semibold">{amount4 == null ? '—' : fmtBRL(cents(amount4))}</dd></div>
+                  </dl>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </Modal>
+  );
   return (
-    <Modal open onClose={onClose} size="xl" title={editing ? `Editar empenho ${editing.number}` : nes.length > 1 ? `Registrar ${nes.length} empenhos (NE)` : 'Registrar empenho (NE)'}
-      footer={<><span className="mr-auto text-sm">{nes.length > 1 ? `${nes.length} notas · ` : ''}Valor: <b className="num">{money(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!!problems.length} title={problems.length ? `Falta: ${problems.map((p) => `${p.ne.number || `NE ${nes.indexOf(p.ne) + 1}`} (${p.m.join(', ')})`).join('; ')}` : undefined} loading={save.isPending} onClick={() => save.mutate()}>{editing ? 'Salvar alterações' : nes.length > 1 ? 'Registrar todos' : 'Registrar'}</Button></>}>
+    <Modal key="entry" open onClose={onClose} size="xl" title={editing ? `Editar empenho ${editing.number}` : nes.length > 1 ? `Registrar ${nes.length} empenhos (NE)` : 'Registrar empenho (NE)'}
+      footer={<><span className="mr-auto text-sm">{nes.length > 1 ? `${nes.length} notas · ` : ''}Valor: <b className="num">{fmtBRL(total)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!!problems.length} title={problems.length ? `Falta: ${problems.map((p) => `${p.ne.number || `NE ${nes.indexOf(p.ne) + 1}`} (${p.m.join(', ')})`).join('; ')}` : undefined} onClick={() => setReviewing(true)}>Conferir nota</Button></>}>
       {!editing && !initial?.length && (
         <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-line pb-3" role="group" aria-label="Tipo de lançamento">
           <Button size="sm" variant="primary" aria-pressed>Nova NE</Button>
@@ -748,7 +874,7 @@ function CommitmentModal({ d, contractId, onClose, editing, initial, warnings }:
           return (
             <span key={x.key} className={clsx('flex items-center border text-sm', x.key === ne.key ? 'border-primary bg-primary-soft' : 'border-line')}>
               <button type="button" role="tab" aria-selected={x.key === ne.key} className="px-2.5 py-1 text-left" onClick={() => setOpen(x.key)}>
-                <b className="text-ink">{x.number.trim().toUpperCase() || `Nota ${i + 1}`}</b> <span className="text-xs text-muted">{fyOf(x) ?? '—'} · <span className="num">{money(totalOf(x))}</span></span>{m.length ? <span className="ml-1 text-xs text-[#C2610C]">•</span> : null}
+                <b className="text-ink">{x.number.trim().toUpperCase() || `Nota ${i + 1}`}</b> <span className="text-xs text-muted">{fyOf(x) ?? '—'} · <span className="num">{fmtBRL(totalOf(x))}</span></span>{m.length ? <span className="ml-1 text-xs text-[#C2610C]">•</span> : null}
               </button>
               {nes.length > 1 && !editing && <button type="button" className="px-1.5 text-muted hover:text-danger" aria-label={`Tirar ${x.number || `nota ${i + 1}`}`} onClick={() => { setNes((xs) => xs.filter((y) => y.key !== x.key)); if (x.key === ne.key) setOpen(nes.find((y) => y.key !== x.key)!.key); }}><Trash2 className="h-3.5 w-3.5" /></button>}
             </span>
@@ -759,27 +885,62 @@ function CommitmentModal({ d, contractId, onClose, editing, initial, warnings }:
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         {/* itens do contrato */}
         <div className="min-w-0">
-          <div className="mb-2 flex flex-wrap items-center gap-2"><Button size="sm" variant="ghost" onClick={() => fillAll(ne)}>Preencher com o saldo de {fy}</Button><span className="text-xs text-muted">Quantidade coberta por {ne.number.trim().toUpperCase() || 'esta nota'} e o código do item na nota.</span></div>
-          <div className="max-h-[52vh] overflow-auto border border-line">
-            <table className="w-full min-w-[560px] text-sm">
-              <thead className="sticky top-0 bg-surface-2 text-left text-xs text-muted"><tr><th className="px-2 py-1.5">Item</th><th className="px-2 py-1.5">Especificação</th><th className="px-2 py-1.5 text-right" title={`Contratado menos o que as NEs válidas em ${fy} já prendem`}>Saldo p/ empenhar em {fy}</th><th className="w-28 px-2 py-1.5">Qtde na NE</th><th className="w-32 px-2 py-1.5">Código na NE</th></tr></thead>
-              <tbody>{d.lines.map((l) => {
-                const left = leftFor(ne, l.id);
-                const q = Math.round((parseNum(ne.qtys[l.id]?.qty ?? '') ?? 0) * 10_000);
-                const over = q > Math.max(0, left);
-                const others = d.commitments.filter((c) => !c.cancelledAt && c.id !== editing?.id && c.items.some((i) => i.lineId === l.id) && validUntil(c) >= fy);
-                return (
-                  <tr key={l.id} className="border-t border-line align-top">
-                    <td className="px-2 py-1.5 font-semibold">{l.itemNumber}</td>
-                    <td className="max-w-[300px] px-2 py-1.5"><span className="line-clamp-1" title={l.description}>{l.description}</span>{!!others.length && <span className="block text-2xs text-muted">Já em {others.map((c) => `${c.number} (${c.fiscalYear}${c.carriedToYear ? `→${c.carriedToYear}` : ''})`).join(', ')}</span>}</td>
-                    <td className={clsx('num px-2 py-1.5 text-right', left <= 0 && 'text-muted')}>{qty(Math.max(0, left))} {l.unit}<span className="block text-2xs text-muted">de {qty(l.balance.contracted4)}</span></td>
-                    <td className="px-2 py-1.5"><Input aria-label={`Qtde NE item ${l.itemNumber}`} inputMode="decimal" className={clsx('num h-8 text-right', over && 'border-danger')} value={ne.qtys[l.id]?.qty ?? ''} onChange={(e) => set(ne.key, { qtys: { ...ne.qtys, [l.id]: { qty: e.target.value, code: ne.qtys[l.id]?.code ?? '' } } })} />{over && <span className="block text-2xs text-danger">acima do saldo</span>}</td>
-                    <td className="px-2 py-1.5"><Input aria-label={`Código NE item ${l.itemNumber}`} className="h-8" value={ne.qtys[l.id]?.code ?? ''} onChange={(e) => set(ne.key, { qtys: { ...ne.qtys, [l.id]: { qty: ne.qtys[l.id]?.qty ?? '', code: e.target.value } } })} placeholder="opcional" /></td>
-                  </tr>
-                );
-              })}</tbody>
-            </table>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <Input ref={searchRef} aria-label="Buscar item do contrato" type="search" className="w-full sm:max-w-sm"
+              placeholder="Número do item, ARP ou descrição" value={search} onChange={(e) => setSearch(e.target.value)} />
+            {search && <Button size="sm" onClick={() => { setSearch(''); searchRef.current?.focus(); }}>Limpar busca</Button>}
+            <span role="status" className="text-xs text-muted">{shown.length} de {d.lines.length} item(ns) do contrato</span>
           </div>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="ghost" onClick={() => fillAll(ne)}>Preencher todos com o saldo de {fy}</Button>
+            <span className="text-xs text-muted">O preço segue o mês da emissão. Na edição, os itens já registrados mantêm seu preço.</span>
+          </div>
+          {shown.length === 0 ? <EmptyState title="Nenhum item encontrado" description="Busque por outro número ou trecho da descrição, ou limpe a busca." /> : (
+            <ul className="max-h-[52vh] divide-y divide-line overflow-auto rounded-md border border-line" aria-label="Itens do contrato">
+              {shown.map((line) => {
+                const left = Math.max(0, leftFor(ne, line.id));
+                const input = ne.qtys[line.id]?.qty ?? '';
+                const quantity = q4(parseNum(input) ?? 0);
+                const over = quantity > left;
+                const unitPrice4 = priceFor(ne, line);
+                const subtotal = quantity > 0 && unitPrice4 !== null ? cents(value4(quantity, unitPrice4)) : null;
+                return (
+                  <li key={line.id} className="grid min-w-0 gap-3 p-3 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,1.35fr)]">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold">Item {line.itemNumber}{line.arpItemNumber ? ` · ARP ${line.arpItemNumber}` : ''}</p>
+                      <p className="text-xs text-muted">Unidade {line.unit}</p>
+                      <details className="group mt-1 min-w-0 text-sm">
+                        <summary tabIndex={0} className="cursor-pointer rounded focus-visible:outline-2 focus-visible:outline-primary">
+                          <span className="inline-block max-w-full align-top">
+                            <span className="line-clamp-2 break-words group-open:hidden">{line.description}</span>
+                            <span className="text-xs font-semibold text-primary">Descrição completa</span>
+                          </span>
+                        </summary>
+                        <p className="mt-1 whitespace-pre-line break-words">{line.description}</p>
+                      </details>
+                    </div>
+                    <div className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-3">
+                      <div><p className="text-xs text-muted">Saldo para {fy}</p><p className="num text-sm">{qty(left)} {line.unit}</p></div>
+                      <div><p className="text-xs text-muted">Preço unitário</p><p className="num text-sm">{unitPrice4 == null ? '—' : price(unitPrice4)}</p></div>
+                      <div><p className="text-xs text-muted">Subtotal</p><p className="num text-sm">{fmtBRL(subtotal)}</p></div>
+                      <label className="block min-w-0 text-xs text-muted">
+                        Quantidade na NE
+                        <Input aria-label={`Qtde NE item ${line.itemNumber}`} inputMode="decimal" aria-invalid={over}
+                          className={clsx('num h-8 text-right', over && 'border-danger')} value={input}
+                          onChange={(e) => set(ne.key, { qtys: { ...ne.qtys, [line.id]: { qty: e.target.value, code: ne.qtys[line.id]?.code ?? '' } } })} />
+                        {over && <span className="block text-danger">Acima do saldo</span>}
+                      </label>
+                      <label className="block min-w-0 text-xs text-muted">
+                        Código na NE
+                        <Input aria-label={`Código NE item ${line.itemNumber}`} className="h-8" value={ne.qtys[line.id]?.code ?? ''}
+                          onChange={(e) => set(ne.key, { qtys: { ...ne.qtys, [line.id]: { qty: input, code: e.target.value } } })} placeholder="Opcional" />
+                      </label>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
         {/* dados completos da NE */}
         <aside className="space-y-3 border border-line bg-surface-2 p-3" aria-label="Dados da nota de empenho">
@@ -797,7 +958,7 @@ function CommitmentModal({ d, contractId, onClose, editing, initial, warnings }:
           <FormField label="Observação" htmlFor={`ne-o-${ne.key}`}><Textarea id={`ne-o-${ne.key}`} rows={2} maxLength={500} value={ne.notes} onChange={(e) => set(ne.key, { notes: e.target.value })} placeholder="Ex.: empenho estimativo do 1º semestre" /></FormField>
           <dl className="space-y-1 border-t border-line pt-2 text-sm">
             <div className="flex justify-between"><dt className="text-muted">Itens</dt><dd className="num">{itemsOf(ne).length}</dd></div>
-            <div className="flex justify-between"><dt className="text-muted">Valor da nota</dt><dd className="num font-bold text-ink">{money(totalOf(ne))}</dd></div>
+            <div className="flex justify-between"><dt className="text-muted">Valor da nota</dt><dd className="num font-bold text-ink">{fmtBRL(totalOf(ne))}</dd></div>
           </dl>
           {missing(ne).length > 0 && <p className="text-xs text-[#C2610C]">Falta: {missing(ne).join(', ')}.</p>}
         </aside>

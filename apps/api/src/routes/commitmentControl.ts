@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, CONTRACT_ITEM_KINDS, contractValuesFromItems, coversYear, itemKindOf, LINE_CLASSES, itemsTotals, commitmentItemBalances, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
+import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, CONTRACT_ITEM_KINDS, contractItemAmounts, contractValuesFromItems, coversYear, itemKindOf, LINE_CLASSES, itemsTotals, commitmentItemBalances, commitmentAmountCents, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -21,6 +21,17 @@ import { allocateItems, availableFor, commitmentOptionsFor, canManageCommitments
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Competência no formato AAAA-MM');
 const qty = z.number().min(0).max(1_000_000_000);
+const franchiseQty = qty.refine((n) => n > 0 && fromQ4(q4(n)) === n, 'Informe uma quantidade positiva com até quatro casas decimais.');
+const productUnitCents = z.number().min(0).max(100_000_000_000).refine((n) => Math.round(n * 100) / 100 === n, 'Informe até quatro casas decimais em reais.');
+
+function productAmountsPatch(before: Awaited<ReturnType<typeof currentVersion>>, items: s.ContractItem[]) {
+  const previous = contractValuesFromItems(before.items, before.termMonths);
+  const next = contractValuesFromItems(items, before.termMonths);
+  return {
+    monthlyCents: next.monthlyCents,
+    ...((before.totalCents == null || before.totalCents === previous.totalCents) ? { totalCents: next.totalCents } : {}),
+  };
+}
 const MParams = z.object({ id: z.string().uuid(), mid: z.string().uuid() });
 const brl4 = (v4: number) => (v4 / 10_000).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const nQty = (q: number) => fromQ4(q).toLocaleString('pt-BR', { maximumFractionDigits: 4 });
@@ -31,7 +42,7 @@ async function manageable(db: DbOrTx, auth: AuthContext, id: string) {
   return c;
 }
 async function versionOf(db: DbOrTx, c: { id: string; currentVersion: number }) {
-  const [v] = await db.select({ number: s.contractVersions.number, object: s.contractVersions.object, startAt: s.contractVersions.startAt, endAt: s.contractVersions.endAt, totalCents: s.contractVersions.totalCents }).from(s.contractVersions).where(and(eq(s.contractVersions.contractId, c.id), eq(s.contractVersions.version, c.currentVersion))).limit(1);
+  const [v] = await db.select({ number: s.contractVersions.number, object: s.contractVersions.object, startAt: s.contractVersions.startAt, endAt: s.contractVersions.endAt, termMonths: s.contractVersions.termMonths, totalCents: s.contractVersions.totalCents }).from(s.contractVersions).where(and(eq(s.contractVersions.contractId, c.id), eq(s.contractVersions.version, c.currentVersion))).limit(1);
   return v ?? null;
 }
 
@@ -115,7 +126,8 @@ const commitmentBody = z.object({
   number: z.string().trim().min(3).max(40), issuedOn: day, fiscalYear: z.number().int().min(2000).max(2100).optional(),
   source: z.string().trim().max(120).nullable().optional(), sourceId: z.string().uuid().nullable().optional(), replacesId: z.string().uuid().nullable().optional(), notes: z.string().trim().max(500).nullable().optional(), budgetLine: z.string().trim().max(200).nullable().optional(),
   items: z.array(z.object({ lineId: z.string().uuid(), qty: z.number().positive().max(1_000_000_000), code: z.string().trim().max(40).nullable().optional(), itemNumber: z.string().trim().max(20).nullable().optional(),
-    /** preço unitário da NE (R$); sem ele, o preço do item do contrato na emissão */ price: z.number().min(0).max(1_000_000_000).optional() })).min(1).max(500),
+    /** preço unitário da NE (R$); sem ele, o preço do item do contrato na emissão */ price: z.number().min(0).max(1_000_000_000).optional(),
+    expectedPrice4: z.number().int().nonnegative().optional() })).min(1).max(500),
   /** obsoleto (ADR-084): o limite agora é o saldo total do contrato no exercício; aceito e ignorado */
   allowOver: z.boolean().optional(),
 });
@@ -178,7 +190,8 @@ async function reportOf(db: DbOrTx, auth: AuthContext, contractId: string, compe
 /** Linhas de uma importação preparada (nomes em português: é o contrato que a IA lê na documentação). */
 const DraftItem = z.object({
   item: z.string().trim().max(20).optional(), arp: z.string().trim().max(20).optional(), especificacao: z.string().trim().min(2).max(1000), unidade: z.string().trim().max(20).optional(),
-  quantidade: z.number().positive().max(1_000_000_000), valor_unitario: z.number().min(0).max(1_000_000_000), tipo: z.enum(['venda', 'consumo', 'recorrente']).optional(),
+  quantidade: qty.optional(), quantidade_mensal: franchiseQty.optional(), quantidade_na_vigencia: qty.optional(),
+  valor_unitario: z.number().min(0).max(1_000_000_000), tipo: z.enum(['venda', 'consumo', 'recorrente']).optional(),
   pagina: z.number().int().min(1).max(5000).optional(), observacao: z.string().trim().max(500).optional(),
 });
 const DraftNe = z.object({
@@ -237,6 +250,12 @@ async function deleteCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; 
   await audit(tx, req, { action: 'contract.commitment_delete', entityType: 'contract', entityId: c.id, metadata: { commitmentId: ne.id, number: ne.number, amountCents: ne.amountCents } });
 }
 
+function checkReviewedCommitmentPrice(item: { lineId: string; expectedPrice4?: number }, price4: number, d: ControlData) {
+  if (item.expectedPrice4 === undefined || item.expectedPrice4 === price4) return;
+  const number = d.lines.find((line) => line.id === item.lineId)?.itemNumber ?? '';
+  throw unprocessable(`O preço do item ${number} mudou desde a conferência. Confira a nota novamente antes de registrar.`);
+}
+
 /** Nova NE com itens. RN10: o que não pode passar do contrato é a soma dos empenhos válidos (sem os suprimidos). */
 async function createCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; commitmentAllocation: string }, body: z.infer<typeof commitmentBody>) {
   const [dup] = await tx.select({ id: s.contractCommitments.id }).from(s.contractCommitments).where(and(eq(s.contractCommitments.contractId, c.id), eq(s.contractCommitments.number, body.number))).limit(1);
@@ -253,10 +272,14 @@ async function createCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; 
     const left = toCommitIn(d, it.lineId, fy);
     if (q4(it.qty) > left) throw unprocessable(`Item ${l.itemNumber}: empenhar ${nQty(q4(it.qty))} passa do saldo do contrato para ${fy} (${nQty(Math.max(0, left))} ainda sem empenho). Anule o saldo de uma NE antiga ou registre um aditivo.`, [{ path: `items.${it.lineId}`, message: 'Saldo do contrato' }]);
   }
-  const priceOf = (it: (typeof body.items)[number]) => (it.price != null ? q4(it.price) : linePriceAt(d, it.lineId, body.issuedOn.slice(0, 7)));
-  const amount = body.items.reduce((a, it) => a + value4(q4(it.qty), priceOf(it)), 0);
-  const [e] = await tx.insert(s.contractCommitments).values({ tenantId: auth.tenantId, contractId: c.id, number: body.number, issuedOn: body.issuedOn, fiscalYear: fy, amountCents: Math.max(1, cents(amount)), source: src?.name ?? body.source ?? null, sourceId: src?.id ?? null, replacesId: body.replacesId ?? null, notes: body.notes ?? null, budgetLine: body.budgetLine || null, createdBy: auth.userId }).returning({ id: s.contractCommitments.id });
-  await tx.insert(s.contractCommitmentItems).values(body.items.map((it) => ({ tenantId: auth.tenantId, commitmentId: e!.id, lineId: it.lineId, qty4: q4(it.qty), price4: priceOf(it), code: it.code ?? null, itemNumber: it.itemNumber ?? null })));
+  const pricedItems = body.items.map((it) => {
+    const price4 = it.price != null ? q4(it.price) : linePriceAt(d, it.lineId, body.issuedOn.slice(0, 7));
+    checkReviewedCommitmentPrice(it, price4, d);
+    return { ...it, qty4: q4(it.qty), price4 };
+  });
+  const amount = pricedItems.reduce((a, it) => a + value4(it.qty4, it.price4), 0);
+  const [e] = await tx.insert(s.contractCommitments).values({ tenantId: auth.tenantId, contractId: c.id, number: body.number, issuedOn: body.issuedOn, fiscalYear: fy, amountCents: commitmentAmountCents(amount), source: src?.name ?? body.source ?? null, sourceId: src?.id ?? null, replacesId: body.replacesId ?? null, notes: body.notes ?? null, budgetLine: body.budgetLine || null, createdBy: auth.userId }).returning({ id: s.contractCommitments.id });
+  await tx.insert(s.contractCommitmentItems).values(pricedItems.map((it) => ({ tenantId: auth.tenantId, commitmentId: e!.id, lineId: it.lineId, qty4: it.qty4, price4: it.price4, code: it.code ?? null, itemNumber: it.itemNumber ?? null })));
   await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${body.number} (${fy}) de ${brl4(amount)} cobrindo ${body.items.length} item(ns)${src ? ` · fonte ${src.name}` : ''}.`, { commitmentId: e!.id });
   return e!.id;
 }
@@ -377,7 +400,7 @@ export const commitmentControlRoutes = [
       const unsyncedProducts = await productsToLines(app.db, auth.tenantId, auth.userId, c.id, true);
       return {
         unsyncedProducts,
-        contract: { id: c.id, code: c.code, kind: c.kind, number: v?.number ?? null, object: v?.object ?? null, startAt: v?.startAt ?? null, endAt: v?.endAt ?? null, totalCents: global, commitmentBlock: c.commitmentBlock },
+        contract: { id: c.id, code: c.code, kind: c.kind, number: v?.number ?? null, object: v?.object ?? null, startAt: v?.startAt ?? null, endAt: v?.endAt ?? null, termMonths: v?.termMonths ?? null, validated: !!c.validatedAt, totalCents: global, commitmentBlock: c.commitmentBlock },
         settings: { ...settings, commitmentBlock: c.commitmentBlock, allocationConfirmedAt: c.commitmentAllocationAt, allocationConfirmedBy: confirmer?.name ?? null },
         ...serialize(d, st), curve: controlCurve(d, v?.startAt ?? null), canManage: canManageCommitments(auth, c), today: todayIso(),
         // RN02: soma dos itens × valor global (alerta, não bloqueio)
@@ -431,9 +454,10 @@ export const commitmentControlRoutes = [
   }),
   defineRoute({
     method: 'POST', url: '/contracts/:id/lines', bodyLimit: 3_000_000, summary: 'Inclui itens do contrato (item do órgão, item da ARP, especificação, unidade, quantidade, valor unitário, classificação)', tag: 'Contratos', module: 'contratos', params: IdParams,
-    body: z.object({ items: z.array(z.object({ itemNumber: z.string().trim().min(1).max(20), arpItemNumber: z.string().trim().max(20).nullable().optional(), description: z.string().trim().min(2).max(500), unit: z.string().trim().min(1).max(20), classification: z.enum(LINE_CLASSES).default('demanda'), qty, price: z.number().min(0).max(1_000_000_000), monthlyQty: qty.nullable().optional() })).min(1).max(500) }),
+    body: z.object({ items: z.array(z.object({ itemNumber: z.string().trim().min(1).max(20), arpItemNumber: z.string().trim().max(20).nullable().optional(), description: z.string().trim().min(2).max(500), unit: z.string().trim().min(1).max(20), classification: z.enum(LINE_CLASSES).default('demanda'), qty, price: z.number().min(0).max(1_000_000_000), monthlyQty: franchiseQty.nullable().optional() })).min(1).max(500) }),
     handler: async ({ app, auth, params, body, req, reply }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
+      if (body.items.some((it) => it.monthlyQty != null && it.classification !== 'recorrente')) throw unprocessable('A franquia mensal é exclusiva de itens recorrentes.');
       const existing = await tx.select({ itemNumber: s.contractLines.itemNumber, arp: s.contractLines.arpItemNumber, position: s.contractLines.position }).from(s.contractLines).where(eq(s.contractLines.contractId, c.id));
       const key = (i: string, a: string | null | undefined) => `${i.toLowerCase()}|${(a ?? '').toLowerCase()}`;
       const seen = new Set(existing.map((e) => key(e.itemNumber, e.arp)));
@@ -449,17 +473,41 @@ export const commitmentControlRoutes = [
   defineRoute({
     method: 'PATCH', url: '/contracts/:id/lines/:lineId', summary: 'Corrige um item ainda sem medição; com medição, mudanças de quantidade/valor só por aditivo', tag: 'Contratos', module: 'contratos',
     params: z.object({ id: z.string().uuid(), lineId: z.string().uuid() }),
-    body: z.object({ description: z.string().trim().min(2).max(500).optional(), unit: z.string().trim().min(1).max(20).optional(), classification: z.enum(LINE_CLASSES).optional(), qty: qty.optional(), price: z.number().min(0).max(1_000_000_000).optional(), monthlyQty: qty.nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional() }),
-    handler: async ({ app, auth, params, body, req }) => {
-      const c = await manageable(app.db, auth, params.id);
-      const [l] = await app.db.select().from(s.contractLines).where(and(eq(s.contractLines.id, params.lineId), eq(s.contractLines.contractId, c.id))).limit(1);
+    body: z.object({ description: z.string().trim().min(2).max(500).optional(), unit: z.string().trim().min(1).max(20).optional(), classification: z.enum(LINE_CLASSES).optional(), qty: qty.optional(), price: z.number().min(0).max(1_000_000_000).optional(), monthlyQty: franchiseQty.nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional(), reason: z.string().trim().min(5).max(300).optional() }),
+    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      if (c.stage === 'arquivado') throw unprocessable('Contrato arquivado.');
+      const [l] = await tx.select().from(s.contractLines).where(and(eq(s.contractLines.id, params.lineId), eq(s.contractLines.contractId, c.id))).limit(1).for('update');
       if (!l) throw notFound('Item não encontrado.');
-      const [used] = await app.db.select({ n: sql<number>`count(*)::int` }).from(s.contractMeasurementItems).where(eq(s.contractMeasurementItems.lineId, l.id));
-      if ((used?.n ?? 0) > 0 && (body.qty !== undefined || body.price !== undefined)) throw unprocessable('Item com medição: quantidade e valor mudam só por aditivo, apostilamento ou reajuste (o histórico é preservado).');
-      await app.db.update(s.contractLines).set({ ...(body.description ? { description: body.description } : {}), ...(body.unit ? { unit: body.unit } : {}), ...(body.classification ? { classification: body.classification } : {}), ...(body.qty !== undefined ? { qty4: q4(body.qty) } : {}), ...(body.price !== undefined ? { price4: q4(body.price) } : {}), ...(body.monthlyQty !== undefined ? { monthlyQty4: body.monthlyQty == null ? null : q4(body.monthlyQty) } : {}), ...(body.arpItemNumber !== undefined ? { arpItemNumber: body.arpItemNumber } : {}), updatedAt: new Date() }).where(eq(s.contractLines.id, l.id));
-      await audit(app.db, req, { action: 'contract.line_update', entityType: 'contract', entityId: c.id, metadata: { lineId: l.id, before: { qty4: l.qty4, price4: l.price4 }, after: body } });
+      const classification = body.classification ?? l.classification;
+      if (body.monthlyQty != null && classification !== 'recorrente') throw unprocessable('A franquia mensal é exclusiva de itens recorrentes.');
+      const monthlyQty4 = classification !== 'recorrente' ? null
+        : body.monthlyQty === undefined ? l.monthlyQty4
+          : body.monthlyQty === null ? null : q4(body.monthlyQty);
+      const franchiseChanged = monthlyQty4 !== l.monthlyQty4;
+      if (franchiseChanged) {
+        if (c.validatedAt && !body.reason) throw unprocessable('Informe o motivo e a referência do contrato ou aditivo.');
+        const current = await currentVersion(tx, c);
+        const product = current.items.find((i) => normDesc(i.description) === normDesc(l.description) && itemKindOf(i) === 'recorrente');
+        if (product && monthlyQty4 !== q4(product.qty)) throw unprocessable(c.validatedAt
+          ? 'A franquia diverge do produto do contrato validado. Registre a correção do produto por aditivo.'
+          : 'A franquia diverge do produto do contrato. Corrija a quantidade mensal em Produtos e serviços.');
+      }
+      if (body.qty !== undefined || body.price !== undefined) {
+        const [used] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.contractMeasurementItems).where(eq(s.contractMeasurementItems.lineId, l.id));
+        if ((used?.n ?? 0) > 0) throw unprocessable('Item com medição: quantidade e valor mudam só por aditivo, apostilamento ou reajuste (o histórico é preservado).');
+      }
+      await tx.update(s.contractLines).set({
+        ...(body.description ? { description: body.description } : {}), ...(body.unit ? { unit: body.unit } : {}), classification,
+        ...(body.qty !== undefined ? { qty4: q4(body.qty) } : {}), ...(body.price !== undefined ? { price4: q4(body.price) } : {}),
+        monthlyQty4, ...(body.arpItemNumber !== undefined ? { arpItemNumber: body.arpItemNumber } : {}), updatedAt: new Date(),
+      }).where(eq(s.contractLines.id, l.id));
+      const franchise = { lineId: l.id, from: l.monthlyQty4, to: monthlyQty4, reason: body.reason };
+      if (franchiseChanged) await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho',
+        `Franquia mensal do item ${l.itemNumber}: ${l.monthlyQty4 == null ? 'não informada' : nQty(l.monthlyQty4)} → ${monthlyQty4 == null ? 'não informada' : nQty(monthlyQty4)}`, franchise);
+      await audit(tx, req, { action: 'contract.line_update', entityType: 'contract', entityId: c.id, metadata: { lineId: l.id, before: { qty4: l.qty4, price4: l.price4, monthlyQty4: l.monthlyQty4 }, after: body, ...(franchiseChanged ? { franchise } : {}) } });
       return { ok: true };
-    },
+    }),
   }),
   defineRoute({
     method: 'DELETE', url: '/contracts/:id/lines/:lineId', summary: 'Exclui um produto do contrato: só sem medição; tira junto dele os itens de NE, aditivos e preços de reajuste e libera as reservas', tag: 'Contratos', module: 'contratos',
@@ -518,13 +566,41 @@ export const commitmentControlRoutes = [
   }),
   defineRoute({
     method: 'POST', url: '/contracts/:id/products/add', bodyLimit: 3_000_000, summary: 'Inclui produtos e serviços no contrato (nova versão do cadastro); nos contratos com Controle de Empenhos, viram itens do controle (os que ainda não existem)', tag: 'Contratos', module: 'contratos', params: IdParams,
-    body: z.object({ items: z.array(z.object({ description: z.string().trim().min(2).max(1000), kind: z.enum(CONTRACT_ITEM_KINDS), qty: z.number().positive().max(1_000_000_000), unitCents: z.number().int().min(0).max(100_000_000_000), itemNumber: z.string().trim().max(20).nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional(), unit: z.string().trim().max(20).nullable().optional() })).min(1).max(2000), reason: z.string().trim().max(300).optional() }),
+    body: z.object({ items: z.array(z.object({ description: z.string().trim().min(2).max(1000), kind: z.enum(CONTRACT_ITEM_KINDS), qty: franchiseQty, unitCents: productUnitCents, sourceLineId: z.string().uuid().optional(), itemNumber: z.string().trim().max(20).nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional(), unit: z.string().trim().max(20).nullable().optional() })).min(1).max(2000), reason: z.string().trim().max(300).optional() }),
     handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
       const cur = await currentVersion(tx, c);
-      const items = [...((cur.items ?? []) as s.ContractItem[]), ...body.items.map((x) => ({ planId: null, description: x.description, qty: x.qty, unitCents: x.unitCents, kind: x.kind, itemNumber: x.itemNumber || null, arpItemNumber: x.arpItemNumber || null, unit: x.unit || null }))];
-      await newVersion(tx, c, auth.userId, { items, monthlyCents: contractValuesFromItems(items, null).monthlyCents } as VersionPatch, 'edicao', body.reason || `Inclusão de ${body.items.length} produto(s): ${body.items.map((x) => x.description).join('; ').slice(0, 250)}`);
-      await audit(tx, req, { action: 'contract.products_add', entityType: 'contract', entityId: c.id, metadata: { added: body.items.length } });
+      if (c.stage === 'arquivado') throw unprocessable('Contrato arquivado.');
+      const sourceIds = body.items.flatMap((it) => it.sourceLineId ? [it.sourceLineId] : []);
+      if (new Set(sourceIds).size !== sourceIds.length) throw unprocessable('Selecione cada item do Controle de Empenhos uma única vez.');
+      const sourceRows = sourceIds.length ? await tx.select().from(s.contractLines)
+        .where(and(eq(s.contractLines.contractId, c.id), inArray(s.contractLines.id, sourceIds)))
+        .orderBy(asc(s.contractLines.id)).for('update') : [];
+      const sources = new Map(sourceRows.map((l) => [l.id, l]));
+      const existingProducts = new Set(cur.items.map((item) => normDesc(item.description)));
+      const franchises: { lineId: string; monthlyQty4: number }[] = [];
+      const added = body.items.map((x) => {
+        const line = x.sourceLineId ? sources.get(x.sourceLineId) : undefined;
+        if (x.sourceLineId && !line) throw unprocessable('Item de origem não encontrado neste contrato.');
+        if (line && existingProducts.has(normDesc(line.description))) throw unprocessable(`O item ${line.itemNumber} do Controle de Empenhos já está em Produtos e serviços.`);
+        if (line && (normDesc(line.description) !== normDesc(x.description) || line.unit !== x.unit
+          || x.kind !== ({ recorrente: 'recorrente', fornecimento: 'venda', demanda: 'consumo' } as const)[line.classification as 'recorrente' | 'fornecimento' | 'demanda'])) {
+          throw unprocessable(`O item ${line.itemNumber} precisa manter a descrição, a unidade e o tipo da origem.`);
+        }
+        if (line && x.kind === 'recorrente') {
+          if (line.monthlyQty4 && line.monthlyQty4 !== q4(x.qty)) throw unprocessable(`A franquia do item ${line.itemNumber} mudou ou foi editada. Confira a quantidade mensal no Controle de Empenhos.`);
+          if (!line.monthlyQty4) franchises.push({ lineId: line.id, monthlyQty4: q4(x.qty) });
+        }
+        return { planId: null, description: x.description, qty: x.qty, unitCents: x.unitCents, kind: x.kind, itemNumber: x.itemNumber || null, arpItemNumber: x.arpItemNumber || null, unit: x.unit || null };
+      });
+      if (c.validatedAt && franchises.length && (body.reason?.length ?? 0) < 5) throw unprocessable('Informe o motivo e a referência que confirma a franquia mensal do contrato validado.');
+      const items = [...(cur.items ?? []), ...added];
+      for (const f of franchises) {
+        await tx.update(s.contractLines).set({ monthlyQty4: f.monthlyQty4, updatedAt: new Date() }).where(eq(s.contractLines.id, f.lineId));
+        await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Franquia de ${nQty(f.monthlyQty4)} confirmada na inclusão do produto`, { ...f, previousMonthlyQty4: sources.get(f.lineId)?.monthlyQty4 ?? null, reason: body.reason });
+      }
+      await newVersion(tx, c, auth.userId, { items, ...productAmountsPatch(cur, items) }, 'edicao', body.reason || `Inclusão de ${body.items.length} produto(s): ${body.items.map((x) => x.description).join('; ').slice(0, 250)}`);
+      await audit(tx, req, { action: 'contract.products_add', entityType: 'contract', entityId: c.id, metadata: { added: body.items.length, franchises, reason: body.reason } });
       return { added: body.items.length };
     }),
   }),
@@ -535,7 +611,7 @@ export const commitmentControlRoutes = [
       /** especificação que a tela mostrava: se o produto mudou nesse meio tempo, recusa (evita editar o item errado) */
       expected: z.string().max(1000),
       description: z.string().trim().min(2).max(1000).optional(), kind: z.enum(CONTRACT_ITEM_KINDS).optional(),
-      qty: z.number().positive().max(1_000_000_000).optional(), unitCents: z.number().int().min(0).max(100_000_000_000).optional(),
+      qty: franchiseQty.optional(), unitCents: productUnitCents.optional(),
       itemNumber: z.string().trim().max(20).nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional(), unit: z.string().trim().max(20).nullable().optional(),
       reason: z.string().trim().max(300).optional(),
     }),
@@ -546,6 +622,10 @@ export const commitmentControlRoutes = [
       const old = items[params.index];
       if (!old || normDesc(old.description) !== normDesc(body.expected)) throw unprocessable('O produto mudou desde que a tela foi aberta. Atualize a página e edite de novo.');
       const next: s.ContractItem = { ...old, ...(body.description !== undefined ? { description: body.description } : {}), ...(body.kind ? { kind: body.kind, recurring: body.kind === 'recorrente' } : {}), ...(body.qty !== undefined ? { qty: body.qty } : {}), ...(body.unitCents !== undefined ? { unitCents: body.unitCents } : {}), ...(body.itemNumber !== undefined ? { itemNumber: body.itemNumber || null } : {}), ...(body.arpItemNumber !== undefined ? { arpItemNumber: body.arpItemNumber || null } : {}), ...(body.unit !== undefined ? { unit: body.unit || null } : {}) };
+      if (c.validatedAt && (itemKindOf(old) === 'recorrente' || itemKindOf(next) === 'recorrente')
+        && (next.qty !== old.qty || next.unitCents !== old.unitCents || itemKindOf(old) !== itemKindOf(next))) {
+        throw unprocessable('Contrato validado: alterações da franquia ou do valor recorrente devem ser registradas em Aditivos.');
+      }
       if (items.some((x, i) => i !== params.index && normDesc(x.description) === normDesc(next.description))) throw unprocessable('Já existe outro produto com esta especificação no contrato.');
       items[params.index] = next;
       // o item do Controle de Empenhos (casado pela especificação) acompanha a mudança
@@ -553,9 +633,9 @@ export const commitmentControlRoutes = [
       const [line] = await tx.select().from(s.contractLines).where(eq(s.contractLines.contractId, c.id)).then((ls) => ls.filter((l) => normDesc(l.description) === normDesc(old.description)));
       if (line) {
         const kind = itemKindOf(next);
-        const months = cur.termMonths && cur.termMonths > 0 ? cur.termMonths : 12;
-        const qty4 = q4(kind === 'recorrente' ? next.qty * months : next.qty);
-        const price4 = Math.max(0, next.unitCents) * 100;
+        const amounts = contractItemAmounts(next, cur.termMonths);
+        const qty4 = (next.qty === old.qty && kind === itemKindOf(old)) || amounts.quantityInTerm == null ? line.qty4 : q4(amounts.quantityInTerm);
+        const price4 = next.unitCents === old.unitCents ? line.price4 : Math.round(Math.max(0, next.unitCents) * 100);
         const itemNumber = next.itemNumber?.trim() || line.itemNumber;
         const arp = next.itemNumber?.trim() ? next.arpItemNumber?.trim() || null : line.arpItemNumber;
         const patch: Partial<typeof s.contractLines.$inferInsert> = {};
@@ -576,8 +656,11 @@ export const commitmentControlRoutes = [
             const left = toCommitIn(d, line.id, Number(todayIso().slice(0, 4)));
             if (line.qty4 - qty4 > left) throw unprocessable(`O item ${line.itemNumber} já tem ${fromQ4(line.qty4 - left).toLocaleString('pt-BR')} ${line.unit} empenhados no exercício: a quantidade do contrato não pode ficar abaixo disso.`);
           }
-          if (qty4 !== line.qty4) { patch.qty4 = qty4; patch.monthlyQty4 = kind === 'recorrente' ? q4(next.qty) : null; }
+          if (qty4 !== line.qty4) patch.qty4 = qty4;
           if (price4 !== line.price4) patch.price4 = price4;
+        }
+        if (next.qty !== old.qty || kind !== itemKindOf(old) || (kind === 'recorrente' && line.monthlyQty4 == null)) {
+          patch.monthlyQty4 = amounts.monthlyQty === null ? null : q4(amounts.monthlyQty);
         }
         if (Object.keys(patch).length) {
           await tx.update(s.contractLines).set({ ...patch, updatedAt: new Date() }).where(eq(s.contractLines.id, line.id));
@@ -585,7 +668,8 @@ export const commitmentControlRoutes = [
         }
       }
       const label = next.itemNumber ? `item ${next.itemNumber}` : `“${old.description.slice(0, 80)}”`;
-      await newVersion(tx, c, auth.userId, { items, monthlyCents: contractValuesFromItems(items, null).monthlyCents } as VersionPatch, 'edicao', body.reason || `Edição do produto ${label}`);
+      const changesAmounts = next.qty !== old.qty || next.unitCents !== old.unitCents || itemKindOf(old) !== itemKindOf(next);
+      await newVersion(tx, c, auth.userId, { items, ...(changesAmounts ? productAmountsPatch(cur, items) : {}) }, 'edicao', body.reason || `Edição do produto ${label}`);
       if (changes.length) await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Produto ${label} editado: o item do Controle de Empenhos acompanhou (${changes.join(', ')}).`);
       await audit(tx, req, { action: 'contract.product_update', entityType: 'contract', entityId: c.id, metadata: { index: params.index, before: old, after: next, lineId: line?.id ?? null, lineChanges: changes } });
       return { ok: true, lineId: line?.id ?? null, lineChanges: changes };
@@ -872,12 +956,13 @@ export const commitmentControlRoutes = [
       for (const it of body.items) {
         const old = mine.find((i) => i.lineId === it.lineId);
         const price4 = old?.price4 ?? linePriceAt(d, it.lineId, issued);
+        checkReviewedCommitmentPrice(it, price4, d);
         amount += value4(q4(it.qty), price4);
         if (old) await tx.update(s.contractCommitmentItems).set({ qty4: q4(it.qty), code: it.code ?? null, itemNumber: it.itemNumber ?? old.itemNumber ?? null }).where(eq(s.contractCommitmentItems.id, old.id));
         else await tx.insert(s.contractCommitmentItems).values({ tenantId: auth.tenantId, commitmentId: ne.id, lineId: it.lineId, qty4: q4(it.qty), price4, code: it.code ?? null, itemNumber: it.itemNumber ?? null });
       }
       const fy = editFy;
-      await tx.update(s.contractCommitments).set({ number, issuedOn: body.issuedOn, fiscalYear: fy, amountCents: Math.max(1, cents(amount)), source: src?.name ?? body.source ?? null, sourceId: src?.id ?? null, notes: body.notes ?? null, budgetLine: body.budgetLine || null }).where(eq(s.contractCommitments.id, ne.id));
+      await tx.update(s.contractCommitments).set({ number, issuedOn: body.issuedOn, fiscalYear: fy, amountCents: commitmentAmountCents(amount), source: src?.name ?? body.source ?? null, sourceId: src?.id ?? null, notes: body.notes ?? null, budgetLine: body.budgetLine || null }).where(eq(s.contractCommitments.id, ne.id));
       await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Empenho ${number} editado: ${body.items.length} item(ns), ${brl4(amount)}${ne.number !== number ? ` (antes ${ne.number})` : ''}.`, { commitmentId: ne.id });
       await audit(tx, req, { action: 'contract.commitment_edit', entityType: 'contract', entityId: c.id, metadata: { commitmentId: ne.id, before: { number: ne.number, issuedOn: ne.issuedOn, amountCents: ne.amountCents }, after: { number, issuedOn: body.issuedOn, items: body.items.length } } });
       return { ok: true };

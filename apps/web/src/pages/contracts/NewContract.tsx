@@ -1,7 +1,7 @@
 /** Novo contrato: a partir da oportunidade fechada (dados do CRM) ou escolhendo o cliente. */
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, FileSignature, Search } from 'lucide-react';
 import { api, qs } from '../../lib/api';
 import { useDebounced } from '../../lib/hooks';
@@ -15,18 +15,19 @@ type Prefill = {
   opportunity: { id: string; code: number; title: string; stage: string; contactId: string };
   client: { name: string; document: string | null; segment: string; nature?: 'publica' | 'privada'; email: string | null; phone: string | null; address: { street: string | null; number: string | null; district: string | null; city: string | null; state: string | null; postalCode: string | null } | null };
   imported?: string[]; carries?: { people: number; documents: number };
-  existingContractId: string | null; won: boolean;
+  won: boolean;
   suggestion: { kind: 'publico' | 'privado'; legalRegime: 'privado' | 'lei_14133' | 'lei_13303'; commercialOwnerId: string; branchId?: string | null; csmId?: string | null; operationalOwnerId?: string | null; adminOwnerId?: string | null; version: Partial<Version> };
 };
 type Contact = { id: string; name: string; phone: string | null; email: string | null; segment: string; nature?: 'publica' | 'privada' | null };
 
 export function NewContractPage() {
   const nav = useNavigate();
+  const qc = useQueryClient();
   const { me } = useAuth();
   const [params] = useSearchParams();
   const oppId = params.get('opportunityId');
   const pre = useQuery({ queryKey: ['contract-prefill', oppId], enabled: !!oppId, queryFn: () => api<Prefill>(`/contracts/prefill${qs({ opportunityId: oppId })}`) });
-  const [f, setF] = useState<FormState>(() => formFrom({ commercialOwnerId: me?.user.id }, { termMonths: 12, items: [] }));
+  const [f, setF] = useState<FormState>(() => formFrom({ commercialOwnerId: me?.user.id }, { items: [] }));
   const [contact, setContact] = useState<Contact | null>(null);
   const [search, setSearch] = useState('');
   const dq = useDebounced(search, 300);
@@ -35,7 +36,13 @@ export function NewContractPage() {
   useEffect(() => { if (pre.data) { const sg = pre.data.suggestion; setF(formFrom({ kind: sg.kind, legalRegime: sg.legalRegime, commercialOwnerId: sg.commercialOwnerId, branchId: sg.branchId ?? null, csmId: sg.csmId ?? null, operationalOwnerId: sg.operationalOwnerId ?? null, adminOwnerId: sg.adminOwnerId ?? null }, sg.version)); } }, [pre.data]);
   const create = useMutation({
     mutationFn: () => { const p = payloadOf(f); return api<{ id: string }>('/contracts', { method: 'POST', body: { ...p.header, initialBalanceCents: p.initialBalanceCents, opportunityId: oppId, contactId: oppId ? null : contact?.id ?? null, version: p.version } }); },
-    onSuccess: (r) => nav(`/contracts/${r.id}`),
+    onSuccess: (r) => {
+      if (oppId) {
+        void qc.invalidateQueries({ queryKey: ['opportunity-contracts', oppId] });
+        void qc.invalidateQueries({ queryKey: ['timeline', oppId] });
+      }
+      nav(`/contracts/${r.id}`);
+    },
     onError: (e) => { setError(errMsg(e)); window.scrollTo({ top: 0, behavior: 'smooth' }); },
   });
   if (oppId && pre.isLoading) return <div className="card"><LoadingRows rows={8} /></div>;
@@ -63,7 +70,6 @@ export function NewContractPage() {
               <p className="mt-1 text-xs text-muted">Confira e complete o que faltar (número do contrato, vigência e cadastro Zenith).</p>
             </div>
           )}
-          {p.existingContractId && <Notice tone="warning">Esta oportunidade já tem contrato. <Link className="link" to={`/contracts/${p.existingContractId}`}>Abrir contrato</Link></Notice>}
           {!p.won && <Notice tone="warning">A oportunidade ainda não está como venda fechada. O contrato é cadastrado depois da conclusão com o contrato assinado.</Notice>}
         </div>
       )}
@@ -86,7 +92,7 @@ export function NewContractPage() {
       <div className="sticky bottom-0 mt-4 flex items-center justify-end gap-2 border-t border-line bg-bg/95 py-3 backdrop-blur">
         {error && <p role="alert" className="mr-auto max-w-xl text-sm font-semibold text-danger">{error}</p>}
         <Button onClick={() => nav(-1)}>Cancelar</Button>
-        <Button variant="primary" size="lg" icon={<FileSignature className="h-5 w-5" />} loading={create.isPending} disabled={(!oppId && !contact) || !!p?.existingContractId || (p && !p.won) || !f.number.trim() || !f.object.trim() || !f.commercialOwnerId} onClick={() => { setError(null); create.mutate(); }}>Cadastrar contrato</Button>
+        <Button variant="primary" size="lg" icon={<FileSignature className="h-5 w-5" />} loading={create.isPending} disabled={(!oppId && !contact) || (p && !p.won) || !f.number.trim() || !f.object.trim() || !f.commercialOwnerId} onClick={() => { setError(null); create.mutate(); }}>Cadastrar contrato</Button>
       </div>
     </div>
   );

@@ -17,6 +17,8 @@ export const fromQ4 = (n: number) => n / Q;
 export const value4 = (qty4: number, price4: number) => Math.round((qty4 * price4) / Q);
 /** R$ ×10.000 → centavos (faturamento com 2 casas, RN07) */
 export const cents = (v4: number) => Math.round(v4 / 100);
+/** Valor gravado no cabeçalho de uma NE com itens. O total é arredondado após somar as linhas. */
+export const commitmentAmountCents = (totalV4: number) => Math.max(1, cents(totalV4));
 
 export const LINE_CLASSES = ['demanda', 'fornecimento', 'recorrente'] as const;
 export type LineClass = (typeof LINE_CLASSES)[number];

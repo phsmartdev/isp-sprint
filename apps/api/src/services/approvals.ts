@@ -510,7 +510,7 @@ function eventTitle(type: string, from: string | null, to: string | null) {
   const map: Record<string, string> = {
     created: 'Oportunidade criada', stage_changed: `Etapa: ${from ?? '—'} → ${to ?? '—'}`, attachment_added: 'Anexo adicionado', attachment_removed: 'Anexo removido', assigned: 'Responsável alterado',
     whatsapp_sent: 'Enviado por WhatsApp', email_sent: 'E-mail enviado', duplicated_to: 'Duplicada em outro funil', duplicated_from: 'Criada por duplicação', automation_ran: 'Automação executada',
-    port_released: 'Porta da CTO liberada', medicao_vinculada: 'Contrato por medição vinculado', erp_atualizado: 'ERP atualizado', contrato_cadastrado: 'Contrato cadastrado', contrato_encerrado: 'Contrato encerrado',
+    port_released: 'Porta da CTO liberada', medicao_vinculada: 'Contrato por medição vinculado', erp_atualizado: 'ERP atualizado', contrato_cadastrado: 'Contrato cadastrado', contrato_vinculado: 'Contrato vinculado', contrato_encerrado: 'Contrato encerrado',
     sucesso_cliente_decisao: 'Decisão sobre Sucesso do Cliente', approval_requested: 'Aprovação solicitada', approval_decided: `Decisão de aprovação: ${to ?? ''}`,
   };
   return map[type] ?? type.replace(/_/g, ' ');

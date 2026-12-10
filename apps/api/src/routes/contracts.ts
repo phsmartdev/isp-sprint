@@ -15,7 +15,7 @@ import { ZenithBody, syncZenithSlas } from './zenith';
 import { EMPTY_ZENITH, CONTRACT_SERVICE_TYPES, needsZenith } from '@isp/domain';
 import { reportOnboarding } from '../services/contractReports';
 import { defineRoute, IdParams } from '../http/route';
-import { forbidden, notFound, unprocessable } from '../http/errors';
+import { AppError, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import * as s from '../db/schema';
 import { groupBy } from '../services/group';
@@ -29,7 +29,7 @@ import { brl, smtpConfig } from '../services/email';
 import { zapiCfg } from '../services/contractNotify';
 import {
   addEvent, contractCommOf, contractScope, contractSettingsOf, contractSummary, contractTabsOf, contractViewOf, createTask, currentVersion, hasSector, isAdmin, loadContract, mailTo,
-  newVersion, openPendencies, productsToLines, openProcess, requireContractTab, sectorOwners, setStage, userById, type ContractRow, type VersionPatch,
+  newVersion, openPendencies, productsToLines, openProcess, requireContractTab, sectorOwners, setStage, syncDraftRecurringLines, userById, type ContractRow, type VersionPatch,
 } from '../services/contracts';
 import { runContractAlerts } from '../services/contractAlerts';
 import { ledgerOf } from '../services/contractLedger';
@@ -40,7 +40,10 @@ const optDay = day.nullable().optional();
 const optText = (max: number) => z.string().trim().max(max).nullable().optional().transform((v) => (v ? v : v === '' ? null : v));
 const uuid = z.string().uuid();
 // contratos públicos: especificação longa, quantidade fracionada (metro, hora) e centenas de itens (ADR-093)
-const Item = z.object({ planId: uuid.nullable().default(null), description: z.string().trim().min(2).max(1000), qty: z.number().positive().max(1_000_000_000), unitCents: z.number().int().min(0).max(1_000_000_000_000), kind: z.enum(CONTRACT_ITEM_KINDS).optional(), recurring: z.boolean().optional(), itemNumber: z.string().trim().max(20).nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional(), unit: z.string().trim().max(20).nullable().optional() })
+const itemQuantity = z.number().positive().max(1_000_000_000).refine((n) => Math.round(n * 10_000) / 10_000 === n, 'Use até quatro casas decimais na quantidade.');
+const itemUnitCents = z.number().min(0).max(1_000_000_000_000).refine((n) => Math.round(n * 100) / 100 === n, 'Use até quatro casas decimais em reais.');
+
+const Item = z.object({ planId: uuid.nullable().default(null), description: z.string().trim().min(2).max(1000), qty: itemQuantity, unitCents: itemUnitCents, kind: z.enum(CONTRACT_ITEM_KINDS).optional(), recurring: z.boolean().optional(), itemNumber: z.string().trim().max(20).nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional(), unit: z.string().trim().max(20).nullable().optional() })
   .transform(({ recurring, ...i }) => ({ ...i, kind: itemKindOf({ kind: i.kind, recurring }) }));
 const Guarantee = z.object({ type: z.string().trim().min(2).max(80), amountCents: z.number().int().min(0).nullable().default(null), insurer: optText(120).default(null), policy: optText(80).default(null), expiresAt: day.nullable().default(null), renewalAt: day.nullable().default(null) }).nullable();
 const PublicTerms = z.object({ agency: optText(200).default(null), processNumber: optText(80).default(null), modality: optText(80).default(null), commitmentNote: optText(80).default(null), budgetLine: optText(200).default(null), extensionMaxMonths: z.number().int().min(1).max(600).nullable().default(null) }).nullable();
@@ -123,7 +126,11 @@ function normalizeVersion<T extends Partial<z.infer<typeof VersionFields>>>(v: T
   if (out.startAt && out.termMonths && !out.endAt) out.endAt = endFromTerm(out.startAt, out.termMonths);
   if (out.endAt && out.renewalAt === undefined) out.renewalAt = addDays(out.endAt, 1);
   if (out.startAt && out.endAt && out.endAt < out.startAt) throw unprocessable('O término da vigência é anterior ao início.', [{ path: 'version.endAt', message: 'Término antes do início' }]);
-  if (out.items?.length && out.monthlyCents === undefined) out.monthlyCents = contractValuesFromItems(out.items, null).monthlyCents;
+  if (out.items?.length) {
+    const amounts = contractValuesFromItems(out.items, out.termMonths);
+    if (out.monthlyCents === undefined) out.monthlyCents = amounts.monthlyCents;
+    if (out.totalCents === undefined && amounts.totalCents != null) out.totalCents = amounts.totalCents;
+  }
   if (out.reportTerms) {
     // técnico e medição são marcados à parte; exigido = ao menos um dos dois
     const t = out.reportTerms = { ...out.reportTerms };
@@ -194,7 +201,94 @@ const ListQuery = z.object({
   pageSize: z.coerce.number().int().min(1).max(500).default(50),
 });
 
+// Vincular um contrato exige leitura da oportunidade, mesmo em uma requisição de escrita.
+const sourceOpportunityScope = (auth: AuthContext) => oppVisibility({ ...auth, requestMethod: 'GET' });
+const sourceOpportunityFields = { id: s.opportunities.id, code: s.opportunities.code, title: s.opportunities.title, wonAt: s.opportunities.wonAt };
+const sourceOpportunityPageSize = 30;
+
+async function wonSourceOpportunity(db: DbOrTx, auth: AuthContext, id: string, lock = false) {
+  const query = db.select().from(s.opportunities).where(and(eq(s.opportunities.id, id), sourceOpportunityScope(auth))).limit(1);
+  const [o] = await (lock ? query.for('share') : query);
+  if (!o) throw notFound('Oportunidade não encontrada.');
+  if (o.stage !== 'ganha') throw unprocessable('Escolha uma oportunidade ganha para vincular ao contrato.');
+  return o;
+}
+
 export const contractRoutes = [
+  defineRoute({
+    method: 'GET',
+    url: '/contracts/:id/source-opportunity/candidates',
+    summary: 'Busca oportunidades ganhas acessíveis para vincular ao contrato',
+    tag: 'Contratos',
+    module: 'contratos',
+    params: IdParams,
+    query: z.object({ q: z.string().trim().max(120).default(''), page: z.coerce.number().int().min(1).max(10_000).default(1) }),
+    handler: async ({ app, auth, params, query }) => {
+      const c = await loadContract(app.db, auth, params.id);
+      if (!canEdit(auth, c) || c.stage === 'arquivado') throw forbidden('Você não pode vincular a origem deste contrato.');
+      const pattern = '%' + query.q.replace(/[%_\\]/g, '\\$&') + '%';
+      const search = query.q ? or(ilike(s.opportunities.title, pattern), sql`('OP-' || ${s.opportunities.code}::text) ilike ${pattern}`) : undefined;
+      const rows = await app.db.select({ ...sourceOpportunityFields, accountName: s.contacts.name })
+        .from(s.opportunities).innerJoin(s.contacts, eq(s.contacts.id, s.opportunities.contactId))
+        .where(and(sourceOpportunityScope(auth), eq(s.opportunities.stage, 'ganha'), search))
+        .orderBy(sql`${s.opportunities.wonAt} desc nulls last`, desc(s.opportunities.code))
+        .limit(sourceOpportunityPageSize + 1).offset((query.page - 1) * sourceOpportunityPageSize);
+      return { items: rows.slice(0, sourceOpportunityPageSize), hasMore: rows.length > sourceOpportunityPageSize };
+    },
+  }),
+  defineRoute({
+    method: 'PUT',
+    url: '/contracts/:id/source-opportunity',
+    summary: 'Vincula uma oportunidade ganha como origem de um contrato existente',
+    tag: 'Contratos',
+    module: 'contratos',
+    params: IdParams,
+    body: z.object({ opportunityId: uuid }),
+    handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
+      const [c] = await tx.select().from(s.contracts)
+        .where(and(eq(s.contracts.id, params.id), contractScope(auth))).limit(1).for('update');
+      if (!c) throw notFound('Contrato não encontrado.');
+      if (!canEdit(auth, c) || c.stage === 'arquivado') throw forbidden('Você não pode vincular a origem deste contrato.');
+      if (c.opportunityId) {
+        const [existing] = await tx.select(sourceOpportunityFields).from(s.opportunities)
+          .where(and(eq(s.opportunities.id, c.opportunityId), sourceOpportunityScope(auth))).limit(1);
+        if (existing?.id === body.opportunityId) return { opportunity: existing };
+        throw new AppError(409, 'Origem já vinculada', existing
+          ? `O contrato já está vinculado à oportunidade OP-${existing.code} · ${existing.title}.`
+          : 'O contrato já está vinculado a uma oportunidade.');
+      }
+      const o = await wonSourceOpportunity(tx, auth, body.opportunityId, true);
+      const v = await currentVersion(tx, c);
+      await tx.update(s.contracts).set({
+        opportunityId: o.id, updatedAt: new Date(), rowVersion: sql`${s.contracts.rowVersion} + 1`,
+      }).where(eq(s.contracts.id, c.id));
+      await addEvent(tx, auth.tenantId, c.id, auth.userId, 'oportunidade_vinculada',
+        `Oportunidade de origem OP-${o.code} vinculada`, { opportunityId: o.id, code: o.code });
+      await tx.insert(s.opportunityEvents).values({
+        tenantId: auth.tenantId, opportunityId: o.id, type: 'contrato_vinculado', actorId: auth.userId,
+        payload: { contractId: c.id, code: c.code, number: v.number },
+      });
+      await audit(tx, req, { action: 'contract.source_opportunity_linked', entityType: 'contract', entityId: c.id, metadata: { opportunityId: o.id } });
+      return { opportunity: { id: o.id, code: o.code, title: o.title, wonAt: o.wonAt } };
+    }),
+  }),
+  defineRoute({
+    method: 'GET',
+    url: '/opportunities/:id/contracts',
+    summary: 'Contratos vinculados à oportunidade que o usuário pode consultar',
+    tag: 'Contratos',
+    module: 'contratos',
+    params: IdParams,
+    handler: async ({ app, auth, params }) => {
+      const [o] = await app.db.select({ id: s.opportunities.id }).from(s.opportunities)
+        .where(and(eq(s.opportunities.id, params.id), sourceOpportunityScope(auth))).limit(1);
+      if (!o) throw notFound('Oportunidade não encontrada.');
+      const items = await app.db.select({ id: s.contracts.id, code: s.contracts.code, number: s.contractVersions.number })
+        .from(s.contracts).innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion)))
+        .where(and(eq(s.contracts.opportunityId, o.id), contractScope(auth))).orderBy(asc(s.contracts.code));
+      return { items };
+    },
+  }),
   defineRoute({
     method: 'GET',
     url: '/contracts/prefill',
@@ -206,9 +300,8 @@ export const contractRoutes = [
       const [o] = await app.db
         .select({ id: s.opportunities.id, code: s.opportunities.code, stage: s.opportunities.stage, title: s.opportunities.title, contactId: s.opportunities.contactId, customerId: s.opportunities.customerId, ownerId: s.opportunities.ownerId, planId: s.opportunities.planId, valueCents: s.opportunities.valueCents, wonAt: s.opportunities.wonAt, notes: s.opportunities.notes, contactName: s.contacts.name, document: s.contacts.document, segment: s.contacts.segment, nature: s.contacts.nature, saleKind: s.opportunities.saleKind, email: s.contacts.email, phone: s.contacts.phone })
         .from(s.opportunities).innerJoin(s.contacts, eq(s.contacts.id, s.opportunities.contactId))
-        .where(and(eq(s.opportunities.id, query.opportunityId), eq(s.opportunities.tenantId, auth.tenantId), canManage(auth) ? undefined : oppVisibility(auth))).limit(1);
+        .where(and(eq(s.opportunities.id, query.opportunityId), sourceOpportunityScope(auth))).limit(1);
       if (!o) throw notFound('Oportunidade não encontrada.');
-      const [existing] = await app.db.select({ id: s.contracts.id }).from(s.contracts).where(eq(s.contracts.opportunityId, o.id)).limit(1);
       // Zenith: a empresa detentora do contrato é a filial que vendeu a oportunidade
       const [branch] = await app.db.select({ name: s.salesBranches.name }).from(s.opportunities).innerJoin(s.salesBranches, eq(s.salesBranches.id, s.opportunities.branchId)).where(eq(s.opportunities.id, o.id)).limit(1);
       const [[plan], [full], oppRows, people] = await Promise.all([
@@ -247,16 +340,15 @@ export const contractRoutes = [
         /** o que vem da negociação e o que passa ao cadastrar (contatos e anexos) */
         imported: [...(items.length ? [`${items.length} produto(s)/serviço(s)`] : []), ...sug.imported, ...extra],
         carries: { people: people.length, documents: docs?.n ?? 0 },
-        existingContractId: existing?.id ?? null,
         won: o.stage === 'ganha',
         suggestion: {
-          kind: publico ? 'publico' : 'privado', legalRegime: publico ? 'lei_14133' : 'privado', commercialOwnerId: o.ownerId,
+          kind: publico ? 'publico' : 'privado', legalRegime: publico ? 'lei_14133' : 'privado', commercialOwnerId: level(auth, 'contratos') === 'proprio' && !canManage(auth) ? auth.userId : o.ownerId,
           branchId: oppMore?.branchId ?? null, csmId: lastContract?.csmId ?? null, operationalOwnerId: lastContract?.operationalOwnerId ?? null, adminOwnerId: lastContract?.adminOwnerId ?? null,
           version: {
             number: '', object: (sug.object ?? (plan ? `Prestação de serviços de ${plan.invoiceServiceName ?? plan.name}` : o.title)).slice(0, 2000), items,
             monthlyCents: contractValuesFromItems(items, null).monthlyCents || (items.length ? 0 : o.valueCents ?? 0),
-            totalCents: contractValuesFromItems(items, 12).totalCents ?? null,
-            signedAt: o.wonAt ? o.wonAt.toISOString().slice(0, 10) : null, termMonths: 12,
+            totalCents: null,
+            signedAt: o.wonAt ? o.wonAt.toISOString().slice(0, 10) : null, termMonths: null,
             publicTerms: publico ? sug.publicTerms : null,
             deliveryAddresses: sug.deliveryAddresses,
             specialConditions: sug.specialConditions,
@@ -300,11 +392,7 @@ export const contractRoutes = [
     handler: async ({ app, auth, body, req, reply }) => {
       let contactId = body.contactId, customerId: string | null = null, oppTitle: string | null = null, arpFromOpp: string | null = null, branchId: string | null = body.branchId, oppOwnerId: string | null = null;
       if (body.opportunityId) {
-        const [o] = await app.db.select().from(s.opportunities).where(and(eq(s.opportunities.id, body.opportunityId), eq(s.opportunities.tenantId, auth.tenantId), canManage(auth) ? undefined : oppVisibility(auth))).limit(1);
-        if (!o) throw notFound('Oportunidade não encontrada.');
-        if (o.stage !== 'ganha') throw unprocessable('O contrato é cadastrado depois que a oportunidade é concluída (venda fechada).');
-        const [dup] = await app.db.select({ id: s.contracts.id }).from(s.contracts).where(eq(s.contracts.opportunityId, o.id)).limit(1);
-        if (dup) throw unprocessable('Esta oportunidade já tem contrato cadastrado.', [{ path: 'opportunityId', message: dup.id }]);
+        const o = await wonSourceOpportunity(app.db, auth, body.opportunityId);
         contactId = o.contactId; customerId = o.customerId; oppTitle = o.title; arpFromOpp = o.arpId; branchId = branchId ?? o.branchId;
         oppOwnerId = o.ownerId;
       }
@@ -326,6 +414,7 @@ export const contractRoutes = [
       if (ver.reportTerms?.validatorId) await assertUsers(app.db, auth, [ver.reportTerms.validatorId]);
       if (body.billingType === 'medicao' && !ver.totalCents && body.initialBalanceCents) ver.totalCents = body.initialBalanceCents;
       const c = await app.db.transaction(async (tx) => {
+        if (body.opportunityId) await wonSourceOpportunity(tx, auth, body.opportunityId, true);
         const [c] = await tx.insert(s.contracts).values({
           tenantId: auth.tenantId, contactId: contactId!, customerId, opportunityId: body.opportunityId, arpId: arpFromOpp, branchId, renewalClause: body.renewalClause ?? null, kind: body.kind, billingType: body.billingType, legalRegime: body.kind === 'privado' ? 'privado' : body.legalRegime,
           commercialOwnerId: body.commercialOwnerId, operationalOwnerId: body.operationalOwnerId, csmId: body.csmId, adminOwnerId: body.adminOwnerId, legalLimitAt: body.legalLimitAt ?? null,
@@ -819,7 +908,7 @@ export const contractRoutes = [
       const cur = versions.find((x) => x.version === c.currentVersion)!;
       const [contact] = await app.db.select({ id: s.contacts.id, name: s.contacts.name, document: s.contacts.document, email: s.contacts.email, phone: s.contacts.phone, segment: s.contacts.segment, city: s.contacts.city }).from(s.contacts).where(eq(s.contacts.id, c.contactId)).limit(1);
       const [address] = await app.db.select().from(s.addresses).where(or(eq(s.addresses.contactId, c.contactId), c.customerId ? eq(s.addresses.customerId, c.customerId) : undefined)).orderBy(desc(s.addresses.validFrom)).limit(1);
-      const [opp] = c.opportunityId ? await app.db.select({ id: s.opportunities.id, code: s.opportunities.code, title: s.opportunities.title, stage: s.opportunities.stage, handoffStage: s.opportunities.handoffStage }).from(s.opportunities).where(eq(s.opportunities.id, c.opportunityId)).limit(1) : [];
+      const [opp] = c.opportunityId ? await app.db.select({ id: s.opportunities.id, code: s.opportunities.code, title: s.opportunities.title, stage: s.opportunities.stage, handoffStage: s.opportunities.handoffStage }).from(s.opportunities).where(and(eq(s.opportunities.id, c.opportunityId), sourceOpportunityScope(auth))).limit(1) : [];
       const people = await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, [c.commercialOwnerId, c.operationalOwnerId, c.csmId, c.adminOwnerId, c.validatedBy, c.archiveResponsibleId].filter((x): x is string => !!x)));
       const name = (id: string | null) => people.find((p) => p.id === id)?.name ?? null;
       const processes = await app.db.select().from(s.contractProcesses).where(eq(s.contractProcesses.contractId, c.id)).orderBy(desc(s.contractProcesses.openedAt));
@@ -908,12 +997,22 @@ export const contractRoutes = [
           const endAt = patch.endAt === undefined ? cur.endAt : (patch.endAt as string | null);
           if (patch.endAt !== undefined && patch.endAt !== cur.endAt && patch.renewalAt === undefined && endAt) patch.renewalAt = addDays(endAt, 1);
           if (startAt && endAt && endAt < startAt) throw unprocessable('O término da vigência é anterior ao início.', [{ path: 'version.endAt', message: 'Término antes do início' }]);
-          if (patch.items && patch.monthlyCents === undefined) patch.monthlyCents = contractValuesFromItems(patch.items as { qty: number; unitCents: number; kind?: string }[], null).monthlyCents;
+          if (body.version.items !== undefined || body.version.termMonths !== undefined) {
+            const amounts = contractValuesFromItems(body.version.items ?? cur.items,
+              body.version.termMonths === undefined ? cur.termMonths : body.version.termMonths);
+            if (body.version.items !== undefined && patch.monthlyCents === undefined) patch.monthlyCents = amounts.monthlyCents;
+            const previous = contractValuesFromItems(cur.items, cur.termMonths);
+            if (patch.totalCents === undefined && (cur.totalCents == null || cur.totalCents === previous.totalCents)) patch.totalCents = amounts.totalCents;
+          }
           if (patch.reportTerms !== undefined) patch.reportTerms = normalizeVersion({ reportTerms: patch.reportTerms as ReportTerms | null }).reportTerms;
           if ((patch.reportTerms as ReportTerms | null)?.validatorId) await assertUsers(tx, auth, [(patch.reportTerms as ReportTerms).validatorId]);
           const svc = patch.serviceType === undefined ? cur.serviceType : (patch.serviceType as string | null);
           if (patch.serviceType !== undefined && !needsZenith(svc)) patch.zenith = null;
           if (needsZenith(svc) && !(patch.zenith === undefined ? cur.zenith : patch.zenith)) throw unprocessable('Serviço de telecom: preencha o cadastro Zenith.', [{ path: 'version.zenith', message: 'Obrigatório' }]);
+          if (!c.validatedAt && (body.version.items !== undefined || body.version.termMonths !== undefined)) {
+            await syncDraftRecurringLines(tx, c.id, cur, body.version.items ?? cur.items,
+              body.version.termMonths === undefined ? cur.termMonths : body.version.termMonths);
+          }
           const r = await newVersion(tx, c, auth.userId, patch as VersionPatch, 'edicao', body.reason ?? 'Ajuste no cadastro antes da validação');
           await syncZenithSlas(tx, auth.tenantId, c.id, body.version.zenith, auth.userId);
           version = r.version;

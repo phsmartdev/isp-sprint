@@ -68,6 +68,7 @@ test('oportunidade fechada: cadastrar contrato com os dados do CRM', async ({ pa
   await expect(page.getByRole('heading', { name: 'Novo contrato' })).toBeVisible();
   await expect(page.getByText('Oportunidade de origem')).toBeVisible();
   await page.getByLabel('Número do contrato').fill('CT-E2E-900');
+  await page.getByLabel('Prazo (meses)').fill('12');
   await page.getByLabel('Início da vigência').fill('2026-11-01');
   await expect(page.getByLabel('Término da vigência')).toHaveValue('2027-10-31');
   await page.getByRole('radiogroup', { name: 'Serviço do contrato' }).getByLabel('Serviços de telecom').check();
@@ -87,6 +88,156 @@ test('oportunidade fechada: cadastrar contrato com os dados do CRM', async ({ pa
   await expect(page.getByText('Receita mensal contratada')).toBeVisible();
   await expect(page.getByText('Aguardando ERP').first()).toBeVisible();
   await page.screenshot({ path: 'test-results/contracts-intel.png', fullPage: true });
+});
+
+test('vincula contrato validado a uma oportunidade ganha que já tem contrato', async ({ page }) => {
+  await login(page, 'carlos@yepnet.test');
+  const request = page.request;
+  const me = await (await request.get('/api/v1/me')).json();
+  const lookups = await (await request.get('/api/v1/meta/lookups')).json();
+  const stamp = Date.now().toString(36);
+  const createdOpp = await request.post('/api/v1/opportunities', { data: { newContact: { name: `Origem ${stamp}`, segment: 'empresarial' }, planId: lookups.plans[0].id } });
+  expect(createdOpp.ok(), await createdOpp.text()).toBe(true);
+  const o = await createdOpp.json();
+  const initial = await (await request.get(`/api/v1/opportunities/${o.id}`)).json();
+  const won = await request.post(`/api/v1/opportunities/${o.id}/transition`, { data: { toStage: 'ganha', confirm: true, rowVersion: initial.rowVersion } });
+  expect(won.ok(), await won.text()).toBe(true);
+
+  const createContract = async (suffix: string, opportunityId?: string) => {
+    const response = await request.post('/api/v1/contracts', {
+      data: {
+        opportunityId, contactId: initial.contactId, commercialOwnerId: me.user.id, billingType: 'recorrente',
+        version: {
+          number: `VINC-${stamp}-${suffix}`, object: 'Teste de origem comercial', signedAt: '2026-10-01', startAt: '2026-10-01',
+          termMonths: 12, monthlyCents: 10000, items: [{ description: 'Serviço recorrente', qty: 1, unitCents: 10000 }],
+        },
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).id as string;
+  };
+  const first = await createContract('1', o.id);
+  const second = await createContract('2', o.id);
+  const avulso = await createContract('3');
+  expect((await request.post(`/api/v1/contracts/${avulso}/validate`)).ok()).toBe(true);
+  const before = await (await request.get(`/api/v1/contracts/${avulso}`)).json();
+
+  await page.goto(`/contracts/${avulso}`);
+  await page.getByRole('button', { name: 'Vincular oportunidade' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Vincular oportunidade' });
+  await dialog.getByLabel('Buscar por código ou título').fill(`OP-${initial.code}`);
+  await dialog.getByRole('button', { name: new RegExp(`OP-${initial.code} ·`) }).click();
+  await dialog.getByRole('button', { name: 'Confirmar vínculo' }).click();
+  await expect(page.getByRole('link', { name: new RegExp(`OP-${initial.code} ·`) })).toBeVisible();
+
+  const after = await (await request.get(`/api/v1/contracts/${avulso}`)).json();
+  expect(after.stage).toBe(before.stage);
+  expect(after.currentVersion).toBe(before.currentVersion);
+  expect(after.processes.map((p: { id: string }) => p.id)).toEqual(before.processes.map((p: { id: string }) => p.id));
+  expect((await request.put(`/api/v1/contracts/${avulso}/source-opportunity`, { data: { opportunityId: o.id } })).ok()).toBe(true);
+  const timeline = await (await request.get(`/api/v1/contracts/${avulso}/timeline`)).json();
+  expect(timeline.items.filter((i: { type: string }) => i.type === 'oportunidade_vinculada')).toHaveLength(1);
+
+  await page.goto(`/opportunities/${o.id}`);
+  const list = page.getByRole('region', { name: 'Contratos vinculados' });
+  for (const id of [first, second, avulso]) await expect(list.locator(`a[href="/contracts/${id}"]`)).toBeVisible();
+});
+
+test('a medição usa só a franquia cadastrada e preserva quantidades manuais', async ({ page }) => {
+  await login(page, 'carlos@yepnet.test');
+  const request = page.request;
+  const me = await (await request.get('/api/v1/me')).json();
+  const createdOpp = await request.post('/api/v1/opportunities', { data: { newContact: { name: `Teste franquia ${Date.now()}`, segment: 'governamental' } } });
+  expect(createdOpp.ok(), await createdOpp.text()).toBe(true);
+  const created = await request.post('/api/v1/contracts', { data: {
+    contactId: (await createdOpp.json()).contactId, commercialOwnerId: me.user.id, kind: 'publico', legalRegime: 'lei_14133',
+    version: { number: `FRQ-${Date.now()}`, object: 'Teste das quantidades mensais', termMonths: 12, monthlyCents: 10000,
+      items: [{ description: 'Licença com franquia', qty: 1, unitCents: 10000, kind: 'recorrente' }] },
+  } });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { id } = await created.json();
+  const lines = await request.post(`/api/v1/contracts/${id}/lines`, { data: { items: [
+    { itemNumber: '20', description: 'Licença sem franquia', unit: 'UN', classification: 'recorrente', qty: 12, price: 100 },
+    { itemNumber: '21', description: 'Instalação sob demanda', unit: 'UN', classification: 'demanda', qty: 5, price: 50 },
+  ] } });
+  expect(lines.ok(), await lines.text()).toBe(true);
+
+  await page.goto(`/contracts/${id}?aba=empenhos`);
+  await page.getByRole('button', { name: 'Nova medição', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Nova medição' });
+  await modal.getByLabel('Quantidade do item 21', { exact: true }).fill('2');
+  await modal.getByRole('button', { name: 'Preencher a franquia mensal' }).click();
+  await expect(modal.getByLabel('Quantidade do item 1', { exact: true })).toHaveValue('1');
+  await expect(modal.getByLabel('Quantidade do item 20', { exact: true })).toHaveValue('');
+  await expect(modal.getByLabel('Quantidade do item 21', { exact: true })).toHaveValue('2');
+  await expect(modal.getByText(/Franquia mensal não informada.*Licença sem franquia/)).toBeVisible();
+});
+
+test('confere itens e preços da emissão antes de registrar uma NE', async ({ page }) => {
+  await login(page, 'carlos@yepnet.test');
+  const request = page.request;
+  const me = await (await request.get('/api/v1/me')).json();
+  const opp = await request.post('/api/v1/opportunities', { data: { newContact: { name: `Órgão NE ${Date.now()}`, segment: 'governamental' } } });
+  expect(opp.ok(), await opp.text()).toBe(true);
+  const suffix = Date.now().toString(36);
+  const created = await request.post('/api/v1/contracts', { data: {
+    contactId: (await opp.json()).contactId, commercialOwnerId: me.user.id, kind: 'publico', legalRegime: 'lei_14133',
+    version: { number: `NE-${suffix}`, object: 'Nota de empenho para conferência', termMonths: 12, monthlyCents: 0, items: [] },
+  } });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { id } = await created.json();
+  const root = `/api/v1/contracts/${id}`;
+  const description = 'Serviço de manutenção da infraestrutura municipal, com instalação e conferência de conectores na unidade norte';
+  const createdLines = await request.post(`${root}/lines`, { data: { items: [
+    { itemNumber: '12', arpItemNumber: 'ARP-072', description, unit: 'UN', classification: 'demanda', qty: 20, price: 100 },
+    { itemNumber: '13', description: 'Serviço de manutenção da infraestrutura municipal — credencial', unit: 'H', classification: 'demanda', qty: 20, price: 25 },
+    { itemNumber: '14', description: 'Atendimento avulso', unit: 'UN', classification: 'demanda', qty: 20, price: 25 },
+  ] } });
+  expect(createdLines.ok(), await createdLines.text()).toBe(true);
+  const control = await (await request.get(`${root}/commitment-control`)).json();
+  const current = control.today.slice(0, 7);
+  const [year, month] = current.split('-').map(Number);
+  const previous = new Date(Date.UTC(year, month - 2, 15)).toISOString().slice(0, 10);
+  const adjusted = await request.post(`${root}/commitment-control/adjustments`, { data: {
+    indexName: 'IPCA', mode: 'percentual', index: '20', baseDate: previous, startCompetence: current, repriceOpen: false,
+  } });
+  expect(adjusted.ok(), await adjusted.text()).toBe(true);
+
+  await page.goto(`/contracts/${id}?aba=empenhos`);
+  await page.getByRole('button', { name: 'Registrar empenho', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Registrar empenho (NE)' });
+  const search = form.getByRole('searchbox', { name: 'Buscar item do contrato' });
+  await search.fill('arp-072');
+  const row = form.getByRole('listitem').filter({ hasText: 'ARP-072' });
+  await expect(row).toContainText(/R\$\s*120,00/);
+  await row.locator('summary').press('Enter');
+  await expect(row.locator('details > p')).toHaveText(description);
+  await form.getByLabel('Nº da NE').fill(`NE-${suffix}`);
+  await form.getByLabel('Emissão').fill(previous);
+  await expect(row).toContainText(/R\$\s*100,00/);
+  await row.getByLabel('Qtde NE item 12').fill('2');
+  await row.getByLabel('Código NE item 12').fill('NE-ITEM-A');
+  await expect(row).toContainText(/R\$\s*200,00/);
+  await search.fill('credencial');
+  await form.getByLabel('Qtde NE item 13').fill('1');
+  await search.fill('item inexistente');
+  await expect(form.getByText('Nenhum item encontrado')).toBeVisible();
+  await form.getByRole('button', { name: 'Limpar busca' }).click();
+  await expect(form.getByLabel('Qtde NE item 12')).toHaveValue('2');
+  await expect(form.getByLabel('Código NE item 12')).toHaveValue('NE-ITEM-A');
+  await expect(form.getByLabel('Qtde NE item 13')).toHaveValue('1');
+  await form.getByRole('button', { name: 'Conferir nota' }).click();
+
+  const review = page.getByRole('dialog', { name: 'Conferir itens da nota de empenho' });
+  await expect(review).toContainText('NE-ITEM-A');
+  await expect(review).toContainText(/R\$\s*225,00/);
+  await expect(review).not.toContainText('Atendimento avulso');
+  await review.getByRole('button', { name: 'Registrar', exact: true }).click();
+  await expect(review).not.toBeVisible();
+  const result = await (await request.get(`${root}/commitment-control`)).json();
+  const note = result.commitments.find((n: { number: string }) => n.number === `NE-${suffix.toUpperCase()}`);
+  expect(note.valueV4).toBe(2250000);
+  expect(note.items.find((i: { code: string }) => i.code === 'NE-ITEM-A').price4).toBe(1000000);
 });
 
 test('modelos com timbrado, gerar contrato, saldo de medição, painel por tipo e relatório completo', async ({ page }) => {

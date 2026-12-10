@@ -734,11 +734,26 @@ export const itemKindOf = (i: { kind?: string | null; recurring?: boolean }): Co
  * Valores do contrato a partir dos itens: mensal (recorrência) = só os itens recorrentes; global = mensal × prazo (meses)
  * + vendas + consumo (somados uma única vez). Sem prazo, o global fica sem cálculo (null).
  */
+export function contractItemAmounts(item: { qty: number; unitCents: number; kind?: string | null; recurring?: boolean }, termMonths: number | null | undefined) {
+  const recurring = itemKindOf(item) === 'recorrente';
+  const quantity4 = Math.round(Math.max(0, item.qty) * 10_000);
+  const price4 = Math.round(Math.max(0, item.unitCents) * 100);
+  const amountCents = (quantity: number) => Number((BigInt(quantity) * BigInt(price4) + 500_000n) / 1_000_000n);
+  const months = termMonths && termMonths > 0 ? termMonths : null;
+  return {
+    monthlyQty: recurring ? quantity4 / 10_000 : null,
+    monthlyCents: recurring ? amountCents(quantity4) : null,
+    quantityInTerm: recurring ? (months === null ? null : quantity4 * months / 10_000) : quantity4 / 10_000,
+    // Conserva a precisão do preço mensal até o arredondamento da extensão na vigência.
+    valueInTermCents: recurring ? (months === null ? null : amountCents(quantity4 * months)) : amountCents(quantity4),
+  };
+}
+
 export function contractValuesFromItems(items: readonly { qty: number; unitCents: number; kind?: string | null; recurring?: boolean }[], termMonths: number | null | undefined) {
-  const line = (i: { qty: number; unitCents: number }) => Math.max(0, i.qty) * Math.max(0, i.unitCents);
-  const sum = (k: ContractItemKind) => items.filter((i) => itemKindOf(i) === k).reduce((a, i) => a + line(i), 0);
+  const sum = (k: ContractItemKind) => items.filter((i) => itemKindOf(i) === k).reduce((a, i) => a + contractItemAmounts(i, 1).valueInTermCents!, 0);
   const monthlyCents = sum('recorrente'), oneTimeCents = sum('venda'), consumptionCents = sum('consumo');
-  const totalCents = termMonths && termMonths > 0 ? monthlyCents * termMonths + oneTimeCents + consumptionCents : null;
+  const totalCents = termMonths && termMonths > 0
+    ? items.reduce((total, item) => total + contractItemAmounts(item, termMonths).valueInTermCents!, 0) : null;
   return { monthlyCents, oneTimeCents, consumptionCents, totalCents };
 }
 

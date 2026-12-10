@@ -2,20 +2,20 @@
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { AMENDMENT_KINDS, AMENDMENT_LABELS, CONTRACT_ITEM_KINDS, addDays, addMonths, amendmentError, amendmentLimits, contractValuesFromItems, itemKindOf, originalValue, type AmendmentKind } from '@isp/domain';
+import { AMENDMENT_KINDS, AMENDMENT_LABELS, CONTRACT_ITEM_KINDS, q4, addDays, addMonths, amendmentError, amendmentLimits, contractValuesFromItems, itemKindOf, originalValue, type AmendmentKind } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
-import { addEvent, currentVersion, hasSector, isAdmin, loadContract, newVersion } from '../services/contracts';
+import { addEvent, currentVersion, hasSector, isAdmin, loadContract, newVersion, normDesc } from '../services/contracts';
 import { level } from '../services/scope';
 import { adjustmentSuggestion } from '../services/indices';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const money = z.number().int().min(0).max(1_000_000_000_000);
 const Delta = z.object({ valueCents: money.default(0), monthlyCents: money.default(0) });
-const ItemIn = z.object({ planId: z.string().uuid().nullable().default(null), description: z.string().trim().min(2).max(200), qty: z.number().int().min(1).max(100_000), unitCents: money, kind: z.enum(CONTRACT_ITEM_KINDS).optional(), recurring: z.boolean().optional() });
+const ItemIn = z.object({ planId: z.string().uuid().nullable().default(null), description: z.string().trim().min(2).max(200), qty: z.number().positive().max(1_000_000_000).refine((n) => q4(n) / 10_000 === n), unitCents: z.number().min(0).max(1_000_000_000_000).refine((n) => Math.round(n * 100) / 100 === n), kind: z.enum(CONTRACT_ITEM_KINDS).optional(), recurring: z.boolean().optional(), itemNumber: z.string().max(20).nullable().optional(), arpItemNumber: z.string().max(20).nullable().optional(), unit: z.string().max(20).nullable().optional() });
 /** Aditivo: uma ou mais finalidades. Aceita também o formato antigo (uma finalidade em "kind"). */
 const AmendmentBody = z.object({
   number: z.string().trim().min(1).max(40), signedOn: day, description: z.string().trim().min(5).max(1000), reforma: z.boolean().default(false), acordo: z.boolean().default(false),
@@ -139,7 +139,7 @@ export const contractAmendmentRoutes = [
           items = items.map((i, n) => {
             const x = perItem.find((y) => y.index === n);
             if (!x) return i;
-            const to = Math.round(i.unitCents * (1 + x.pct / 100));
+            const to = Math.round(i.unitCents * (1 + x.pct / 100) * 100) / 100;
             itemAdjustments!.push({ description: i.description, pct: x.pct, fromCents: i.unitCents, toCents: to });
             return { ...i, unitCents: to };
           });
@@ -148,7 +148,7 @@ export const contractAmendmentRoutes = [
         } else if (p.reajuste?.pct) {
           const f = 1 + p.reajuste.pct / 100;
           const before = monthly;
-          items = items.map((i) => ({ ...i, unitCents: Math.round(i.unitCents * f) }));
+          items = items.map((i) => ({ ...i, unitCents: Math.round(i.unitCents * f * 100) / 100 }));
           monthly = Math.round(monthly * f);
           adjDelta = monthly - before;
         }
@@ -168,6 +168,25 @@ export const contractAmendmentRoutes = [
         if (byDuration && p.prazo!.months && cur.termMonths) patch.termMonths = cur.termMonths + p.prazo!.months;
         const labels = kinds.map((k) => AMENDMENT_LABELS[k]).join(' + ');
         const v = await newVersion(tx, c, auth.userId, patch, 'aditivo', `Termo aditivo ${body.number} (${labels}): ${body.description}`);
+        const franchises: { lineId: string; itemNumber: string; previousMonthlyQty4: number | null; monthlyQty4: number }[] = [];
+        if (p.itens && patch.items) {
+          const lines = await tx.select().from(s.contractLines).where(eq(s.contractLines.contractId, c.id));
+          for (const next of items) {
+            if (itemKindOf(next) !== 'recorrente') continue;
+            const matching = (prev: s.ContractItem) => next.itemNumber && prev.itemNumber
+              ? next.itemNumber === prev.itemNumber && (next.arpItemNumber ?? null) === (prev.arpItemNumber ?? null)
+              : normDesc(next.description) === normDesc(prev.description);
+            const prior = cur.items.filter(matching);
+            if (prior.length !== 1 || prior[0]!.qty === next.qty || itemKindOf(prior[0]!) !== 'recorrente') continue;
+            const linked = lines.filter((l) => l.classification === 'recorrente' && matching({ ...next, description: l.description, itemNumber: l.itemNumber, arpItemNumber: l.arpItemNumber }));
+            if (linked.length !== 1) continue;
+            const l = linked[0]!;
+            const monthlyQty4 = q4(next.qty);
+            if (l.monthlyQty4 === monthlyQty4) continue;
+            await tx.update(s.contractLines).set({ monthlyQty4, updatedAt: new Date() }).where(eq(s.contractLines.id, l.id));
+            franchises.push({ lineId: l.id, itemNumber: l.itemNumber, previousMonthlyQty4: l.monthlyQty4, monthlyQty4 });
+          }
+        }
         const sign = (k: AmendmentKind) => (k === 'supressao' ? -1 : 1);
         const rows = kinds.map((k) => {
           const x = p[k] as { valueCents?: number; monthlyCents?: number } | undefined;
@@ -187,8 +206,9 @@ export const contractAmendmentRoutes = [
           p.acrescimo?.valueCents ? `acréscimo de ${brl(p.acrescimo.valueCents)}` : '', p.supressao?.valueCents ? `supressão de ${brl(p.supressao.valueCents)}` : '',
           itemAdjustments ? `reajuste de ${itemAdjustments.map((x) => `${x.description} ${x.pct.toLocaleString('pt-BR')}%`).join(', ')}` : p.reajuste?.pct ? `reajuste de ${p.reajuste.pct.toLocaleString('pt-BR')}%` : '', p.reequilibrio?.valueCents ? `reequilíbrio de ${brl(p.reequilibrio.valueCents)}` : '',
           newEndAt ? `${byDuration ? `prazo +${[p.prazo!.months ? `${p.prazo!.months} ${p.prazo!.months === 1 ? 'mês' : 'meses'}` : '', p.prazo!.days ? `${p.prazo!.days} dia(s)` : ''].filter(Boolean).join(' e ')}, ` : ''}novo término ${newEndAt}` : '', patch.items ? 'itens atualizados' : '',
+          ...franchises.map((f) => `franquia do item ${f.itemNumber}: ${f.previousMonthlyQty4 == null ? 'não informada' : (f.previousMonthlyQty4 / 10_000).toLocaleString('pt-BR')} → ${(f.monthlyQty4 / 10_000).toLocaleString('pt-BR')} por mês`),
         ].filter(Boolean).join('; ');
-        await addEvent(tx, auth.tenantId, c.id, auth.userId, 'aditivo', `Termo aditivo ${body.number} (${labels})${parts ? `: ${parts}` : ''}. Versão ${v.version}.`, { amendmentIds: ins.map((x) => x.id), groupId, version: v.version });
+        await addEvent(tx, auth.tenantId, c.id, auth.userId, 'aditivo', `Termo aditivo ${body.number} (${labels})${parts ? `: ${parts}` : ''}. Versão ${v.version}.`, { amendmentIds: ins.map((x) => x.id), groupId, version: v.version, ...(franchises.length ? { franchises } : {}) });
         return ins[0]!.id;
       });
       await audit(app.db, req, { action: 'contract.amendment', entityType: 'contract', entityId: c.id, metadata: { kinds, number: body.number } });

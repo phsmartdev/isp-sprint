@@ -80,6 +80,7 @@ function describe(i: TimelineItem): string {
     case 'attachment_removed': return `Anexo removido${i.payload?.filename ? `: ${String(i.payload.filename)}` : ''}`;
     case 'medicao_vinculada': return i.payload?.contractId ? 'Consumo de contrato por medição vinculado' : 'Consumo de contrato por medição removido';
     case 'sucesso_cliente_decisao': return i.payload?.acionar ? 'Cliente da base: Sucesso do Cliente acionado' : 'Cliente da base: Sucesso do Cliente não acionado';
+    case 'contrato_vinculado': return `Contrato ${String(i.payload?.number ?? '')} vinculado à oportunidade`;
     case 'contrato_cadastrado': return `Contrato ${String(i.payload?.number ?? '')} cadastrado`;
     case 'contrato_validado': return `Contrato ${String(i.payload?.number ?? '')} validado`;
     case 'erp_solicitado': return 'Cadastro no ERP solicitado (tarefa criada)';

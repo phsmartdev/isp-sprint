@@ -1506,6 +1506,13 @@
       "when": 1796578481601,
       "tag": "0214_glpi_anexos_grandes_catalogo",
       "breakpoints": true
+    },
+    {
+      "idx": 215,
+      "version": "7",
+      "when": 1796911200000,
+      "tag": "0215_contract_opportunity_many",
+      "breakpoints": true
     }
   ]
 }

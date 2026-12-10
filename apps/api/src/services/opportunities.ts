@@ -213,7 +213,6 @@ export const opportunitySelect = {
   itemCount: sql<number>`(select count(*)::int from opportunity_items oi where oi.opportunity_id = ${s.opportunities.id})`,
   measurementCents: s.opportunities.measurementCents,
   arpId: s.opportunities.arpId,
-  contractId: sql<string | null>`(select c.id from contracts c where c.opportunity_id = "opportunities"."id" limit 1)`,
   approvalStatus: sql<string | null>`(select coalesce(d.decision, 'pendente') from approval_requests r left join approval_decisions d on d.request_id = r.id where r.opportunity_id = "opportunities"."id" order by r.version desc limit 1)`,
   stageName: s.pipelineStages.name,
   attachmentCount: sql<number>`(select count(*)::int from opportunity_attachments oa where oa.tenant_id = "opportunities"."tenant_id" and oa.opportunity_id = "opportunities"."id" and oa.deleted_at is null)`,

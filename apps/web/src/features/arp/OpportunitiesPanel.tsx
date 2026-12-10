@@ -16,7 +16,7 @@ import { Modal, useToast } from '../../components/ui/overlay';
 import { DocPicker, QtyInput, Table, errMsg, parseQty, qty, useArpRefresh, type ArpDetail } from './shared';
 
 type OppLine = { id: string; itemId: string; agencyId: string; qtyMilli: number; unitCents: number; status: 'reservada' | 'liberada' | 'formalizada'; valueCents: number };
-type Opp = { id: string; code: number; title: string; stage: OpportunityStage; ownerName: string; contactName: string; createdAt: string; wonAt: string | null; lines: OppLine[]; valueCents: number; contractedCents: number; contractId: string | null; situation: 'formalizada' | 'aguardando_formalizacao' | 'perdida' | 'em_andamento' };
+type Opp = { id: string; code: number; title: string; stage: OpportunityStage; ownerName: string; contactName: string; createdAt: string; wonAt: string | null; lines: OppLine[]; valueCents: number; contractedCents: number; contracts: { id: string; code: number; number: string }[]; situation: 'formalizada' | 'aguardando_formalizacao' | 'perdida' | 'em_andamento' };
 const SITUATION: Record<Opp['situation'], [string, Tone]> = { em_andamento: ['Em negociação', 'blue'], aguardando_formalizacao: ['Aguardando formalização', 'yellow'], formalizada: ['Contratação formalizada', 'green'], perdida: ['Perdida', 'red'] };
 
 /** Escolha do órgão e das quantidades por item, mostrando o saldo disponível daquele órgão. */
@@ -153,6 +153,10 @@ function Formalize({ arp, opp, onClose }: { arp: ArpDetail; opp: Opp | null; onC
   const refresh = useArpRefresh(arp.id);
   const [doc, setDoc] = useState('');
   const [note, setNote] = useState('');
+  const [selectedContract, setSelectedContract] = useState<{ opportunityId: string; contractId: string } | null>(null);
+  const contracts = opp?.contracts ?? [];
+  const contractId = contracts.length === 1 ? contracts[0]!.id
+    : selectedContract?.opportunityId === opp?.id && contracts.some((c) => c.id === selectedContract?.contractId) ? selectedContract!.contractId : null;
   const [values, setValues] = useState<Record<string, string>>({});
   const reserved = opp?.lines.filter((l) => l.status === 'reservada') ?? [];
   const item = (id: string) => arp.items.find((i) => i.id === id)!;
@@ -160,12 +164,12 @@ function Formalize({ arp, opp, onClose }: { arp: ArpDetail; opp: Opp | null; onC
   const changed = reserved.some((l) => values[l.id] !== undefined && parseQty(values[l.id]!) !== l.qtyMilli);
   const total = lines.reduce((s, l) => s + Math.round((l.qtyMilli * item(l.itemId).unitCents) / 1000), 0);
   const m = useMutation({
-    mutationFn: () => api<{ duplicate: boolean; consumed: number }>(`/arps/${arp.id}/formalize`, { method: 'POST', body: { opportunityId: opp!.id, documentId: doc, contractId: opp!.contractId, note, ...(changed ? { lines } : {}) } }),
-    onSuccess: (r) => { refresh(); setDoc(''); setNote(''); setValues({}); onClose(); toast({ tone: 'success', message: r.duplicate ? 'Esta formalização já estava registrada; nada foi duplicado.' : `Contratação formalizada: ${r.consumed} item(ns) consumido(s) da ata` }); },
+    mutationFn: () => api<{ duplicate: boolean; consumed: number }>(`/arps/${arp.id}/formalize`, { method: 'POST', body: { opportunityId: opp!.id, documentId: doc, contractId, note, ...(changed ? { lines } : {}) } }),
+    onSuccess: (r) => { refresh(); setDoc(''); setNote(''); setSelectedContract(null); setValues({}); onClose(); toast({ tone: 'success', message: r.duplicate ? 'Esta formalização já estava registrada; nada foi duplicado.' : `Contratação formalizada: ${r.consumed} item(ns) consumido(s) da ata` }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   return (
-    <Modal open={!!opp} onClose={onClose} title={opp ? `Formalizar contratação da OP-${opp.code}` : ''} size="lg" footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!doc || !lines.length} loading={m.isPending} onClick={() => m.mutate()}>Formalizar e consumir saldo</Button></>}>
+    <Modal open={!!opp} onClose={onClose} title={opp ? `Formalizar contratação da OP-${opp.code}` : ''} size="lg" footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!doc || !lines.length || (contracts.length > 1 && !contractId)} loading={m.isPending} onClick={() => m.mutate()}>Formalizar e consumir saldo</Button></>}>
       {opp && (
         <div className="space-y-4">
           <p className="text-sm text-text">A formalização transforma a reserva em consumo confirmado da ata. Anexe o empenho, contrato ou ordem de serviço que comprova a contratação.</p>
@@ -177,7 +181,15 @@ function Formalize({ arp, opp, onClose }: { arp: ArpDetail; opp: Opp | null; onC
           </div>
           <p className="text-right text-sm">Valor contratado: <span className="num font-bold text-ink">{fmtBRL(total)}</span></p>
           <DocPicker arpId={arp.id} id="fz-doc" label="Documento da contratação" categories={['empenho', 'contrato', 'ordem_servico']} value={doc} onChange={setDoc} />
-          {opp.contractId ? <p className="text-sm text-muted">O consumo fica vinculado ao contrato cadastrado desta oportunidade.</p> : <p className="text-sm text-muted">Sem contrato cadastrado para esta oportunidade: o consumo fica vinculado só ao documento. O contrato pode ser cadastrado depois em Gestão de Contratos.</p>}
+          {contracts.length > 1 ? (
+            <FormField label="Contrato desta formalização" htmlFor="fz-contract" required>
+              <Select id="fz-contract" value={contractId ?? ''} onChange={(e) => setSelectedContract({ opportunityId: opp.id, contractId: e.target.value })}>
+                <option value="">Escolha o contrato</option>
+                {contracts.map((c) => <option key={c.id} value={c.id}>CT-{c.code} · {c.number}</option>)}
+              </Select>
+            </FormField>
+          ) : contracts.length === 1 ? <p className="text-sm text-muted">Contrato desta formalização: CT-{contracts[0]!.code} · {contracts[0]!.number}</p>
+            : <p className="text-sm text-muted">O consumo fica vinculado ao documento da contratação.</p>}
           <FormField label="Observação" htmlFor="fz-note"><Textarea id="fz-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></FormField>
         </div>
       )}

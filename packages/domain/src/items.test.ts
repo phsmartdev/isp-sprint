@@ -69,9 +69,9 @@ describe('produtos do contrato a partir da oportunidade ou planilha', () => {
     const { contractItemFromOpportunity } = await import('./items');
     expect(contractItemFromOpportunity({ description: 'Link 500M', qtyMilli: 2000, unitCents: 150000, discountCents: 0, surchargeCents: 0, dealKind: 'recorrencia' })).toEqual({ planId: null, description: 'Link 500M', qty: 2, unitCents: 150000, kind: 'recorrente' });
     expect(contractItemFromOpportunity({ description: 'Instalação', qtyMilli: 1000, unitCents: 200000, discountCents: 50000, dealKind: 'servico' })).toMatchObject({ qty: 1, unitCents: 150000, kind: 'venda' });
-    expect(contractItemFromOpportunity({ description: 'Fibra', unit: 'km', qtyMilli: 2500, unitCents: 1000, dealKind: 'venda' })).toEqual({ planId: null, description: 'Fibra (2,5 Km)', qty: 1, unitCents: 2500, kind: 'venda' });
+    expect(contractItemFromOpportunity({ description: 'Fibra', unit: 'km', qtyMilli: 2500, unitCents: 1000, dealKind: 'venda' })).toEqual({ planId: null, description: 'Fibra', qty: 2.5, unitCents: 1000, kind: 'venda', unit: 'Km' });
     expect(contractItemFromOpportunity({ description: 'Câmera', qtyMilli: 3000, unitCents: 999, bidUnitCents: 900, dealKind: 'locacao' })).toMatchObject({ qty: 3, unitCents: 900, kind: 'recorrente' });
-    expect(contractItemFromOpportunity({ description: 'Licença', qtyMilli: 3000, unitCents: 1000, discountCents: 1 })).toMatchObject({ qty: 1, unitCents: 2999, description: 'Licença (3)' });
+    expect(contractItemFromOpportunity({ description: 'Licença', qtyMilli: 3000, unitCents: 1000, discountCents: 1 })).toMatchObject({ qty: 3, unitCents: 999.67, description: 'Licença' });
     expect(contractItemFromOpportunity({ description: 'Consumo da ata', unit: 'rs', qtyMilli: 1000, unitCents: 500000 })).toMatchObject({ kind: 'consumo' });
   });
   it('planilha: colunas em qualquer ordem, cobrança opcional e linhas recusadas com motivo', async () => {
@@ -90,6 +90,15 @@ describe('produtos do contrato a partir da oportunidade ou planilha', () => {
       { planId: null, description: 'Horas técnicas', qty: 1, unitCents: 30000, kind: 'consumo' },
     ]);
     expect(r.errors.map((e) => e.row)).toEqual([4, 5]);
+    expect(r.quantities[0]).toEqual({ monthlyConfirmed: false, termQty: null });
+    const recurring = parseContractItemsTable([
+      ['Descrição', 'Quantidade na vigência', 'Quantidade mensal', 'Preço unitário mensal'],
+      ['Licença', '12', '1', '100'],
+      ['Enlace', '3', '', '1,1234'],
+    ]);
+    expect(recurring.quantities).toEqual([{ monthlyConfirmed: true, termQty: 12 }, { monthlyConfirmed: false, termQty: 3 }]);
+    expect(recurring.items[0]?.qty).toBe(1);
+    expect(recurring.items[1]?.unitCents).toBe(112.34);
     expect(parseContractItemsTable([['Descrição', 'Qtd', 'Valor'], ['Link', '1', '10']]).items[0]).toMatchObject({ kind: 'recorrente', unitCents: 1000 });
     expect(parseContractItemsTable([['Nome', 'Preço']]).missing).toEqual(['Quantidade']);
   });

@@ -6,13 +6,14 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Plus, Trash2 } from 'lucide-react';
-import { addDays, addMonths, AMENDMENT_KINDS, AMENDMENT_LABELS, CONTRACT_ITEM_KINDS, CONTRACT_ITEM_KIND_LABELS, contractValuesFromItems, itemKindOf, toCents, type AmendmentKind, type ContractItemKind } from '@isp/domain';
+import { addDays, addMonths, AMENDMENT_KINDS, AMENDMENT_LABELS, CONTRACT_ITEM_KINDS, CONTRACT_ITEM_KIND_LABELS, contractValuesFromItems, itemKindOf, type AmendmentKind, type ContractItemKind } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtBRL, fmtDate } from '../../lib/format';
 import { Button, EmptyState, FormField, Input, LoadingRows, Select, Textarea } from '../../components/ui/primitives';
 import { Modal, useToast } from '../../components/ui/overlay';
 import { MoneyInput } from '../DealFields';
-import { errMsg, todayIso, type ContractDetail } from './shared';
+import { errMsg, todayIso, type ContractDetail, type ContractItem } from './shared';
+import { parseNum } from './commitmentShared';
 
 type Amendment = { id: string; number: string; kind: AmendmentKind; label: string; signedOn: string; valueDeltaCents: number; monthlyDeltaCents: number; newEndAt: string | null; reforma: boolean; acordo: boolean; description: string; version: number; groupId: string | null; adjustmentPct: number | null; itemAdjustments?: { description: string; pct: number; fromCents: number; toCents: number }[] | null; extendMonths?: number | null; extendDays?: number | null };
 /** Linhas do mesmo aditivo (várias finalidades) juntas. */
@@ -92,7 +93,7 @@ export function AmendmentsPanel({ c }: { c: ContractDetail }) {
   );
 }
 
-type ItemDraft = { description: string; qty: string; unit: string; kind: ContractItemKind };
+type ItemDraft = { description: string; qty: string; unit: string; kind: ContractItemKind; original?: ContractItem };
 const PURPOSE_HINT: Partial<Record<AmendmentKind, string>> = {
   acrescimo: 'Aumenta valor ou quantidade (conta no limite legal).', supressao: 'Reduz valor ou quantidade (conta no limite legal).', prazo: 'Estende a vigência.',
   reajuste: 'Percentual no contrato todo ou só em itens escolhidos.', reequilibrio: 'Recompõe o equilíbrio econômico-financeiro.', itens: 'Inclui, retira ou muda os itens do contrato.', outro: 'Outra alteração (só registro).',
@@ -120,7 +121,7 @@ function AmendmentDialog({ c, d, onClose }: { c: ContractDetail; d: Data; onClos
   const [reforma, setReforma] = useState(false);
   const [acordo, setAcordo] = useState(false);
   const [description, setDescription] = useState('');
-  const [items, setItems] = useState<ItemDraft[]>(() => c.current.items.map((i) => ({ description: i.description, qty: String(i.qty), unit: (i.unitCents / 100).toFixed(2).replace('.', ','), kind: itemKindOf(i) })));
+  const [items, setItems] = useState<ItemDraft[]>(() => c.current.items.map((i) => ({ description: i.description, qty: String(i.qty).replace('.', ','), unit: String(i.unitCents / 100).replace('.', ','), kind: itemKindOf(i), original: i })));
   const [error, setError] = useState<string | null>(null);
   const has = (k: AmendmentKind) => kinds.includes(k);
   const toggle = (k: AmendmentKind) => setKinds((x) => (x.includes(k) ? x.filter((y) => y !== k) : [...x, k]));
@@ -128,7 +129,14 @@ function AmendmentDialog({ c, d, onClose }: { c: ContractDetail; d: Data; onClos
   const remainingAdd = reforma ? Math.max(0, Math.round(d.limits.baseCents * 0.5) - d.limits.acrescimo.cents) : d.limits.acrescimo.remainingCents;
   const overAdd = d.legalLimit && has('acrescimo') && cents(vals.acrescimo.value) > remainingAdd;
   const overSup = d.legalLimit && has('supressao') && !acordo && cents(vals.supressao.value) > d.limits.supressao.remainingCents;
-  const parsedItems = items.filter((i) => i.description.trim()).map((i) => ({ planId: null, description: i.description.trim(), qty: Math.max(1, Number(i.qty) || 1), unitCents: toCents(i.unit) ?? 0, kind: i.kind }));
+  const selectedItems = items.filter((i) => i.description.trim());
+  const invalidItem = selectedItems.some((i) => {
+    const qty = parseNum(i.qty), price = parseNum(i.unit);
+    return qty == null || qty <= 0 || Math.round(qty * 10_000) / 10_000 !== qty
+      || price == null || price < 0 || Math.round(price * 10_000) / 10_000 !== price;
+  });
+  const parsedItems = selectedItems.map((i) => ({ planId: null, ...i.original, description: i.description.trim(), qty: parseNum(i.qty) ?? 0,
+    unitCents: Math.round((parseNum(i.unit) ?? 0) * 10_000) / 100, kind: i.kind }));
   const newMonthly = contractValuesFromItems(parsedItems, null).monthlyCents;
   const pctNum = pct.trim() ? Number(pct.replace(',', '.')) : NaN;
   const num = (v: string | undefined) => (v && v.trim() ? Number(v.replace(',', '.')) : NaN);
@@ -151,7 +159,7 @@ function AmendmentDialog({ c, d, onClose }: { c: ContractDetail; d: Data; onClos
   });
   const ready = number.trim() && description.trim().length >= 5 && kinds.length > 0 && !overAdd && !overSup
     && (!has('acrescimo') || cents(vals.acrescimo.value) > 0) && (!has('supressao') || cents(vals.supressao.value) > 0)
-    && (!has('prazo') || !!finalEnd) && (!has('reajuste') || adjReady) && (!has('itens') || parsedItems.length > 0);
+    && (!has('prazo') || !!finalEnd) && (!has('reajuste') || adjReady) && (!has('itens') || (parsedItems.length > 0 && !invalidItem));
   const setItem = (i: number, p: Partial<ItemDraft>) => setItems((x) => x.map((r, j) => (j === i ? { ...r, ...p } : r)));
   return (
     <Modal open onClose={onClose} title="Registrar termo aditivo" size="xl" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" loading={save.isPending} disabled={!ready} onClick={() => { setError(null); save.mutate(); }}>Registrar aditivo</Button></>}>
@@ -234,12 +242,13 @@ function AmendmentDialog({ c, d, onClose }: { c: ContractDetail; d: Data; onClos
         {has('itens') && (
           <div className="rounded-md border border-line p-3">
             <p className="mb-1 text-sm font-semibold text-ink">Itens do contrato depois do aditivo</p>
+            {invalidItem && <p className="text-xs text-danger">Confira quantidade e preço. Use até quatro casas decimais.</p>}
             <p className="mb-2 text-xs text-muted">Edite, inclua ou retire. O contrato passa a valer com esta lista (nova versão); a anterior fica no histórico.{has('reajuste') ? ' O reajuste é aplicado sobre estes valores.' : ''}</p>
             <ul className="space-y-2">{items.map((r, i) => (
               <li key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_70px_120px_130px_auto] sm:items-end">
                 <FormField label="Descrição" htmlFor={`am-id-${i}`}><Input id={`am-id-${i}`} value={r.description} onChange={(e) => setItem(i, { description: e.target.value })} /></FormField>
-                <FormField label="Qtd." htmlFor={`am-iq-${i}`}><Input id={`am-iq-${i}`} inputMode="numeric" value={r.qty} onChange={(e) => setItem(i, { qty: e.target.value.replace(/\D/g, '') })} /></FormField>
-                <FormField label="Valor unitário" htmlFor={`am-iu-${i}`}><Input id={`am-iu-${i}`} inputMode="decimal" value={r.unit} onChange={(e) => setItem(i, { unit: e.target.value })} /></FormField>
+                <FormField label={r.kind === 'recorrente' ? 'Quantidade mensal (franquia)' : 'Quantidade na vigência'} htmlFor={`am-iq-${i}`}><Input id={`am-iq-${i}`} inputMode="decimal" value={r.qty} onChange={(e) => setItem(i, { qty: e.target.value.replace(/[^\d,.]/g, '') })} /></FormField>
+                <FormField label={r.kind === 'recorrente' ? 'Preço unitário mensal' : 'Preço unitário'} htmlFor={`am-iu-${i}`}><Input id={`am-iu-${i}`} inputMode="decimal" value={r.unit} onChange={(e) => setItem(i, { unit: e.target.value })} /></FormField>
                 <FormField label="Classificação" htmlFor={`am-ik-${i}`}><Select id={`am-ik-${i}`} value={r.kind} onChange={(e) => setItem(i, { kind: e.target.value as ContractItemKind })}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select></FormField>
                 <Button variant="ghost" aria-label={`Retirar ${r.description || 'item'}`} icon={<Trash2 className="h-4 w-4 text-danger" />} onClick={() => setItems((x) => x.filter((_, j) => j !== i))} />
               </li>

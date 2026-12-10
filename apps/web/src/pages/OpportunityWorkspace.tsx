@@ -620,6 +620,24 @@ function StageStepper({ stages, current, daysInStage, times, disabled, onPick }:
   );
 }
 
+function LinkedContracts({ opportunityId }: { opportunityId: string }) {
+  const q = useQuery({
+    queryKey: ['opportunity-contracts', opportunityId],
+    queryFn: () => api<{ items: { id: string; code: number; number: string }[] }>(`/opportunities/${opportunityId}/contracts`),
+  });
+  if (q.isPending) return <LoadingRows rows={1} />;
+  if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data.items.length) return null;
+  return (
+    <section className="card mb-4 p-3" aria-label="Contratos vinculados">
+      <h2 className="mb-2 text-sm font-semibold text-ink">Contratos vinculados</h2>
+      <ul className="flex flex-wrap gap-x-4 gap-y-2">
+        {q.data.items.map((c) => <li key={c.id}><Link className="link" to={`/contracts/${c.id}`}>CT-{c.code} · {c.number}</Link></li>)}
+      </ul>
+    </section>
+  );
+}
+
 export function OpportunityWorkspacePage() {
   const { id = '' } = useParams();
   const { can, feature, level } = useAuth();
@@ -893,15 +911,14 @@ export function OpportunityWorkspacePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {/* venda fechada: o próximo passo é o contrato, no canto superior direito */}
-          {/* consumo de contrato não cadastra contrato novo: consome o contrato escolhido e vira medição nele */}
           {opp.stage === 'ganha' && can('contratos') && opp.saleKind === 'consumo_contrato' && opp.measurementContractId && <Button variant="primary" size="lg" icon={<FileSignature className="h-5 w-5" />} onClick={() => nav(`/contracts/${opp.measurementContractId}?aba=empenhos`)}>Ver medição no contrato</Button>}
-          {opp.stage === 'ganha' && can('contratos') && opp.saleKind !== 'consumo_contrato' && (opp.contractId
-            ? <Button variant="primary" size="lg" icon={<FileSignature className="h-5 w-5" />} onClick={() => nav(`/contracts/${opp.contractId}`)}>{opp.handoffStage === 'sucesso_cliente' ? 'Contrato · Sucesso do Cliente' : 'Ver contrato'}</Button>
-            : <Button variant="primary" size="lg" icon={<FileSignature className="h-5 w-5" />} onClick={() => nav(`/contracts/new?opportunityId=${opp.id}`)}>Cadastrar contrato</Button>)}
+          {opp.stage === 'ganha' && can('contratos') && (
+            <Button variant="primary" size="lg" icon={<FileSignature className="h-5 w-5" />} onClick={() => nav(`/contracts/new?opportunityId=${opp.id}`)}>Cadastrar contrato</Button>
+          )}
           <MyOpportunityPoints oppId={opp.id} />
         </div>
       </div>
+      {can('contratos') && <LinkedContracts opportunityId={opp.id} />}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {can('atividades') && <Button icon={<CalendarPlus className="h-4 w-4" />} onClick={() => setScheduling(true)}>Agendar retorno</Button>}

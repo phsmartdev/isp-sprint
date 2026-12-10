@@ -9,7 +9,8 @@ import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, FileSignature, FileText, Pencil } from 'lucide-react';
 import { CONTRACT_STAGES, CONTRACT_STAGE_LABELS, LEGAL_REGIME_LABELS, type ContractStage, CONTRACT_ITEM_KIND_LABELS, itemKindOf } from '@isp/domain';
-import { api } from '../../lib/api';
+import { api, ApiError, qs } from '../../lib/api';
+import { useDebounced } from '../../lib/hooks';
 import { fmtBRL, fmtDate, fmtDateTime } from '../../lib/format';
 import { Breadcrumb, Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, Notice, Select, Tabs, Textarea } from '../../components/ui/primitives';
 import { Drawer, Modal, useToast } from '../../components/ui/overlay';
@@ -37,6 +38,84 @@ type Tab = 'resumo' | 'zenith' | 'empenhos' | 'execucao' | 'aditivos' | 'consumo
 
 function Info({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><dt className="text-sm text-muted">{label}</dt><dd className="text-ink">{children}</dd></div>;
+}
+
+type SourceOpportunity = { id: string; code: number; title: string; wonAt: string | null; accountName: string };
+
+function LinkSourceOpportunity({ c, onClose }: { c: ContractDetail; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState<SourceOpportunity | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const term = useDebounced(search.trim(), 250);
+  const candidates = useQuery({
+    queryKey: ['contract-source-opportunities', c.id, term, page],
+    queryFn: () => api<{ items: SourceOpportunity[]; hasMore: boolean }>(`/contracts/${c.id}/source-opportunity/candidates${qs({ q: term, page })}`),
+    enabled: !selected && term === search.trim(),
+  });
+  const save = useMutation({
+    mutationFn: (opportunityId: string) => api(`/contracts/${c.id}/source-opportunity`, { method: 'PUT', body: { opportunityId } }),
+    onSuccess: (_, opportunityId) => {
+      for (const queryKey of [['contract', c.id], ['contracts'], ['contract-timeline', c.id], ['opportunity', opportunityId], ['opportunity-contracts', opportunityId], ['timeline', opportunityId]]) {
+        void qc.invalidateQueries({ queryKey });
+      }
+      toast({ tone: 'success', message: 'Oportunidade de origem vinculada' });
+      onClose();
+    },
+    onError: (e) => {
+      setError(errMsg(e));
+      if (e instanceof ApiError && e.problem.status === 409) void qc.invalidateQueries({ queryKey: ['contract', c.id] });
+    },
+  });
+
+  return (
+    <Modal open onClose={save.isPending ? () => undefined : onClose} title="Vincular oportunidade" size="lg"
+      footer={selected ? <>
+        <Button disabled={save.isPending} onClick={() => { setSelected(null); setError(null); }}>Voltar</Button>
+        <Button variant="primary" loading={save.isPending} disabled={!!c.opportunityId && c.opportunityId !== selected.id}
+          onClick={() => { setError(null); save.mutate(selected.id); }}>Confirmar vínculo</Button>
+      </> : <Button onClick={onClose}>Cancelar</Button>}>
+      {error && <p role="alert" className="mb-3 text-sm font-semibold text-danger">{error}</p>}
+      {selected ? (
+        <div className="space-y-2">
+          <p className="font-semibold">Vincular a oportunidade OP-{selected.code} ao contrato CT-{c.code}?</p>
+          <p className="text-sm text-text">OP-{selected.code} · {selected.title} · {selected.accountName}</p>
+          <p className="text-sm text-text">CT-{c.code} · {c.current.number} · {c.contact.name}</p>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <FormField label="Buscar por código ou título" htmlFor="contract-source-search">
+            <Input id="contract-source-search" type="search" maxLength={120} placeholder="Ex.: OP-124" value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+          </FormField>
+          {term !== search.trim() || candidates.isPending ? <LoadingRows rows={3} />
+            : candidates.isError ? <ErrorState error={candidates.error} onRetry={() => void candidates.refetch()} />
+            : candidates.data?.items.length ? (
+              <ul className="max-h-[45vh] divide-y divide-line overflow-auto rounded-md border border-line">
+                {candidates.data.items.map((o) => (
+                  <li key={o.id}>
+                    <button type="button" className="w-full px-3 py-2 text-left hover:bg-surface-2"
+                      onClick={() => { setError(null); setSelected(o); }}>
+                      <span className="block break-words font-semibold">OP-{o.code} · {o.title}</span>
+                      <span className="block text-sm text-muted">{o.accountName} · {o.wonAt ? `Ganha em ${fmtDate(o.wonAt)}` : 'Data de ganho não registrada'}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : <EmptyState title={term ? 'Nenhuma oportunidade corresponde à busca' : 'Nenhuma oportunidade ganha disponível'} />}
+          {(page > 1 || candidates.data?.hasMore) && (
+            <div className="flex items-center justify-end gap-2">
+              <Button size="sm" disabled={page === 1 || candidates.isFetching} onClick={() => setPage(page - 1)}>Anterior</Button>
+              <span className="text-sm text-muted">Página {page}</span>
+              <Button size="sm" disabled={!candidates.data?.hasMore || candidates.isFetching} onClick={() => setPage(page + 1)}>Próxima</Button>
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
 }
 
 function EditDrawer({ c, onClose }: { c: ContractDetail; onClose: () => void }) {
@@ -113,6 +192,7 @@ export function ContractDetailPage() {
   const { can, feature } = useAuth();
   const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(window.location.search).get('aba') as Tab | null) ?? 'resumo');
   const [edit, setEdit] = useState(false);
+  const [linkSource, setLinkSource] = useState(false);
   const [validate, setValidate] = useState(false);
   const [move, setMove] = useState(false);
   const [office, setOffice] = useState(false);
@@ -150,6 +230,7 @@ export function ContractDetailPage() {
           {c.stage !== 'arquivado' && <Button icon={<FileText className="h-4 w-4" />} onClick={() => setOffice(true)}>Emitir ofício</Button>}
         </div>
       </header>
+      {linkSource && <LinkSourceOpportunity key={c.id} c={c} onClose={() => setLinkSource(false)} />}
 
       <ContractJourneySteps stage={c.stage} nextAction={c.nextAction} />
       <div className="mb-4"><OfficesList contractId={c.id} /></div>
@@ -209,10 +290,16 @@ export function ContractDetailPage() {
                 {c.kind === 'publico' && <Info label="Limite total de vigência">{c.legalLimitAt ? fmtDate(c.legalLimitAt) : 'Não informado'}</Info>}
                 <Info label="Relatórios"><ReportTermsText t={v.reportTerms} /></Info>
                 <Info label="Garantia">{v.guarantee ? `${v.guarantee.type}${v.guarantee.amountCents ? ` · ${fmtBRL(v.guarantee.amountCents)}` : ''}${v.guarantee.expiresAt ? ` · vence ${fmtDate(v.guarantee.expiresAt)}` : ''}` : 'Sem garantia'}</Info>
-                <Info label="Oportunidade de origem">{c.opportunity ? <Link className="link" to={`/opportunities/${c.opportunity.id}`}>OP-{c.opportunity.code}{c.opportunity.handoffStage === 'sucesso_cliente' ? ' · Sucesso do Cliente' : ''}</Link> : '—'}</Info>
+                <Info label="Oportunidade de origem">
+                {c.opportunity ? <Link className="link" to={`/opportunities/${c.opportunity.id}`}>OP-{c.opportunity.code} · {c.opportunity.title}</Link>
+                  : c.opportunityId ? <span className="text-muted">Vinculada · acesso restrito</span>
+                    : <span className="flex flex-wrap items-center gap-2"><span className="text-muted">Sem vínculo</span>
+                      {c.permissions.edit && c.stage !== 'arquivado' && <Button size="sm" onClick={() => setLinkSource(true)}>Vincular oportunidade</Button>}
+                    </span>}
+              </Info>
                 <Info label="Validado">{c.validatedAt ? `${fmtDateTime(c.validatedAt)} · ${c.validatedByName ?? ''}` : 'Ainda não'}</Info>
               </dl>
-              <ContractProducts contractId={c.id} items={v.items} withCommitments={c.billingType === 'medicao' || c.kind === 'publico'} onOpenControl={() => setTab('empenhos')} />
+              <ContractProducts contractId={c.id} items={v.items} termMonths={v.termMonths} validated={!!c.validatedAt} withCommitments={c.billingType === 'medicao' || c.kind === 'publico'} onOpenControl={() => setTab('empenhos')} />
               <DeliveryList value={v.deliveryAddresses} />
               {v.specialConditions && <div><h2 className="mb-1 font-bold text-ink">Condições específicas</h2><p className="whitespace-pre-line text-sm text-text">{v.specialConditions}</p></div>}
               <div><h2 className="mb-1 font-bold text-ink">Cliente</h2><p className="text-sm text-text">{c.contact.name}{c.contact.email ? ` · ${c.contact.email}` : ''}{c.contact.phone ? ` · ${c.contact.phone}` : ''}{c.address ? ` · ${[c.address.street, c.address.number, c.address.district, c.address.city, c.address.state].filter(Boolean).join(', ')}` : ''}</p><p className="text-xs text-muted">Dados do cadastro do cliente no CRM (não são copiados para o contrato).</p></div>

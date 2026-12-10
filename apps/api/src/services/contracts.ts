@@ -5,7 +5,7 @@
  */
 import { and, asc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import {
-  CONTRACT_TAB_LABELS, DEFAULT_CONTRACT_SETTINGS, itemKindOf, DEFAULT_OFICIO, SECTOR_LABELS, allowedContractTabs, dashboardFor, isContractTab, normalizeContractComm, normalizeDashboard, processSteps,
+  CONTRACT_TAB_LABELS, DEFAULT_CONTRACT_SETTINGS, contractItemAmounts, itemKindOf, DEFAULT_OFICIO, SECTOR_LABELS, allowedContractTabs, dashboardFor, isContractTab, normalizeContractComm, normalizeDashboard, processSteps,
   type ContractCommConfig, type ContractKind, type ContractSettings, type ContractTab, type ContractTabAccess, type ContractUserDashboards, type ContractUserTabs, type ProcessKind, type Sector, type StepDef,
 } from '@isp/domain';
 import type { Config } from '../config';
@@ -130,13 +130,18 @@ export async function productsToLines(db: DbOrTx, tenantId: string, actorId: str
   if (!row || (row.kind !== 'publico' && row.billingType !== 'medicao')) return 0;
   const lines = await db.select({ description: s.contractLines.description, itemNumber: s.contractLines.itemNumber, position: s.contractLines.position }).from(s.contractLines).where(eq(s.contractLines.contractId, contractId));
   const have = new Set(lines.map((l) => normDesc(l.description)));
-  const missing = ((row.items ?? []) as s.ContractItem[]).filter((i) => i.qty > 0 && i.description?.trim()).filter((i) => { const k = normDesc(i.description); if (have.has(k)) return false; have.add(k); return true; });
+  const missing = ((row.items ?? []) as s.ContractItem[]).flatMap((item) => {
+    const amounts = contractItemAmounts(item, row.termMonths);
+    const key = normDesc(item.description ?? '');
+    if (!key || !amounts.quantityInTerm || have.has(key)) return [];
+    have.add(key);
+    return [{ item, amounts }];
+  });
   if (dry || !missing.length) return missing.length;
   const lineKeys = await db.select({ itemNumber: s.contractLines.itemNumber, arp: s.contractLines.arpItemNumber }).from(s.contractLines).where(eq(s.contractLines.contractId, contractId));
   const used = new Set(lineKeys.map((l) => `${l.itemNumber.toLowerCase()}|${(l.arp ?? '').toLowerCase()}`));
   let n = Math.max(0, ...lines.map((l) => Number(l.itemNumber) || 0));
   let pos = Math.max(0, ...lines.map((l) => l.position));
-  const months = row.termMonths && row.termMonths > 0 ? row.termMonths : 12;
   const q4 = (x: number) => Math.round(x * 10_000);
   // numeração do órgão quando o produto traz (e não colide); senão a próxima livre
   const numberOf = (i: s.ContractItem) => {
@@ -146,13 +151,63 @@ export async function productsToLines(db: DbOrTx, tenantId: string, actorId: str
     used.add(`${String(n)}|`);
     return String(n);
   };
-  await db.insert(s.contractLines).values(missing.map((i) => {
+  await db.insert(s.contractLines).values(missing.map(({ item: i, amounts }) => {
     const kind = itemKindOf(i);
     const itemNumber = numberOf(i);
-    return { tenantId, contractId, position: ++pos, itemNumber, arpItemNumber: itemNumber === i.itemNumber?.trim() ? i.arpItemNumber?.trim() || null : null, description: i.description.trim().slice(0, 500), unit: i.unit?.trim().slice(0, 20) || 'UN', classification: kind === 'recorrente' ? 'recorrente' : kind === 'venda' ? 'fornecimento' : 'demanda', qty4: q4(kind === 'recorrente' ? i.qty * months : i.qty), price4: Math.max(0, i.unitCents) * 100, monthlyQty4: kind === 'recorrente' ? q4(i.qty) : null, createdBy: actorId };
+    return { tenantId, contractId, position: ++pos, itemNumber, arpItemNumber: itemNumber === i.itemNumber?.trim() ? i.arpItemNumber?.trim() || null : null, description: i.description.trim().slice(0, 500), unit: i.unit?.trim().slice(0, 20) || 'UN', classification: kind === 'recorrente' ? 'recorrente' : kind === 'venda' ? 'fornecimento' : 'demanda', qty4: q4(amounts.quantityInTerm!), price4: Math.round(Math.max(0, i.unitCents) * 100), monthlyQty4: amounts.monthlyQty === null ? null : q4(amounts.monthlyQty), createdBy: actorId };
   }));
   await addEvent(db, tenantId, contractId, actorId, 'empenho', `${missing.length} produto(s) do contrato incluído(s) no controle de empenhos.`);
   return missing.length;
+}
+
+/** Atualiza somente as linhas recorrentes que ainda refletem o rascunho anterior e não têm movimentação. */
+export async function syncDraftRecurringLines(db: DbOrTx, contractId: string, before: VersionRow, nextItems: s.ContractItem[], nextMonths: number | null) {
+  const count = new Map<string, number>();
+  for (const item of before.items) {
+    const key = normDesc(item.description);
+    count.set(key, (count.get(key) ?? 0) + 1);
+  }
+  const pending = new Map<string, s.ContractItem>();
+  const duplicates = new Set<string>();
+  for (const item of nextItems) {
+    const key = normDesc(item.description);
+    if (pending.has(key)) duplicates.add(key);
+    pending.set(key, item);
+  }
+  const lines = await db.select().from(s.contractLines).where(and(eq(s.contractLines.contractId, contractId), eq(s.contractLines.classification, 'recorrente')));
+  const linesByDesc = new Map<string, (typeof lines)[number][]>();
+  for (const l of lines) {
+    const key = normDesc(l.description);
+    linesByDesc.set(key, [...(linesByDesc.get(key) ?? []), l]);
+  }
+  for (const old of before.items) {
+    if (itemKindOf(old) !== 'recorrente') continue;
+    const key = normDesc(old.description);
+    const item = pending.get(key);
+    if (!item || itemKindOf(item) !== 'recorrente' || count.get(key) !== 1 || duplicates.has(key)) continue;
+    const previous = contractItemAmounts(old, before.termMonths);
+    const next = contractItemAmounts(item, nextMonths);
+    if (previous.monthlyQty === next.monthlyQty && previous.quantityInTerm === next.quantityInTerm && old.unitCents === item.unitCents) continue;
+    const matches = linesByDesc.get(key) ?? [];
+    if (matches.length !== 1) continue;
+    const l = matches[0]!;
+    const originalQty4 = Math.round((previous.quantityInTerm ?? 0) * 10_000);
+    const originalMonthly4 = Math.round(previous.monthlyQty! * 10_000);
+    const originalPrice4 = Math.round(old.unitCents * 100);
+    if (l.qty4 !== originalQty4 || l.monthlyQty4 !== originalMonthly4 || l.price4 !== originalPrice4) continue;
+    await db.update(s.contractLines).set({
+      qty4: Math.round((next.quantityInTerm ?? 0) * 10_000),
+      monthlyQty4: Math.round(next.monthlyQty! * 10_000),
+      price4: Math.round(item.unitCents * 100),
+      updatedAt: new Date(),
+    }).where(and(eq(s.contractLines.id, l.id), eq(s.contractLines.qty4, originalQty4),
+      eq(s.contractLines.monthlyQty4, originalMonthly4), eq(s.contractLines.price4, originalPrice4),
+      sql`not exists (select 1 from ${s.contractCommitmentItems} where ${s.contractCommitmentItems.lineId} = ${l.id})`,
+      sql`not exists (select 1 from ${s.contractMeasurementItems} where ${s.contractMeasurementItems.lineId} = ${l.id})`,
+      sql`not exists (select 1 from ${s.contractLineMoves} where ${s.contractLineMoves.lineId} = ${l.id})`,
+      sql`not exists (select 1 from ${s.contractLinePrices} where ${s.contractLinePrices.lineId} = ${l.id})`,
+      sql`not exists (select 1 from ${s.contractOpportunityLines} where ${s.contractOpportunityLines.lineId} = ${l.id})`));
+  }
 }
 
 /** Nova versão = cópia da atual + mudanças (INSERT). A anterior continua intacta. */
@@ -167,7 +222,7 @@ export async function newVersion(db: DbOrTx, c: ContractRow, actorId: string | n
   await db.insert(s.contractVersions).values(values as typeof s.contractVersions.$inferInsert);
   await db.update(s.contracts).set({ currentVersion: next, updatedAt: new Date(), rowVersion: sql`${s.contracts.rowVersion} + 1` }).where(eq(s.contracts.id, c.id));
   await addEvent(db, c.tenantId, c.id, actorId, 'versao', `Versão ${next} (${changeKind}): ${reason}`, { version: next, changed });
-  if (changed.includes('items')) await productsToLines(db, c.tenantId, actorId, c.id);
+  if (changed.includes('items') || changed.includes('termMonths')) await productsToLines(db, c.tenantId, actorId, c.id);
   return { version: next, changed };
 }
 

@@ -13,6 +13,7 @@ import type { DbOrTx } from '../db/client';
 import type { AuthContext } from '../http/context';
 import { audit } from '../services/audit';
 import { createOpportunity, loadOpportunity } from '../services/opportunities';
+import { contractScope } from '../services/contracts';
 import { releaseOpportunity } from '../services/arpOpportunity';
 import { addDaysIso, agencyContact, arpEvent, arpState, canEffectArp, checkAvailable, isJuridico, loadArp, lockArp, requireArp, reserveAdhesionForOpportunity, rulesFor, todayIso, writeLedger, type ArpState } from '../services/arp';
 
@@ -61,7 +62,10 @@ export const arpOpsRoutes = [
         .where(and(eq(s.opportunities.arpId, a.id), sql`${s.opportunities.deletedAt} is null`)).orderBy(desc(s.opportunities.createdAt));
       const lines = opps.length ? await app.db.select().from(s.arpOpportunityLines).where(inArray(s.arpOpportunityLines.opportunityId, opps.map((o) => o.id))) : [];
       const consumed = opps.length ? await app.db.select({ opportunityId: s.arpLedger.opportunityId, kind: s.arpLedger.kind, q: sql<number>`sum(${s.arpLedger.qtyMilli})::bigint`, v: sql<number>`sum(${s.arpLedger.amountCents})::bigint` }).from(s.arpLedger).where(and(eq(s.arpLedger.arpId, a.id), inArray(s.arpLedger.opportunityId, opps.map((o) => o.id)), inArray(s.arpLedger.kind, ['consumo', 'estorno']))).groupBy(s.arpLedger.opportunityId, s.arpLedger.kind) : [];
-      const contracts = opps.length ? await app.db.select({ id: s.contracts.id, opportunityId: s.contracts.opportunityId }).from(s.contracts).where(inArray(s.contracts.opportunityId, opps.map((o) => o.id))) : [];
+      const contracts = opps.length ? await app.db.select({ id: s.contracts.id, code: s.contracts.code, number: s.contractVersions.number, opportunityId: s.contracts.opportunityId })
+        .from(s.contracts).innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion)))
+        .where(and(contractScope(auth), inArray(s.contracts.opportunityId, opps.map((o) => o.id)),
+          sql`(${s.contracts.arpId} is null or ${s.contracts.arpId} = ${a.id})`)).orderBy(s.contracts.code) : [];
       return {
         items: opps.map((o) => {
           const ls = lines.filter((l) => l.opportunityId === o.id);
@@ -69,7 +73,7 @@ export const arpOpsRoutes = [
           const contractedCents = c.reduce((x, r) => x + (r.kind === 'consumo' ? Number(r.v) : -Number(r.v)), 0);
           return {
             ...o, lines: ls.map((l) => ({ ...l, valueCents: lineValue(l.qtyMilli, l.unitCents) })), valueCents: ls.reduce((x, l) => x + lineValue(l.qtyMilli, l.unitCents), 0),
-            contractedCents, contractId: contracts.find((k) => k.opportunityId === o.id)?.id ?? null,
+            contractedCents, contracts: contracts.filter((k) => k.opportunityId === o.id),
             situation: contractedCents > 0 ? 'formalizada' : o.stage === 'ganha' ? 'aguardando_formalizacao' : o.stage === 'perdida' ? 'perdida' : 'em_andamento',
           };
         }),
@@ -218,9 +222,10 @@ export const arpOpsRoutes = [
       if (!o || o.arpId !== a.id) throw notFound('Oportunidade não vinculada a esta ata.');
       if (o.stage !== 'ganha') throw unprocessable('Formalize depois que a oportunidade estiver como venda fechada.');
       if (body.contractId) {
-        const [c] = await app.db.select({ id: s.contracts.id, arpId: s.contracts.arpId }).from(s.contracts).where(and(eq(s.contracts.id, body.contractId), eq(s.contracts.tenantId, auth.tenantId))).limit(1);
+        const [c] = await app.db.select({ id: s.contracts.id, arpId: s.contracts.arpId, opportunityId: s.contracts.opportunityId }).from(s.contracts).where(and(eq(s.contracts.id, body.contractId), contractScope(auth))).limit(1);
         if (!c) throw unprocessable('Contrato não encontrado.');
         if (c.arpId && c.arpId !== a.id) throw unprocessable('O contrato pertence a outra ata.');
+        if (c.opportunityId && c.opportunityId !== o.id) throw unprocessable('O contrato pertence a outra oportunidade.');
       }
       const result = await app.db.transaction(async (tx) => {
         await lockArp(tx, a.id);

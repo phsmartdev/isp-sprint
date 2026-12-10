@@ -1,7 +1,7 @@
 /** Tipos e formatação do Controle de Empenhos (a resposta de GET /contracts/:id/commitment-control). */
 import { MASK, moneyHidden } from '../../lib/privacy';
 import { useQueryClient } from '@tanstack/react-query';
-import { toCommitForYear, type CommitmentProjection, type LineClass, type MeasurementKind } from '@isp/domain';
+import { priceAt, toCommitForYear, type CommitmentProjection, type LineClass, type MeasurementKind } from '@isp/domain';
 
 export type Bal = { contracted4: number; committed4: number; executed4: number; pending4: number; reserved4: number; invoiced4: number; available4: number; toCommit4: number; commitmentBalance4: number; uncovered4: number };
 export type LineMove = { id: string; kind: 'acrescimo' | 'supressao'; qty4: number; effectiveOn: string; reason: string; reference: string | null };
@@ -20,7 +20,7 @@ export type ShareVersion = { id: string; version: number; validFrom: string; def
 export type CurvePoint = { competence: string; contractedV4: number; committedV4: number; executedV4: number; invoicedV4: number };
 export type Pendencia = { kind: string; label: string; measurementId: string; title: string; competence: string; valueV4: number; since: string; retroId?: string };
 export type Data = {
-  contract: { id: string; code: number; kind: string; number: string | null; object: string | null; startAt: string | null; endAt: string | null; totalCents: number | null; commitmentBlock: boolean };
+  contract: { id: string; code: number; kind: string; number: string | null; object: string | null; startAt: string | null; endAt: string | null; totalCents: number | null; termMonths?: number | null; validated?: boolean; commitmentBlock: boolean };
   settings: Settings;
   lines: Line[]; commitments: Commitment[]; measurements: Measurement[];
   pendencias: Pendencia[];
@@ -36,8 +36,21 @@ export const qty = (q4: number) => (q4 / 10_000).toLocaleString('pt-BR', { maxim
 export const money = (v4: number) => moneyHidden() ? MASK : (v4 / 10_000).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 /** preço com as 4 casas internas (RN07) */
 export const price = (p4: number) => moneyHidden() ? MASK : `R$ ${(p4 / 10_000).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+/** Na edição, o chamador preserva o preço já gravado nos itens existentes da NE. */
+export function commitmentIssuePrice4(line: Line, issuedOn: string) {
+  return priceAt({ id: line.id, price4: line.originalPrice4 },
+    line.priceHistory.map((p) => ({ lineId: line.id, price4: p.price4, from: p.fromCompetence, adjustmentId: p.adjustmentId })),
+    issuedOn.slice(0, 7));
+}
+
 export const pctOf = (a: number, b: number) => (b ? Math.max(0, Math.min(100, (a / b) * 100)) : 0);
 export const parseNum = (t: string) => { const s = t.trim(); if (!s) return null; const n = Number(/,/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s); return Number.isFinite(n) ? n : null; };
+/** Só sugere quando a divisão cabe nas quatro casas usadas pelas quantidades do controle. */
+export function suggestMonthlyQty(total4: number | null | undefined, months: number | null | undefined) {
+  if (!total4 || !months || total4 % months !== 0) return null;
+  return total4 / months / 10_000;
+}
+
 export const monthLabel = (c: string) => new Date(`${c}-15T12:00:00`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
 export const monthShort = (c: string) => `${c.slice(5)}/${c.slice(2, 4)}`;
 

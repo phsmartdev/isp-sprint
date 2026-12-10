@@ -8,14 +8,17 @@ import { AlertTriangle, ClipboardPaste, Download, FileSpreadsheet, Plus, Trash2 
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { Modal } from '../../components/ui/overlay';
-import { BILLING_TYPES, BILLING_TYPE_HINTS, BILLING_TYPE_LABELS, type BillingType, LEGAL_REFERENCE_MONTHS, LEGAL_REGIME_LABELS, LEGAL_REGIMES, addMonths, addDays, contractValuesFromItems, parseContractItemsTable, type ContractItemDraft, CONTRACT_ITEM_KINDS, CONTRACT_ITEM_KIND_LABELS, itemKindOf, type ContractItemKind, endFromTerm, toCents, SECTORS, SECTOR_LABELS, type LegalRegime, type ReportTerms, type Sector, reportKinds } from '@isp/domain';
+import { BILLING_TYPES, BILLING_TYPE_HINTS, BILLING_TYPE_LABELS, type BillingType, LEGAL_REFERENCE_MONTHS, LEGAL_REGIME_LABELS, LEGAL_REGIMES, addMonths, addDays, contractItemAmounts, contractValuesFromItems, parseContractItemsTable, type ContractItemDraft, CONTRACT_ITEM_KINDS, CONTRACT_ITEM_KIND_LABELS, itemKindOf, type ContractItemKind, endFromTerm, toCents, SECTORS, SECTOR_LABELS, type LegalRegime, type ReportTerms, type Sector, reportKinds } from '@isp/domain';
 import { useLookups } from '../../lib/hooks';
 import { fmtBRL, fmtDate } from '../../lib/format';
 import { Button, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { dec, type ContractItem, type Guarantee, type PublicTerms, type Version } from './shared';
+import { parseNum, qty, suggestMonthlyQty } from './commitmentShared';
 
-type ItemRow = { planId: string; description: string; qty: string; unit: string; kind: ContractItemKind; /** item/ARP/unidade do órgão: preservados ao editar (ADR-093) */ meta?: { itemNumber?: string | null; arpItemNumber?: string | null; unit?: string | null } };
-const qtyOf = (t: string) => { const n = Number(t.replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : 1; };
+type ItemRow = { planId: string; description: string; qty: string; unit: string; kind: ContractItemKind; sourceTermQty4?: number; /** item/ARP/unidade do órgão: preservados ao editar (ADR-093) */ meta?: { itemNumber?: string | null; arpItemNumber?: string | null; unit?: string | null } };
+const qtyOf = (t: string) => parseNum(t) ?? 0;
+const itemPrice = (cents: number) => String(cents / 100).replace('.', ',');
+const itemCents = (input: string) => Math.round((parseNum(input) ?? 0) * 10_000) / 100;
 export type FormState = {
   kind: 'privado' | 'publico'; billingType: BillingType; initialBalance: string; legalRegime: LegalRegime; commercialOwnerId: string; operationalOwnerId: string; csmId: string; adminOwnerId: string; legalLimitAt: string; nextAction: string; nextActionAt: string; branchId: string; renewalClause: string;
   number: string; object: string; signedAt: string; startAt: string; termMonths: string; endAt: string; activationAt: string; billingStartAt: string; renewalAt: string;
@@ -34,7 +37,7 @@ export function formFrom(h: Partial<{ kind: 'privado' | 'publico'; billingType: 
   return {
     kind: h.kind ?? 'privado', billingType: h.billingType ?? 'recorrente', initialBalance: '', legalRegime: h.legalRegime ?? 'privado', commercialOwnerId: h.commercialOwnerId ?? '', operationalOwnerId: h.operationalOwnerId ?? '', csmId: h.csmId ?? '', adminOwnerId: h.adminOwnerId ?? '', legalLimitAt: h.legalLimitAt ?? '', nextAction: h.nextAction ?? '', nextActionAt: h.nextActionAt ?? '', branchId: h.branchId ?? '', renewalClause: h.renewalClause ?? '',
     number: v.number ?? '', object: v.object ?? '', signedAt: v.signedAt ?? '', startAt: v.startAt ?? '', termMonths: v.termMonths ? String(v.termMonths) : '', endAt: v.endAt ?? '', activationAt: v.activationAt ?? '', billingStartAt: v.billingStartAt ?? '', renewalAt: v.renewalAt ?? '',
-    items: (v.items ?? []).map((i) => ({ planId: i.planId ?? '', description: i.description, qty: String(i.qty).replace('.', ','), unit: dec(i.unitCents), kind: itemKindOf(i), meta: { itemNumber: i.itemNumber ?? null, arpItemNumber: i.arpItemNumber ?? null, unit: i.unit ?? null } })),
+    items: (v.items ?? []).map((i) => ({ planId: i.planId ?? '', description: i.description, qty: String(i.qty).replace('.', ','), unit: itemPrice(i.unitCents), kind: itemKindOf(i), meta: { itemNumber: i.itemNumber ?? null, arpItemNumber: i.arpItemNumber ?? null, unit: i.unit ?? null } })),
     monthly: dec(v.monthlyCents ?? null), total: dec(v.totalCents ?? null),
     // automático quando vazio ou igual ao cálculo pelos itens; valor diferente informado à mão continua manual
     ...(() => { const c = contractValuesFromItems(v.items ?? [], v.termMonths ?? null); return { monthlyAuto: v.monthlyCents == null || v.monthlyCents === c.monthlyCents, totalAuto: v.totalCents == null || v.totalCents === c.totalCents }; })(), billingDay: v.billingDay ? String(v.billingDay) : '', billingTerms: v.billingTerms ?? '',
@@ -50,7 +53,7 @@ export function formFrom(h: Partial<{ kind: 'privado' | 'publico'; billingType: 
 }
 
 const nul = (s: string) => (s.trim() ? s.trim() : null);
-const itemsOf = (rows: ItemRow[]): ContractItem[] => rows.filter((r) => r.description.trim()).map((r) => ({ planId: r.planId || null, description: r.description.trim(), qty: qtyOf(r.qty), unitCents: toCents(r.unit) ?? 0, kind: r.kind, ...(r.meta ?? {}) }));
+const itemsOf = (rows: ItemRow[]): ContractItem[] => rows.filter((r) => r.description.trim()).map((r) => ({ planId: r.planId || null, description: r.description.trim(), qty: qtyOf(r.qty), unitCents: itemCents(r.unit), kind: r.kind, ...(r.meta ?? {}) }));
 /** Mensal e global calculados pelos itens (recorrentes × prazo + únicos uma vez). */
 export const autoValues = (f: Pick<FormState, 'items' | 'termMonths'>) => contractValuesFromItems(itemsOf(f.items), f.termMonths ? Number(f.termMonths) : null);
 
@@ -58,6 +61,14 @@ export const autoValues = (f: Pick<FormState, 'items' | 'termMonths'>) => contra
 /** `allowNoService`: contratos antigos, cadastrados antes do campo existir, salvam sem escolher o serviço. */
 export function payloadOf(f: FormState, opts: { allowNoService?: boolean } = {}) {
   const items = itemsOf(f.items);
+  for (const row of f.items.filter((r) => r.description.trim())) {
+    const amount = qtyOf(row.qty);
+    const unit = parseNum(row.unit);
+    if (amount <= 0 || Math.round(amount * 10_000) / 10_000 !== amount) {
+      throw new Error(`${row.description}: informe ${row.kind === 'recorrente' ? 'a franquia mensal' : 'a quantidade na vigência'} com até quatro casas decimais.`);
+    }
+    if (unit == null || unit < 0 || Math.round(unit * 10_000) / 10_000 !== unit) throw new Error(`${row.description}: informe um preço unitário válido com até quatro casas decimais.`);
+  }
   const auto = autoValues(f);
   const monthlyCents = !f.monthlyAuto && f.monthly.trim() ? toCents(f.monthly) : f.billingType === 'medicao' && !auto.monthlyCents ? 0 : auto.monthlyCents;
   if (monthlyCents === null) throw new Error('Valor mensal inválido. Use o formato 1.500,00.');
@@ -90,7 +101,7 @@ export function payloadOf(f: FormState, opts: { allowNoService?: boolean } = {})
   };
 }
 
-const toRow = (i: ContractItemDraft): ItemRow => ({ planId: i.planId ?? '', description: i.description, qty: String(i.qty), unit: dec(i.unitCents), kind: i.kind });
+const toRow = (i: ContractItemDraft): ItemRow => ({ planId: i.planId ?? '', description: i.description, qty: String(i.qty).replace('.', ','), unit: itemPrice(i.unitCents), kind: i.kind, meta: { unit: i.unit ?? null } });
 type Source = { id: string; code: number; title: string; stage: string; items: ContractItemDraft[] };
 
 /** Trazer os produtos: da oportunidade do cliente, de planilha (Excel/CSV) ou colando do Excel. */
@@ -103,7 +114,15 @@ function ItemsImport({ contactId, onItems }: { contactId: string | null; onItems
   const add = (table: (string | number | null)[][], from: string) => {
     const r = parseContractItemsTable(table);
     if (r.missing.length) { setMsg({ tone: 'warning', text: `${from}: faltam as colunas ${r.missing.join(', ')}. A primeira linha precisa ter os títulos, em qualquer ordem: Descrição, Quantidade e Valor unitário (obrigatórias) e Classificação (Recorrente, Venda ou Consumo, opcional; sem ela o item é recorrente).` }); return; }
-    onItems(r.items.map(toRow), 'somar');
+    onItems(r.items.map((it, index) => {
+      const info = r.quantities[index];
+      const row = toRow(it);
+      return {
+        ...row,
+        qty: it.kind === 'recorrente' && !info?.monthlyConfirmed ? '' : row.qty,
+        sourceTermQty4: info?.termQty == null ? undefined : Math.round(info.termQty * 10_000),
+      };
+    }), 'somar');
     setMsg({ tone: r.errors.length ? 'warning' : 'info', text: `${from}: ${r.items.length} item(ns) incluído(s)${r.errors.length ? `; ${r.errors.length} linha(s) ignorada(s): ${r.errors.slice(0, 4).map((e) => `linha ${e.row} (${e.message})`).join('; ')}` : ''}. Confira antes de salvar.` });
   };
   const onFile = async (file: File) => {
@@ -264,7 +283,7 @@ export function ContractForm({ value, onChange, editing, validated, contactId, a
         <ItemsImport contactId={contactId ?? null} onItems={(list, mode) => onChange({ items: mode === 'substituir' ? list : [...f.items.filter((x) => x.description.trim()), ...list] })} />
         <ul className="space-y-2">
           {f.items.map((r, i) => (
-            <li key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-[180px_minmax(0,1fr)_80px_130px_140px_auto] sm:items-end">
+            <li key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-[180px_minmax(0,1fr)_130px_150px_140px_auto] sm:items-end">
               <FormField label="Plano" htmlFor={`cf-ip-${i}`}>
                 <Select id={`cf-ip-${i}`} value={r.planId} onChange={(e) => { const p = plans.find((x) => x.id === e.target.value); setItem(i, { planId: e.target.value, ...(p && !r.description ? { description: p.name, unit: dec(p.priceCents) } : {}) }); }}>
                   <option value="">Sem plano</option>
@@ -272,17 +291,35 @@ export function ContractForm({ value, onChange, editing, validated, contactId, a
                 </Select>
               </FormField>
               <FormField label="Descrição" htmlFor={`cf-id-${i}`}><Input id={`cf-id-${i}`} value={r.description} onChange={(e) => setItem(i, { description: e.target.value })} /></FormField>
-              <FormField label="Qtd." htmlFor={`cf-iq-${i}`}><Input id={`cf-iq-${i}`} inputMode="decimal" value={r.qty} onChange={(e) => setItem(i, { qty: e.target.value.replace(/[^\d,.]/g, '') })} /></FormField>
-              <FormField label="Valor unitário (R$)" htmlFor={`cf-iu-${i}`}><Input id={`cf-iu-${i}`} inputMode="decimal" value={r.unit} onChange={(e) => setItem(i, { unit: e.target.value })} /></FormField>
+              <FormField label={r.kind === 'recorrente' ? 'Quantidade mensal (franquia)' : 'Quantidade na vigência'} htmlFor={`cf-iq-${i}`}>
+                <Input id={`cf-iq-${i}`} inputMode="decimal" value={r.qty} onChange={(e) => setItem(i, { qty: e.target.value.replace(/[^\d,.]/g, '') })} />
+                {r.kind === 'recorrente' && !qtyOf(r.qty) && <span className="block text-xs text-danger">Franquia mensal não informada</span>}
+              </FormField>
+              <FormField label={r.kind === 'recorrente' ? 'Preço unitário mensal (R$)' : 'Preço unitário (R$)'} htmlFor={`cf-iu-${i}`}><Input id={`cf-iu-${i}`} inputMode="decimal" value={r.unit} onChange={(e) => setItem(i, { unit: e.target.value })} /></FormField>
               <FormField label="Classificação" htmlFor={`cf-ir-${i}`}>
                 <Select id={`cf-ir-${i}`} value={r.kind} title="Recorrente: mensalidade. Venda: pagamento único. Consumo: valor estimado sob demanda/medição." onChange={(e) => setItem(i, { kind: e.target.value as ContractItemKind })}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select>
               </FormField>
               <Button variant="ghost" aria-label={`Remover ${r.description || 'item'}`} onClick={() => onChange({ items: f.items.filter((_, j) => j !== i) })} icon={<Trash2 className="h-4 w-4 text-danger" />} />
+              {r.kind === 'recorrente' && r.description.trim() && (() => {
+                const months = Number(f.termMonths) || null;
+                const amounts = contractItemAmounts({ qty: qtyOf(r.qty), unitCents: itemCents(r.unit), kind: r.kind }, months);
+                const suggestion = !qtyOf(r.qty) ? suggestMonthlyQty(r.sourceTermQty4, months) : null;
+                const ready = !!qtyOf(r.qty) && parseNum(r.unit) != null;
+                return <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted sm:col-span-full">
+                  <span>Prazo em meses {months ?? 'Pendente'}</span>
+                  <span>Valor mensal {ready ? fmtBRL(amounts.monthlyCents) : '—'}</span>
+                  <span>Quantidade na vigência {ready && amounts.quantityInTerm != null ? qty(Math.round(amounts.quantityInTerm * 10_000)) : r.sourceTermQty4 == null ? '—' : qty(r.sourceTermQty4)}</span>
+                  <span>Valor na vigência {ready ? fmtBRL(amounts.valueInTermCents) : '—'}</span>
+                  {suggestion != null && <Button size="sm" onClick={() => setItem(i, { qty: String(suggestion).replace('.', ',') })}>
+                    Confirmar {qty(Math.round(suggestion * 10_000))}/mês se uniforme ({qty(r.sourceTermQty4!)} ÷ {months} meses)
+                  </Button>}
+                </div>;
+              })()}
             </li>
           ))}
         </ul>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <Button icon={<Plus className="h-4 w-4" />} onClick={() => onChange({ items: [...f.items, { planId: '', description: '', qty: '1', unit: '', kind: 'recorrente' }] })}>Adicionar item</Button>
+          <Button icon={<Plus className="h-4 w-4" />} onClick={() => onChange({ items: [...f.items, { planId: '', description: '', qty: '', unit: '', kind: 'recorrente' }] })}>Adicionar item</Button>
           <p className="text-sm text-muted">Recorrente: <span className="num font-semibold text-ink">{fmtBRL(auto.monthlyCents)}</span>/mês{auto.oneTimeCents > 0 && <> · Venda: <span className="num font-semibold text-ink">{fmtBRL(auto.oneTimeCents)}</span></>}{auto.consumptionCents > 0 && <> · Consumo: <span className="num font-semibold text-ink">{fmtBRL(auto.consumptionCents)}</span></>}</p>
         </div>
       </fieldset>
