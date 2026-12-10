@@ -170,15 +170,16 @@ export function ContractProducts({ contractId, items, termMonths, validated, wit
 function EditProductModal({ contractId, index, item, line, termMonths, validated, withCommitments, onClose }: { contractId: string; index: number; item: Item; line?: Line; termMonths: number | null; validated: boolean; withCommitments: boolean; onClose: () => void }) {
   const toast = useToast();
   const refresh = useRefresh(contractId);
-  const [v, setV] = useState({ itemNumber: item.itemNumber ?? line?.itemNumber ?? '', arp: item.arpItemNumber ?? line?.arpItemNumber ?? '', description: item.description, unit: item.unit ?? line?.unit ?? '', kind: itemKindOf(item), qty: br(item.qty), price: br(item.unitCents / 100), reason: '' });
+  const [v, setV] = useState({ itemNumber: item.itemNumber ?? line?.itemNumber ?? '', arp: item.arpItemNumber ?? line?.arpItemNumber ?? '', description: item.description, unit: item.unit ?? line?.unit ?? '', kind: itemKindOf(item), qty: br(item.qty), price: br(item.unitCents / 100), reason: '', correction: false });
   const set = (p: Partial<typeof v>) => setV((x) => ({ ...x, ...p }));
   const q = parseNum(v.qty) ?? 0;
   const p = parseNum(v.price);
-  const amendment = validated && (itemKindOf(item) === 'recorrente' || v.kind === 'recorrente');
-  const ok = v.description.trim().length >= 2 && q > 0 && p != null && p >= 0;
+  const locked = validated && (itemKindOf(item) === 'recorrente' || v.kind === 'recorrente');
+  const amendment = locked && !v.correction;
+  const ok = v.description.trim().length >= 2 && q > 0 && p != null && p >= 0 && (!v.correction || v.reason.trim().length >= 10);
   const amounts = draftAmounts(v, termMonths);
   const save = useMutation({
-    mutationFn: () => api<{ lineChanges: string[] }>(`/contracts/${contractId}/products/${index}`, { method: 'PATCH', body: { expected: item.description, description: v.description.trim(), kind: v.kind, qty: q, unitCents: Math.round(p! * 10_000) / 100, itemNumber: v.itemNumber.trim() || null, arpItemNumber: v.arp.trim() || null, unit: v.unit.trim() || null, ...(v.reason.trim() ? { reason: v.reason.trim() } : {}) } }),
+    mutationFn: () => api<{ lineChanges: string[] }>(`/contracts/${contractId}/products/${index}`, { method: 'PATCH', body: { expected: item.description, description: v.description.trim(), kind: v.kind, qty: q, unitCents: Math.round(p! * 10_000) / 100, itemNumber: v.itemNumber.trim() || null, arpItemNumber: v.arp.trim() || null, unit: v.unit.trim() || null, ...(v.correction ? { correction: true } : {}), ...(v.reason.trim() ? { reason: v.reason.trim() } : {}) } }),
     onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `Produto atualizado${r.lineChanges.length ? ' e Controle de Empenhos ajustado' : ''}` }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
@@ -186,7 +187,13 @@ function EditProductModal({ contractId, index, item, line, termMonths, validated
   return (
     <Modal open onClose={onClose} size="lg" title="Editar produto ou serviço"
       footer={<><span className="mr-auto text-sm">{v.kind === 'recorrente' && <>Valor mensal <b className="num">{fmtBRL(amounts.monthlyCents)}</b> · </>}Valor na vigência <b className="num">{fmtBRL(amounts.valueInTermCents)}</b></span><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!ok} loading={save.isPending} onClick={() => save.mutate()}>Salvar</Button></>}>
-      {amendment && <p className="mb-3 text-sm text-muted">Para alterar a franquia ou o preço recorrente deste contrato validado, use a aba Aditivos.</p>}
+      {locked && (
+        <div className="mb-3 border border-line bg-surface-2 p-3 text-sm">
+          {amendment && <p className="text-muted">Para alterar a franquia ou o preço recorrente deste contrato validado, use a aba Aditivos.</p>}
+          <label className="mt-1 flex items-start gap-2"><input type="checkbox" className="mt-0.5 accent-primary" checked={v.correction} onChange={(e) => set({ correction: e.target.checked })} />
+            <span><b className="text-ink">Correção de lançamento</b><span className="block text-xs text-muted">O preço ou a quantidade foram gravados errado na entrada (não é aditivo). O item do Controle de Empenhos, as NEs e as medições ainda abertas passam ao valor certo; medições atestadas ou faturadas ficam como estão. Explique o erro no motivo.</span></span></label>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <label className="text-xs text-muted">Item<Input aria-label="Item" className={ci} value={v.itemNumber} onChange={(e) => set({ itemNumber: e.target.value })} /></label>
         <label className="text-xs text-muted">ARP<Input aria-label="ARP" className={ci} value={v.arp} onChange={(e) => set({ arp: e.target.value })} /></label>
@@ -195,7 +202,7 @@ function EditProductModal({ contractId, index, item, line, termMonths, validated
         <label className="col-span-2 text-xs text-muted sm:col-span-4">Especificação<Textarea aria-label="Especificação" rows={3} value={v.description} onChange={(e) => set({ description: e.target.value })} /></label>
         <label className="col-span-1 text-xs text-muted sm:col-span-2">{v.kind === 'recorrente' ? 'Quantidade mensal' : 'Quantidade contratada'}<Input aria-label="Quantidade" inputMode="decimal" className={clsx(ci, 'num text-right', !q && 'border-danger')} value={v.qty} disabled={amendment} onChange={(e) => set({ qty: e.target.value })} /></label>
         <label className="col-span-1 text-xs text-muted sm:col-span-2">{v.kind === 'recorrente' ? 'Preço unitário mensal (R$)' : 'Valor unitário (R$)'}<Input aria-label="Valor unitário" inputMode="decimal" className={clsx(ci, 'num text-right', p == null && 'border-danger')} value={v.price} disabled={amendment} onChange={(e) => set({ price: e.target.value })} /></label>
-        <label className="col-span-2 text-xs text-muted sm:col-span-4">Motivo (vai no histórico de versões)<Input aria-label="Motivo" className={ci} value={v.reason} onChange={(e) => set({ reason: e.target.value })} placeholder="Ex.: correção da especificação conforme ARP" /></label>
+        <label className="col-span-2 text-xs text-muted sm:col-span-4">Motivo (vai no histórico de versões)<Input aria-label="Motivo" className={ci} value={v.reason} onChange={(e) => set({ reason: e.target.value })} placeholder={v.correction ? 'Ex.: preço gravado dividido por 12; edital: R$ 330,96 por unidade/mês' : 'Ex.: correção da especificação conforme ARP'} /></label>
       </div>
       {withCommitments && (line
         ? <p className="mt-3 text-xs text-muted">O item {line.itemNumber} do Controle de Empenhos acompanha a mudança. As NEs já lançadas mantêm o preço da emissão. Se o item já tiver medição, quantidade e valor mudam só por aditivo ou reajuste.</p>

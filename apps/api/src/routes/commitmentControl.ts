@@ -617,17 +617,21 @@ export const commitmentControlRoutes = [
       qty: franchiseQty.optional(), unitCents: productUnitCents.optional(),
       itemNumber: z.string().trim().max(20).nullable().optional(), arpItemNumber: z.string().trim().max(20).nullable().optional(), unit: z.string().trim().max(20).nullable().optional(),
       reason: z.string().trim().max(300).optional(),
+      /** correção de lançamento (preço/quantidade gravados errado na entrada), não é aditivo: vale em contrato validado, com motivo */
+      correction: z.boolean().default(false),
     }),
     handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
       const cur = await currentVersion(tx, c);
       const items = [...((cur.items ?? []) as s.ContractItem[])];
       const old = items[params.index];
+      const fix = body.correction;
+      if (fix && (body.reason ?? '').length < 10) throw unprocessable('Na correção de lançamento, explique o erro no motivo (ex.: preço gravado dividido por 12; edital: R$ 330,96 por mês).', [{ path: 'reason', message: 'Obrigatório' }]);
       if (!old || normDesc(old.description) !== normDesc(body.expected)) throw unprocessable('O produto mudou desde que a tela foi aberta. Atualize a página e edite de novo.');
       const next: s.ContractItem = { ...old, ...(body.description !== undefined ? { description: body.description } : {}), ...(body.kind ? { kind: body.kind, recurring: body.kind === 'recorrente' } : {}), ...(body.qty !== undefined ? { qty: body.qty } : {}), ...(body.unitCents !== undefined ? { unitCents: body.unitCents } : {}), ...(body.itemNumber !== undefined ? { itemNumber: body.itemNumber || null } : {}), ...(body.arpItemNumber !== undefined ? { arpItemNumber: body.arpItemNumber || null } : {}), ...(body.unit !== undefined ? { unit: body.unit || null } : {}) };
-      if (c.validatedAt && (itemKindOf(old) === 'recorrente' || itemKindOf(next) === 'recorrente')
+      if (!fix && c.validatedAt && (itemKindOf(old) === 'recorrente' || itemKindOf(next) === 'recorrente')
         && (next.qty !== old.qty || next.unitCents !== old.unitCents || itemKindOf(old) !== itemKindOf(next))) {
-        throw unprocessable('Contrato validado: alterações da franquia ou do valor recorrente devem ser registradas em Aditivos.');
+        throw unprocessable('Contrato validado: alterações da franquia ou do valor recorrente devem ser registradas em Aditivos. Se o valor foi gravado errado na entrada, marque "Correção de lançamento".');
       }
       if (items.some((x, i) => i !== params.index && normDesc(x.description) === normDesc(next.description))) throw unprocessable('Já existe outro produto com esta especificação no contrato.');
       items[params.index] = next;
@@ -653,7 +657,7 @@ export const commitmentControlRoutes = [
         if (body.kind && cls !== line.classification) patch.classification = cls;
         if (qty4 !== line.qty4 || price4 !== line.price4) {
           const [used] = await tx.select({ n: sql<number>`count(*)::int` }).from(s.contractMeasurementItems).where(eq(s.contractMeasurementItems.lineId, line.id));
-          if ((used?.n ?? 0) > 0) throw unprocessable(`O item ${line.itemNumber} já tem medição: quantidade e valor mudam só por aditivo, apostilamento ou reajuste no Controle de Empenhos (o histórico é preservado).`);
+          if ((used?.n ?? 0) > 0 && !fix) throw unprocessable(`O item ${line.itemNumber} já tem medição: quantidade e valor mudam só por aditivo, apostilamento ou reajuste no Controle de Empenhos (o histórico é preservado).`);
           if (qty4 < line.qty4) {
             const d = await controlData(tx, c.id);
             const left = toCommitIn(d, line.id, Number(todayIso().slice(0, 4)));
@@ -661,6 +665,14 @@ export const commitmentControlRoutes = [
           }
           if (qty4 !== line.qty4) patch.qty4 = qty4;
           if (price4 !== line.price4) patch.price4 = price4;
+          // correção: NEs e medições ainda abertas que herdaram o preço errado passam ao preço certo (atestadas/faturadas ficam como estão)
+          if (fix && price4 !== line.price4) {
+            const ne = await tx.update(s.contractCommitmentItems).set({ price4 }).where(and(eq(s.contractCommitmentItems.lineId, line.id), eq(s.contractCommitmentItems.price4, line.price4))).returning({ id: s.contractCommitmentItems.id });
+            const open = await tx.execute<{ id: string }>(sql`update contract_measurement_items mi set price4 = ${price4} from contract_measurements m
+              where m.id = mi.measurement_id and mi.line_id = ${line.id} and mi.price4 = ${line.price4} and m.status in ('elaboracao', 'enviada') returning mi.id`);
+            if (ne.length) changes.push(`preço em ${ne.length} item(ns) de NE`);
+            if (open.rows.length) changes.push(`preço em ${open.rows.length} medição(ões) aberta(s)`);
+          }
         }
         if (next.qty !== old.qty || kind !== itemKindOf(old) || (kind === 'recorrente' && line.monthlyQty4 == null)) {
           patch.monthlyQty4 = amounts.monthlyQty === null ? null : q4(amounts.monthlyQty);
@@ -672,9 +684,9 @@ export const commitmentControlRoutes = [
       }
       const label = next.itemNumber ? `item ${next.itemNumber}` : `“${old.description.slice(0, 80)}”`;
       const changesAmounts = next.qty !== old.qty || next.unitCents !== old.unitCents || itemKindOf(old) !== itemKindOf(next);
-      await newVersion(tx, c, auth.userId, { items, ...(changesAmounts ? productAmountsPatch(cur, items) : {}) }, 'edicao', body.reason || `Edição do produto ${label}`);
+      await newVersion(tx, c, auth.userId, { items, ...(changesAmounts ? productAmountsPatch(cur, items) : {}) }, 'edicao', fix ? `Correção de lançamento do produto ${label}: ${body.reason}` : body.reason || `Edição do produto ${label}`);
       if (changes.length) await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `Produto ${label} editado: o item do Controle de Empenhos acompanhou (${changes.join(', ')}).`);
-      await audit(tx, req, { action: 'contract.product_update', entityType: 'contract', entityId: c.id, metadata: { index: params.index, before: old, after: next, lineId: line?.id ?? null, lineChanges: changes } });
+      await audit(tx, req, { action: fix ? 'contract.product_correction' : 'contract.product_update', entityType: 'contract', entityId: c.id, metadata: { index: params.index, before: old, after: next, lineId: line?.id ?? null, lineChanges: changes, reason: body.reason ?? null } });
       return { ok: true, lineId: line?.id ?? null, lineChanges: changes };
     }),
   }),
