@@ -1513,6 +1513,13 @@
       "when": 1796911200000,
       "tag": "0215_contract_opportunity_many",
       "breakpoints": true
+    },
+    {
+      "idx": 216,
+      "version": "7",
+      "when": 1796944844411,
+      "tag": "0216_medicao_recorrentes",
+      "breakpoints": true
     }
   ]
 }

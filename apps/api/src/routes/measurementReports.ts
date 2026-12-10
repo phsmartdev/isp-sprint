@@ -48,11 +48,11 @@ export const measurementReportRoutes = [
   }),
   defineRoute({
     method: 'PUT', url: '/contacts/:id/measurement/settings', summary: 'Marca a conta com envio de Relatório de Medição: dia previsto, destinatários e textos do e-mail', tag: 'Contratos', module: 'contratos', params: IdParams,
-    body: z.object({ enabled: z.boolean(), dueDay: z.number().int().min(1).max(31), toAddress: Emails, ccAddress: Emails, texts: Texts }),
+    body: z.object({ enabled: z.boolean(), includeRecurring: z.boolean().default(false), dueDay: z.number().int().min(1).max(31), toAddress: Emails, ccAddress: Emails, texts: Texts }),
     handler: async ({ app, auth, params, body, req }) => {
       const c = await contactOr404(app.db, auth, params.id);
       if (body.enabled && !body.toAddress.trim()) throw unprocessable('Informe quem recebe o relatório.', [{ path: 'toAddress', message: 'Obrigatório' }]);
-      const v = { enabled: body.enabled, dueDay: body.dueDay, toAddress: body.toAddress.trim() || null, ccAddress: body.ccAddress.trim() || null, texts: body.texts, updatedBy: auth.userId, updatedAt: new Date() };
+      const v = { enabled: body.enabled, includeRecurring: body.includeRecurring, dueDay: body.dueDay, toAddress: body.toAddress.trim() || null, ccAddress: body.ccAddress.trim() || null, texts: body.texts, updatedBy: auth.userId, updatedAt: new Date() };
       await app.db.insert(s.measurementReportSettings).values({ tenantId: auth.tenantId, contactId: c.id, ...v }).onConflictDoUpdate({ target: [s.measurementReportSettings.tenantId, s.measurementReportSettings.contactId], set: v });
       await audit(app.db, req, { action: 'measurement_report.settings', entityType: 'contact', entityId: c.id, metadata: { enabled: body.enabled, dueDay: body.dueDay } });
       return { ok: true };
@@ -64,7 +64,7 @@ export const measurementReportRoutes = [
     handler: async ({ app, auth, params, query }) => {
       const c = await contactOr404(app.db, auth, params.id);
       const st = await settingsOf(app.db, auth.tenantId, c.id);
-      const d = await buildReport(app.db, auth.tenantId, c.id, query.month, st.texts, todayIn(auth.timezone));
+      const d = await buildReport(app.db, auth.tenantId, c.id, query.month, st.texts, todayIn(auth.timezone), [], st.includeRecurring);
       return { subject: subjectOf(c.name, query.month), data: d, html: renderReport(d).html, totals: totals(d) };
     },
   }),
@@ -97,7 +97,8 @@ export const measurementReportRoutes = [
       const r = await reportOr404(app.db, auth, params.id);
       if (r.status !== 'rascunho') throw unprocessable('Relatório já enviado: o conteúdo fica congelado.');
       const prev = r.data as unknown as ReportData;
-      const built = await buildReport(app.db, auth.tenantId, r.contactId, r.referenceMonth, body.texts, todayIn(auth.timezone), body.excluded);
+      const st = await settingsOf(app.db, auth.tenantId, r.contactId);
+      const built = await buildReport(app.db, auth.tenantId, r.contactId, r.referenceMonth, body.texts, todayIn(auth.timezone), body.excluded, st.includeRecurring);
       // tabelas: as editadas ficam; "refazer" volta ao que vem do CRM
       const tables = body.resetTables ? null : body.tables ? { proposals: normalizeGrid(body.tables.proposals), items: normalizeGrid(body.tables.items) } : prev.tables ?? null;
       const d: ReportData = { ...built, tables };

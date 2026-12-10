@@ -90,4 +90,19 @@ describe('Controle de Empenhos', () => {
     expect(vm.items[0].allocations[0].qty4).toBe(300_000);
     expect(g.lines.find((l: { id: string }) => l.id === L['24']).balance).toMatchObject({ reserved4: 0, pending4: 300_000 });
   });
+
+  it('mensalidade: item recorrente não entra na oportunidade de medição e só aparece no relatório quando pedido', async () => {
+    const rec = ok(await carlos.post(`/contracts/${cid}/lines`, { items: [{ itemNumber: '50', description: 'Link dedicado 100 Mb', unit: 'MÊS', classification: 'recorrente', qty: 12, monthlyQty: 1, price: 1500 }] }), 201).json();
+    const lk = ok(await carlos.get('/meta/lookups')).json();
+    const o = ok(await carlos.post('/opportunities', { contactId, planId: lk.plans[0].id, cableMeters: 30, saleType: 'ativa', customerSuccess: false, title: 'Consumo do mês' }), 201).json();
+    const ct = ok(await carlos.get(`/opportunities/${o.id}/contract-items`)).json().contracts.find((x: { id: string }) => x.id === cid);
+    expect(ct.lines.some((l: { id: string }) => l.id === rec.ids[0])).toBe(false);
+    expect(ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: rec.ids[0], qty: 1 }] }), 422).json().detail).toMatch(/recorrente/);
+    const sem = ok(await carlos.get(`/contracts/${cid}/commitment-control/monthly-report?competence=${comp}`)).json();
+    expect(sem.report.groups.some((g: { number: string }) => g.number === 'SERVIÇOS RECORRENTES')).toBe(false);
+    const com = ok(await carlos.get(`/contracts/${cid}/commitment-control/monthly-report?competence=${comp}&recurring=1`)).json();
+    const g = com.report.groups.find((x: { number: string }) => x.number === 'SERVIÇOS RECORRENTES');
+    expect(g.rows).toEqual([expect.objectContaining({ itemNumber: '50', qty4: 10_000, valueCents: 150_000, capex: false })]);
+    expect(com.report.totals.monthCents - sem.report.totals.monthCents).toBe(150_000);
+  });
 });

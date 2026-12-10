@@ -6758,6 +6758,8 @@ export const measurementReportSettings = pgTable('measurement_report_settings', 
   toAddress: text('to_address'),
   ccAddress: text('cc_address'),
   texts: jsonb('texts').$type<{ greeting: string; intro: string; closing: string }>(),
+  /** junta ao relatório as mensalidades (itens recorrentes) dos contratos vigentes no mês */
+  includeRecurring: boolean('include_recurring').notNull().default(false),
   updatedBy: uuid('updated_by').references(() => users.id),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 }, (t) => ({ pk: uniqueIndex('measurement_report_settings_pk').on(t.tenantId, t.contactId), dayCk: check('measurement_report_settings_day_ck', sql`due_day between 1 and 31`) }));

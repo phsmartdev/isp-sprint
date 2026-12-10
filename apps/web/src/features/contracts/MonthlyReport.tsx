@@ -35,13 +35,14 @@ export function MonthlyReportModal({ contractId, today, onClose }: { contractId:
   const opts = months(today);
   const [competence, setCompetence] = useState(Number(today.slice(8, 10)) <= 10 ? opts[1]! : opts[0]!);
   const [all, setAll] = useState(false);
+  const [rec, setRec] = useState(false);
   const [sending, setSending] = useState(false);
-  const r = useQuery({ queryKey: ['monthly-report', contractId, competence, all], queryFn: () => api<ReportRes>(`/contracts/${contractId}/commitment-control/monthly-report?competence=${competence}&all=${all ? 1 : 0}`) });
+  const r = useQuery({ queryKey: ['monthly-report', contractId, competence, all, rec], queryFn: () => api<ReportRes>(`/contracts/${contractId}/commitment-control/monthly-report?competence=${competence}&all=${all ? 1 : 0}&recurring=${rec ? 1 : 0}`) });
   const d = r.data;
   const rep = d?.report;
   const download = async () => {
     try {
-      const res = await fetch(`/api/v1/contracts/${contractId}/commitment-control/monthly-report/xlsx?competence=${competence}&all=${all ? 1 : 0}`, { credentials: 'include' });
+      const res = await fetch(`/api/v1/contracts/${contractId}/commitment-control/monthly-report/xlsx?competence=${competence}&all=${all ? 1 : 0}&recurring=${rec ? 1 : 0}`, { credentials: 'include' });
       if (!res.ok) throw new Error('Não foi possível gerar a planilha.');
       const blob = await res.blob();
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = d?.fileName ?? `medicao-${competence}.xlsx`; a.click(); URL.revokeObjectURL(a.href);
@@ -56,6 +57,7 @@ export function MonthlyReportModal({ contractId, today, onClose }: { contractId:
       <div className="mb-3 flex flex-wrap items-end gap-3">
         <FormField label="Competência" htmlFor="mr-c"><Select id="mr-c" className="h-9 w-44" value={competence} onChange={(e) => setCompetence(e.target.value)}>{opts.map((c) => <option key={c} value={c}>{label(c)}</option>)}</Select></FormField>
         <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />Incluir itens das NEs sem consumo no mês</label>
+        <label className="flex items-center gap-2 pb-2 text-sm" title="Mensalidades: franquia mensal × preço vigente. Não entram nas oportunidades de medição."><input type="checkbox" checked={rec} onChange={(e) => setRec(e.target.checked)} />Incluir serviços recorrentes (mensalidade)</label>
         {d && <p className="ml-auto pb-2 text-xs text-muted">{d.client} · Contrato {d.contract.number} · {rep?.measurements ?? 0} medição(ões) no mês</p>}
       </div>
       {!!rep?.open.length && <div className="mb-2"><Notice tone="warning">{rep.open.length} medição(ões) do mês ainda não atestada(s) pelo órgão: {rep.open.map((m) => m.title).join('; ')}. O relatório já as considera.</Notice></div>}
@@ -87,12 +89,12 @@ export function MonthlyReportModal({ contractId, today, onClose }: { contractId:
           <p className="mt-2 text-xs text-muted">Saldo: o que resta em cada item da NE ao fim do mês (nos totais, em R$). CAPEX = itens de fornecimento; OPEX = serviços sob demanda e recorrentes (classificação do item no contrato).</p>
         </div>
       )}
-      {sending && d && <SendModal contractId={contractId} competence={competence} all={all} d={d} onClose={() => setSending(false)} />}
+      {sending && d && <SendModal contractId={contractId} competence={competence} all={all} rec={rec} d={d} onClose={() => setSending(false)} />}
     </Modal>
   );
 }
 
-function SendModal({ contractId, competence, all, d, onClose }: { contractId: string; competence: string; all: boolean; d: ReportRes; onClose: () => void }) {
+function SendModal({ contractId, competence, all, rec, d, onClose }: { contractId: string; competence: string; all: boolean; rec: boolean; d: ReportRes; onClose: () => void }) {
   const toast = useToast();
   const [to, setTo] = useState(d.financeEmails.join(', '));
   const [cc, setCc] = useState('');
@@ -100,7 +102,7 @@ function SendModal({ contractId, competence, all, d, onClose }: { contractId: st
   const [message, setMessage] = useState(d.message);
   const [attachNes, setAttachNes] = useState(true);
   const send = useMutation({
-    mutationFn: () => api<{ attachments: number; missingNes: string[] }>(`/contracts/${contractId}/commitment-control/monthly-report/send`, { method: 'POST', body: { competence, all, to: emails(to), cc: emails(cc), subject, message, attachNes } }),
+    mutationFn: () => api<{ attachments: number; missingNes: string[] }>(`/contracts/${contractId}/commitment-control/monthly-report/send`, { method: 'POST', body: { competence, all, recurring: rec, to: emails(to), cc: emails(cc), subject, message, attachNes } }),
     onSuccess: (x) => { toast({ tone: 'success', message: `Relatório enviado com ${x.attachments} anexo(s)${x.missingNes.length ? ` (sem a nota original: ${x.missingNes.join(', ')})` : ''}` }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
