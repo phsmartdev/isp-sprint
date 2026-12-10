@@ -2,6 +2,7 @@
  * Editar produto do contrato (Resumo → Produtos e serviços): versão nova do cadastro e o item do Controle de Empenhos
  * acompanha; quantidade não fica abaixo do empenhado no exercício; com medição, quantidade e valor só por aditivo.
  */
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { login, makeApp, type Client } from './helpers';
 
@@ -51,5 +52,27 @@ describe('editar produto do contrato', () => {
     expect(res.json().message ?? res.body).toMatch(/empenhad/);
     ok(await carlos.patch(`/contracts/${cid}/products/1`, { expected: 'Lançamento de cabo (edição)', qty: 800 }));
     expect((await lines()).find((x) => x.itemNumber === '2')!.qty4).toBe(8_000_000);
+  });
+
+  it('correção de lançamento: contrato validado aceita corrigir o preço recorrente gravado errado (com motivo) e as NEs acompanham', async () => {
+    ok(await carlos.post(`/contracts/${cid}/products/add`, { items: [{ description: 'Manutenção ONU Furukawa (edição)', kind: 'recorrente', qty: 100, unitCents: 2_758, itemNumber: '59', unit: 'UN' }] }));
+    const l = (await lines()).find((x) => x.itemNumber === '59')!;
+    expect(l.price4).toBe(275_800);
+    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments`, { number: `${year}NE005959`, issuedOn: `${year}-02-01`, items: [{ lineId: l.id, qty: 49, code: '59-1' }] }), 201);
+    await ctx.db.execute(sql`update contracts set validated_at = now() where id = ${cid}`);
+    const det = ok(await carlos.get(`/contracts/${cid}`)).json();
+    const idx = (det.current.items as { description: string }[]).findIndex((i) => i.description === 'Manutenção ONU Furukawa (edição)');
+    const body = { expected: 'Manutenção ONU Furukawa (edição)', unitCents: 33_096 };
+    expect(ok(await carlos.patch(`/contracts/${cid}/products/${idx}`, body), 422).json().detail).toMatch(/Correção de lançamento/);
+    ok(await carlos.patch(`/contracts/${cid}/products/${idx}`, { ...body, correction: true }), 422); // sem motivo
+    const r = ok(await carlos.patch(`/contracts/${cid}/products/${idx}`, { ...body, correction: true, reason: 'Preço gravado dividido por 12; edital: R$ 330,96 por unidade/mês' })).json();
+    expect(r.lineChanges.join(' ')).toMatch(/NE/);
+    const g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    expect(g.lines.find((x: { id: string }) => x.id === l.id).price4).toBe(3_309_600);
+    const ne = await ctx.db.execute<{ price4: string }>(sql`select price4 from contract_commitment_items where line_id = ${l.id}`);
+    expect(ne.rows.map((x) => Number(x.price4))).toEqual([3_309_600]);
+    // valor do mês = 330,96 × 100; na vigência (12 meses) × 12
+    const after = ok(await carlos.get(`/contracts/${cid}`)).json().current.items[idx];
+    expect(after.unitCents).toBe(33_096);
   });
 });

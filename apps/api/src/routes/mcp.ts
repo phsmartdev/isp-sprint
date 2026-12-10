@@ -159,7 +159,7 @@ const TOOLS: Tool[] = [
       itens: { type: 'array', minItems: 1, maxItems: 2000, items: obj({
         item: { type: 'string', description: 'Nº do item no documento do órgão' }, arp: { type: 'string', description: 'Nº do item na ARP, se houver' },
         especificacao: { type: 'string', description: 'Especificação completa, como no documento' }, unidade: { type: 'string', description: 'Unidade (UN, METRO, EVENTO, FOLHA…)' },
-        quantidade: { type: 'number', exclusiveMinimum: 0, description: 'Quantidade contratada (recorrente: quantidade mensal)' }, valor_unitario: { type: 'number', minimum: 0, description: 'Valor unitário em reais (ex.: 344.07)' },
+        quantidade: { type: 'number', exclusiveMinimum: 0, description: 'Quantidade contratada (recorrente: quantidade mensal)' }, valor_unitario: { type: 'number', minimum: 0, description: 'Valor unitário em reais, como está no documento (ex.: 344.07). Recorrente: valor por unidade por mês; nunca divida pela vigência' },
         tipo: { type: 'string', enum: ['venda', 'consumo', 'recorrente'], description: 'venda = fornecimento/CAPEX; consumo = serviço sob demanda; recorrente = mensal' }, pagina: { type: 'integer', minimum: 1, description: 'Página de origem no documento' }, observacao: { type: 'string' },
       }, ['especificacao', 'quantidade', 'valor_unitario']) },
     }, ['contrato_id', 'itens']),
