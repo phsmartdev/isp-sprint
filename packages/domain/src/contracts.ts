@@ -740,13 +740,22 @@ export function contractItemAmounts(item: { qty: number; unitCents: number; kind
   const price4 = Math.round(Math.max(0, item.unitCents) * 100);
   const amountCents = (quantity: number) => Number((BigInt(quantity) * BigInt(price4) + 500_000n) / 1_000_000n);
   const months = termMonths && termMonths > 0 ? termMonths : null;
+  // recorrente: preço unitário × quantidade (valor do mês) e só depois × meses de vigência
+  const monthly = recurring ? amountCents(quantity4) : null;
   return {
     monthlyQty: recurring ? quantity4 / 10_000 : null,
-    monthlyCents: recurring ? amountCents(quantity4) : null,
+    monthlyCents: monthly,
     quantityInTerm: recurring ? (months === null ? null : quantity4 * months / 10_000) : quantity4 / 10_000,
-    // Conserva a precisão do preço mensal até o arredondamento da extensão na vigência.
-    valueInTermCents: recurring ? (months === null ? null : amountCents(quantity4 * months)) : amountCents(quantity4),
+    // venda/consumo (medição): preço unitário × quantidade, sem multiplicar pela vigência
+    valueInTermCents: recurring ? (months === null ? null : monthly! * months) : amountCents(quantity4),
   };
+}
+
+/** Valor contratado de uma linha do controle: recorrente = (franquia × preço) × meses; demais = quantidade × preço. */
+export function lineContractedCents(l: { classification: string; qty4: number; monthlyQty4?: number | null }, price4: number) {
+  const v = (q4: number) => Number((BigInt(Math.round(q4)) * BigInt(Math.round(price4)) + 500_000n) / 1_000_000n);
+  if (l.classification === 'recorrente' && l.monthlyQty4 && l.monthlyQty4 > 0 && l.qty4 % l.monthlyQty4 === 0) return v(l.monthlyQty4) * (l.qty4 / l.monthlyQty4);
+  return v(l.qty4);
 }
 
 export function contractValuesFromItems(items: readonly { qty: number; unitCents: number; kind?: string | null; recurring?: boolean }[], termMonths: number | null | undefined) {

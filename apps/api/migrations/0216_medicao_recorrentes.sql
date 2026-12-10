@@ -1,0 +1,1 @@
+ALTER TABLE "measurement_report_settings" ADD COLUMN "include_recurring" boolean DEFAULT false NOT NULL;

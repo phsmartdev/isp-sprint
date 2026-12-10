@@ -214,7 +214,8 @@ describe('valores do contrato pelos itens', () => {
       .toEqual({monthlyQty: 1, monthlyCents: 10000, quantityInTerm: 12, valueInTermCents: 120000});
     expect(contractItemAmounts({qty: 1, unitCents: 10000}, null))
       .toEqual({monthlyQty: 1, monthlyCents: 10000, quantityInTerm: null, valueInTermCents: null});
-    expect(contractItemAmounts({qty: 0.5, unitCents: 112.34}, 12).valueInTermCents).toBe(674);
+    // ordem pedida pelo Paulo (10/12): preço × quantidade = valor do mês (R$ 0,56), depois × 12 meses
+    expect(contractItemAmounts({qty: 0.5, unitCents: 112.34}, 12).valueInTermCents).toBe(672);
     expect(contractItemAmounts({qty: 2, unitCents: 10000, kind: 'venda'}, 12).quantityInTerm).toBe(2);
   });
   it('mensal soma só recorrentes; global = mensal × prazo + únicos uma vez', async () => {
@@ -246,5 +247,24 @@ describe('relatório mensal', () => {
     expect(dueAlerts({ ...base, report: { ...report, alertDaysBefore: null } }, DEFAULT_CONTRACT_SETTINGS).some((a) => a.kind === 'relatorio_mensal')).toBe(false);
     expect(reportTermsIssues({ required: true, sector: null, validatorId: null, dueDay: null, alertDaysBefore: null }).map((x) => x.path)).toEqual(['reportTerms.sector', 'reportTerms.validatorId', 'reportTerms.dueDay']);
     expect(reportTermsIssues({ required: false, sector: null, validatorId: null, dueDay: null, alertDaysBefore: null })).toEqual([]);
+  });
+});
+
+describe('mensalidade x medição', () => {
+  it('linha recorrente: (franquia × preço) × meses; demais: quantidade × preço', async () => {
+    const { lineContractedCents } = await import('./contracts');
+    // 3 links × R$ 99,9999 = R$ 300,00/mês (arredonda o mês) × 12
+    expect(lineContractedCents({ classification: 'recorrente', qty4: 36 * 10_000, monthlyQty4: 3 * 10_000 }, 999_999)).toBe(30_000 * 12);
+    expect(lineContractedCents({ classification: 'demanda', qty4: 25_000, monthlyQty4: null }, 1_000_000)).toBe(25_000);
+  });
+  it('relatório mensal: recorrentes só quando pedidos e sem repetir o que já foi medido', async () => {
+    const { monthlyCommitmentReport } = await import('./commitmentReport');
+    const lines = [{ id: 'r', itemNumber: '1', description: 'Link 100M', unit: 'mês', classification: 'recorrente', qty4: 120_000, price4: 1_000_000 }, { id: 'm', itemNumber: '2', description: 'Hora técnica', unit: 'h', classification: 'demanda', qty4: 1_000_000, price4: 500_000 }] as never;
+    const d = { lines, commitments: [], items: [], measurements: [], mItems: [] };
+    expect(monthlyCommitmentReport(d, '2026-11', {}).groups).toHaveLength(0);
+    const r = monthlyCommitmentReport(d, '2026-11', { recurring: [{ lineId: 'r', qty4: 10_000, price4: 1_000_000 }] });
+    expect(r.groups[0]!.number).toBe('SERVIÇOS RECORRENTES');
+    expect(r.totals.opex.monthCents).toBe(10_000);
+    expect(r.totals.capex.monthCents).toBe(0);
   });
 });

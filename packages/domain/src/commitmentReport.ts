@@ -22,7 +22,7 @@ export type MonthlyReport = {
 
 const cents = (v4: number) => Math.round(v4 / 100);
 
-export function monthlyCommitmentReport(d: { lines: CLine[]; commitments: CCommitment[]; items: CCommitmentItem[]; measurements: CMeasurement[]; mItems: CMeasurementItem[] }, competence: string, opts: { allItems?: boolean } = {}): MonthlyReport {
+export function monthlyCommitmentReport(d: { lines: CLine[]; commitments: CCommitment[]; items: CCommitmentItem[]; measurements: CMeasurement[]; mItems: CMeasurementItem[] }, competence: string, opts: { allItems?: boolean; recurring?: { lineId: string; qty4: number; price4: number }[] } = {}): MonthlyReport {
   const year = Number(competence.slice(0, 4));
   const month = d.measurements.filter((m) => counts(m) && m.competence === competence);
   const monthIds = new Set(month.map((m) => m.id));
@@ -55,6 +55,16 @@ export function monthlyCommitmentReport(d: { lines: CLine[]; commitments: CCommi
   if (uncovered.size) {
     const rows = [...uncovered].map(([lineId, u]): ReportRow => { const l = lineOf.get(lineId)!; return { commitmentItemId: null, code: null, itemNumber: l.itemNumber, description: l.description, unit: l.unit, price4: u.price4, qty4: u.qty4, valueCents: cents(u.v4), saldo4: null, saldoCents: null, capex: l.classification === 'fornecimento' }; });
     groups.push({ commitmentId: null, number: 'SEM EMPENHO', fiscalYear: null, rows, monthCents: rows.reduce((a, r) => a + r.valueCents, 0), saldoCents: 0 });
+  }
+  // mensalidades (itens recorrentes), quando pedidas: franquia do mês pelo preço vigente; o que já foi medido no mês não repete
+  const measured = new Set(d.mItems.filter((x) => monthIds.has(x.measurementId)).map((x) => x.lineId));
+  const rec = (opts.recurring ?? []).filter((r) => r.qty4 > 0 && !measured.has(r.lineId) && lineOf.has(r.lineId));
+  if (rec.length) {
+    const rows = rec.map((r): ReportRow => {
+      const l = lineOf.get(r.lineId)!;
+      return { commitmentItemId: null, code: null, itemNumber: l.itemNumber, description: l.description, unit: l.unit, price4: r.price4, qty4: r.qty4, valueCents: cents(value4(r.qty4, r.price4)), saldo4: null, saldoCents: null, capex: false };
+    }).sort((a, b) => (Number(a.itemNumber) || 0) - (Number(b.itemNumber) || 0) || a.itemNumber.localeCompare(b.itemNumber));
+    groups.push({ commitmentId: null, number: 'SERVIÇOS RECORRENTES', fiscalYear: null, rows, monthCents: rows.reduce((a, r) => a + r.valueCents, 0), saldoCents: 0 });
   }
   const all = groups.flatMap((g) => g.rows);
   const sum = (rs: ReportRow[]) => ({ monthCents: rs.reduce((a, r) => a + r.valueCents, 0), saldoCents: rs.reduce((a, r) => a + (r.saldoCents ?? 0), 0) });

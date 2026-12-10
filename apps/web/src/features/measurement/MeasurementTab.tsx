@@ -14,7 +14,7 @@ import { ConfirmDialog, Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from '../contracts/shared';
 
 type Totals = { proposals: number; proposalsCents: number; itemsCents: number; attachmentsBytes: number; withoutAttachment: number };
-type Settings = { enabled: boolean; dueDay: number; toAddress: string; ccAddress: string; texts: MeasurementTexts };
+type Settings = { enabled: boolean; includeRecurring: boolean; dueDay: number; toAddress: string; ccAddress: string; texts: MeasurementTexts };
 type ReportItem = { id: string; referenceMonth: string; dueOn: string; status: 'rascunho' | 'enviado'; subject: string; generatedAt: string; automatic: boolean; sentAt: string | null; sentTo: string | null; sentCc: string | null; error: string | null; totals: Totals };
 type Home = { settings: Settings; official: { referenceMonth: string; dueOn: string; today: string } | null; defaultTo: string; reports: ReportItem[] };
 type Data = { referenceMonth: string; texts: MeasurementTexts; proposals: MeasurementProposal[]; partial: boolean };
@@ -77,6 +77,8 @@ function SettingsCard({ contactId, s, defaultTo, official }: { contactId: string
           <FormField label="Para" hint="vários: separe por vírgula" htmlFor="mr-to"><Input id="mr-to" value={f.toAddress} onChange={(e) => setF({ ...f, toAddress: e.target.value })} placeholder="medicao@cliente.com.br" /></FormField>
           <FormField label="Cópia" htmlFor="mr-cc"><Input id="mr-cc" value={f.ccAddress} onChange={(e) => setF({ ...f, ccAddress: e.target.value })} /></FormField>
         </div>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-0.5 accent-primary" checked={!!f.includeRecurring} onChange={(e) => setF({ ...f, includeRecurring: e.target.checked })} />
+          <span><b className="text-ink">Incluir os serviços recorrentes (mensalidade)</b><span className="block text-xs text-muted">Junta ao consolidado a franquia mensal × preço dos itens recorrentes dos contratos vigentes no mês. Eles não entram nas oportunidades de medição.</span></span></label>
         {official && s.enabled && <p className="text-sm text-muted">Próximo envio: relatório de <strong className="text-ink">{monthLabel(official.referenceMonth)}</strong>, previsto para <strong className="text-ink">{fmtDate(official.dueOn)}</strong>. O rascunho é gerado automaticamente no dia 1 e atualizado com o CRM até o envio.</p>}
         <button type="button" className="text-sm font-semibold text-primary hover:underline" aria-expanded={texts} onClick={() => setTexts(!texts)}>{texts ? 'Ocultar' : 'Editar'} textos do e-mail</button>
         {texts && <TextsFields t={f.texts} set={(t) => setF({ ...f, texts: t })} />}
