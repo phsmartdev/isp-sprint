@@ -97,7 +97,7 @@ const Card = memo(function Card({ opp, onMove, onAction, column, canMove, stages
           {opp.title && opp.title !== opp.contactName && <p className="truncate text-2xs text-muted" title={opp.contactName}>{opp.contactName}</p>}
           <div className="mt-1.5 flex items-center gap-1.5 text-2xs text-muted">
             <Avatar name={opp.ownerName} userId={opp.ownerId} hasPhoto={opp.ownerHasAvatar} size={18} />
-            <span className="num min-w-0 truncate text-xs text-text">{opp.valueCents !== null ? fmtBRL(opp.valueCents) : 'Sem valor'}</span>
+            <span className="num min-w-0 truncate text-xs text-text">{opp.valueCents ? fmtBRL(opp.valueCents) : opp.itemCount ? 'Preço a definir' : 'Sem valor'}</span>
             <span className="ml-auto flex shrink-0 items-center gap-0.5" title={`Aberta há ${opp.ageDays} dia(s) · ${opp.daysInStage} dia(s) nesta etapa`}><Clock3 className="h-3 w-3" aria-hidden />{opp.ageDays}d</span>
           </div>
           <div className={clsx('mt-1.5 flex items-center gap-1 border-t border-line pt-1.5 text-2xs', opp.overdue ? 'text-danger' : opp.missingNextAction ? 'text-[#C2610C]' : 'text-muted')}>
@@ -113,7 +113,7 @@ const Card = memo(function Card({ opp, onMove, onAction, column, canMove, stages
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 break-words text-sm font-bold leading-tight text-ink">{opp.contactName}</p>
           <p className="truncate text-xs text-muted">{productLabel(opp.contactSegment)}</p>
-          <p className="num mt-1 text-sm font-bold text-ink">{opp.valueCents !== null ? fmtBRL(opp.valueCents) : <span className="font-medium text-muted">Sem plano</span>}</p>
+          <p className="num mt-1 text-sm font-bold text-ink">{opp.valueCents ? fmtBRL(opp.valueCents) : <span className="font-medium text-muted" title="Informe o preço unitário dos produtos (ou preencha a viabilidade) para o valor aparecer">{opp.itemCount ? 'Preço a definir' : opp.valueCents === 0 ? fmtBRL(0) : 'Sem plano'}</span>}</p>
         </div>
         <Avatar name={opp.ownerName} userId={opp.ownerId} hasPhoto={opp.ownerHasAvatar} size={24} />
         {canMove && <CardMenu opp={opp} stages={stages} onMove={(to) => onMove(opp, to)} onAction={(k) => onAction(opp, k, column)} />}
@@ -431,7 +431,7 @@ export function OpportunitiesPage() {
                   <tr key={o.id} className="cursor-pointer border-t border-line hover:bg-surface-2/60" onClick={() => nav(`/opportunities/${o.id}`)}>
                     <td className="px-4 py-3"><span className="flex items-center gap-3"><Avatar name={o.contactName} size={38} tone={0} /><span><span className="block font-semibold text-ink">{o.contactName}</span><span className="block text-xs text-muted">OP-{o.code} · {productLabel(o.contactSegment)}</span></span></span></td>
                     <td className="px-4 py-3 text-sm"><span className="block font-semibold text-ink">{o.planName ?? '—'}</span><span className="block text-xs text-muted">{o.planLine ?? ''}</span></td>
-                    <td className="num px-4 py-3 text-sm font-semibold text-ink">{o.valueCents !== null ? fmtBRL(o.valueCents) : '—'}</td>
+                    <td className="num px-4 py-3 text-sm font-semibold text-ink">{o.valueCents ? fmtBRL(o.valueCents) : o.itemCount ? <span className="font-normal text-muted">Preço a definir</span> : o.valueCents === 0 ? fmtBRL(0) : '—'}</td>
                     <td className="px-4 py-3"><span className="block text-xs text-muted">{o.pipelineName}</span><StageChip stage={o.stage} name={o.stageName} color={stageList(o.pipelineId).find((x) => x.key === o.stage)?.color} /></td>
                     <td className="px-4 py-3"><SourceChip name={o.sourceName} /></td>
                     <td className="px-4 py-3"><span className="flex items-center gap-2 whitespace-nowrap text-sm"><Avatar name={o.ownerName} userId={o.ownerId} hasPhoto={o.ownerHasAvatar} size={28} />{o.ownerName}</span></td>
