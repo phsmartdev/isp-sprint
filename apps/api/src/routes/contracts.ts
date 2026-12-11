@@ -974,6 +974,11 @@ export const contractRoutes = [
         const empty = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
         const curV = body.version ? (await currentVersion(app.db, c)) as unknown as Record<string, unknown> : {};
         if (body.correction && (body.reason ?? '').length < 10) throw unprocessable('Na correção de lançamento da vigência, explique o erro no motivo (ex.: prazo gravado como 24 meses; o contrato é de 12).', [{ path: 'reason', message: 'Obrigatório' }]);
+        // correção da vigência: só as datas e o prazo mudam; produtos e valores que o formulário reenviou (recalculados na tela) são ignorados e recalculados aqui
+        if (body.correction && body.version) {
+          for (const k of CONTRACT_LOCKED_FIELDS) if (!(TERM_FIELDS as readonly string[]).includes(k)) delete (body.version as Record<string, unknown>)[k];
+          if (!Object.keys(body.version).length) body.version = undefined;
+        }
         const lockedV = body.version ? Object.keys(body.version).filter((k) => (CONTRACT_LOCKED_FIELDS as readonly string[]).includes(k) && !empty(curV[k]) && !(body.correction && (TERM_FIELDS as readonly string[]).includes(k))) : [];
         const lockedH = (['kind', 'billingType', 'legalRegime', 'legalLimitAt', 'renewalClause'] as const).filter((k) => body[k] !== undefined && JSON.stringify(body[k] ?? null) !== JSON.stringify((c as Record<string, unknown>)[k] ?? null) && (k === 'kind' || k === 'billingType' || k === 'legalRegime' || !empty((c as Record<string, unknown>)[k])));
         const locked = [...lockedH, ...lockedV];
@@ -1008,7 +1013,8 @@ export const contractRoutes = [
               body.version.termMonths === undefined ? cur.termMonths : body.version.termMonths);
             if (body.version.items !== undefined && patch.monthlyCents === undefined) patch.monthlyCents = amounts.monthlyCents;
             const previous = contractValuesFromItems(cur.items, cur.termMonths);
-            if (patch.totalCents === undefined && (cur.totalCents == null || cur.totalCents === previous.totalCents)) patch.totalCents = amounts.totalCents;
+            if (patch.totalCents === undefined && (cur.totalCents == null || cur.totalCents === previous.totalCents || (c.validatedAt && body.correction))) patch.totalCents = amounts.totalCents;
+            if (c.validatedAt && body.correction && patch.monthlyCents === undefined) patch.monthlyCents = amounts.monthlyCents;
           }
           if (patch.reportTerms !== undefined) patch.reportTerms = normalizeVersion({ reportTerms: patch.reportTerms as ReportTerms | null }).reportTerms;
           if ((patch.reportTerms as ReportTerms | null)?.validatorId) await assertUsers(tx, auth, [(patch.reportTerms as ReportTerms).validatorId]);

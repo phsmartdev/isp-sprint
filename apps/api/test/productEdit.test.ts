@@ -80,9 +80,14 @@ describe('editar produto do contrato', () => {
     const v = { termMonths: 24 };
     expect(ok(await carlos.put(`/contracts/${cid}`, { version: v, reason: 'Prazo do contrato' }), 422).json().detail).toMatch(/aditivo/);
     ok(await carlos.put(`/contracts/${cid}`, { version: v, correction: true }), 422);
-    ok(await carlos.put(`/contracts/${cid}`, { version: v, correction: true, reason: 'Prazo gravado como 12 meses; o contrato é de 24' }));
+    // como a tela manda: o formulário inteiro, com produtos e valores recalculados
+    const before = ok(await carlos.get(`/contracts/${cid}`)).json().current;
+    const form = { ...v, startAt: before.startAt, items: before.items.map((i: Record<string, unknown>) => ({ ...i, notes: '' })), totalCents: 1, monthlyCents: 1, number: before.number };
+    ok(await carlos.put(`/contracts/${cid}`, { version: form, correction: true, reason: 'Prazo gravado como 12 meses; o contrato é de 24' }));
     const det = ok(await carlos.get(`/contracts/${cid}`)).json();
     expect(det.current.termMonths).toBe(24);
+    expect(det.current.totalCents).not.toBe(1);
+    expect(det.current.items).toEqual(before.items);
     expect(det.current.endAt).toBe(`${year + 2}-01-09`);
     const l = (await lines()).find((x) => x.itemNumber === '59')!;
     expect(l.qty4).toBe(100 * 24 * 10_000);
