@@ -14,6 +14,7 @@ import { fmtBRL, fmtDate } from '../../lib/format';
 import { Button, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { dec, type ContractItem, type Guarantee, type PublicTerms, type Version } from './shared';
 import { parseNum, qty, suggestMonthlyQty } from './commitmentShared';
+import { ContractTableScroll } from './ContractTableScroll';
 
 type ItemRow = { planId: string; description: string; qty: string; unit: string; kind: ContractItemKind; sourceTermQty4?: number; /** item/ARP/unidade do órgão: preservados ao editar (ADR-093) */ meta?: { itemNumber?: string | null; arpItemNumber?: string | null; unit?: string | null } };
 const qtyOf = (t: string) => parseNum(t) ?? 0;
@@ -285,46 +286,69 @@ export function ContractForm({ value, onChange, editing, validated, contactId, a
         )}
       </Fieldset>
 
-      <fieldset disabled={lock} className={`rounded-md border border-line p-4 ${lock ? 'bg-surface-2/60' : ''}`}>
+      <fieldset disabled={lock} className={`min-w-0 rounded-md border border-line p-4 ${lock ? 'bg-surface-2/60' : ''}`}>
         <legend className="px-1 text-md font-bold text-ink">Produtos e serviços</legend>
         <ItemsImport contactId={contactId ?? null} onItems={(list, mode) => onChange({ items: mode === 'substituir' ? list : [...f.items.filter((x) => x.description.trim()), ...list] })} />
-        <ul className="space-y-2">
-          {f.items.map((r, i) => (
-            <li key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-[180px_minmax(0,1fr)_130px_150px_140px_auto] sm:items-end">
-              <FormField label="Plano" htmlFor={`cf-ip-${i}`}>
-                <Select id={`cf-ip-${i}`} value={r.planId} onChange={(e) => { const p = plans.find((x) => x.id === e.target.value); setItem(i, { planId: e.target.value, ...(p && !r.description ? { description: p.name, unit: dec(p.priceCents) } : {}) }); }}>
-                  <option value="">Sem plano</option>
-                  {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </Select>
-              </FormField>
-              <FormField label="Descrição" htmlFor={`cf-id-${i}`}><Input id={`cf-id-${i}`} value={r.description} onChange={(e) => setItem(i, { description: e.target.value })} /></FormField>
-              <FormField label={r.kind === 'recorrente' ? 'Quantidade mensal (franquia)' : 'Quantidade na vigência'} htmlFor={`cf-iq-${i}`}>
-                <Input id={`cf-iq-${i}`} inputMode="decimal" value={r.qty} onChange={(e) => setItem(i, { qty: e.target.value.replace(/[^\d,.]/g, '') })} />
-                {r.kind === 'recorrente' && !qtyOf(r.qty) && <span className="block text-xs text-danger">Franquia mensal não informada</span>}
-              </FormField>
-              <FormField label={r.kind === 'recorrente' ? 'Preço unitário mensal (R$)' : 'Preço unitário (R$)'} htmlFor={`cf-iu-${i}`}><Input id={`cf-iu-${i}`} inputMode="decimal" value={r.unit} onChange={(e) => setItem(i, { unit: e.target.value })} /></FormField>
-              <FormField label="Classificação" htmlFor={`cf-ir-${i}`}>
-                <Select id={`cf-ir-${i}`} value={r.kind} title="Recorrente: mensalidade. Venda: pagamento único. Consumo: valor estimado sob demanda/medição." onChange={(e) => setItem(i, { kind: e.target.value as ContractItemKind })}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select>
-              </FormField>
-              <Button variant="ghost" aria-label={`Remover ${r.description || 'item'}`} onClick={() => onChange({ items: f.items.filter((_, j) => j !== i) })} icon={<Trash2 className="h-4 w-4 text-danger" />} />
-              {r.kind === 'recorrente' && r.description.trim() && (() => {
-                const months = Number(f.termMonths) || null;
-                const amounts = contractItemAmounts({ qty: qtyOf(r.qty), unitCents: itemCents(r.unit), kind: r.kind }, months);
-                const suggestion = !qtyOf(r.qty) ? suggestMonthlyQty(r.sourceTermQty4, months) : null;
-                const ready = !!qtyOf(r.qty) && parseNum(r.unit) != null;
-                return <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted sm:col-span-full">
-                  <span>Prazo em meses {months ?? 'Pendente'}</span>
-                  <span>Valor mensal {ready ? fmtBRL(amounts.monthlyCents) : '—'}</span>
-                  <span>Quantidade na vigência {ready && amounts.quantityInTerm != null ? qty(Math.round(amounts.quantityInTerm * 10_000)) : r.sourceTermQty4 == null ? '—' : qty(r.sourceTermQty4)}</span>
-                  <span>Valor na vigência {ready ? fmtBRL(amounts.valueInTermCents) : '—'}</span>
-                  {suggestion != null && <Button size="sm" onClick={() => setItem(i, { qty: String(suggestion).replace('.', ',') })}>
-                    Confirmar {qty(Math.round(suggestion * 10_000))}/mês se uniforme ({qty(r.sourceTermQty4!)} ÷ {months} meses)
-                  </Button>}
-                </div>;
-              })()}
-            </li>
-          ))}
-        </ul>
+        {f.items.length > 0 && (
+          <ContractTableScroll label="Edição de produtos e serviços" resetKey={false}>
+            <table className="w-full min-w-[570px] table-fixed border-separate border-spacing-0 text-left text-sm">
+              <thead className="sticky top-0 z-10 bg-surface-2 text-xs text-ink">
+                <tr className="[&>th]:px-1 [&>th]:py-2">
+                  <th scope="col" className="w-[100px]">Plano</th>
+                  <th scope="col">Descrição</th>
+                  <th scope="col" className="w-[85px]">Quantidade</th>
+                  <th scope="col" className="w-[100px]">Preço unitário (R$)</th>
+                  <th scope="col" className="w-[105px]">Classificação</th>
+                  <th scope="col" className="w-9"><span className="sr-only">Remover</span></th>
+                </tr>
+              </thead>
+              <tbody>{f.items.map((r, i) => {
+                const recurring = r.kind === 'recorrente';
+                const quantity = qtyOf(r.qty);
+                return (
+                  <tr key={i} className="align-top [&>td]:border-t [&>td]:border-line [&>td]:px-1 [&>td]:py-2">
+                    <td>
+                      <Select id={`cf-ip-${i}`} aria-label={`Plano do item ${i + 1}`} value={r.planId} onChange={(e) => { const p = plans.find((x) => x.id === e.target.value); setItem(i, { planId: e.target.value, ...(p && !r.description ? { description: p.name, unit: dec(p.priceCents) } : {}) }); }}>
+                        <option value="">Sem plano</option>
+                        {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </Select>
+                    </td>
+                    <td>
+                      <Input id={`cf-id-${i}`} aria-label={`Descrição do item ${i + 1}`} title={r.description || undefined} value={r.description} onChange={(e) => setItem(i, { description: e.target.value })} />
+                      {recurring && r.description.trim() && (() => {
+                        const months = Number(f.termMonths) || null;
+                        const amounts = contractItemAmounts({ qty: quantity, unitCents: itemCents(r.unit), kind: r.kind }, months);
+                        const suggestion = !quantity ? suggestMonthlyQty(r.sourceTermQty4, months) : null;
+                        const ready = !!quantity && parseNum(r.unit) != null;
+                        return <div className="mt-1 space-y-0.5 text-xs text-muted">
+                          <p>Prazo em meses {months ?? 'Pendente'}</p>
+                          <p>Valor mensal {ready ? fmtBRL(amounts.monthlyCents) : '—'}</p>
+                          <p>Quantidade na vigência {ready && amounts.quantityInTerm != null ? qty(Math.round(amounts.quantityInTerm * 10_000)) : r.sourceTermQty4 == null ? '—' : qty(r.sourceTermQty4)}</p>
+                          <p>Valor na vigência {ready ? fmtBRL(amounts.valueInTermCents) : '—'}</p>
+                          {suggestion != null && <button type="button" className="link text-left" onClick={() => setItem(i, { qty: String(suggestion).replace('.', ',') })}>
+                            Confirmar {qty(Math.round(suggestion * 10_000))}/mês se uniforme ({qty(r.sourceTermQty4!)} ÷ {months} meses)
+                          </button>}
+                        </div>;
+                      })()}
+                    </td>
+                    <td>
+                      <Input id={`cf-iq-${i}`} aria-label={`${recurring ? 'Quantidade mensal (franquia)' : 'Quantidade na vigência'} do item ${i + 1}`} inputMode="decimal" value={r.qty} onChange={(e) => setItem(i, { qty: e.target.value.replace(/[^\d,.]/g, '') })} />
+                      {recurring && <span className={`mt-1 block text-xs ${quantity ? 'text-muted' : 'text-danger'}`}>{quantity ? 'Mensal' : 'Franquia mensal não informada'}</span>}
+                    </td>
+                    <td>
+                      <Input id={`cf-iu-${i}`} aria-label={`${recurring ? 'Preço unitário mensal (R$)' : 'Preço unitário (R$)'} do item ${i + 1}`} inputMode="decimal" value={r.unit} onChange={(e) => setItem(i, { unit: e.target.value })} />
+                      {recurring && <span className="mt-1 block text-xs text-muted">Mensal</span>}
+                    </td>
+                    <td>
+                      <Select id={`cf-ir-${i}`} aria-label={`Classificação do item ${i + 1}`} value={r.kind} title="Recorrente: mensalidade. Venda: pagamento único. Consumo: valor estimado sob demanda/medição." onChange={(e) => setItem(i, { kind: e.target.value as ContractItemKind })}>{CONTRACT_ITEM_KINDS.map((k) => <option key={k} value={k}>{CONTRACT_ITEM_KIND_LABELS[k]}</option>)}</Select>
+                    </td>
+                    <td><button type="button" className="rounded p-1.5 text-danger hover:bg-surface-2 disabled:opacity-60" aria-label={`Remover ${r.description || 'item'}`} onClick={() => onChange({ items: f.items.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" aria-hidden="true" /></button></td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </ContractTableScroll>
+        )}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <Button icon={<Plus className="h-4 w-4" />} onClick={() => onChange({ items: [...f.items, { planId: '', description: '', qty: '', unit: '', kind: 'recorrente' }] })}>Adicionar item</Button>
           <p className="text-sm text-muted">Recorrente: <span className="num font-semibold text-ink">{fmtBRL(auto.monthlyCents)}</span>/mês{auto.oneTimeCents > 0 && <> · Venda: <span className="num font-semibold text-ink">{fmtBRL(auto.oneTimeCents)}</span></>}{auto.consumptionCents > 0 && <> · Consumo: <span className="num font-semibold text-ink">{fmtBRL(auto.consumptionCents)}</span></>}</p>

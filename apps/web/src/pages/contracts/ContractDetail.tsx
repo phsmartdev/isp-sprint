@@ -8,7 +8,7 @@ import { ContractJourney } from '../../features/cs/ContractJourney';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, FileSignature, FileText, Pencil } from 'lucide-react';
-import { CONTRACT_STAGES, CONTRACT_STAGE_LABELS, LEGAL_REGIME_LABELS, type ContractStage, CONTRACT_ITEM_KIND_LABELS, itemKindOf } from '@isp/domain';
+import { cents, CONTRACT_STAGES, CONTRACT_STAGE_LABELS, LEGAL_REGIME_LABELS, type ContractStage, CONTRACT_ITEM_KIND_LABELS, itemKindOf } from '@isp/domain';
 import { api, ApiError, qs } from '../../lib/api';
 import { useDebounced } from '../../lib/hooks';
 import { fmtBRL, fmtDate, fmtDateTime } from '../../lib/format';
@@ -20,6 +20,7 @@ import { ProcessPanel } from '../../features/contracts/ProcessPanel';
 import { LedgerPanel } from '../../features/contracts/LedgerPanel';
 import { ConsumptionPanel } from '../../features/contracts/ConsumptionPanel';
 import { CommitmentControl } from '../../features/contracts/CommitmentControl';
+import { commitmentControlQuery, executedCommitmentValue, useRefresh } from '../../features/contracts/commitmentShared';
 import { ContractProducts } from '../../features/contracts/ContractProducts';
 import { AmendmentsPanel } from '../../features/contracts/AmendmentsPanel';
 import { ExecutionPanel } from '../../features/contracts/ExecutionPanel';
@@ -120,12 +121,13 @@ function LinkSourceOpportunity({ c, onClose }: { c: ContractDetail; onClose: () 
 
 function EditDrawer({ c, onClose }: { c: ContractDetail; onClose: () => void }) {
   const qc = useQueryClient();
+  const refresh = useRefresh(c.id);
   const toast = useToast();
   const [f, setF] = useState<FormState>(() => formFrom(c, c.current));
   const [error, setError] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: () => { const p = payloadOf(f, { allowNoService: !c.current.serviceType }); return api<{ version: number }>(`/contracts/${c.id}`, { method: 'PUT', body: { ...p.header, version: p.version, reason: f.reason || undefined, ...(f.correction ? { correction: true } : {}) } }); },
-    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['contract', c.id] }); qc.invalidateQueries({ queryKey: ['contracts'] }); toast({ tone: 'success', message: r.version !== c.currentVersion ? `Salvo como versão ${r.version}` : 'Salvo' }); onClose(); },
+    onSuccess: (r) => { refresh(); qc.invalidateQueries({ queryKey: ['contracts'] }); toast({ tone: 'success', message: r.version !== c.currentVersion ? `Salvo como versão ${r.version}` : 'Salvo' }); onClose(); },
     onError: (e) => setError(errMsg(e)),
   });
   return (
@@ -200,6 +202,11 @@ export function ContractDetailPage() {
   const [sign, setSign] = useState<{ id: string; name: string } | null>(null);
   const [upload, setUpload] = useState<null | { category?: string; processId?: string; newVersionOf?: Parameters<typeof UploadModal>[0]['newVersionOf'] }>(null);
   const q = useQuery({ queryKey: ['contract', id], queryFn: () => api<ContractDetail>(`/contracts/${id}`) });
+  const executed = useQuery({
+    ...commitmentControlQuery(id),
+    enabled: q.data?.billingType === 'medicao',
+    select: (data) => cents(executedCommitmentValue(data.totals)),
+  });
   if (q.isLoading) return <div className="card"><LoadingRows rows={8} /></div>;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const c = q.data!;
@@ -239,7 +246,7 @@ export function ContractDetailPage() {
       <section aria-label="Situação" className="card mb-4 grid grid-cols-2 gap-4 p-4 sm:grid-cols-3 xl:grid-cols-6">
         <Info label="Vigência">{fmtDate(v.startAt)} a {fmtDate(v.endAt)}</Info>
         <Info label="Dias restantes"><DaysLeft days={c.daysLeft} archived={c.stage === 'arquivado'} /></Info>
-        <Info label={c.billingType === 'medicao' ? 'Saldo contratado' : c.billingType === 'frequente' ? 'Valor mensal estimado' : 'Valor mensal'}><span className="num font-semibold">{c.billingType === 'medicao' ? fmtBRL(v.totalCents) : fmtBRL(v.monthlyCents)}</span></Info>
+        <Info label={c.billingType === 'medicao' ? 'Saldo contratado' : c.billingType === 'frequente' ? 'Valor mensal estimado' : 'Valor mensal'}><span className="num font-semibold" title={c.billingType === 'medicao' ? 'Executado no Controle de Empenhos' : undefined}>{fmtBRL(c.billingType === 'medicao' ? executed.data : v.monthlyCents)}</span></Info>
         <Info label="Responsável">{c.commercialOwnerName ?? '—'}</Info>
         <Info label="Pendências"><PendBadge p={c.pendencies} /></Info>
         <Info label="Próxima ação">{c.nextAction ?? '—'}{c.nextActionAt ? <span className="block text-xs text-muted">{fmtDate(c.nextActionAt)}</span> : null}</Info>
