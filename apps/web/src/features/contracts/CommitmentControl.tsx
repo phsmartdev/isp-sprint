@@ -17,14 +17,14 @@ import { MonthlyReportModal, NeOriginal } from './MonthlyReport';
 import { downloadNeRelationTemplate, readNeRelation, relRowsFromDraft, RelationImportModal, type RelRow } from './NeRelationImport';
 import { DraftBanner, draftFromUrl, useImportDrafts, useResolveDraft, type Draft as ImportDraft } from './ImportDrafts';
 import { errMsg } from './shared';
-import { commitmentIssuePrice4, downloadCsv, leftToCommit, money, monthLabel, normDesc, parseNum, pctOf, price, qty, suggestMonthlyQty, useRefresh, validUntil, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
+import { commitmentControlQuery, commitmentIssuePrice4, downloadCsv, executedCommitmentValue, leftToCommit, money, monthLabel, normDesc, parseNum, pctOf, price, qty, suggestMonthlyQty, useRefresh, validUntil, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
 import { AdjustmentsTab, LineMoveModal, ProjectionsTab, RetroInvoiceModal, RolloverLinkNotice, RolloverModal } from './CommitmentPlanning';
 import { ContractTableScroll } from './ContractTableScroll';
 
 const STATUS_TONE: Record<string, 'neutral' | 'blue' | 'green' | 'yellow' | 'red'> = { elaboracao: 'neutral', enviada: 'blue', atestada: 'yellow', faturada: 'green', cancelada: 'red' };
 
 export function CommitmentControl({ contractId }: { contractId: string }) {
-  const q = useQuery({ queryKey: ['commitment-control', contractId], queryFn: () => api<Data>(`/contracts/${contractId}/commitment-control`) });
+  const q = useQuery(commitmentControlQuery(contractId));
   const [tab, setTab] = useState<'itens' | 'empenhos' | 'medicoes' | 'pendencias' | 'projecoes' | 'reajustes'>('itens');
   const [view, setView] = useState<'qtd' | 'valor'>('qtd');
   const [modal, setModal] = useState<null | 'import' | 'medicao' | 'empenho' | 'itens'>(null);
@@ -80,7 +80,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
             <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Big label="Contratado" value={money(t.contracted)} hint="Valor total dos itens do contrato" />
               <Big label="Empenhado" value={money(t.committed)} hint={t.toCommit > 0 ? `Falta empenhar ${money(t.toCommit)}` : 'Todo o contrato tem empenho'} warn={t.toCommit > 0} />
-              <Big label="Executado" value={money(t.executed + t.pending)} hint={`${(t.executionPct ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% do contrato${t.pending ? ` · ${money(t.pending)} em medição aberta` : ''}`} />
+              <Big label="Executado" value={money(executedCommitmentValue(t))} hint={`${(t.executionPct ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% do contrato${t.pending ? ` · ${money(t.pending)} em medição aberta` : ''}`} />
               <Big label="Saldo a medir" value={money(Math.max(0, t.contracted - t.executed - t.pending))} hint="Contratado que ainda não foi medido" />
             </dl>
             {/* barra do contrato */}

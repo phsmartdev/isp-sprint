@@ -16,7 +16,7 @@ import { fmtBRL } from '../../lib/format';
 import { Button, Input, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { ConfirmDialog, Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from './shared';
-import { normDesc, parseNum, price, qty, suggestMonthlyQty, useRefresh, validUntil, type Commitment, type Data, type Line } from './commitmentShared';
+import { commitmentControlQuery, normDesc, parseNum, price, qty, suggestMonthlyQty, useRefresh, validUntil, type Commitment, type Data, type Line } from './commitmentShared';
 import { norm, num } from './NeRelationImport';
 import { DraftBanner, draftFromUrl, useImportDrafts, useResolveDraft, type Draft as ImportDraft } from './ImportDrafts';
 import { ContractTableScroll } from './ContractTableScroll';
@@ -25,7 +25,7 @@ type Item = { description: string; qty: number; unitCents: number; kind?: string
 const PAGE = 100;
 
 export function ContractProducts({ contractId, items, termMonths, validated, withCommitments, onOpenControl }: { contractId: string; items: Item[]; termMonths: number | null; validated: boolean; /** contrato com Controle de Empenhos (público ou por medição) */ withCommitments: boolean; onOpenControl?: () => void }) {
-  const q = useQuery({ queryKey: ['commitment-control', contractId], queryFn: () => api<Data>(`/contracts/${contractId}/commitment-control`), retry: false, enabled: withCommitments, staleTime: 30_000 });
+  const q = useQuery({ ...commitmentControlQuery(contractId), retry: false, enabled: withCommitments });
   const toast = useToast();
   const refresh = useRefresh(contractId);
   const sync = useMutation({ mutationFn: () => api<{ created: number }>(`/contracts/${contractId}/commitment-control/lines/from-products`, { method: 'POST' }), onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.created} produto(s) levados ao Controle de Empenhos` }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });

@@ -2,6 +2,7 @@
 import { MASK, moneyHidden } from '../../lib/privacy';
 import { useQueryClient } from '@tanstack/react-query';
 import { priceAt, toCommitForYear, type CommitmentProjection, type LineClass, type MeasurementKind } from '@isp/domain';
+import { api } from '../../lib/api';
 
 export type Bal = { contracted4: number; committed4: number; executed4: number; pending4: number; reserved4: number; invoiced4: number; available4: number; toCommit4: number; commitmentBalance4: number; uncovered4: number };
 export type LineMove = { id: string; kind: 'acrescimo' | 'supressao'; qty4: number; effectiveOn: string; reason: string; reference: string | null };
@@ -31,6 +32,14 @@ export type Data = {
   /** produtos do contrato que ainda não viraram item do controle */ unsyncedProducts?: number;
   canManage: boolean; today: string; globalCheck: { itemsCents: number; globalCents: number; diffCents: number } | null;
 };
+
+export const commitmentControlQuery = (contractId: string) => ({
+  queryKey: ['commitment-control', contractId] as const,
+  queryFn: () => api<Data>(`/contracts/${contractId}/commitment-control`),
+  staleTime: 30_000,
+});
+
+export const executedCommitmentValue = (totals: Pick<Data['totals'], 'executed' | 'pending'>) => totals.executed + totals.pending;
 
 export const qty = (q4: number) => (q4 / 10_000).toLocaleString('pt-BR', { maximumFractionDigits: 4 });
 export const money = (v4: number) => moneyHidden() ? MASK : (v4 / 10_000).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
