@@ -19,6 +19,7 @@ import { DraftBanner, draftFromUrl, useImportDrafts, useResolveDraft, type Draft
 import { errMsg } from './shared';
 import { commitmentIssuePrice4, downloadCsv, leftToCommit, money, monthLabel, normDesc, parseNum, pctOf, price, qty, suggestMonthlyQty, useRefresh, validUntil, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
 import { AdjustmentsTab, LineMoveModal, ProjectionsTab, RetroInvoiceModal, RolloverLinkNotice, RolloverModal } from './CommitmentPlanning';
+import { ContractTableScroll } from './ContractTableScroll';
 
 const STATUS_TONE: Record<string, 'neutral' | 'blue' | 'green' | 'yellow' | 'red'> = { elaboracao: 'neutral', enviada: 'blue', atestada: 'yellow', faturada: 'green', cancelada: 'red' };
 
@@ -202,14 +203,14 @@ function LinesTable({ d, contractId, view, onOpen }: { d: Data; contractId: stri
   const leftCount = d.lines.filter((l) => l.balance.toCommit4 > 0).length;
   const list = onlyLeft ? d.lines.filter((l) => l.balance.toCommit4 > 0) : d.lines;
   return (
-    <div className="overflow-x-auto">
-      <div className="sticky left-0 flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+    <div>
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
         <Button size="sm" variant={!onlyLeft ? 'primary' : 'ghost'} aria-pressed={!onlyLeft} onClick={() => setOnlyLeft(false)}>Todos ({d.lines.length})</Button>
         <Button size="sm" variant={onlyLeft ? 'primary' : 'ghost'} aria-pressed={onlyLeft} onClick={() => setOnlyLeft(true)}>Falta empenhar ({leftCount})</Button>
         <span className="text-xs text-muted">Falta empenhar = contratado − o que as NEs do exercício já cobrem (item sem NE inteiro).</span>
       </div>
       {d.canManage && sel.size > 0 && (
-        <div className="sticky left-0 flex flex-wrap items-center gap-2 border-b border-line bg-primary-soft px-3 py-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-primary-soft px-3 py-2 text-sm">
           <b className="text-ink">{sel.size} item(ns) selecionado(s)</b>
           <Button size="sm" variant="ghost" onClick={() => setSel(new Set())}>Limpar</Button>
           <Button size="sm" variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setAsk(true)}>Excluir selecionados</Button>
@@ -219,8 +220,9 @@ function LinesTable({ d, contractId, view, onOpen }: { d: Data; contractId: stri
         <p>Saem do Controle de Empenhos junto com as quantidades nas NEs, os aditivos e os preços de reajuste; as reservas de oportunidades são liberadas.</p>
         <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5 text-xs">{chosen.map((l) => <li key={l.id}>{l.itemNumber} · {l.description}</li>)}</ul>
       </ConfirmDialog>
-      <table className="w-full min-w-[1240px] text-sm">
-        <thead><tr className="border-b border-line bg-surface-2 text-left text-xs font-semibold text-muted">
+      <ContractTableScroll label="Tabela de itens do Controle de Empenhos" resetKey={onlyLeft}>
+      <table className="w-full min-w-[1240px] border-separate border-spacing-0 text-sm">
+        <thead className="sticky top-0 z-10 bg-surface-2"><tr className="text-left text-xs font-semibold text-muted [&>th]:border-b [&>th]:border-line">
           {d.canManage && <th className="w-8 px-3 py-2"><input type="checkbox" aria-label="Selecionar todos os itens sem medição" disabled={!free.length} checked={free.length > 0 && free.every((l) => sel.has(l.id))} onChange={(e) => setSel(e.target.checked ? new Set(free.map((l) => l.id)) : new Set())} /></th>}
           <th className="px-3 py-2">Item</th><th className="px-3 py-2">Especificação</th><th className="px-3 py-2">Un.</th>
           <th className="px-3 py-2 text-right">Contratado</th><th className="px-3 py-2 text-right">Empenhado</th><th className="px-3 py-2 text-right">Medido</th><th className="px-3 py-2 text-right" title="Reservado pelas oportunidades em andamento">Pipeline</th>
@@ -230,7 +232,7 @@ function LinesTable({ d, contractId, view, onOpen }: { d: Data; contractId: stri
           const b = l.balance;
           const used = b.executed4 + b.pending4;
           return (
-            <tr key={l.id} className={clsx('cursor-pointer border-b border-line last:border-0 hover:bg-surface-2', sel.has(l.id) && 'bg-primary-soft')} onClick={() => onOpen(l)}>
+            <tr key={l.id} className={clsx('cursor-pointer hover:bg-surface-2 [&:not(:last-child)>td]:border-b [&>td]:border-line', sel.has(l.id) && 'bg-primary-soft')} onClick={() => onOpen(l)}>
               {d.canManage && <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Selecionar item ${l.itemNumber}`} disabled={measured(l)} title={measured(l) ? 'Item com medição não pode ser excluído (use a supressão por aditivo)' : undefined} checked={sel.has(l.id)} onChange={() => toggle(l.id)} /></td>}
               <td className="px-3 py-2.5 font-semibold text-ink">{l.itemNumber}{l.arpItemNumber && <span className="block text-2xs font-normal text-muted">ARP {l.arpItemNumber}</span>}</td>
               <td className="max-w-[320px] px-3 py-2.5"><p className="line-clamp-2 text-ink" title={l.description}>{l.description}</p><span className="text-2xs text-muted">{LINE_CLASS_LABELS[l.classification]} · {money(l.price4)} por {l.unit.toLowerCase()}</span></td>
@@ -247,6 +249,7 @@ function LinesTable({ d, contractId, view, onOpen }: { d: Data; contractId: stri
           );
         })}</tbody>
       </table>
+      </ContractTableScroll>
       {list.length > limit && <div className="flex gap-2 px-3 py-2"><Button size="sm" variant="ghost" onClick={() => setLimit((x) => x + 150)}>Mostrar mais {Math.min(150, list.length - limit)}</Button><Button size="sm" variant="ghost" onClick={() => setLimit(list.length)}>Mostrar todos ({list.length})</Button></div>}
       <p className="px-4 py-2 text-xs text-muted">Clique num item para ver o extrato: cada medição, cada empenho e as oportunidades que reservaram saldo.</p>
     </div>

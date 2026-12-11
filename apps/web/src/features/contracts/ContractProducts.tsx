@@ -19,6 +19,7 @@ import { errMsg } from './shared';
 import { normDesc, parseNum, price, qty, suggestMonthlyQty, useRefresh, validUntil, type Commitment, type Data, type Line } from './commitmentShared';
 import { norm, num } from './NeRelationImport';
 import { DraftBanner, draftFromUrl, useImportDrafts, useResolveDraft, type Draft as ImportDraft } from './ImportDrafts';
+import { ContractTableScroll } from './ContractTableScroll';
 
 type Item = { description: string; qty: number; unitCents: number; kind?: string | null; recurring?: boolean; itemNumber?: string | null; arpItemNumber?: string | null; unit?: string | null };
 const PAGE = 100;
@@ -52,30 +53,45 @@ export function ContractProducts({ contractId, items, termMonths, validated, wit
     onError: (e) => { setAsk(false); toast({ tone: 'error', message: errMsg(e) }); },
   });
   const year = d ? Number(d.today.slice(0, 4)) : new Date().getFullYear();
-  // cruzamentos montados uma vez: especificação → item do controle; item → NEs válidas no exercício
+  // A coluna do exercício usa as NEs vigentes. O saldo financeiro também considera
+  // NEs futuras já lançadas e o que foi consumido das NEs encerradas.
   const rows = useMemo(() => {
     const byDesc = new Map<string, Line>((d?.lines ?? []).map((l) => [normDesc(l.description), l]));
     const nesBy = new Map<string, { c: Commitment; q4: number; v4: number }[]>();
+    const coveredBy = new Map<string, number>();
     for (const c of d?.commitments ?? []) {
-      if (c.cancelledAt || validUntil(c) < year || c.fiscalYear > year) continue;
-      for (const i of c.items) { const xs = nesBy.get(i.lineId) ?? []; xs.push({ c, q4: i.qty4 + i.adjust4, v4: i.valueV4 }); nesBy.set(i.lineId, xs); }
+      if (c.cancelledAt) continue;
+      const expires = validUntil(c);
+      for (const i of c.items) {
+        const covered = expires >= year ? i.valueV4 : Math.min(i.valueV4, i.usedV4);
+        coveredBy.set(i.lineId, (coveredBy.get(i.lineId) ?? 0) + covered);
+        if (expires < year || c.fiscalYear > year) continue;
+        const nes = nesBy.get(i.lineId) ?? [];
+        nes.push({ c, q4: i.qty4 + i.adjust4, v4: i.valueV4 });
+        nesBy.set(i.lineId, nes);
+      }
     }
     return items.map((it, k) => {
       const l = byDesc.get(normDesc(it.description));
       const nes = l ? nesBy.get(l.id) ?? [] : [];
       const q4 = nes.reduce((a, x) => a + x.q4, 0);
       const v4 = nes.reduce((a, x) => a + x.v4, 0);
-      const left4 = l ? Math.max(0, l.balance.toCommit4) : 0;
-      return { k, it, l, nes, q4, v4, left4, leftV4: l ? Math.round((left4 * l.price4) / 10_000) : 0, amounts: contractItemAmounts(it, termMonths) };
+      const amounts = contractItemAmounts(it, termMonths);
+      const coveredV4 = l ? coveredBy.get(l.id) ?? 0 : 0;
+      const pendingCents = amounts.valueInTermCents == null
+        ? null : Math.max(0, amounts.valueInTermCents - Math.round(coveredV4 / 100));
+      return { k, it, l, nes, q4, v4, pendingCents, amounts };
     });
   }, [d, items, termMonths, year]);
   const hasNe = !!d;
   const totalCents = rows.some((r) => r.amounts.valueInTermCents == null)
     ? null : rows.reduce((a, r) => a + (r.amounts.valueInTermCents ?? 0), 0);
   const committedCents = Math.round(rows.reduce((a, r) => a + r.v4, 0) / 100);
-  const leftCents = Math.round(rows.reduce((a, r) => a + r.leftV4, 0) / 100);
+  const pendingCents = totalCents == null ? null : rows.reduce((a, r) => a + (r.pendingCents ?? 0), 0);
+  const needsCommitment = (r: (typeof rows)[number]) => (r.pendingCents ?? 0) > 0;
+  const hasCommitment = (r: (typeof rows)[number]) => r.q4 > 0 || r.v4 > 0;
   const s = search.trim().toLowerCase();
-  const shown = rows.filter((r) => (view === 'todos' || (view === 'falta' ? r.left4 > 0 || !r.l : r.q4 > 0)) && (!s || `${r.it.itemNumber ?? ''} ${r.it.description}`.toLowerCase().includes(s)));
+  const shown = rows.filter((r) => (view === 'todos' || (view === 'falta' ? needsCommitment(r) : hasCommitment(r))) && (!s || `${r.it.itemNumber ?? ''} ${r.it.description}`.toLowerCase().includes(s)));
   const page = shown.slice(0, limit);
   return (
     <div>
@@ -83,9 +99,9 @@ export function ContractProducts({ contractId, items, termMonths, validated, wit
         <span className="flex items-center gap-3"><h2 className="font-bold text-ink">Produtos e serviços</h2>{canEdit && <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Inserir itens</Button>}</span>
         {hasNe && items.length > 0 && (
           <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
-            <div><dt className="inline text-muted">Valor na vigência dos itens </dt><dd className="num inline font-semibold text-ink">{totalCents == null ? 'Prazo em meses pendente' : fmtBRL(totalCents)}</dd></div>
+            <div><dt className="inline text-muted">Valor global dos itens </dt><dd className="num inline font-semibold text-ink">{totalCents == null ? 'Prazo em meses pendente' : fmtBRL(totalCents)}</dd></div>
             <div><dt className="inline text-muted">Empenhado em {year}: </dt><dd className="num inline font-semibold text-ink">{fmtBRL(committedCents)}</dd></div>
-            <div><dt className="inline text-muted">Falta empenhar: </dt><dd className={clsx('num inline font-semibold', leftCents > 0 ? 'text-[#C2610C]' : 'text-ink')}>{fmtBRL(leftCents)}</dd></div>
+            <div><dt className="inline text-muted">Empenho pendente: </dt><dd className={clsx('num inline font-semibold', (pendingCents ?? 0) > 0 ? 'text-[#C2610C]' : 'text-ink')}>{fmtBRL(pendingCents)}</dd></div>
           </dl>
         )}
       </div>
@@ -99,7 +115,7 @@ export function ContractProducts({ contractId, items, termMonths, validated, wit
       )}
       {items.length > 0 && (hasNe || items.length > 20) && (
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          {hasNe && (['todos', 'falta', 'empenhados'] as const).map((v) => <Button key={v} size="sm" variant={view === v ? 'primary' : 'ghost'} aria-pressed={view === v} onClick={() => { setView(v); setLimit(PAGE); }}>{v === 'todos' ? `Todos (${rows.length})` : v === 'falta' ? `Falta empenhar (${rows.filter((r) => r.left4 > 0 || !r.l).length})` : `Empenhados (${rows.filter((r) => r.q4 > 0).length})`}</Button>)}
+          {hasNe && (['todos', 'falta', 'empenhados'] as const).map((v) => <Button key={v} size="sm" variant={view === v ? 'primary' : 'ghost'} aria-pressed={view === v} onClick={() => { setView(v); setLimit(PAGE); }}>{v === 'todos' ? `Todos (${rows.length})` : v === 'falta' ? `Falta empenhar (${rows.filter(needsCommitment).length})` : `Empenhados (${rows.filter(hasCommitment).length})`}</Button>)}
           {items.length > 20 && <Input aria-label="Buscar produto" className="h-8 max-w-xs" placeholder="Buscar item ou especificação…" value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }} />}
         </div>
       )}
@@ -119,42 +135,39 @@ export function ContractProducts({ contractId, items, termMonths, validated, wit
       {editing != null && items[editing] && <EditProductModal contractId={contractId} index={editing} item={items[editing]!} line={rows[editing]?.l} termMonths={termMonths} validated={validated} withCommitments={withCommitments} onClose={() => setEditing(null)} />}
       {(adding || draft) && <AddProductsModal contractId={contractId} items={items} d={d} termMonths={termMonths} validated={validated} draft={draft} onClose={() => { setAdding(false); setDraft(null); }} />}
       {!items.length ? <p className="text-sm text-muted">Nenhum item.{canEdit ? ' Use “Inserir itens” para digitar, colar do Excel ou importar a planilha de itens do contrato.' : ''}</p> : (
-        <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left text-sm">
-          <thead className="bg-surface-2 text-xs text-muted"><tr>
+        <ContractTableScroll label="Tabela de produtos e serviços" resetKey={`${view}:${search}`}>
+          <table className="w-full min-w-[900px] border-separate border-spacing-0 text-left text-sm">
+          <thead className="sticky top-0 z-10 bg-surface-2 text-xs text-muted"><tr>
             {canEdit && <th className="w-8 px-3 py-2"><input type="checkbox" aria-label="Selecionar todos os produtos visíveis" checked={shown.length > 0 && shown.every((r) => sel.has(r.k))} onChange={(e) => setSel(e.target.checked ? new Set([...sel, ...shown.map((r) => r.k)]) : new Set([...sel].filter((k) => !shown.some((r) => r.k === k))))} /></th>}
-            <th className="w-14 px-2 py-2 font-medium">Item</th><th className="px-3 py-2 font-medium">Especificação</th><th className="px-2 py-2 font-medium">Und</th><th className="px-3 py-2 text-right font-medium">Quantidade mensal (franquia)</th><th className="px-3 py-2 text-right font-medium">Prazo em meses</th><th className="px-3 py-2 text-right font-medium">Preço unitário mensal / único</th><th className="px-3 py-2 text-right font-medium">Valor mensal</th><th className="px-3 py-2 text-right font-medium">Quantidade na vigência</th><th className="px-3 py-2 text-right font-medium">Valor na vigência</th>
-            {hasNe && <><th className="px-3 py-2 text-right font-medium">Empenhado {year}</th><th className="px-3 py-2 text-right font-medium">Falta empenhar</th><th className="px-3 py-2 font-medium">Notas de empenho</th></>}
+            <th className="w-14 px-2 py-2 font-medium">Item</th><th className="px-3 py-2 font-medium">Especificação</th><th className="px-2 py-2 font-medium">Und</th><th className="px-3 py-2 text-right font-medium">Quantidade<span className="block font-normal">Mensal para recorrência</span></th><th className="px-3 py-2 text-right font-medium">Prazo em meses</th><th className="px-3 py-2 text-right font-medium">Preço unitário mensal / único</th><th className="px-3 py-2 text-right font-medium">Valor mensal</th><th className="px-3 py-2 text-right font-medium">Valor Global</th>
+            {hasNe && <><th className="px-3 py-2 text-right font-medium">Empenhado {year}</th><th className="px-3 py-2 text-right font-medium" title="Valor global menos a cobertura financeira das notas de empenho">Empenho pendente</th><th className="px-3 py-2 font-medium">Notas de empenho</th></>}
             {canEdit && <th className="w-8 px-1 py-2"><span className="sr-only">Editar</span></th>}
           </tr></thead>
-          <tbody>{page.map(({ k, it, l, nes, q4, v4, left4, leftV4, amounts }) => (
-            <tr key={k} className={clsx('border-t border-line align-top', sel.has(k) && 'bg-primary-soft')}>
+          <tbody>{page.map(({ k, it, l, nes, q4, v4, pendingCents, amounts }) => (
+            <tr key={k} className={clsx('align-top [&>td]:border-t [&>td]:border-line', sel.has(k) && 'bg-primary-soft')}>
               {canEdit && <td className="px-3 py-2"><input type="checkbox" aria-label={`Selecionar ${it.description}`} checked={sel.has(k)} onChange={() => toggle(k)} /></td>}
               <td className="px-2 py-2 text-muted">{it.itemNumber ?? l?.itemNumber ?? ''}</td>
               <td className="px-3 py-2 text-ink"><span className="line-clamp-2" title={it.description}>{it.description}</span><span className="rounded bg-surface-2 px-1.5 py-0.5 text-[11px] text-muted">{CONTRACT_ITEM_KIND_LABELS[itemKindOf(it)]}</span></td>
               <td className="px-2 py-2 text-xs">{it.unit ?? l?.unit ?? ''}</td>
               <td className="num px-3 py-2 text-right">
-                {amounts.monthlyQty == null ? '—' : qty(Math.round(amounts.monthlyQty * 10_000))}
+                {qty(Math.round((amounts.monthlyQty ?? it.qty) * 10_000))}
                 {amounts.monthlyQty != null && l && l.monthlyQty4 !== Math.round(amounts.monthlyQty * 10_000)
                   && <span className="block text-xs text-[#C2610C]">{l.monthlyQty4 ? `Controle de Empenhos: ${qty(l.monthlyQty4)} por mês. Confira.` : 'Franquia mensal não informada no Controle de Empenhos'}</span>}
               </td>
               <td className="num px-3 py-2 text-right">{amounts.monthlyQty == null ? '—' : termMonths ?? 'Pendente'}</td>
               <td className="num px-3 py-2 text-right">{price(Math.round(it.unitCents * 100))}</td>
               <td className="num px-3 py-2 text-right">{fmtBRL(amounts.monthlyCents)}</td>
-              <td className="num px-3 py-2 text-right">
-                {amounts.quantityInTerm == null ? 'Pendente' : qty(Math.round(amounts.quantityInTerm * 10_000))}
-                {l && amounts.quantityInTerm != null && l.balance.contracted4 !== Math.round(amounts.quantityInTerm * 10_000)
-                  && <span className="block text-xs text-[#C2610C]">Controle de Empenhos: {qty(l.balance.contracted4)}. Confira.</span>}
-              </td>
               <td className="num px-3 py-2 text-right font-semibold">{fmtBRL(amounts.valueInTermCents)}</td>
-              {hasNe && (!l ? <td colSpan={3} className="px-3 py-2 text-xs text-[#C2610C]">Fora do Controle de Empenhos</td> : <>
-                <td className={clsx('num px-3 py-2 text-right', q4 ? 'font-semibold text-ink' : 'text-muted')}>{q4 ? <>{fmtBRL(Math.round(v4 / 100))}<span className="block text-2xs font-normal text-muted">{qty(q4)} {l.unit}</span></> : '—'}</td>
-                <td className={clsx('num px-3 py-2 text-right', left4 > 0 ? 'text-[#C2610C]' : 'text-muted')}>{left4 > 0 ? <>{fmtBRL(Math.round(leftV4 / 100))}<span className="block text-2xs">{qty(left4)} {l.unit}</span></> : 'Empenhado'}</td>
-                <td className="px-3 py-2 text-xs">{nes.length ? nes.map(({ c, q4: nq }) => <span key={c.id} className="block whitespace-nowrap"><b>{c.number}</b> · {c.fiscalYear}{c.carriedToYear ? `→${c.carriedToYear}` : ''} · {qty(nq)}</span>) : <span className="text-muted">—</span>}</td>
-              </>)}
+              {hasNe && <>
+                <td className={clsx('num px-3 py-2 text-right', nes.length ? 'font-semibold text-ink' : 'text-muted')}>{nes.length ? <>{fmtBRL(Math.round(v4 / 100))}{q4 > 0 && <span className="block text-2xs font-normal text-muted">{qty(q4)} {l?.unit}</span>}</> : '—'}</td>
+                <td className={clsx('num px-3 py-2 text-right', (pendingCents ?? 0) > 0 ? 'text-[#C2610C]' : 'text-muted')}>{fmtBRL(pendingCents)}</td>
+                <td className="px-3 py-2 text-xs">{!l ? <span className="text-[#C2610C]">Fora do Controle de Empenhos</span> : nes.length ? nes.map(({ c, q4: nq }) => <span key={c.id} className="block whitespace-nowrap"><b>{c.number}</b> · {c.fiscalYear}{c.carriedToYear ? `→${c.carriedToYear}` : ''} · {qty(nq)}</span>) : <span className="text-muted">—</span>}</td>
+              </>}
               {canEdit && <td className="px-1 py-1.5"><button type="button" className="rounded p-1 text-muted hover:bg-surface-2 hover:text-primary" aria-label={`Editar ${it.description}`} title="Editar produto" onClick={() => setEditing(k)}><Pencil className="h-4 w-4" /></button></td>}
             </tr>
           ))}</tbody>
-        </table></div>
+          </table>
+        </ContractTableScroll>
       )}
       {shown.length > page.length && <div className="mt-2 flex gap-2"><Button size="sm" variant="ghost" onClick={() => setLimit((x) => x + PAGE)}>Mostrar mais {Math.min(PAGE, shown.length - page.length)}</Button><Button size="sm" variant="ghost" onClick={() => setLimit(shown.length)}>Mostrar todos ({shown.length})</Button></div>}
       {hasNe && onOpenControl && <button type="button" className="mt-2 text-xs font-semibold text-primary hover:underline" onClick={onOpenControl}>Lançar ou reforçar empenho no Controle de Empenhos</button>}
