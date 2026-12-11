@@ -18,6 +18,7 @@ import { defineRoute, IdParams } from '../http/route';
 import { AppError, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import * as s from '../db/schema';
+import { controlData, controlState } from '../services/commitmentControl';
 import { groupBy } from '../services/group';
 import type { DbOrTx } from '../db/client';
 import { handoffContractToCs } from '../services/customerSuccess';
@@ -94,7 +95,11 @@ const Header = z.object({
   renewalClause: optText(4000),
 });
 const CreateBody = Header.extend({ opportunityId: uuid.nullable().default(null), contactId: uuid.nullable().default(null), initialBalanceCents: z.number().int().min(0).max(1_000_000_000_000).default(0), version: VersionFields });
-const UpdateBody = Header.partial().extend({ version: VersionFields.partial().optional(), reason: z.string().trim().max(500).optional() });
+const UpdateBody = Header.partial().extend({ version: VersionFields.partial().optional(), reason: z.string().trim().max(500).optional(),
+  /** correção de lançamento da vigência (início, prazo, término) gravada errado: vale em contrato validado, com motivo; não é aditivo */
+  correction: z.boolean().optional() });
+/** o que a correção de lançamento da vigência libera em contrato validado */
+const TERM_FIELDS = ['startAt', 'endAt', 'termMonths', 'renewalAt'] as const;
 
 /** Responsável comercial do contrato: só quem tem acesso ao módulo Contratos (27/11/2026). O atual pode continuar. */
 async function assertCommercialOwner(db: DbOrTx, tenantId: string, userId: string | null | undefined, keep?: string | null) {
@@ -968,7 +973,8 @@ export const contractRoutes = [
         // campo ainda vazio pode ser preenchido (completar o cadastro não é mudar o contrato); o que já tem valor só por aditivo
         const empty = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
         const curV = body.version ? (await currentVersion(app.db, c)) as unknown as Record<string, unknown> : {};
-        const lockedV = body.version ? Object.keys(body.version).filter((k) => (CONTRACT_LOCKED_FIELDS as readonly string[]).includes(k) && !empty(curV[k])) : [];
+        if (body.correction && (body.reason ?? '').length < 10) throw unprocessable('Na correção de lançamento da vigência, explique o erro no motivo (ex.: prazo gravado como 24 meses; o contrato é de 12).', [{ path: 'reason', message: 'Obrigatório' }]);
+        const lockedV = body.version ? Object.keys(body.version).filter((k) => (CONTRACT_LOCKED_FIELDS as readonly string[]).includes(k) && !empty(curV[k]) && !(body.correction && (TERM_FIELDS as readonly string[]).includes(k))) : [];
         const lockedH = (['kind', 'billingType', 'legalRegime', 'legalLimitAt', 'renewalClause'] as const).filter((k) => body[k] !== undefined && JSON.stringify(body[k] ?? null) !== JSON.stringify((c as Record<string, unknown>)[k] ?? null) && (k === 'kind' || k === 'billingType' || k === 'legalRegime' || !empty((c as Record<string, unknown>)[k])));
         const locked = [...lockedH, ...lockedV];
         if (locked.length) throw unprocessable(`Contrato validado: ${locked.map((k) => CONTRACT_FIELD_LABELS[k] ?? k).join(', ')} só muda${locked.length > 1 ? 'm' : ''} por aditivo.`, locked.map((k) => ({ path: k, message: 'Só por aditivo' })));
@@ -1013,7 +1019,20 @@ export const contractRoutes = [
             await syncDraftRecurringLines(tx, c.id, cur, body.version.items ?? cur.items,
               body.version.termMonths === undefined ? cur.termMonths : body.version.termMonths);
           }
-          const r = await newVersion(tx, c, auth.userId, patch as VersionPatch, 'edicao', body.reason ?? 'Ajuste no cadastro antes da validação');
+          // contrato validado com prazo corrigido: a quantidade na vigência dos itens recorrentes acompanha (franquia × meses)
+          if (c.validatedAt && body.correction && body.version.termMonths !== undefined && body.version.termMonths !== cur.termMonths && body.version.termMonths) {
+            const months = body.version.termMonths;
+            const d = await controlData(tx, c.id);
+            const st = controlState(d, { startAt: (patch.startAt as string | undefined) ?? cur.startAt, endAt: (patch.endAt as string | undefined) ?? cur.endAt });
+            for (const l of d.raw.lines.filter((x) => x.classification === 'recorrente' && (x.monthlyQty4 ?? 0) > 0)) {
+              const qty4 = l.monthlyQty4! * months;
+              const b = st.bal.find((x) => x.lineId === l.id);
+              const floor = Math.max(b?.committed4 ?? 0, (b?.executed4 ?? 0) + (b?.pending4 ?? 0));
+              if (qty4 < floor) throw unprocessable(`Item ${l.itemNumber}: com ${months} meses a quantidade na vigência ficaria ${(qty4 / 10_000).toLocaleString('pt-BR')}, abaixo do que já foi empenhado ou medido (${(floor / 10_000).toLocaleString('pt-BR')}).`);
+              if (qty4 !== l.qty4) await tx.update(s.contractLines).set({ qty4, updatedAt: new Date() }).where(eq(s.contractLines.id, l.id));
+            }
+          }
+          const r = await newVersion(tx, c, auth.userId, patch as VersionPatch, 'edicao', body.correction ? `Correção de lançamento da vigência: ${body.reason}` : body.reason ?? 'Ajuste no cadastro antes da validação');
           await syncZenithSlas(tx, auth.tenantId, c.id, body.version.zenith, auth.userId);
           version = r.version;
         }

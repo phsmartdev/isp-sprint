@@ -26,7 +26,7 @@ export type FormState = {
   hasReport: boolean; rTechnical: boolean; rMeasurement: boolean; rSector: string; rValidator: string; rDueDay: string; rAlertDays: string;
   hasGuarantee: boolean; gType: string; gAmount: string; gInsurer: string; gPolicy: string; gExpires: string; gRenewal: string;
   agency: string; processNumber: string; modality: string; commitmentNote: string; budgetLine: string; extensionMax: string;
-  adjustmentIndex: string; adjustmentBaseDate: string; adjustmentRule: string; specialConditions: string; reason: string;
+  adjustmentIndex: string; adjustmentBaseDate: string; adjustmentRule: string; specialConditions: string; reason: string; /** correção de lançamento da vigência (contrato validado) */ correction?: boolean;
   delivery: DeliveryAddresses;
   zenith: ZenithContract;
   serviceType: ContractServiceType | '';
@@ -226,6 +226,7 @@ export function ContractForm({ value, onChange, editing, validated, contactId, a
   // vazio no contrato validado ainda pode ser preenchido (ex.: data-base do reajuste que faltou)
   const [initial] = useState(f);
   const lockIf = (v: string) => lock && v.trim() !== '';
+  const lockTerm = lock && !f.correction;
   return (
     <div className="space-y-4">
       {lock && <p className="border-l-4 border-l-primary bg-primary-soft px-3 py-2 text-sm text-ink" role="note"><strong>Contrato validado.</strong> Objeto, vigência, produtos, valores, reajuste e condições só mudam por aditivo (aba Aditivos); campo de reajuste que ainda está vazio pode ser preenchido aqui. Aqui você ajusta responsáveis, próxima ação, ativação, faturamento, endereços, relatório, garantia e Zenith.</p>}
@@ -258,12 +259,18 @@ export function ContractForm({ value, onChange, editing, validated, contactId, a
       {needsZenith(f.serviceType) && <ZenithFieldset z={f.zenith} set={(zenith) => onChange({ zenith })} />}
 
       <Fieldset title="Datas" hint="Assinatura, vigência, ativação técnica e início do faturamento são datas diferentes. O término sai do prazo; a renovação prevista é o dia seguinte ao término.">
+        {lock && (
+          <label className="flex items-start gap-2 border border-line bg-surface-2 p-3 text-sm sm:col-span-full">
+            <input type="checkbox" className="mt-0.5 accent-primary" checked={!!f.correction} onChange={(e) => onChange({ correction: e.target.checked })} />
+            <span><b className="text-ink">Correção de lançamento da vigência</b><span className="block text-xs text-muted">Início, prazo ou término foram gravados errado (não é aditivo de prazo). Libera esses campos; a quantidade na vigência dos itens recorrentes acompanha o prazo novo. Explique o erro no motivo.</span></span>
+          </label>
+        )}
         <FormField label="Assinatura" htmlFor="cf-signed" required><Input id="cf-signed" disabled={lock} type="date" value={f.signedAt} onChange={(e) => onChange({ signedAt: e.target.value })} /></FormField>
-        <FormField label="Início da vigência" htmlFor="cf-start" required><Input id="cf-start" disabled={lock} type="date" value={f.startAt} onChange={(e) => setStart(e.target.value)} /></FormField>
-        <FormField label="Prazo (meses)" htmlFor="cf-term"><Input id="cf-term" disabled={lock} inputMode="numeric" value={f.termMonths} onChange={(e) => setTerm(e.target.value.replace(/\D/g, ''))} /></FormField>
-        <FormField label="Término da vigência" htmlFor="cf-end" required><Input id="cf-end" disabled={lock} type="date" value={f.endAt} onChange={(e) => onChange({ endAt: e.target.value, renewalAt: e.target.value ? addDays(e.target.value, 1) : '' })} /></FormField>
+        <FormField label="Início da vigência" htmlFor="cf-start" required><Input id="cf-start" disabled={lockTerm} type="date" value={f.startAt} onChange={(e) => setStart(e.target.value)} /></FormField>
+        <FormField label="Prazo (meses)" htmlFor="cf-term"><Input id="cf-term" disabled={lockTerm} inputMode="numeric" value={f.termMonths} onChange={(e) => setTerm(e.target.value.replace(/\D/g, ''))} /></FormField>
+        <FormField label="Término da vigência" htmlFor="cf-end" required><Input id="cf-end" disabled={lockTerm} type="date" value={f.endAt} onChange={(e) => onChange({ endAt: e.target.value, renewalAt: e.target.value ? addDays(e.target.value, 1) : '' })} /></FormField>
         <FormField label="Renovação prevista" htmlFor="cf-renewal">
-          <Input id="cf-renewal" type="date" disabled={lock} aria-describedby="cf-renewal-alert" value={f.renewalAt} onChange={(e) => onChange({ renewalAt: e.target.value })} />
+          <Input id="cf-renewal" type="date" disabled={lockTerm} aria-describedby="cf-renewal-alert" value={f.renewalAt} onChange={(e) => onChange({ renewalAt: e.target.value })} />
           <p id="cf-renewal-alert" className="flex items-start gap-1.5 rounded-md bg-warning-soft px-2 py-1.5 text-xs text-ink">
             <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
             <span><strong>Atenção:</strong> valide no contrato se a renovação é no exato dia{f.renewalAt ? ` (${fmtDate(f.renewalAt)})` : ''} ou um dia antes{f.renewalAt ? ` (${fmtDate(addDays(f.renewalAt, -1))})` : ''}.</span>

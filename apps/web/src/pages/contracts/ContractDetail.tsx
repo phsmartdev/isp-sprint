@@ -124,7 +124,7 @@ function EditDrawer({ c, onClose }: { c: ContractDetail; onClose: () => void }) 
   const [f, setF] = useState<FormState>(() => formFrom(c, c.current));
   const [error, setError] = useState<string | null>(null);
   const save = useMutation({
-    mutationFn: () => { const p = payloadOf(f, { allowNoService: !c.current.serviceType }); return api<{ version: number }>(`/contracts/${c.id}`, { method: 'PUT', body: { ...p.header, version: p.version, reason: f.reason || undefined } }); },
+    mutationFn: () => { const p = payloadOf(f, { allowNoService: !c.current.serviceType }); return api<{ version: number }>(`/contracts/${c.id}`, { method: 'PUT', body: { ...p.header, version: p.version, reason: f.reason || undefined, ...(f.correction ? { correction: true } : {}) } }); },
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['contract', c.id] }); qc.invalidateQueries({ queryKey: ['contracts'] }); toast({ tone: 'success', message: r.version !== c.currentVersion ? `Salvo como versão ${r.version}` : 'Salvo' }); onClose(); },
     onError: (e) => setError(errMsg(e)),
   });
