@@ -43,7 +43,7 @@ export function ContractProducts({ contractId, items, termMonths, validated, wit
   const wanted = draftFromUrl();
   if (!autoOpened && wanted && itemDrafts.length) { const x = itemDrafts.find((y) => y.id === wanted); setAutoOpened(true); if (x) setDraft(x); }
   const [withLines, setWithLines] = useState(true);
-  const [view, setView] = useState<'todos' | 'falta' | 'empenhados'>('todos');
+  const [view, setView] = useState<'todos' | 'falta' | 'empenhados' | 'recorrentes' | 'medicao'>('todos');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE);
   const toggle = (i: number) => setSel((x) => { const n = new Set(x); if (n.has(i)) n.delete(i); else n.add(i); return n; });
@@ -91,7 +91,14 @@ export function ContractProducts({ contractId, items, termMonths, validated, wit
   const needsCommitment = (r: (typeof rows)[number]) => (r.pendingCents ?? 0) > 0;
   const hasCommitment = (r: (typeof rows)[number]) => r.q4 > 0 || r.v4 > 0;
   const s = search.trim().toLowerCase();
-  const shown = rows.filter((r) => (view === 'todos' || (view === 'falta' ? needsCommitment(r) : hasCommitment(r))) && (!s || `${r.it.itemNumber ?? ''} ${r.it.description}`.toLowerCase().includes(s)));
+  const isRec = (r: (typeof rows)[number]) => itemKindOf(r.it) === 'recorrente';
+  const byKind = (view: string, r: (typeof rows)[number]) => view === 'todos' || (view === 'recorrentes' ? isRec(r) : view === 'medicao' ? !isRec(r) : view === 'falta' ? needsCommitment(r) : hasCommitment(r));
+  // resumo da recorrência (mensalidade) e do que é medido ou vendido
+  const recRows = rows.filter(isRec);
+  const recMonthly = recRows.reduce((a, r) => a + (r.amounts.monthlyCents ?? 0), 0);
+  const recTerm = recRows.some((r) => r.amounts.valueInTermCents == null) ? null : recRows.reduce((a, r) => a + (r.amounts.valueInTermCents ?? 0), 0);
+  const otherTotal = rows.filter((r) => !isRec(r)).reduce((a, r) => a + (r.amounts.valueInTermCents ?? 0), 0);
+  const shown = rows.filter((r) => byKind(view, r) && (!s || `${r.it.itemNumber ?? ''} ${r.it.description}`.toLowerCase().includes(s)));
   const page = shown.slice(0, limit);
   return (
     <div>
@@ -113,8 +120,20 @@ export function ContractProducts({ contractId, items, termMonths, validated, wit
           <Button size="sm" loading={sync.isPending} onClick={() => sync.mutate()}>Levar ao Controle de Empenhos</Button>
         </p>
       )}
-      {items.length > 0 && (hasNe || items.length > 20) && (
+      {recRows.length > 0 && (
+        <section aria-label="Recorrência do contrato" className="mb-3 border border-line border-l-4 border-l-primary bg-surface px-4 py-3">
+          <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+            <h4 className="text-sm font-bold text-ink">Recorrência (mensalidade)</h4>
+            <span className="text-sm text-muted">{recRows.length} item(ns) · <b className="num text-ink">{fmtBRL(recMonthly)}/mês</b> × {termMonths ?? '?'} meses = <b className="num text-ink">{recTerm == null ? 'informe o prazo' : fmtBRL(recTerm)}</b></span>
+            {rows.length > recRows.length && <span className="text-sm text-muted">Medição e venda: <b className="num text-ink">{fmtBRL(otherTotal)}</b></span>}
+            <button type="button" className="ml-auto text-xs font-semibold text-primary hover:underline" onClick={() => { setView(view === 'recorrentes' ? 'todos' : 'recorrentes'); setLimit(PAGE); }}>{view === 'recorrentes' ? 'Ver todos os itens' : 'Ver só os recorrentes'}</button>
+          </div>
+          <p className="mt-1 text-xs text-muted">Valor do item = preço unitário × quantidade por mês × meses de vigência. A mensalidade não entra nas oportunidades de medição; aparece no relatório de medição de cada mês.</p>
+        </section>
+      )}
+      {items.length > 0 && (hasNe || items.length > 20 || recRows.length > 0) && (
         <div className="mb-2 flex flex-wrap items-center gap-2">
+          {recRows.length > 0 && (['recorrentes', 'medicao'] as const).map((v) => <Button key={v} size="sm" variant={view === v ? 'primary' : 'ghost'} aria-pressed={view === v} onClick={() => { setView(view === v ? 'todos' : v); setLimit(PAGE); }}>{v === 'recorrentes' ? `Recorrentes (${recRows.length})` : `Medição e venda (${rows.length - recRows.length})`}</Button>)}
           {hasNe && (['todos', 'falta', 'empenhados'] as const).map((v) => <Button key={v} size="sm" variant={view === v ? 'primary' : 'ghost'} aria-pressed={view === v} onClick={() => { setView(v); setLimit(PAGE); }}>{v === 'todos' ? `Todos (${rows.length})` : v === 'falta' ? `Falta empenhar (${rows.filter(needsCommitment).length})` : `Empenhados (${rows.filter(hasCommitment).length})`}</Button>)}
           {items.length > 20 && <Input aria-label="Buscar produto" className="h-8 max-w-xs" placeholder="Buscar item ou especificação…" value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }} />}
         </div>

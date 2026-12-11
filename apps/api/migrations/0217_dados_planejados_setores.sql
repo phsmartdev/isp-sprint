@@ -1,0 +1,1 @@
+ALTER TABLE "glpi_sla_settings" ADD COLUMN "sectors" jsonb DEFAULT '[]'::jsonb NOT NULL;

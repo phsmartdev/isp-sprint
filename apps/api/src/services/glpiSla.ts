@@ -54,6 +54,9 @@ export async function glpiPeople(db: DbOrTx, tenantId: string) {
     .from(s.users).where(and(eq(s.users.tenantId, tenantId), eq(s.users.active, true)));
   const mapped = people.filter((p) => p.glpiUserId || p.glpiGroupIds.length);
   const groups = new Map<number, string>();
+  // grupos dos setores configurados entram no monitoramento mesmo sem ninguém ligado a eles no cadastro
+  const [st] = await db.select({ sectors: s.glpiSlaSettings.sectors }).from(s.glpiSlaSettings).where(eq(s.glpiSlaSettings.tenantId, tenantId)).limit(1);
+  for (const sec of st?.sectors ?? []) sec.groupIds.forEach((g, i) => groups.set(g, sec.groupNames[i] ?? `Grupo ${g}`));
   for (const p of mapped) p.glpiGroupIds.forEach((g, i) => { if (!groups.has(g)) groups.set(g, p.glpiGroupNames[i] ?? `Grupo ${g}`); });
   return { people: mapped, all: people, groups, userIds: new Set(mapped.map((p) => p.glpiUserId).filter((x): x is number => !!x)) };
 }
@@ -71,6 +74,18 @@ function requestersOf(t: HlTeam | undefined) {
 }
 
 /** Usuários citados (@) num texto rico do GLPI: <span data-user-mention="true" data-user-id="N">@Nome</span>. */
+/** Menções com o nome que aparece (@Nome): serve para achar quem está no cadastro só pelos grupos, sem o usuário do GLPI. */
+export function mentionedGlpiUsers(html: string | null | undefined): { id: number; name: string | null }[] {
+  if (!html) return [];
+  const src = html.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?34;/g, '"');
+  const out = new Map<number, string | null>();
+  for (const m of src.matchAll(/<[^>]*data-user-mention[^>]*>([^<]*)/gi)) {
+    const id = m[0].match(/data-user-id\s*=\s*["']?(\d+)/i);
+    if (id) out.set(Number(id[1]), (m[1] ?? '').replace(/^@/, '').trim() || null);
+  }
+  return [...out].map(([id, name]) => ({ id, name }));
+}
+
 export function mentionedGlpiIds(html: string | null | undefined): number[] {
   if (!html) return [];
   const out = new Set<number>();
@@ -83,7 +98,8 @@ export function mentionedGlpiIds(html: string | null | undefined): number[] {
   return [...out];
 }
 
-type People = { byGlpiUser: Map<number, string>; names: Map<string, string>; groups: Map<number, string> };
+type People = { byGlpiUser: Map<number, string>; names: Map<string, string>; groups: Map<number, string>; byName?: Map<string, string> };
+const normName = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 /**
  * Fatos da linha do tempo para o Comercial: 1º atendimento (primeira mensagem de uma pessoa ligada, que não seja
  * requerente), menções às pessoas ligadas (a mais recente de cada uma, e se ela respondeu depois) e pedidos de
@@ -117,8 +133,9 @@ export function timelineFacts(t: { content?: string | null; openedAt: Date; requ
   // menções: a descrição (do requerente, na abertura) e cada mensagem; fica a mais recente de cada pessoa
   const byUser = new Map<string, Mention>();
   const sources = [{ author: null as number | null, authorName: t.requesterName ?? null, at: t.openedAt as Date | null, content: t.content ?? '' }, ...msgs];
-  for (const m of sources) for (const g of mentionedGlpiIds(m.content)) {
-    const userId = p.byGlpiUser.get(g);
+  for (const m of sources) for (const { id: g, name } of mentionedGlpiUsers(m.content)) {
+    // pessoa ligada pelo usuário do GLPI; sem ele (só pelos grupos), pelo nome que aparece na menção
+    const userId = p.byGlpiUser.get(g) ?? (name ? p.byName?.get(normName(name)) : undefined);
     if (!userId || m.author === g) continue;
     const answered = msgs.find((x) => x.author === g && m.at && x.at && x.at.getTime() > m.at.getTime());
     byUser.set(userId, { userId, name: p.names.get(userId) ?? 'Pessoa', by: m.authorName, at: m.at?.toISOString() ?? null, answeredAt: answered?.at?.toISOString() ?? null });
@@ -158,7 +175,7 @@ export async function syncGlpiQueue(db: DbOrTx, tenantId: string, now = new Date
   const scopes = [{ entityId: st.rootEntityId, recursive: true }, ...entities.map((e) => ({ entityId: e.id, recursive: false }))];
   const seen = new Set<number>();
   let timelineReads = 0;
-  const ppl: People = { byGlpiUser, names: new Map(people.map((p) => [p.id, p.name])), groups };
+  const ppl: People = { byGlpiUser, names: new Map(people.map((p) => [p.id, p.name])), groups, byName: new Map(people.filter((p) => !p.glpiUserId).map((p) => [normName(p.name), p.id])) };
   const seenEntities = new Map<string, number>();
   for (const scope of scopes) for (let page = 0, start = 0; page < 30; page++, start += limit) {
     let list: HlTicket[];
@@ -230,7 +247,7 @@ const glpiLink = (cfg: GlpiCfg | null, id: number) => (cfg ? `${cfg.baseUrl}/fro
 const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const fmtWhen = (d: Date | null, tz: string) => (d ? new Intl.DateTimeFormat('pt-BR', { timeZone: tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(d) : 'sem prazo');
 
-const STAGE_COLOR: Record<AlertStage, string> = { chegou: '#2F5986', sem_dono: '#C62828', vence: '#B7791F', venceu: '#C62828', escalado: '#2D3339' };
+const STAGE_COLOR: Record<AlertStage, string> = { chegou: '#2F5986', sem_dono: '#C62828', vence: '#B7791F', venceu: '#C62828', escalado: '#2D3339', mencao: '#2F5986' };
 
 /** Até quantos caracteres da descrição vão no WhatsApp do chamado novo (o resto fica no link do GLPI). */
 export const WA_DETAILS_MAX = GLPI_WA_DETAILS_MAX;
@@ -243,7 +260,7 @@ export function waDetails(content: string | null | undefined, requester?: string
 }
 
 /** Texto do aviso: quem, o quê e até quando. */
-export function alertMessage(stage: AlertStage, r: Row, who: { forName: string; isAssignee: boolean }, due: Date | null, now: Date, tz: string, links: { glpi: string | null; revops: string }) {
+export function alertMessage(stage: AlertStage, r: Row, who: { forName: string; isAssignee: boolean; mentionBy?: string | null }, due: Date | null, now: Date, tz: string, links: { glpi: string | null; revops: string }) {
   const resp = r.glpiUserNames.length ? r.glpiUserNames.join(', ') : 'ninguém assumiu';
   const head = {
     chegou: 'Novo chamado para o seu grupo',
@@ -251,8 +268,9 @@ export function alertMessage(stage: AlertStage, r: Row, who: { forName: string; 
     vence: `Vence ${dueText(due, now).replace('vence ', '')}`,
     venceu: `ATRASADO: ${dueText(due, now)}`,
     escalado: `Escalado: ${dueText(due, now)}`,
+    mencao: `${who.mentionBy ?? 'Alguém'} mencionou você no chamado`,
   }[stage];
-  const what = r.takenAt ? 'solucionar' : 'assumir e solucionar';
+  const what = stage === 'mencao' ? 'responder a menção no chamado' : r.takenAt ? 'solucionar' : 'assumir e solucionar';
   const lines = [
     `Chamado #${r.glpiId} · ${r.title}`,
     `Cliente: ${r.entityName ?? '—'} · Grupo: ${r.groupNames.join(', ') || '—'}`,
@@ -345,6 +363,15 @@ export async function runSlaAlerts(db: DbOrTx, config: Config, tenantId: string,
         for (const ch of channels) sent += await deliver(db, tenantId, `${r.glpiId}:${a.key}`, a.stage, r.id, p, ch, msg, zapi);
       }
     }
+  }
+  // menções: avisa a pessoa citada (uma vez por menção) enquanto ela não respondeu; menções de até 3 dias
+  const cited = await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, tenantId), sql`jsonb_array_length(${s.glpiQueueTickets.mentions}) > 0`));
+  for (const r of cited) for (const m of r.mentions) {
+    if (m.answeredAt || !m.at || now.getTime() - new Date(m.at).getTime() > 3 * 86_400_000) continue;
+    const p = byId.get(m.userId);
+    if (!p) continue;
+    const msg = alertMessage('mencao', r, { forName: p.name.split(' ')[0]!, isAssignee: r.userIds.includes(p.id), mentionBy: m.by }, ticketDue(r, set, tz), now, tz, { glpi: glpiLink(cfg, r.glpiId), revops });
+    for (const ch of channels) sent += await deliver(db, tenantId, `${r.glpiId}:mencao:${m.userId}:${m.at}`, 'mencao', r.id, p, ch, msg, zapi);
   }
   sent += await sendDigests(db, tenantId, set, tz, now, rows, people, managers, byId, channels, zapi, cfg, revops);
   return { sent };

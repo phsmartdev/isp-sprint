@@ -35,7 +35,7 @@ export function MonthlyReportModal({ contractId, today, onClose }: { contractId:
   const opts = months(today);
   const [competence, setCompetence] = useState(Number(today.slice(8, 10)) <= 10 ? opts[1]! : opts[0]!);
   const [all, setAll] = useState(false);
-  const [rec, setRec] = useState(false);
+  const [rec, setRec] = useState(true);
   const [sending, setSending] = useState(false);
   const r = useQuery({ queryKey: ['monthly-report', contractId, competence, all, rec], queryFn: () => api<ReportRes>(`/contracts/${contractId}/commitment-control/monthly-report?competence=${competence}&all=${all ? 1 : 0}&recurring=${rec ? 1 : 0}`) });
   const d = r.data;

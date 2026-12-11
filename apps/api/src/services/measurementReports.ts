@@ -19,23 +19,32 @@ export type ReportData = { referenceMonth: string; texts: MeasurementTexts; prop
 
 export async function settingsOf(db: DbOrTx, tenantId: string, contactId: string) {
   const [r] = await db.select().from(s.measurementReportSettings).where(and(eq(s.measurementReportSettings.tenantId, tenantId), eq(s.measurementReportSettings.contactId, contactId)));
-  return { enabled: r?.enabled ?? false, includeRecurring: r?.includeRecurring ?? false, dueDay: r?.dueDay ?? 5, toAddress: r?.toAddress ?? '', ccAddress: r?.ccAddress ?? '', texts: { ...DEFAULT_MEASUREMENT_TEXTS, ...(r?.texts ?? {}) } };
+  return { enabled: r?.enabled ?? false, includeRecurring: r?.includeRecurring ?? true, dueDay: r?.dueDay ?? 5, toAddress: r?.toAddress ?? '', ccAddress: r?.ccAddress ?? '', texts: { ...DEFAULT_MEASUREMENT_TEXTS, ...(r?.texts ?? {}) } };
 }
 
 /** Propostas e itens do mês (ao vivo). `excluded` = oportunidades desmarcadas no rascunho. */
 export async function buildReport(db: DbOrTx, tenantId: string, contactId: string, referenceMonth: string, texts: MeasurementTexts, today: string, excluded: string[] = [], includeRecurring = false): Promise<ReportData> {
   const { from, to } = monthRange(referenceMonth);
-  const rows = (await db.execute<{ id: string; code: number; proposal_number: string | null; title: string; value_cents: string | null; contract_id: string; contract_code: number; sent_on: string | null }>(sql`
-    select o.id, o.code, o.proposal_number, o.title, coalesce(o.measurement_cents, o.value_cents) value_cents, o.measurement_contract_id contract_id, c.code contract_code,
-      coalesce(
-        (select min((e.occurred_at at time zone t.timezone)::date) from opportunity_events e where e.opportunity_id = o.id and ((e.type = 'email_sent' and e.payload->>'kind' = 'proposta') or e.type = 'whatsapp_sent')),
-        case when o.proposal_status in ('enviada', 'aceita') then (select max((a.created_at at time zone t.timezone)::date) from opportunity_attachments a where a.opportunity_id = o.id and a.kind = 'proposta' and a.deleted_at is null) end
-      )::text sent_on
-    from opportunities o
-    join contracts c on c.id = o.measurement_contract_id
-    join tenants t on t.id = o.tenant_id
-    where o.tenant_id = ${tenantId} and c.contact_id = ${contactId} and o.deleted_at is null and o.stage <> 'perdida'`)).rows
-    .filter((r) => r.sent_on && r.sent_on >= from && r.sent_on <= to);
+  // oportunidades de consumo da conta no mês: ligadas a um contrato de medição (ou do tipo consumo de contrato). A data é o
+  // envio da proposta; sem envio, a data em que foi ganha ou criada. Proposta enviada não é mais exigida (11/12/2026)
+  const rows = (await db.execute<{ id: string; code: number; proposal_number: string | null; title: string; value_cents: string | null; contract_id: string | null; contract_code: number | null; sent_on: string | null }>(sql`
+    select x.* from (
+      select o.id, o.code, o.proposal_number, o.title, coalesce(o.measurement_cents, o.value_cents) value_cents,
+        coalesce(o.measurement_contract_id, (select ol.contract_id from contract_opportunity_lines ol where ol.opportunity_id = o.id limit 1)) contract_id,
+        null::int contract_code,
+        coalesce(
+          (select min((e.occurred_at at time zone t.timezone)::date) from opportunity_events e where e.opportunity_id = o.id and ((e.type = 'email_sent' and e.payload->>'kind' = 'proposta') or e.type = 'whatsapp_sent')),
+          case when o.proposal_status in ('enviada', 'aceita') then (select max((a.created_at at time zone t.timezone)::date) from opportunity_attachments a where a.opportunity_id = o.id and a.kind = 'proposta' and a.deleted_at is null) end,
+          (o.won_at at time zone t.timezone)::date,
+          (o.created_at at time zone t.timezone)::date
+        )::text sent_on
+      from opportunities o
+      join tenants t on t.id = o.tenant_id
+      where o.tenant_id = ${tenantId} and o.contact_id = ${contactId} and o.deleted_at is null and o.stage <> 'perdida'
+        and (o.measurement_contract_id is not null or o.sale_kind = 'consumo_contrato' or exists (select 1 from contract_opportunity_lines ol where ol.opportunity_id = o.id))
+    ) x where x.sent_on between ${from} and ${to}`)).rows;
+  const ctrCodes = new Map((rows.some((r) => r.contract_id) ? await db.select({ id: s.contracts.id, code: s.contracts.code }).from(s.contracts).where(inArray(s.contracts.id, [...new Set(rows.map((r) => r.contract_id).filter((x): x is string => !!x))])) : []).map((c) => [c.id, c.code]));
+  for (const r of rows) r.contract_code = r.contract_id ? ctrCodes.get(r.contract_id) ?? null : null;
   const ids = rows.map((r) => r.id);
   const atts = ids.length ? await db.select({ id: s.opportunityAttachments.id, opportunityId: s.opportunityAttachments.opportunityId, filename: s.opportunityAttachments.filename, sizeBytes: s.opportunityAttachments.sizeBytes, createdAt: s.opportunityAttachments.createdAt })
     .from(s.opportunityAttachments).where(and(inArray(s.opportunityAttachments.opportunityId, ids), eq(s.opportunityAttachments.kind, 'proposta'), isNull(s.opportunityAttachments.deletedAt))) : [];
@@ -43,12 +52,12 @@ export async function buildReport(db: DbOrTx, tenantId: string, contactId: strin
   for (const a of atts) { const cur = lastAtt.get(a.opportunityId); if (!cur || a.createdAt > cur.createdAt) lastAtt.set(a.opportunityId, a); }
   const proposals: MeasurementProposal[] = rows.map((r) => {
     const a = lastAtt.get(r.id);
-    return { opportunityId: r.id, code: Number(r.code), number: r.proposal_number, title: r.title, sentOn: r.sent_on!, valueCents: Number(r.value_cents ?? 0), attachment: a ? { id: a.id, filename: a.filename, sizeBytes: a.sizeBytes } : null, contractNumber: `CT-${r.contract_code}`, included: !excluded.includes(r.id) };
+    return { opportunityId: r.id, code: Number(r.code), number: r.proposal_number, title: r.title, sentOn: r.sent_on!, valueCents: Number(r.value_cents ?? 0), attachment: a ? { id: a.id, filename: a.filename, sizeBytes: a.sizeBytes } : null, contractNumber: r.contract_code ? `CT-${r.contract_code}` : '—', included: !excluded.includes(r.id) };
   }).sort((x, y) => x.sentOn.localeCompare(y.sentOn) || x.code - y.code);
   const inc = proposals.filter((p) => p.included).map((p) => p.opportunityId);
   const lines = inc.length ? await db.select().from(s.opportunityItems).where(inArray(s.opportunityItems.opportunityId, inc)) : [];
   // itens do(s) contrato(s) para numerar (ITEM) pela posição no contrato
-  const contractIds = [...new Set(rows.filter((r) => inc.includes(r.id)).map((r) => r.contract_id))];
+  const contractIds = [...new Set(rows.filter((r) => inc.includes(r.id)).map((r) => r.contract_id).filter((x): x is string => !!x))];
   const cItems: { description: string; number?: string | null; unit?: string | null }[] = contractIds.length
     ? (await db.select({ description: s.contractLines.description, number: s.contractLines.itemNumber, unit: s.contractLines.unit }).from(s.contractLines).where(inArray(s.contractLines.contractId, contractIds)).orderBy(s.contractLines.position)) : [];
   for (const cid of contractIds) {

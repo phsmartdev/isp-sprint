@@ -32,6 +32,18 @@ beforeAll(async () => {
 afterAll(async () => ctx.close());
 
 describe('Relatório de Medição', () => {
+  it('traz todas as oportunidades de consumo do mês (mesmo sem proposta enviada) e as mensalidades por padrão', async () => {
+    const [m] = (await ctx.db.execute(sql`select tenant_id from contracts where id = ${cid}`)).rows as { tenant_id: string }[];
+    const [o] = (await ctx.db.execute(sql`select id from opportunities where id = ${oppA}`)).rows as { id: string }[];
+    expect(o).toBeTruthy();
+    const [r1] = (await ctx.db.execute(sql`insert into opportunities select (jsonb_populate_record(null::opportunities, to_jsonb(x) || jsonb_build_object('id', gen_random_uuid(), 'code', nextval(pg_get_serial_sequence('opportunities', 'code')), 'title', 'Consumo sem proposta', 'proposal_status', 'nao_criada', 'won_at', null, 'created_at', now()))).* from opportunities x where x.id = ${oppA} returning id`)).rows as { id: string }[];
+    await ctx.db.execute(sql`insert into opportunity_items (tenant_id, opportunity_id, position, description, unit, qty_milli, unit_cents) values (${m!.tenant_id}, ${r1!.id}, 0, 'Hora técnica', 'h', 1000, 9690)`);
+    await ctx.db.execute(sql`insert into contract_lines (tenant_id, contract_id, position, item_number, description, unit, qty4, price4, classification, monthly_qty4) values (${m!.tenant_id}, ${cid}, 9, '59', 'Manutenção ONU (mensal)', 'Und', 1200000, 3309600, 'recorrente', 100000)`);
+    const r = ok(await carlos.get(`/contacts/${contactId}/measurement/preview?month=${month}`)).json();
+    expect(r.data.proposals.some((p: { opportunityId: string }) => p.opportunityId === r1!.id)).toBe(true);
+    const rec = r.data.items.find((i: { item: string }) => i.item === '59');
+    expect(rec).toMatchObject({ qtyMilli: 10_000, totalCents: 33_096 * 10 });
+  });
   it('prévia ao vivo do mês, em qualquer dia, com o mesmo HTML do e-mail', async () => {
     const r = ok(await carlos.get(`/contacts/${contactId}/measurement/preview?month=${month}`)).json();
     const mine = r.data.proposals.filter((p: { opportunityId: string }) => [oppA, oppB].includes(p.opportunityId));

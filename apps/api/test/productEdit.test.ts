@@ -92,4 +92,22 @@ describe('editar produto do contrato', () => {
     const l = (await lines()).find((x) => x.itemNumber === '59')!;
     expect(l.qty4).toBe(100 * 24 * 10_000);
   });
+
+  it('aditivo de prorrogação/renovação: prazo, valor global e quantidade dos recorrentes acompanham', async () => {
+    await ctx.db.execute(sql`update contracts set stage = 'implantacao' where id = ${cid}`);
+    const before = ok(await carlos.get(`/contracts/${cid}`)).json().current;
+    const l0 = (await lines()).find((x) => x.itemNumber === '59')!;
+    ok(await carlos.post(`/contracts/${cid}/amendments`, { number: '1/2026', signedOn: `${year}-07-20`, description: 'Prorrogação por mais 12 meses', purposes: { prazo: { months: 12 } } }), 201);
+    const after = ok(await carlos.get(`/contracts/${cid}`)).json();
+    expect(after.current.termMonths).toBe(before.termMonths + 12);
+    expect(after.current.totalCents).toBe(before.totalCents + before.monthlyCents * 12);
+    expect(after.renewed).toBe(true);
+    const l1 = (await lines()).find((x) => x.itemNumber === '59')!;
+    expect(l1.qty4).toBe(l0.qty4 + 100 * 12 * 10_000);
+    // segundo aditivo soma ao término novo, não ao antigo
+    ok(await carlos.post(`/contracts/${cid}/amendments`, { number: '2/2026', signedOn: `${year}-08-01`, description: 'Prorrogação por mais 12 meses', purposes: { prazo: { months: 12 } } }), 201);
+    const again = ok(await carlos.get(`/contracts/${cid}`)).json().current;
+    expect(again.endAt > after.current.endAt).toBe(true);
+    expect(again.termMonths).toBe(before.termMonths + 24);
+  });
 });

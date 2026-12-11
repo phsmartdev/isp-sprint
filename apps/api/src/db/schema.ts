@@ -6759,7 +6759,7 @@ export const measurementReportSettings = pgTable('measurement_report_settings', 
   ccAddress: text('cc_address'),
   texts: jsonb('texts').$type<{ greeting: string; intro: string; closing: string }>(),
   /** junta ao relatório as mensalidades (itens recorrentes) dos contratos vigentes no mês */
-  includeRecurring: boolean('include_recurring').notNull().default(false),
+  includeRecurring: boolean('include_recurring').notNull().default(true),
   updatedBy: uuid('updated_by').references(() => users.id),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 }, (t) => ({ pk: uniqueIndex('measurement_report_settings_pk').on(t.tenantId, t.contactId), dayCk: check('measurement_report_settings_day_ck', sql`due_day between 1 and 31`) }));
@@ -8393,6 +8393,8 @@ export const glpiSlaSettings = pgTable('glpi_sla_settings', {
   managerIds: uuid('manager_ids').array().notNull().default(sql`'{}'::uuid[]`),
   /** entidade raiz da leitura (com as subentidades) */
   rootEntityId: integer('root_entity_id').notNull().default(0),
+  /** setores da área comercial (Comercial, Marketing, Sucesso do Cliente, Produto…): nome + grupos do GLPI de cada um */
+  sectors: jsonb('sectors').$type<{ name: string; groupIds: number[]; groupNames: string[] }[]>().notNull().default([]),
   lastSyncAt: ts('last_sync_at'),
   lastRunAt: ts('last_run_at'),
   lastError: text('last_error'),

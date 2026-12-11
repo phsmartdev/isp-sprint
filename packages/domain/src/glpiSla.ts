@@ -141,8 +141,8 @@ export function inBusinessHours(d: Date, tz: string, s: Pick<SlaSettings, 'busin
   return s.businessDays.includes(p.weekday) && p.hour >= s.businessStart && p.hour < s.businessEnd;
 }
 
-export type AlertStage = 'chegou' | 'sem_dono' | 'vence' | 'venceu' | 'escalado';
-export const ALERT_STAGE_LABELS: Record<AlertStage, string> = { chegou: 'Chegou', sem_dono: 'Sem responsável', vence: 'A vencer', venceu: 'Venceu', escalado: 'Escalado para a gestão' };
+export type AlertStage = 'chegou' | 'sem_dono' | 'vence' | 'venceu' | 'escalado' | 'mencao';
+export const ALERT_STAGE_LABELS: Record<AlertStage, string> = { chegou: 'Chegou', sem_dono: 'Sem responsável', vence: 'A vencer', venceu: 'Venceu', escalado: 'Escalado para a gestão', mencao: 'Você foi mencionado' };
 
 /**
  * Avisos que já deveriam ter saído para o chamado agora. Cada um tem uma chave estável (o registro de envio usa a chave

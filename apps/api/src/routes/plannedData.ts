@@ -23,6 +23,7 @@ const SettingsBody = z.object({
   rootEntityId: z.number().int().min(0).max(1_000_000).default(0),
   managerIds: z.array(z.string().uuid()).max(30).default([]),
   groupLeaders: z.record(z.string().regex(/^\d+$/), z.array(z.string().uuid()).max(20)).default({}),
+  sectors: z.array(z.object({ name: z.string().trim().min(2).max(60), groupIds: z.array(z.number().int().positive()).max(30), groupNames: z.array(z.string().max(200)).max(30) })).max(12).optional(),
   settings: z.object({
     goalPct: z.number().min(1).max(100), slaSource: z.enum(['universal', 'glpi']), solveHours: z.number().min(0).max(2000), ownHours: z.number().min(0).max(2000), businessHoursOnly: z.boolean(),
     businessStart: z.number().int().min(0).max(23), businessEnd: z.number().int().min(1).max(24), businessDays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
@@ -36,7 +37,7 @@ const SettingsBody = z.object({
 export const plannedDataRoutes = [
   defineRoute({
     method: 'GET', url: '/dados-planejados', summary: 'Chamados do GLPI atribuídos aos grupos e pessoas do Comercial: pendências, prazos, nível de serviço e volume', tag: 'Dados Planejados', module: 'inicio',
-    query: z.object({ group: z.coerce.number().int().optional(), userId: z.string().uuid().optional(), from: day.optional(), to: day.optional(), view: z.enum(['atribuidos', 'requisitados']).default('atribuidos') }),
+    query: z.object({ group: z.coerce.number().int().optional(), sector: z.string().max(60).optional(), userId: z.string().uuid().optional(), from: day.optional(), to: day.optional(), view: z.enum(['atribuidos', 'requisitados']).default('atribuidos') }),
     handler: async ({ app, auth, query }) => {
       const st = await slaSettingsRow(app.db, auth.tenantId);
       const set = settingsOf(st);
@@ -57,18 +58,25 @@ export const plannedDataRoutes = [
       const myGroups = me?.glpiGroupIds ?? [];
       // pessoa visível para quem não vê tudo: ela mesma ou alguém dos seus grupos
       const seesPerson = (userId: string | null) => all || (!!userId && (userId === auth.userId || (groupsOf.get(userId) ?? []).some((g) => myGroups.includes(g))));
+      // setor (Comercial, Marketing, Sucesso do Cliente, Produto): os grupos do GLPI dele
+      const sectors = (st.sectors ?? []).filter((x) => x.groupIds.length);
+      const sectorGroups = query.sector ? new Set(sectors.find((x) => x.name === query.sector)?.groupIds ?? [-1]) : null;
+      const inSector = (gs: number[]) => !sectorGroups || gs.some((g) => sectorGroups.has(g));
+      const personInSector = (userId: string | null) => !sectorGroups || (!!userId && inSector(groupsOf.get(userId) ?? []));
       const personOk = (userId: string | null, groupId: number | null = null) =>
+        (sectorGroups ? (groupId != null ? sectorGroups.has(groupId) : personInSector(userId)) : true) &&
         (!query.userId || userId === query.userId) && (query.group === undefined || groupId === query.group || (!!userId && (groupsOf.get(userId) ?? []).includes(query.group)))
         && (seesPerson(userId) || (groupId != null && (all || myGroups.includes(groupId))));
       const requested = query.view === 'requisitados';
       const rows = requested
         // Requisitados: chamados abertos por pessoas do Comercial (atendidos por qualquer time)
-        ? base.filter((r) => r.requesterUserIds.some((u) => seesPerson(u) && (!query.userId || u === query.userId) && (query.group === undefined || (groupsOf.get(u) ?? []).includes(query.group))))
+        ? base.filter((r) => r.requesterUserIds.some((u) => seesPerson(u) && personInSector(u) && (!query.userId || u === query.userId) && (query.group === undefined || (groupsOf.get(u) ?? []).includes(query.group))))
         : base
           .filter((r) => isMonitored(r, groups))
           // quem não vê tudo: os seus e os dos seus grupos
           .filter((r) => all || r.userIds.includes(auth.userId) || r.groupIds.some((g) => myGroups.includes(g)))
           .filter((r) => query.group === undefined || r.groupIds.includes(query.group))
+          .filter((r) => inSector(r.groupIds) || r.userIds.some((u) => sectorGroups && personInSector(u)))
           .filter((r) => !query.userId || r.userIds.includes(query.userId));
       const inPeriod = (d: Date | null) => { if (!d) return false; const x = localParts(d, tz).date; return x >= from && x <= to; };
       const enriched = rows.map((r) => {
@@ -145,17 +153,22 @@ export const plannedDataRoutes = [
         const sv = list.filter((x) => !isOpenStatus(x.r.status) && inPeriod(x.r.solvedAt ?? x.r.closedAt));
         return { open: o.length, ok: o.filter((x) => x.sit === 'no_prazo' || x.sit === 'sem_prazo').length, soon: o.filter((x) => x.sit === 'a_vencer').length, late: o.filter((x) => x.sit === 'atrasado').length, solved: sv.length, serviceLevel: serviceLevel(sits(sv)) };
       };
-      const byGroup = [...groups].filter(([g]) => query.group === undefined || g === query.group).map(([g, name]) => {
+      const byGroup = [...groups].filter(([g]) => (query.group === undefined || g === query.group) && (!sectorGroups || sectorGroups.has(g))).map(([g, name]) => {
         const list = enriched.filter((x) => x.r.groupIds.includes(g));
         const ppl = people.filter((p) => p.glpiGroupIds.includes(g)).map((p) => ({ userId: p.id, name: p.name, ...line(list.filter((x) => x.r.userIds.includes(p.id))) }));
         const noOwner = list.filter((x) => !x.r.glpiUserIds.length);
         return { groupId: g, name, ...line(list), people: [...ppl.filter((p) => p.open || p.solved), ...(noOwner.length ? [{ userId: null, name: 'Sem responsável', ...line(noOwner) }] : [])] };
       }).filter((g) => !requested && (all || me?.glpiGroupIds.includes(g.groupId)));
+      // visão geral por setor (no mesmo painel): uma linha por setor
+      const bySector = requested ? [] : sectors.filter((x) => !query.sector || x.name === query.sector).map((x) => {
+        const set = new Set(x.groupIds);
+        return { name: x.name, ...line(enriched.filter((e) => e.r.groupIds.some((g) => set.has(g)))) };
+      });
       return {
-        configured: { enabled: st.enabled, glpi: !!cfg, people: people.length, groups: groups.size }, lastSyncAt: st.lastSyncAt, lastError: st.lastError,
+        configured: { enabled: st.enabled, glpi: !!cfg, people: people.length, groups: groups.size }, lastSyncAt: st.lastSyncAt, lastError: st.lastError, bySector,
         period: { from, to }, view: query.view, sla: { source: set.slaSource, solveHours: set.solveHours, ownHours: set.ownHours, businessHoursOnly: set.businessHoursOnly, goalPct: set.goalPct },
         kpi, pending, mentions, approvals, days, heat, byGroup,
-        filters: { groups: [...groups].map(([id, name]) => ({ id, name })).filter((g) => all || me?.glpiGroupIds.includes(g.id)), people: (all ? people : people.filter((p) => p.glpiGroupIds.some((g) => me?.glpiGroupIds.includes(g)))).map((p) => ({ id: p.id, name: p.name })) },
+        filters: { sectors: sectors.map((x) => x.name), groups: [...groups].map(([id, name]) => ({ id, name })).filter((g) => all || me?.glpiGroupIds.includes(g.id)), people: (all ? people : people.filter((p) => p.glpiGroupIds.some((g) => me?.glpiGroupIds.includes(g)))).map((p) => ({ id: p.id, name: p.name })) },
         canConfigure: level(auth, 'configuracoes') === 'total',
       };
     },
@@ -178,6 +191,7 @@ export const plannedDataRoutes = [
         .from(s.glpiSlaAlerts).innerJoin(s.users, eq(s.users.id, s.glpiSlaAlerts.userId)).where(eq(s.glpiSlaAlerts.tenantId, auth.tenantId)).orderBy(desc(s.glpiSlaAlerts.sentAt)).limit(30);
       return {
         enabled: st.enabled, rootEntityId: st.rootEntityId, managerIds: st.managerIds, groupLeaders: st.groupLeaders, settings: settingsOf(st), defaults: DEFAULT_SLA_SETTINGS,
+        sectors: st.sectors?.length ? st.sectors : ['Comercial', 'Marketing', 'Sucesso do Cliente', 'Produto'].map((name) => ({ name, groupIds: [] as number[], groupNames: [] as string[] })),
         groups: [...groups].map(([id, name]) => ({ id, name, members: people.filter((p) => p.glpiGroupIds.includes(id)).map((p) => p.name) })),
         people: people.map((p) => ({ id: p.id, name: p.name, hasPhone: !!p.phone })), lastSyncAt: st.lastSyncAt, lastRunAt: st.lastRunAt, lastError: st.lastError, recent,
       };
@@ -193,7 +207,7 @@ export const plannedDataRoutes = [
         if (ok.length !== ids.length) throw new AppError(422, 'Pessoa inválida', 'Escolha pessoas da empresa.');
       }
       await slaSettingsRow(app.db, auth.tenantId);
-      await app.db.update(s.glpiSlaSettings).set({ enabled: body.enabled, rootEntityId: body.rootEntityId, managerIds: body.managerIds, groupLeaders: body.groupLeaders, settings: body.settings, updatedBy: auth.userId, updatedAt: new Date() })
+      await app.db.update(s.glpiSlaSettings).set({ enabled: body.enabled, rootEntityId: body.rootEntityId, managerIds: body.managerIds, groupLeaders: body.groupLeaders, settings: body.settings, ...(body.sectors ? { sectors: body.sectors } : {}), updatedBy: auth.userId, updatedAt: new Date() })
         .where(eq(s.glpiSlaSettings.tenantId, auth.tenantId));
       await audit(app.db, req, { action: 'dados_planejados.config', entityType: 'tenant', entityId: auth.tenantId, metadata: { enabled: body.enabled, sla: body.settings.slaSource, solveHours: body.settings.solveHours } });
       return { ok: true };

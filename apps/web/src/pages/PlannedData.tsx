@@ -22,7 +22,8 @@ type Data = {
   days: { date: string; opened: number; solved: number; solvedLate: number }[];
   heat: number[][];
   byGroup: ({ groupId: number; name: string; people: ({ userId: string | null; name: string } & Line)[] } & Line)[];
-  filters: { groups: { id: number; name: string }[]; people: { id: string; name: string }[] };
+  bySector?: ({ name: string } & Line)[];
+  filters: { sectors?: string[]; groups: { id: number; name: string }[]; people: { id: string; name: string }[] };
   canConfigure: boolean;
 };
 
@@ -43,14 +44,15 @@ export function PlannedDataPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const [group, setGroup] = useState<number | null>(null);
+  const [sector, setSector] = useState<string | null>(null);
   const [person, setPerson] = useState('');
   const [period, setPeriod] = useState<string>('30d');
   const [view, setView] = useState<'atribuidos' | 'requisitados'>('atribuidos');
   const [range, setRange] = useState({ from: back(29), to: todayIso() });
   const [config, setConfig] = useState(false);
   const q = useQuery({
-    queryKey: ['dados-planejados', group, person, range, view],
-    queryFn: () => api<Data>(`/dados-planejados${qs({ group: group ?? undefined, userId: person || undefined, from: range.from, to: range.to, view: view === 'atribuidos' ? undefined : view })}`),
+    queryKey: ['dados-planejados', group, sector, person, range, view],
+    queryFn: () => api<Data>(`/dados-planejados${qs({ group: group ?? undefined, sector: sector ?? undefined, userId: person || undefined, from: range.from, to: range.to, view: view === 'atribuidos' ? undefined : view })}`),
     refetchInterval: 60_000,
   });
   const run = useMutation({
@@ -68,7 +70,7 @@ export function PlannedDataPage() {
   const d = q.data;
   const tvRef = useRef<HTMLDivElement>(null);
   const tv = useTvMode(tvRef);
-  const groupName = group === null ? 'Todos os grupos' : (d?.filters.groups.find((g) => g.id === group)?.name ?? 'Grupo');
+  const groupName = sector ?? (group === null ? (d?.filters.sectors?.length ? 'Todos os setores' : 'Todos os grupos') : (d?.filters.groups.find((g) => g.id === group)?.name ?? 'Grupo'));
   const fmtDay = (v: string) => new Date(`${v}T12:00:00Z`).toLocaleDateString('pt-BR');
   return (
     <div className="space-y-5">
@@ -101,11 +103,19 @@ export function PlannedDataPage() {
               <button type="button" className={pill(view === 'atribuidos')} aria-pressed={view === 'atribuidos'} onClick={() => setView('atribuidos')} title="Chamados atribuídos aos grupos e às pessoas do Comercial">Atribuídos</button>
               <button type="button" className={pill(view === 'requisitados')} aria-pressed={view === 'requisitados'} onClick={() => setView('requisitados')} title="Chamados que pessoas do Comercial abriram (requerentes no GLPI), atendidos por qualquer time">Requisitados</button>
             </div>
+            {d.filters.sectors?.length ? (
+            <div role="group" aria-label="Setor" className="flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-xs font-semibold text-muted">Setor</span>
+              <button type="button" className={pill(sector === null)} aria-pressed={sector === null} onClick={() => { setSector(null); setGroup(null); }}>Geral</button>
+              {d.filters.sectors.map((x) => <button key={x} type="button" className={pill(sector === x)} aria-pressed={sector === x} onClick={() => { setSector(x); setGroup(null); }}>{x}</button>)}
+            </div>
+            ) : (
             <div role="group" aria-label="Grupo" className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-xs font-semibold text-muted">Grupo</span>
               <button type="button" className={pill(group === null)} aria-pressed={group === null} onClick={() => setGroup(null)}>Todos</button>
               {d.filters.groups.map((g) => <button key={g.id} type="button" className={pill(group === g.id)} aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>{g.name}</button>)}
             </div>
+            )}
             <div role="group" aria-label="Período" className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-xs font-semibold text-muted">Período</span>
               {PERIODS.map(([k, l, n]) => <button key={k} type="button" className={pill(period === k)} aria-pressed={period === k} onClick={() => pickPeriod(k, n)}>{l}</button>)}
@@ -182,12 +192,15 @@ export function PlannedDataPage() {
           </div>
 
           {view === 'atribuidos' && <section aria-label="Nível de serviço por grupo" className="card">
-            <div className="p-4 pb-2"><h2 className="text-lg font-bold text-ink">Nível de serviço por grupo</h2><p className="text-sm text-muted">Resolvidos no prazo sobre resolvidos no período. Abaixo da meta fica em destaque.</p></div>
+            <div className="p-4 pb-2"><h2 className="text-lg font-bold text-ink">{d.bySector?.length ? 'Nível de serviço por setor e grupo' : 'Nível de serviço por grupo'}</h2><p className="text-sm text-muted">Resolvidos no prazo sobre resolvidos no período. Abaixo da meta fica em destaque.</p></div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead><tr className="border-b border-line text-xs text-muted"><th className="px-3 py-2 text-left">Grupo</th><th className="px-3 py-2 text-right">Em aberto</th><th className="px-3 py-2 text-right">No prazo</th><th className="px-3 py-2 text-right">A vencer 24 h</th><th className="px-3 py-2 text-right">Atrasados</th><th className="px-3 py-2 text-right">Resolvidos</th><th className="min-w-[200px] px-3 py-2 text-left">Nível de serviço</th></tr></thead>
                 {/* sem linhas por pessoa: a tela pode ficar exposta (modo TV) e não deve expor ninguém */}
-                <tbody>{d.byGroup.map((g) => <SlaRow key={`g${g.groupId}`} name={g.name} l={g} goal={d.sla.goalPct} group />)}</tbody>
+                <tbody>
+                  {!!d.bySector?.length && d.bySector.map((x) => <SlaRow key={`s${x.name}`} name={`Setor ${x.name}`} l={x} goal={d.sla.goalPct} group />)}
+                  {d.byGroup.map((g) => <SlaRow key={`g${g.groupId}`} name={g.name} l={g} goal={d.sla.goalPct} group={!d.bySector?.length} />)}
+                </tbody>
               </table>
             </div>
           </section>}
@@ -327,6 +340,7 @@ function Heat({ heat }: { heat: number[][] }) {
 
 type Cfg = {
   enabled: boolean; rootEntityId: number; managerIds: string[]; groupLeaders: Record<string, string[]>;
+  sectors: { name: string; groupIds: number[]; groupNames: string[] }[];
   settings: { goalPct: number; slaSource: 'universal' | 'glpi'; solveHours: number; ownHours: number; businessHoursOnly: boolean; businessStart: number; businessEnd: number; businessDays: number[]; warnHours: number[]; unassignedMinutes: number; repeatLateHours: number; escalateAfterHours: number; digestHour: number; email: boolean; whatsapp: boolean; mentionReplyHours?: number | null; approvalReplyHours?: number | null };
   groups: { id: number; name: string; members: string[] }[]; people: { id: string; name: string; hasPhone: boolean }[];
   lastSyncAt: string | null; lastError: string | null;
@@ -340,7 +354,7 @@ function ConfigDrawer({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState<Cfg | null>(null);
   useEffect(() => { if (q.data && !f) setF(q.data); }, [q.data, f]);
   const save = useMutation({
-    mutationFn: () => api('/admin/dados-planejados', { method: 'PUT', body: { enabled: f!.enabled, rootEntityId: f!.rootEntityId, managerIds: f!.managerIds, groupLeaders: f!.groupLeaders, settings: f!.settings } }),
+    mutationFn: () => api('/admin/dados-planejados', { method: 'PUT', body: { enabled: f!.enabled, rootEntityId: f!.rootEntityId, managerIds: f!.managerIds, groupLeaders: f!.groupLeaders, settings: f!.settings, sectors: f!.sectors.filter((x) => x.name.trim().length >= 2) } }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ['dados-planejados'] }); toast({ tone: 'success', message: 'Configuração salva' }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: (e as Error).message }),
   });
@@ -398,6 +412,13 @@ function ConfigDrawer({ onClose }: { onClose: () => void }) {
           </fieldset>
 
           <fieldset className="space-y-3 border border-line p-3">
+            <legend className="px-1 text-sm font-bold text-ink">Setores da área comercial</legend>
+            <p className="text-xs text-muted">Cada setor reúne um ou mais grupos do GLPI. O painel mostra o geral e cada setor; os chamados desses grupos entram no monitoramento mesmo sem ninguém ligado a eles no cadastro.</p>
+            {f.sectors.map((sec, i) => <SectorRow key={i} sec={sec} onChange={(v) => setF({ ...f, sectors: f.sectors.map((x, k) => (k === i ? v : x)) })} onRemove={() => setF({ ...f, sectors: f.sectors.filter((_, k) => k !== i) })} />)}
+            <Button size="sm" variant="ghost" onClick={() => setF({ ...f, sectors: [...f.sectors, { name: '', groupIds: [], groupNames: [] }] })}>Adicionar setor</Button>
+          </fieldset>
+
+          <fieldset className="space-y-3 border border-line p-3">
             <legend className="px-1 text-sm font-bold text-ink">Líderes dos grupos</legend>
             {!f.groups.length ? <p className="text-sm text-muted">Nenhum grupo ainda. Em <Link className="font-semibold text-primary hover:underline" to="/settings/users">Usuários</Link>, informe os grupos do GLPI de cada pessoa.</p> : f.groups.map((g) => (
               <div key={g.id}>
@@ -429,4 +450,28 @@ function ConfigDrawer({ onClose }: { onClose: () => void }) {
 function ManagerPicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const lk = useQuery({ queryKey: ['lookups'], queryFn: () => api<{ users: { id: string; name: string }[] }>('/meta/lookups'), staleTime: 600_000 });
   return <div className="flex max-h-48 flex-wrap gap-1.5 overflow-y-auto">{(lk.data?.users ?? []).map((u) => { const on = value.includes(u.id); return <label key={u.id} className={clsx('flex cursor-pointer items-center gap-1.5 border px-2 py-1 text-sm', on ? 'border-primary bg-primary-soft' : 'border-line')}><input type="checkbox" className="h-3.5 w-3.5 accent-primary" checked={on} onChange={() => onChange(on ? value.filter((x) => x !== u.id) : [...value, u.id])} />{u.name}</label>; })}</div>;
+}
+
+/** Um setor: nome e os grupos do GLPI dele (busca no GLPI). */
+function SectorRow({ sec, onChange, onRemove }: { sec: { name: string; groupIds: number[]; groupNames: string[] }; onChange: (v: { name: string; groupIds: number[]; groupNames: string[] }) => void; onRemove: () => void }) {
+  const [term, setTerm] = useState('');
+  const found = useQuery({ queryKey: ['glpi-groups', term], enabled: term.trim().length >= 2, queryFn: () => api<{ items: { id: number; name: string }[] }>(`/admin/glpi/groups${qs({ q: term.trim() })}`) });
+  return (
+    <div className="border border-line p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input aria-label="Nome do setor" className="h-9 w-56" value={sec.name} placeholder="Ex.: Marketing" onChange={(e) => onChange({ ...sec, name: e.target.value })} />
+        <Input aria-label={`Buscar grupo do GLPI para ${sec.name || 'o setor'}`} className="h-9 w-64" value={term} placeholder="Buscar grupo do GLPI…" onChange={(e) => setTerm(e.target.value)} />
+        <button type="button" className="ml-auto text-xs text-muted hover:text-danger" onClick={onRemove}>Remover setor</button>
+      </div>
+      {!!found.data?.items.length && term.trim().length >= 2 && (
+        <ul className="mt-1.5 max-h-40 overflow-y-auto border border-line text-sm">{found.data.items.filter((g) => !sec.groupIds.includes(g.id)).slice(0, 12).map((g) => (
+          <li key={g.id}><button type="button" className="w-full px-2 py-1 text-left hover:bg-surface-2" onClick={() => { onChange({ ...sec, groupIds: [...sec.groupIds, g.id], groupNames: [...sec.groupNames, g.name] }); setTerm(''); }}>{g.name}</button></li>
+        ))}</ul>
+      )}
+      <div className="mt-1.5 flex flex-wrap gap-1.5">{sec.groupIds.length ? sec.groupIds.map((id, k) => (
+        <span key={id} className="inline-flex items-center gap-1 border border-primary/40 bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary">{sec.groupNames[k] ?? `Grupo ${id}`}
+          <button type="button" aria-label={`Tirar ${sec.groupNames[k] ?? id}`} onClick={() => onChange({ ...sec, groupIds: sec.groupIds.filter((_, j) => j !== k), groupNames: sec.groupNames.filter((_, j) => j !== k) })}>×</button></span>
+      )) : <span className="text-xs text-muted">Nenhum grupo: o setor não aparece no painel.</span>}</div>
+    </div>
+  );
 }

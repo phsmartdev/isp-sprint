@@ -158,6 +158,9 @@ describe('Dados Planejados', () => {
     ]));
     expect(d.approvals).toEqual([expect.objectContaining({ glpiId: ids.H, approver: 'Lucas Lima', requester: 'tecnico.noc', isGroup: false })]);
     expect(d.approvals[0].waiting).toMatch(/^há /);
+    // a pessoa citada recebe o aviso da menção (uma vez)
+    const avisos = await ctx.db.select({ userId: s.glpiSlaAlerts.userId, key: s.glpiSlaAlerts.alertKey }).from(s.glpiSlaAlerts).where(eq(s.glpiSlaAlerts.stage, 'mencao'));
+    expect(avisos.some((a) => a.userId === ana.me.user.id && a.key.startsWith(`${ids.H}:mencao:`))).toBe(true);
     // o Lucas responde no H depois da menção à Ana? não conta; a Ana responde: menção respondida
     glpi.tickets.get(ids.H!)!.timeline.push({ type: 'Followup', item: { id: 9006, user: { id: 32, name: 'ana.souza' }, content: '<p>Vi, ok.</p>', date: at('11:30') } });
     glpi.tickets.get(ids.H!)!.date_mod = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(NOW.getTime() + 45 * 60_000));
@@ -198,5 +201,20 @@ describe('Dados Planejados', () => {
     // o J não gera aviso de SLA para o Comercial (não está atribuído a ele)
     const sent = await ctx.db.execute(sql`select count(*)::int as n from glpi_sla_alerts a join glpi_queue_tickets t on t.id = a.ticket_id where t.glpi_id = ${ids.J!}`);
     expect((sent as unknown as { rows: { n: number }[] }).rows?.[0]?.n ?? (sent as unknown as { n: number }[])[0]?.n).toBe(0);
+  });
+
+  it('setores: geral e filtrado por setor no mesmo painel; o grupo do setor entra no monitoramento', async () => {
+    const cfg = ok(await carlos.get('/admin/dados-planejados')).json();
+    expect(cfg.sectors.map((x: { name: string }) => x.name)).toEqual(['Comercial', 'Marketing', 'Sucesso do Cliente', 'Produto']);
+    ok(await carlos.put('/admin/dados-planejados', { enabled: cfg.enabled, rootEntityId: cfg.rootEntityId, managerIds: cfg.managerIds, groupLeaders: cfg.groupLeaders, settings: cfg.settings,
+      sectors: [{ name: 'Comercial', groupIds: [21], groupNames: ['Comercial'] }, { name: 'Produto', groupIds: [11], groupNames: ['NOC'] }, { name: 'Marketing', groupIds: [], groupNames: [] }] }));
+    const all = ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30')).json();
+    expect(all.filters.sectors).toEqual(['Comercial', 'Produto']);
+    expect(all.bySector.map((x: { name: string }) => x.name)).toEqual(['Comercial', 'Produto']);
+    const prod = ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30&sector=Produto')).json();
+    expect(prod.pending.map((p: { glpiId: number }) => p.glpiId)).toContain(ids.H);
+    expect(prod.pending.every((p: { groups: string[] }) => p.groups.some((g) => g !== 'Comercial'))).toBe(true);
+    const com = ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30&sector=Comercial')).json();
+    expect(com.pending.map((p: { glpiId: number }) => p.glpiId)).not.toContain(ids.H);
   });
 });

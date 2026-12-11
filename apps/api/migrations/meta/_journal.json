@@ -1520,6 +1520,20 @@
       "when": 1796944844411,
       "tag": "0216_medicao_recorrentes",
       "breakpoints": true
+    },
+    {
+      "idx": 217,
+      "version": "7",
+      "when": 1797017875009,
+      "tag": "0217_dados_planejados_setores",
+      "breakpoints": true
+    },
+    {
+      "idx": 218,
+      "version": "7",
+      "when": 1797018414934,
+      "tag": "0218_medicao_recorrentes_padrao",
+      "breakpoints": true
     }
   ]
 }
