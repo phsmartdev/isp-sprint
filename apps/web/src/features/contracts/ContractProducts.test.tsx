@@ -21,7 +21,7 @@ it('calcula o empenho pendente pelo valor das NEs e mantém a quantidade mensal 
   client.setQueryData(['commitment-control', 'contract'], {
     today: '2026-12-11',
     canManage: false,
-    lines: [{ id: 'line', description: 'Manutenção do link', monthlyQty4: 30_000, unit: 'UN' }],
+    lines: [{ id: 'line', description: 'Manutenção do link', monthlyQty4: 30_000, unit: 'UN', balance: { toCommit4: 270_000 } }],
     commitments: [
       { id: 'current', number: '2026NE1', fiscalYear: 2026, items: [{ lineId: 'line', qty4: 30_000, adjust4: 0, valueV4: 80_000_000 }] },
       { id: 'expired', number: '2025NE1', fiscalYear: 2025, items: [{ lineId: 'line', qty4: 30_000, adjust4: 0, valueV4: 40_000_000, usedV4: 10_000_000 }] },
@@ -42,6 +42,7 @@ it('calcula o empenho pendente pelo valor das NEs e mantém a quantidade mensal 
   expect(cells[7]?.textContent).toMatch(/63\.201,60/);
   expect(cells[8]?.textContent).toMatch(/8\.000,00/);
   expect(cells[9]?.textContent).toMatch(/54\.201,60/);
+  expect(within(cells[9]!).getByText('27 UN')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Falta empenhar (1)' }));
   expect(within(table).getByText('Manutenção do link')).toBeTruthy();
 });

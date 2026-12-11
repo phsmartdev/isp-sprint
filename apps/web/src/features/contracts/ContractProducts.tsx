@@ -160,7 +160,10 @@ export function ContractProducts({ contractId, items, termMonths, validated, wit
               <td className="num px-3 py-2 text-right font-semibold">{fmtBRL(amounts.valueInTermCents)}</td>
               {hasNe && <>
                 <td className={clsx('num px-3 py-2 text-right', nes.length ? 'font-semibold text-ink' : 'text-muted')}>{nes.length ? <>{fmtBRL(Math.round(v4 / 100))}{q4 > 0 && <span className="block text-2xs font-normal text-muted">{qty(q4)} {l?.unit}</span>}</> : '—'}</td>
-                <td className={clsx('num px-3 py-2 text-right', (pendingCents ?? 0) > 0 ? 'text-[#C2610C]' : 'text-muted')}>{fmtBRL(pendingCents)}</td>
+                <td className={clsx('num px-3 py-2 text-right', (pendingCents ?? 0) > 0 ? 'text-[#C2610C]' : 'text-muted')}>
+                  {fmtBRL(pendingCents)}
+                  {l && l.balance.toCommit4 > 0 && <span className="block text-2xs font-normal text-muted">{qty(l.balance.toCommit4)} {l.unit}</span>}
+                </td>
                 <td className="px-3 py-2 text-xs">{!l ? <span className="text-[#C2610C]">Fora do Controle de Empenhos</span> : nes.length ? nes.map(({ c, q4: nq }) => <span key={c.id} className="block whitespace-nowrap"><b>{c.number}</b> · {c.fiscalYear}{c.carriedToYear ? `→${c.carriedToYear}` : ''} · {qty(nq)}</span>) : <span className="text-muted">—</span>}</td>
               </>}
               {canEdit && <td className="px-1 py-1.5"><button type="button" className="rounded p-1 text-muted hover:bg-surface-2 hover:text-primary" aria-label={`Editar ${it.description}`} title="Editar produto" onClick={() => setEditing(k)}><Pencil className="h-4 w-4" /></button></td>}
