@@ -73,11 +73,27 @@ function requestersOf(t: HlTeam | undefined) {
   return new Set((t ?? []).filter((m) => (m.role === 'requester' || m.role === 1 || m.role === '1') && (m.type ?? m.itemtype ?? '').toLowerCase() === 'user').map((m) => Number(m.id ?? m.items_id)));
 }
 
-/** Usuários citados (@) num texto rico do GLPI: <span data-user-mention="true" data-user-id="N">@Nome</span>. */
-/** Menções com o nome que aparece (@Nome): serve para achar quem está no cadastro só pelos grupos, sem o usuário do GLPI. */
+/** Desfaz as entidades HTML (nomeadas e numéricas). O GLPI guarda o texto rico escapado (&#60;span&#62;, &lt;span&gt;),
+ * às vezes duas vezes (&amp;lt;): repete até estabilizar. */
+export function decodeGlpiHtml(html: string): string {
+  const named: Record<string, string> = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&', nbsp: ' ' };
+  let cur = html;
+  for (let i = 0; i < 3; i++) {
+    const next = cur.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, code: string) => {
+      if (code[0] === '#') { const n = code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : Number(code.slice(1)); return Number.isFinite(n) ? String.fromCodePoint(n) : all; }
+      return named[code.toLowerCase()] ?? all;
+    });
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+/** Usuários citados (@) num texto rico do GLPI: <span data-user-mention="true" data-user-id="N">@Nome</span>, com o
+ * nome que aparece (@Nome): serve para achar quem está no cadastro sem o usuário do GLPI ligado. */
 export function mentionedGlpiUsers(html: string | null | undefined): { id: number; name: string | null }[] {
   if (!html) return [];
-  const src = html.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?34;/g, '"');
+  const src = decodeGlpiHtml(html);
   const out = new Map<number, string | null>();
   for (const m of src.matchAll(/<[^>]*data-user-mention[^>]*>([^<]*)/gi)) {
     const id = m[0].match(/data-user-id\s*=\s*["']?(\d+)/i);
@@ -87,19 +103,26 @@ export function mentionedGlpiUsers(html: string | null | undefined): { id: numbe
 }
 
 export function mentionedGlpiIds(html: string | null | undefined): number[] {
-  if (!html) return [];
-  const out = new Set<number>();
-  // o GLPI guarda o texto com as entidades HTML escapadas (&lt;span ...&gt;) em alguns caminhos: desfaz antes
-  const src = html.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?34;/g, '"');
-  for (const tag of src.match(/<[^>]*data-user-mention[^>]*>/gi) ?? []) {
-    const m = tag.match(/data-user-id\s*=\s*["']?(\d+)/i);
-    if (m) out.add(Number(m[1]));
-  }
-  return [...out];
+  return mentionedGlpiUsers(html).map((m) => m.id);
 }
 
 type People = { byGlpiUser: Map<number, string>; names: Map<string, string>; groups: Map<number, string>; byName?: Map<string, string> };
-const normName = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const normName = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+/** Chave do nome sem depender da ordem: o GLPI pode mostrar "Sobrenome Nome" (formato de nomes da instalação). */
+const nameKey = (v: string) => normName(v).split(' ').filter(Boolean).sort().join(' ');
+/** Acha a pessoa pelo nome da menção: nome igual (em qualquer ordem) ou, se só uma pessoa bater, todas as palavras da
+ * menção dentro do nome do cadastro ("@Ana Souza" → "Ana Paula Souza"). */
+function personByName(name: string, byName: Map<string, string> | undefined): string | undefined {
+  if (!byName || !name) return undefined;
+  const k = nameKey(name);
+  if (!k) return undefined;
+  const exact = byName.get(k);
+  if (exact) return exact;
+  const words = k.split(' ');
+  const hits = new Set<string>();
+  for (const [key, id] of byName) { const ks = new Set(key.split(' ')); if (words.every((w) => ks.has(w))) hits.add(id); }
+  return hits.size === 1 ? [...hits][0] : undefined;
+}
 /**
  * Fatos da linha do tempo para o Comercial: 1º atendimento (primeira mensagem de uma pessoa ligada, que não seja
  * requerente), menções às pessoas ligadas (a mais recente de cada uma, e se ela respondeu depois) e pedidos de
@@ -132,17 +155,19 @@ export function timelineFacts(t: { content?: string | null; openedAt: Date; requ
   const first = msgs.find((m) => m.author != null && p.byGlpiUser.has(m.author) && !requesters.has(m.author));
   // menções: a descrição (do requerente, na abertura) e cada mensagem; fica a mais recente de cada pessoa
   const byUser = new Map<string, Mention>();
+  const unmatched = new Map<number, string | null>();
   const sources = [{ author: null as number | null, authorName: t.requesterName ?? null, at: t.openedAt as Date | null, content: t.content ?? '' }, ...msgs];
   for (const m of sources) for (const { id: g, name } of mentionedGlpiUsers(m.content)) {
     // pessoa ligada pelo usuário do GLPI; sem ele (só pelos grupos), pelo nome que aparece na menção
-    const userId = p.byGlpiUser.get(g) ?? (name ? p.byName?.get(normName(name)) : undefined);
-    if (!userId || m.author === g) continue;
+    const userId = p.byGlpiUser.get(g) ?? (name ? personByName(name, p.byName) : undefined);
+    if (!userId) { unmatched.set(g, name); continue; }
+    if (m.author === g) continue;
     const answered = msgs.find((x) => x.author === g && m.at && x.at && x.at.getTime() > m.at.getTime());
     byUser.set(userId, { userId, name: p.names.get(userId) ?? 'Pessoa', by: m.authorName, at: m.at?.toISOString() ?? null, answeredAt: answered?.at?.toISOString() ?? null });
   }
   return {
     firstResponseAt: first?.at ?? null, firstResponseBy: first ? p.names.get(p.byGlpiUser.get(first.author!)!) ?? first.authorName : null,
-    mentions: [...byUser.values()], approvals,
+    mentions: [...byUser.values()], approvals, unmatched: [...unmatched].map(([id, name]) => ({ id, name })),
   };
 }
 
@@ -157,7 +182,7 @@ export async function syncGlpiQueue(db: DbOrTx, tenantId: string, now = new Date
   const cfg = await glpiConfig(db, tenantId);
   const [tn] = await db.select({ tz: s.tenants.timezone }).from(s.tenants).where(eq(s.tenants.id, tenantId)).limit(1);
   const tz = tn?.tz ?? 'America/Sao_Paulo';
-  const { people, groups, userIds } = await glpiPeople(db, tenantId);
+  const { people, all, groups, userIds } = await glpiPeople(db, tenantId);
   if (!people.length) return { read: 0, stored: 0, note: 'Ninguém ligado ao GLPI no cadastro de usuários.' };
   const byGlpiUser = new Map(people.filter((p) => p.glpiUserId).map((p) => [p.glpiUserId!, p.id]));
   // margem de 10 min sobre a última leitura; na primeira (ou numa releitura completa), os últimos 45 dias
@@ -175,7 +200,10 @@ export async function syncGlpiQueue(db: DbOrTx, tenantId: string, now = new Date
   const scopes = [{ entityId: st.rootEntityId, recursive: true }, ...entities.map((e) => ({ entityId: e.id, recursive: false }))];
   const seen = new Set<number>();
   let timelineReads = 0;
-  const ppl: People = { byGlpiUser, names: new Map(people.map((p) => [p.id, p.name])), groups, byName: new Map(people.filter((p) => !p.glpiUserId).map((p) => [normName(p.name), p.id])) };
+  // pelo nome: qualquer pessoa ativa sem usuário do GLPI ligado (também quem não está em grupo nenhum)
+  const ppl: People = { byGlpiUser, names: new Map(all.map((p) => [p.id, p.name])), groups, byName: new Map(all.filter((p) => !p.glpiUserId).map((p) => [nameKey(p.name), p.id])) };
+  let mentionsFound = 0;
+  const unlinked = new Map<number, string | null>();
   const seenEntities = new Map<string, number>();
   for (const scope of scopes) for (let page = 0, start = 0; page < 30; page++, start += limit) {
     let list: HlTicket[];
@@ -210,6 +238,7 @@ export async function syncGlpiQueue(db: DbOrTx, tenantId: string, now = new Date
           const tl = await glpiCall<HlTimeline>(cfg, 'GET', `/Assistance/Ticket/${t.id}/Timeline`, { entityId: refId(t.entity) ?? st.rootEntityId });
           facts = timelineFacts({ content: t.content, openedAt, requesterName: refName(t.user_recipient) }, Array.isArray(tl) ? tl : [], reqGlpi, ppl, tz);
         } catch { /* sem a linha do tempo: mantém o que já estava gravado */ }
+        if (facts) { mentionsFound += facts.mentions.length; for (const u of facts.unmatched) unlinked.set(u.id, u.name); }
       }
       const watched = !!facts && (facts.mentions.length > 0 || facts.approvals.length > 0);
       if (!assigned && !watched && !requesterUserIds.length && !existing) continue;
@@ -237,7 +266,7 @@ export async function syncGlpiQueue(db: DbOrTx, tenantId: string, now = new Date
     if (items.length < limit) break;
   }
   await db.update(s.glpiSlaSettings).set({ lastSyncAt: now, lastError: null }).where(eq(s.glpiSlaSettings.tenantId, tenantId));
-  return { read, stored, entitiesRead: scopes.length, entities: [...seenEntities].map(([name, count]) => ({ name, count })) };
+  return { read, stored, entitiesRead: scopes.length, entities: [...seenEntities].map(([name, count]) => ({ name, count })), mentionsFound, unlinkedMentions: [...unlinked].slice(0, 20).map(([id, name]) => ({ id, name })) };
 }
 
 // ------------------------------------------------------------------ avisos
