@@ -7,14 +7,14 @@ import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { AlertTriangle, CalendarClock, CheckCircle2, Download, FileSpreadsheet, Info, Pencil, Plus, Receipt, RotateCcw, Send, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, CalendarClock, CheckCircle2, ClipboardPaste, Download, FileSpreadsheet, Info, Pencil, Plus, Receipt, RotateCcw, Send, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { cents, commitmentAmountCents, contractItemAmounts, fromQ4 as fromQ4n, q4, value4, LINE_CLASSES, LINE_CLASS_LABELS, MEASUREMENT_KINDS, MEASUREMENT_KIND_LABELS, REVISION_REASONS, REVISION_REASON_LABELS, fillSheetPrices, parseCommitmentSheet, type LineClass, type MeasurementKind, type SheetMeasurement, type SheetRow } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtBRL, fmtDate } from '../../lib/format';
 import { Button, Chip, EmptyState, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { ConfirmDialog, Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { MonthlyReportModal, NeOriginal } from './MonthlyReport';
-import { downloadNeRelationTemplate, readNeRelation, relRowsFromDraft, RelationImportModal, type RelRow } from './NeRelationImport';
+import { downloadNeRelationTemplate, readNeRelation, readNeRelationText, relRowsFromDraft, RelationImportModal, type RelRow } from './NeRelationImport';
 import { DraftBanner, draftFromUrl, useImportDrafts, useResolveDraft, type Draft as ImportDraft } from './ImportDrafts';
 import { errMsg } from './shared';
 import { commitmentControlQuery, commitmentIssuePrice4, downloadCsv, executedCommitmentValue, leftToCommit, money, monthLabel, normDesc, parseNum, pctOf, price, qty, suggestMonthlyQty, useRefresh, validUntil, type CItem, type Commitment, type Data, type Line, type Measurement } from './commitmentShared';
@@ -31,6 +31,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
   const [report, setReport] = useState(false);
   const [line, setLine] = useState<Line | null>(null);
   const [relation, setRelation] = useState<RelRow[] | null>(null);
+  const [pasting, setPasting] = useState(false);
   // relação de NE preparada pela IA (MCP): mesma conferência da planilha
   const drafts = useImportDrafts(contractId, !!q.data?.canManage);
   const neDrafts = (drafts.data?.drafts ?? []).filter((x) => x.target === 'notas_empenho');
@@ -61,6 +62,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
               {!empty && <Button size="sm" icon={<Receipt className="h-4 w-4" />} onClick={() => setModal('empenho')}>Registrar empenho</Button>}
               {!empty && <Button size="sm" icon={<Download className="h-4 w-4" />} title="Relação de itens por NE (nº do empenho, código, item do órgão e da ARP, especificação, und, valor, qtd e saldo)" onClick={() => downloadNeRelationTemplate(d)}>Modelo de NE</Button>}
               {!empty && <Button size="sm" icon={<Upload className="h-4 w-4" />} title="Lê a relação de itens por NE (.xlsx ou .csv): casa com os itens do contrato, mostra o que ficou fora e lança as NEs" onClick={() => neFile.current?.click()}>Importar NEs</Button>}
+              {!empty && <Button size="sm" icon={<ClipboardPaste className="h-4 w-4" />} title="Cole a relação de itens por NE copiada da planilha (Ctrl+C / Ctrl+V)" onClick={() => setPasting(true)}>Colar NEs</Button>}
               <input ref={neFile} type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" aria-label="Arquivo do modelo de NE" onChange={async (e) => {
                 const f = e.target.files?.[0]; e.target.value = '';
                 if (!f) return;
@@ -143,6 +145,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
       {modal === 'import' && <ImportModal contractId={contractId} onClose={() => setModal(null)} />}
       {modal === 'itens' && <LinesModal contractId={contractId} onClose={() => setModal(null)} />}
       {modal === 'empenho' && <CommitmentModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
+      {pasting && <PasteNeModal onClose={() => setPasting(false)} onRows={(rows) => { setPasting(false); setRelation(rows); }} />}
       {relation && <RelationImportModal d={d} contractId={contractId} rows={relation} onClose={() => { setRelation(null); setDraft(null); }} onDone={(r) => { if (draft) resolveDraft.mutate({ id: draft.id, status: 'confirmado', result: r }); }} />}
       {modal === 'medicao' && <MeasurementModal d={d} contractId={contractId} onClose={() => setModal(null)} />}
       {report && <MonthlyReportModal contractId={contractId} today={d.today} onClose={() => setReport(false)} />}
@@ -261,23 +264,55 @@ function BulkDeleteModal({ d, contractId, blocked, onClose }: { d: Data; contrac
   const toast = useToast();
   const refresh = useRefresh(contractId);
   const imported = (c: Commitment) => (c.notes ?? '').startsWith('Importada da relação de itens');
+  // forçar: exclui também NE com consumo atestado/faturado (para relançar os empenhos do ano); a medição fica, sem empenho
+  const [force, setForce] = useState(false);
+  const can = (c: Commitment) => force || !blocked(c);
   const [sel, setSel] = useState<Set<string>>(() => new Set(d.commitments.filter((c) => imported(c) && !blocked(c)).map((c) => c.id)));
-  const m = useMutation({ mutationFn: () => api<{ deleted: number }>(`/contracts/${contractId}/commitment-control/commitments/bulk-delete`, { method: 'POST', body: { ids: [...sel] } }), onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.deleted} NE(s) excluída(s)` }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
+  const m = useMutation({ mutationFn: () => api<{ deleted: number }>(`/contracts/${contractId}/commitment-control/commitments/bulk-delete`, { method: 'POST', body: { ids: [...sel].filter((id) => { const c = d.commitments.find((x) => x.id === id); return c && can(c); }), force } }), onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.deleted} NE(s) excluída(s)` }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const toggle = (id: string) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const n = [...sel].filter((id) => { const c = d.commitments.find((x) => x.id === id); return c && can(c); }).length;
+  const allIds = d.commitments.filter(can).map((c) => c.id);
   return (
-    <Modal open onClose={onClose} title="Excluir várias NEs" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="danger" disabled={!sel.size} loading={m.isPending} onClick={() => m.mutate()}>Excluir {sel.size} NE(s)</Button></>}>
-      <p className="mb-2 text-sm text-muted">Já vêm marcadas as NEs importadas da relação de itens. O consumo anterior registrado na importação sai junto; NE com consumo atestado ou faturado de verdade não pode ser excluída.</p>
+    <Modal open onClose={onClose} title="Excluir várias NEs" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="danger" disabled={!n} loading={m.isPending} onClick={() => m.mutate()}>Excluir {n} NE(s)</Button></>}>
+      <p className="mb-2 text-sm text-muted">Já vêm marcadas as NEs importadas da relação de itens. O consumo anterior registrado na importação sai junto.</p>
+      <label className="mb-2 flex items-start gap-2 rounded-sm border border-[#C2610C]/40 bg-[#C2610C]/5 p-2 text-sm">
+        <input type="checkbox" className="mt-0.5" checked={force} onChange={(e) => setForce(e.target.checked)} />
+        <span><b>Excluir mesmo com consumo</b> (para relançar os empenhos do ano). As medições atestadas ou faturadas continuam; o que elas baixavam destas NEs fica sem empenho até você lançar as NEs de novo.</span>
+      </label>
+      <div className="mb-1 flex gap-3 text-xs">
+        <button type="button" className="text-primary underline" onClick={() => setSel(new Set(allIds))}>Marcar todas</button>
+        <button type="button" className="text-primary underline" onClick={() => setSel(new Set())}>Desmarcar</button>
+      </div>
       <ul className="max-h-[50vh] divide-y divide-line overflow-auto border border-line">{d.commitments.map((c) => {
         const why = blocked(c);
+        const off = !can(c);
         return (
-          <li key={c.id} className={clsx('flex items-center gap-2 px-3 py-2 text-sm', why && 'text-muted')}>
-            <input type="checkbox" aria-label={`Excluir ${c.number}`} disabled={!!why} checked={sel.has(c.id)} onChange={() => toggle(c.id)} />
+          <li key={c.id} className={clsx('flex flex-wrap items-center gap-2 px-3 py-2 text-sm', off && 'text-muted')}>
+            <input type="checkbox" aria-label={`Excluir ${c.number}`} disabled={off} checked={sel.has(c.id) && !off} onChange={() => toggle(c.id)} />
             <b className="text-ink">{c.number}</b><span className="text-xs text-muted">{c.fiscalYear} · {c.items.length} item(ns){imported(c) ? ' · importada' : ''}</span>
             <span className="num ml-auto">{money(c.valueV4)}</span>
-            {why && <span className="w-full pl-6 text-2xs">{why}</span>}
+            {why && <span className={clsx('w-full pl-6 text-2xs', force && 'text-[#C2610C]')}>{force ? 'Tem consumo: a medição fica sem empenho.' : why}</span>}
           </li>
         );
       })}</ul>
+    </Modal>
+  );
+}
+
+/** Colar a relação de itens por NE copiada da planilha (Ctrl+C na planilha, Ctrl+V aqui), com o cabeçalho. */
+function PasteNeModal({ onClose, onRows }: { onClose: () => void; onRows: (rows: RelRow[]) => void }) {
+  const [text, setText] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const read = (t: string) => {
+    try { const rows = readNeRelationText(t); setErr(null); onRows(rows); }
+    catch (e) { setErr(e instanceof Error ? e.message : 'Não consegui ler a tabela.'); }
+  };
+  return (
+    <Modal open onClose={onClose} title="Colar NEs da planilha" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!text.trim()} onClick={() => read(text)}>Ler tabela</Button></>}>
+      <p className="mb-2 text-sm text-muted">Na planilha, selecione a tabela <b>com o cabeçalho</b> (Nº do empenho, Item do empenho, Código do item do empenho, Item, Especificação, Unidade, Qtde, Valor unitário, Saldo…) e copie (Ctrl+C). Cole aqui (Ctrl+V). Cada NE é separada pelo número, com o exercício tirado do número (2026NE…), os itens, a quantidade, o valor e o saldo; depois você confere antes de gravar.</p>
+      <textarea aria-label="Tabela copiada da planilha" className="h-64 w-full rounded-sm border border-line bg-surface p-2 font-mono text-xs" placeholder="Cole aqui (Ctrl+V)" value={text}
+        onChange={(e) => setText(e.target.value)} onPaste={(e) => { const t = e.clipboardData.getData('text'); if (t) { e.preventDefault(); setText(t); read(t); } }} />
+      {err && <div className="mt-2"><Notice tone="warning">{err}</Notice></div>}
     </Modal>
   );
 }
@@ -442,7 +477,7 @@ function Commitments({ d, contractId }: { d: Data; contractId: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm text-muted">{leftover.length ? <span className="text-[#C2610C]">{leftover.length} NE(s) com saldo na virada ({money(leftover.reduce((a, c) => a + c.balanceV4, 0))}): anule o saldo ou siga com ele no ano seguinte, em cada nota.</span> : 'Empenho vale no seu exercício; na virada, o saldo que sobrar é anulado ou segue no ano seguinte.'}</p>
           <span className="flex flex-wrap gap-2">
-            {d.commitments.length > 1 && <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={() => setBulk(true)}>Excluir várias NEs</Button>}
+            <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={() => setBulk(true)}>Excluir NEs</Button>
             <Button size="sm" icon={<CalendarClock className="h-4 w-4" />} onClick={() => setRollover(true)}>Virada de exercício</Button>
           </span>
         </div>

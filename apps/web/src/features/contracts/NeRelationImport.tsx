@@ -34,22 +34,44 @@ export const num = (v: unknown) => {
   return parseNum(/^-?\d{1,3}(\.\d{3})+$/.test(t) ? t.replace(/\./g, '') : t);
 };
 
+/** Divide texto de planilha (TSV do Ctrl+C, ou CSV com ; ou ,), respeitando aspas (célula com quebra de linha). */
+export function splitTable(text: string, sep?: string): string[][] {
+  const t = text.replace(/^\uFEFF/, '');
+  const first = t.split(/\r?\n/)[0] ?? '';
+  const d = sep ?? (t.includes('\t') ? '\t' : first.includes(';') ? ';' : ',');
+  const rows: string[][] = [];
+  let row: string[] = [], cur = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i]!;
+    if (q) { if (ch === '"' && t[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; continue; }
+    if (ch === '"' && cur === '') q = true;
+    else if (ch === d) { row.push(cur); cur = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; row.push(cur); cur = ''; if (row.some((c) => c.trim())) rows.push(row); row = []; }
+    else cur += ch;
+  }
+  row.push(cur); if (row.some((c) => c.trim())) rows.push(row);
+  return rows;
+}
+
 /** Lê .xlsx ou .csv (; ou ,): acha o cabeçalho pela especificação e pelo nº do empenho, mesmo com uma linha de grupos acima. */
 export async function readNeRelation(f: File): Promise<RelRow[]> {
-  let rows: unknown[][];
-  if (/\.xlsx$/i.test(f.name)) { const { default: readXlsxFile } = await import('read-excel-file'); rows = (await readXlsxFile(f)) as unknown[][]; }
-  else {
-    const text = (await f.text()).replace(/^﻿/, '');
-    const sep = (text.split(/\r?\n/)[0] ?? '').includes(';') ? ';' : ',';
-    rows = text.split(/\r?\n/).filter((x) => x.trim()).map((line) => { const out: string[] = []; let cur = '', q = false; for (let i = 0; i < line.length; i++) { const ch = line[i]!; if (q) { if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (ch === '"') q = false; else cur += ch; } else if (ch === '"') q = true; else if (ch === sep) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out; });
-  }
+  if (/\.xlsx$/i.test(f.name)) { const { default: readXlsxFile } = await import('read-excel-file'); return parseNeRelation((await readXlsxFile(f)) as unknown[][]); }
+  return parseNeRelation(splitTable(await f.text()));
+}
+
+/** Tabela copiada da planilha (Ctrl+C / Ctrl+V): o mesmo formato do arquivo, com o cabeçalho junto. */
+export function readNeRelationText(text: string): RelRow[] {
+  return parseNeRelation(splitTable(text));
+}
+
+export function parseNeRelation(rows: unknown[][]): RelRow[] {
   const isNe = (h: string) => h.startsWith('n') && (h.includes('empenho') || /\bne\b/.test(h));
   const hi = rows.findIndex((r) => r.some((c) => norm(c).startsWith('especificac')) && r.some((c) => isNe(norm(c))));
   if (hi < 0) throw new Error('Não achei o cabeçalho da relação de itens (colunas "Nº do empenho" e "Especificação"). Use o botão Modelo de NE.');
   const head = rows[hi]!.map(norm);
   const find = (p: (h: string) => boolean, from = 0) => head.findIndex((h, i) => i >= from && p(h));
   const c = {
-    ne: find(isNe), code: find((h) => h.startsWith('codigo')), item: find((h) => h.includes('seed') || h.includes('orgao') || h === 'item'), arp: find((h) => h.includes('arp')),
+    ne: find(isNe), code: find((h) => h.startsWith('codigo')), item: find((h) => h.includes('seed') || h.includes('orgao') || h === 'item' || h === 'item do contrato'), arp: find((h) => h.includes('arp')),
     spec: find((h) => h.startsWith('especificac')), unit: find((h) => h === 'und' || h === 'un' || h.startsWith('unidade')), price: find((h) => h.startsWith('valor unit') || h.includes('unitario')),
     qty: find((h) => h === 'qtd' || h.startsWith('qtde') || h === 'quantidade'), saldo: find((h) => h.startsWith('saldo') && !h.includes('total')),
     date: find((h) => h.startsWith('data')), source: find((h) => h.startsWith('fonte')), budget: find((h) => h.startsWith('dotac')), notes: find((h) => h.startsWith('observ')),
@@ -71,7 +93,7 @@ export async function readNeRelation(f: File): Promise<RelRow[]> {
     const saldo = c.saldo >= 0 && String(cell(r, c.saldo) ?? '').trim() !== '' ? num(cell(r, c.saldo)) : null;
     out.push({ row: hi + n + 2, ne, code: txt(r, c.code).replace(/\s*-\s*/g, '-'), item: txt(r, c.item), arp: txt(r, c.arp), spec: txt(r, c.spec), unit: txt(r, c.unit) || 'UN', price: num(cell(r, c.price)), qty: q, saldo: saldo != null && saldo >= 0 ? Math.min(saldo, q) : null, issuedOn: toIso(cell(r, c.date)), source: txt(r, c.source), budget: txt(r, c.budget), notes: txt(r, c.notes) });
   }
-  if (!out.length) throw new Error('Nenhuma linha com número de empenho e quantidade no arquivo.');
+  if (!out.length) throw new Error('Nenhuma linha com número de empenho e quantidade na tabela.');
   return out;
 }
 

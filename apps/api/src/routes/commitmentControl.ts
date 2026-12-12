@@ -217,7 +217,7 @@ const DraftNe = z.object({
 const IMPORT_CONSUMPTION_NOTE = 'Quantidade empenhada menos o saldo informado na relação de itens importada.';
 
 /** Exclui uma NE (ver a rota DELETE): recusa consumo atestado/faturado, menos o "consumo anterior" da importação. */
-async function deleteCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; commitmentAllocation: string }, cid: string, req: Parameters<typeof audit>[1]) {
+async function deleteCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; commitmentAllocation: string }, cid: string, req: Parameters<typeof audit>[1], force = false) {
   const [ne] = await tx.select().from(s.contractCommitments).where(and(eq(s.contractCommitments.id, cid), eq(s.contractCommitments.contractId, c.id))).limit(1);
   if (!ne) throw notFound('Empenho não encontrado.');
   const d = await controlData(tx, c.id);
@@ -235,10 +235,16 @@ async function deleteCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; 
     const [left] = await tx.select({ id: s.contractMeasurementItems.id }).from(s.contractMeasurementItems).where(eq(s.contractMeasurementItems.measurementId, m.id)).limit(1);
     if (!left) await tx.delete(s.contractMeasurements).where(eq(s.contractMeasurements.id, m.id));
   }
-  const touched = all.filter((m) => !imported.includes(m));
+  const touched0 = all.filter((m) => !imported.includes(m));
   // consumo já atestado ou faturado pelo órgão não perde a nota; medição em aberto (inclusive de venda ganha) é refeita sem ela
-  const closed = touched.filter((m) => !m.superseded && (m.status === 'atestada' || m.status === 'faturada'));
-  if (closed.length) throw unprocessable(`A NE ${ne.number} tem consumo em medição ${closed[0]!.status === 'faturada' ? 'faturada' : 'atestada'} (${closed.map((m) => m.title || m.competence).join(', ')}) e não pode ser excluída. Use a anulação.`);
+  const closed = touched0.filter((m) => !m.superseded && (m.status === 'atestada' || m.status === 'faturada'));
+  const touched = force ? touched0.filter((m) => !closed.includes(m)) : touched0;
+  if (closed.length && !force) throw unprocessable(`A NE ${ne.number} tem consumo em medição ${closed[0]!.status === 'faturada' ? 'faturada' : 'atestada'} (${closed.map((m) => m.title || m.competence).join(', ')}) e não pode ser excluída. Use a anulação ou marque "excluir mesmo com consumo".`);
+  // exclusão forçada (relançar os empenhos do ano): a medição atestada/faturada continua; o que ela baixava desta NE fica sem empenho
+  for (const m of closed) for (const x of d.raw.mItems.filter((y) => y.measurementId === m.id)) {
+    const mine = x.allocations.filter((a) => ids.has(a.commitmentItemId)).reduce((t, a) => t + a.qty4, 0);
+    if (mine) await tx.update(s.contractMeasurementItems).set({ allocations: x.allocations.filter((a) => !ids.has(a.commitmentItemId)), uncovered4: x.uncovered4 + mine }).where(eq(s.contractMeasurementItems.id, x.id));
+  }
   const opps = ids.size ? await tx.select({ code: s.opportunities.code }).from(s.contractOpportunityLines).innerJoin(s.opportunities, eq(s.opportunities.id, s.contractOpportunityLines.opportunityId)).where(inArray(s.contractOpportunityLines.commitmentItemId, [...ids])) : [];
   // oportunidades que escolheram esta NE passam a baixar pela regra do contrato
   if (ids.size) await tx.update(s.contractOpportunityLines).set({ commitmentItemId: null, updatedAt: new Date() }).where(inArray(s.contractOpportunityLines.commitmentItemId, [...ids]));
@@ -994,19 +1000,19 @@ export const commitmentControlRoutes = [
   }),
   defineRoute({
     method: 'DELETE', url: '/contracts/:id/commitment-control/commitments/:cid', summary: 'Exclui uma NE: oportunidades que a usavam passam à regra do contrato e medições em aberto são refeitas; recusa se houver consumo atestado ou faturado (o consumo anterior de uma importação sai junto)', tag: 'Contratos', module: 'contratos',
-    params: z.object({ id: z.string().uuid(), cid: z.string().uuid() }),
-    handler: async ({ auth, params, req, app }) => app.db.transaction(async (tx) => {
+    params: z.object({ id: z.string().uuid(), cid: z.string().uuid() }), query: z.object({ force: z.enum(['0', '1']).optional() }),
+    handler: async ({ auth, params, query, req, app }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
-      await deleteCommitment(tx, auth, c, params.cid, req);
+      await deleteCommitment(tx, auth, c, params.cid, req, query.force === '1');
       return { ok: true };
     }),
   }),
   defineRoute({
-    method: 'POST', url: '/contracts/:id/commitment-control/commitments/bulk-delete', summary: 'Exclui várias NEs de uma vez (ex.: desfazer uma importação); tudo ou nada', tag: 'Contratos', module: 'contratos', params: IdParams,
-    body: z.object({ ids: z.array(z.string().uuid()).min(1).max(100) }),
+    method: 'POST', url: '/contracts/:id/commitment-control/commitments/bulk-delete', summary: 'Exclui várias NEs de uma vez (ex.: desfazer uma importação); tudo ou nada. Com force, exclui mesmo com consumo atestado/faturado: a medição fica, sem empenho', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.object({ ids: z.array(z.string().uuid()).min(1).max(200), force: z.boolean().default(false) }),
     handler: async ({ auth, params, body, req, app }) => app.db.transaction(async (tx) => {
       const c = await manageable(tx, auth, params.id);
-      for (const id of body.ids) await deleteCommitment(tx, auth, c, id, req);
+      for (const id of body.ids) await deleteCommitment(tx, auth, c, id, req, body.force);
       return { deleted: body.ids.length };
     }),
   }),

@@ -121,4 +121,16 @@ describe('Controle de Empenhos', () => {
     expect(com.report.totals.monthCents - base.report.totals.monthCents).toBe(20_000);
     void rec;
   });
+  it('exclui NE com consumo faturado só quando forçado: a medição fica, sem empenho', async () => {
+    let g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    const ne = g.commitments.find((c: { number: string }) => c.number === `${year}NE009999`);
+    ok(await carlos.del(`/contracts/${cid}/commitment-control/commitments/${ne.id}`), 422);
+    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments/bulk-delete`, { ids: [ne.id], force: true }));
+    g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    expect(g.commitments.some((c: { number: string }) => c.number === `${year}NE009999`)).toBe(false);
+    const its = g.measurements.flatMap((m: { status: string; items: { lineId: string; uncovered4: number; allocations: unknown[] }[] }) => m.items.filter((i) => i.lineId === L['99']));
+    expect(its.length).toBeGreaterThan(0);
+    for (const i of its) expect(i.allocations).toEqual([]);
+    expect(its.some((i: { uncovered4: number }) => i.uncovered4 > 0)).toBe(true);
+  });
 });
