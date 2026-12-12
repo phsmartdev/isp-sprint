@@ -105,4 +105,20 @@ describe('Controle de Empenhos', () => {
     expect(g.rows).toEqual([expect.objectContaining({ itemNumber: '50', qty4: 10_000, valueCents: 150_000, capex: false })]);
     expect(com.report.totals.monthCents - sem.report.totals.monthCents).toBe(150_000);
   });
+  it('relatório de empenho: consumo das vendas do mês (com e sem medição) mais a mensalidade, mesmo sem franquia informada', async () => {
+    // recorrente sem franquia: 24 no contrato de 12 meses = 2 por mês
+    const rec = ok(await carlos.post(`/contracts/${cid}/lines`, { items: [{ itemNumber: '51', description: 'Manutenção proativa', unit: 'UN', classification: 'recorrente', qty: 24, price: 300 }] }), 201).json();
+    const base = ok(await carlos.get(`/contracts/${cid}/commitment-control/monthly-report?competence=${comp}&recurring=1`)).json();
+    const r51 = base.report.groups.find((x: { number: string }) => x.number === 'SERVIÇOS RECORRENTES').rows.find((r: { itemNumber: string }) => r.itemNumber === '51');
+    expect(r51).toMatchObject({ qty4: 20_000, valueCents: 60_000 });
+    // venda ganha no mês cujos itens ficaram reservados (sem medição): entra no relatório
+    const [o] = (await ctx.db.execute(sql`select id, code from opportunities where contact_id = ${contactId} and stage = 'ganha' and deleted_at is null order by created_at desc limit 1`)).rows as { id: string; code: number }[];
+    await ctx.db.execute(sql`update opportunities set won_at = now() where id = ${o!.id}`);
+    await ctx.db.execute(sql`insert into contract_opportunity_lines (tenant_id, contract_id, opportunity_id, line_id, qty4, status) select tenant_id, ${cid}, ${o!.id}, ${L['99']}, 20000, 'reservada' from contracts where id = ${cid} on conflict (opportunity_id, line_id) do update set status = 'reservada', measurement_id = null, qty4 = 20000`);
+    const com = ok(await carlos.get(`/contracts/${cid}/commitment-control/monthly-report?competence=${comp}&recurring=1`)).json();
+    const g = com.report.groups.find((x: { number: string }) => x.number === 'VENDAS GANHAS SEM MEDIÇÃO');
+    expect(g.rows).toEqual([expect.objectContaining({ itemNumber: '99', qty4: 20_000, valueCents: 20_000, code: `OP-${o!.code}` })]);
+    expect(com.report.totals.monthCents - base.report.totals.monthCents).toBe(20_000);
+    void rec;
+  });
 });

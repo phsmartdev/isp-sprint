@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, CONTRACT_ITEM_KINDS, contractItemAmounts, contractValuesFromItems, coversYear, lineContractedCents, itemKindOf, LINE_CLASSES, itemsTotals, commitmentItemBalances, commitmentAmountCents, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
+import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, CONTRACT_ITEM_KINDS, contractItemAmounts, contractValuesFromItems, coversYear, lineContractedCents, recurringMonthlyQty4, itemKindOf, LINE_CLASSES, itemsTotals, commitmentItemBalances, commitmentAmountCents, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -167,11 +167,17 @@ async function deleteLines(tx: DbOrTx, auth: AuthContext, c: { id: string }, ids
 async function reportOf(db: DbOrTx, auth: AuthContext, contractId: string, competence: string, all: boolean, withRecurring = false) {
   const c = await loadContract(db, auth, contractId);
   const d = await controlData(db, c.id);
-  const [v] = await db.select({ number: s.contractVersions.number, object: s.contractVersions.object, startAt: s.contractVersions.startAt, endAt: s.contractVersions.endAt }).from(s.contractVersions).where(and(eq(s.contractVersions.contractId, c.id), eq(s.contractVersions.version, c.currentVersion))).limit(1);
-  // mensalidades: itens recorrentes com franquia, se o contrato estava vigente na competência (mensal não é lançado em oportunidade de medição)
+  const [v] = await db.select({ number: s.contractVersions.number, object: s.contractVersions.object, startAt: s.contractVersions.startAt, endAt: s.contractVersions.endAt, termMonths: s.contractVersions.termMonths }).from(s.contractVersions).where(and(eq(s.contractVersions.contractId, c.id), eq(s.contractVersions.version, c.currentVersion))).limit(1);
+  // mensalidades: itens recorrentes pela franquia (sem ela, contratado ÷ meses), se o contrato estava vigente na competência
   const live = (!v?.startAt || v.startAt.slice(0, 7) <= competence) && (!v?.endAt || v.endAt.slice(0, 7) >= competence);
-  const recurring = withRecurring && live ? d.raw.lines.filter((l) => l.classification === 'recorrente' && (l.monthlyQty4 ?? 0) > 0).map((l) => ({ lineId: l.id, qty4: l.monthlyQty4!, price4: linePriceAt(d, l.id, competence) })) : [];
-  const report = monthlyCommitmentReport(d, competence, { allItems: all, recurring });
+  const recurring = withRecurring && live ? d.raw.lines.map((l) => ({ l, m: recurringMonthlyQty4(l, v?.termMonths) })).filter((x) => x.m > 0).map(({ l, m }) => ({ lineId: l.id, qty4: m, price4: linePriceAt(d, l.id, competence) })) : [];
+  // vendas ganhas na competência com itens ainda reservados (sem medição): entram como consumo do mês
+  const pend = await db.execute<{ line_id: string; qty4: string; code: number }>(sql`
+    select ol.line_id, ol.qty4, o.code from contract_opportunity_lines ol join opportunities o on o.id = ol.opportunity_id join tenants t on t.id = o.tenant_id
+    where ol.contract_id = ${c.id} and ol.status = 'reservada' and ol.measurement_id is null and o.stage = 'ganha' and o.deleted_at is null
+      and to_char(o.won_at at time zone t.timezone, 'YYYY-MM') = ${competence}`);
+  const unmeasured = pend.rows.map((r) => ({ lineId: r.line_id, qty4: Number(r.qty4), price4: linePriceAt(d, r.line_id, competence), label: `OP-${r.code}` }));
+  const report = monthlyCommitmentReport(d, competence, { allItems: all, recurring, unmeasured });
   const [ct] = await db.select({ name: s.contacts.name }).from(s.contacts).where(eq(s.contacts.id, c.contactId)).limit(1);
   const ids = report.groups.map((g) => g.commitmentId).filter((x): x is string => !!x);
   const nes = ids.length ? await db.select({ id: s.contractCommitments.id, number: s.contractCommitments.number, documentId: s.contractCommitments.documentId }).from(s.contractCommitments).where(inArray(s.contractCommitments.id, ids)) : [];

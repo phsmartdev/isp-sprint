@@ -751,6 +751,13 @@ export function contractItemAmounts(item: { qty: number; unitCents: number; kind
   };
 }
 
+/** Franquia mensal de uma linha recorrente: a informada; sem ela, o contratado dividido pelos meses de vigência. */
+export function recurringMonthlyQty4(l: { classification: string; qty4: number; monthlyQty4?: number | null }, termMonths: number | null | undefined): number {
+  if (l.classification !== 'recorrente') return 0;
+  if (l.monthlyQty4 && l.monthlyQty4 > 0) return l.monthlyQty4;
+  return termMonths && termMonths > 0 && l.qty4 > 0 ? Math.round(l.qty4 / termMonths) : 0;
+}
+
 /** Valor contratado de uma linha do controle: recorrente = (franquia × preço) × meses; demais = quantidade × preço. */
 export function lineContractedCents(l: { classification: string; qty4: number; monthlyQty4?: number | null }, price4: number) {
   const v = (q4: number) => Number((BigInt(Math.round(q4)) * BigInt(Math.round(price4)) + 500_000n) / 1_000_000n);

@@ -13,7 +13,7 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { sendEmail } from './email';
 import { controlDataMany, linePriceAt } from './commitmentControl';
-import { itemKindOf } from '@isp/domain';
+import { itemKindOf, recurringMonthlyQty4 } from '@isp/domain';
 
 export type ReportData = { referenceMonth: string; texts: MeasurementTexts; proposals: MeasurementProposal[]; items: ConsolidatedItem[]; partial: boolean; tables?: MeasurementTables | null };
 
@@ -75,8 +75,8 @@ export async function buildReport(db: DbOrTx, tenantId: string, contactId: strin
  * (com reajuste). Contrato sem controle de itens usa os produtos recorrentes da versão atual.
  */
 async function recurringOfMonth(db: DbOrTx, tenantId: string, contactId: string, month: string, from: string, to: string) {
-  const ctrs = (await db.execute<{ id: string; items: s.ContractItem[] | null }>(sql`
-    select c.id, v.items from contracts c join contract_versions v on v.contract_id = c.id and v.version = c.current_version
+  const ctrs = (await db.execute<{ id: string; items: s.ContractItem[] | null; term_months: number | null }>(sql`
+    select c.id, v.items, v.term_months from contracts c join contract_versions v on v.contract_id = c.id and v.version = c.current_version
     where c.tenant_id = ${tenantId} and c.contact_id = ${contactId} and c.stage <> 'arquivado'
       and (v.start_at is null or v.start_at <= ${to}::date) and (v.end_at is null or v.end_at >= ${from}::date)`)).rows;
   const data = await controlDataMany(db, ctrs.map((c) => c.id));
@@ -84,12 +84,13 @@ async function recurringOfMonth(db: DbOrTx, tenantId: string, contactId: string,
   const numbering: { description: string; number?: string | null; unit?: string | null }[] = [];
   for (const c of ctrs) {
     const d = data.get(c.id);
-    const ls = d?.raw.lines.filter((l) => l.classification === 'recorrente' && (l.monthlyQty4 ?? 0) > 0) ?? [];
+    // franquia mensal; sem ela informada, o contratado dividido pelos meses de vigência
+    const ls = (d?.raw.lines ?? []).map((l) => ({ l, m: recurringMonthlyQty4(l, c.term_months) })).filter((x) => x.m > 0);
     if (d && d.raw.lines.length) {
-      for (const l of ls) {
+      for (const { l, m } of ls) {
         const price4 = linePriceAt(d, l.id, month);
         // valor = quantidade mensal × preço unitário (sem multiplicar pela vigência)
-        out.push({ description: l.description, unit: 'un', qtyMilli: Math.round(l.monthlyQty4! / 10), unitCents: Math.round(price4 / 100), totalCents: Math.round((l.monthlyQty4! * price4) / 1_000_000) });
+        out.push({ description: l.description, unit: 'un', qtyMilli: Math.round(m / 10), unitCents: Math.round(price4 / 100), totalCents: Math.round((m * price4) / 1_000_000) });
         numbering.push({ description: l.description, number: l.itemNumber, unit: l.unit });
       }
       continue;
