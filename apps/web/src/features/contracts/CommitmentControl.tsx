@@ -45,6 +45,9 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
   if (q.isLoading || !q.data) return <div className="card p-5"><LoadingRows /></div>;
   const d = q.data;
   const t = d.totals;
+  // empenhado acima do contratado (NE em duplicidade, item errado): não abate o "falta empenhar" dos outros itens
+  const overLines = d.lines.filter((l) => l.balance.committed4 > l.balance.contracted4);
+  const overV4 = overLines.reduce((a, l) => a + value4(l.balance.committed4 - l.balance.contracted4, l.price4), 0);
   const empty = !d.lines.length;
   return (
     <div className="space-y-4">
@@ -81,7 +84,7 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
             {/* os quatro números */}
             <dl className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Big label="Contratado" value={money(t.contracted)} hint="Valor total dos itens do contrato" />
-              <Big label="Empenhado" value={money(t.committed)} hint={t.toCommit > 0 ? `Falta empenhar ${money(t.toCommit)}` : 'Todo o contrato tem empenho'} warn={t.toCommit > 0} />
+              <Big label="Empenhado" value={money(t.committed)} hint={`${t.toCommit > 0 ? `Falta empenhar ${money(t.toCommit)}` : 'Todo o contrato tem empenho'}${overV4 > 0 ? ` · ${money(overV4)} acima do contratado em ${overLines.length} item(ns)` : ''}`} warn={t.toCommit > 0 || overV4 > 0} />
               <Big label="Executado" value={money(executedCommitmentValue(t))} hint={`${(t.executionPct ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% do contrato${t.pending ? ` · ${money(t.pending)} em medição aberta` : ''}`} />
               <Big label="Saldo a medir" value={money(Math.max(0, t.contracted - t.executed - t.pending))} hint="Contratado que ainda não foi medido" />
             </dl>
@@ -201,16 +204,19 @@ function LinesTable({ d, contractId, view, onOpen }: { d: Data; contractId: stri
   const del = useMutation({ mutationFn: () => api<{ deleted: number }>(`/contracts/${contractId}/lines/bulk-delete`, { method: 'POST', body: { ids: [...sel] } }), onSuccess: (r) => { refresh(); setSel(new Set()); setAsk(false); toast({ tone: 'success', message: `${r.deleted} item(ns) excluído(s) do contrato` }); }, onError: (e) => { setAsk(false); toast({ tone: 'error', message: errMsg(e) }); } });
   const chosen = d.lines.filter((l) => sel.has(l.id));
   // o que falta empenhar no exercício (saldo do item ou item sem NE); muitas linhas: 150 por vez
-  const [onlyLeft, setOnlyLeft] = useState(false);
+  const [onlyLeft, setOnlyLeft] = useState<false | 'left' | 'over'>(false);
   const [limit, setLimit] = useState(150);
   const leftCount = d.lines.filter((l) => l.balance.toCommit4 > 0).length;
-  const list = onlyLeft ? d.lines.filter((l) => l.balance.toCommit4 > 0) : d.lines;
+  const isOver = (l: Line) => l.balance.committed4 > l.balance.contracted4;
+  const overCount = d.lines.filter(isOver).length;
+  const list = onlyLeft === 'left' ? d.lines.filter((l) => l.balance.toCommit4 > 0) : onlyLeft === 'over' ? d.lines.filter(isOver) : d.lines;
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
         <Button size="sm" variant={!onlyLeft ? 'primary' : 'ghost'} aria-pressed={!onlyLeft} onClick={() => setOnlyLeft(false)}>Todos ({d.lines.length})</Button>
-        <Button size="sm" variant={onlyLeft ? 'primary' : 'ghost'} aria-pressed={onlyLeft} onClick={() => setOnlyLeft(true)}>Falta empenhar ({leftCount})</Button>
-        <span className="text-xs text-muted">Falta empenhar = contratado − o que as NEs do exercício já cobrem (item sem NE inteiro).</span>
+        <Button size="sm" variant={onlyLeft === 'left' ? 'primary' : 'ghost'} aria-pressed={onlyLeft === 'left'} onClick={() => setOnlyLeft('left')}>Falta empenhar ({leftCount})</Button>
+        {overCount > 0 && <Button size="sm" variant={onlyLeft === 'over' ? 'primary' : 'ghost'} aria-pressed={onlyLeft === 'over'} onClick={() => setOnlyLeft('over')}>Empenhado acima do contratado ({overCount})</Button>}
+        <span className="text-xs text-muted">Falta empenhar = contratado − o que as NEs do exercício já cobrem, item a item: o que um item tem a mais não cobre outro.</span>
       </div>
       {d.canManage && sel.size > 0 && (
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-primary-soft px-3 py-2 text-sm">
