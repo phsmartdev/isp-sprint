@@ -177,11 +177,11 @@ export const contractAmendmentRoutes = [
           patch.startAt = addDays(cur.endAt, 1);
           if (extraMonths) patch.termMonths = extraMonths;
         }
-        // prorrogação/renovação: o recorrente continua sendo cobrado nos meses a mais. O valor global cresce
-        // (mensalidade × meses) e a quantidade dos itens recorrentes no Controle de Empenhos acompanha
+        // prorrogação/renovação: a quantidade dos itens recorrentes no Controle de Empenhos cresce com os meses a mais;
+        // valor global = o do período: renovar pelo mesmo prazo mantém o global; período maior soma só os meses a mais
         let renewalCents = 0;
         if (extraMonths) {
-          renewalCents = contractValuesFromItems(items, null).monthlyCents * extraMonths;
+          renewalCents = contractValuesFromItems(items, null).monthlyCents * Math.max(0, extraMonths - (cur.termMonths ?? extraMonths));
           if (renewalCents && total !== null) total += renewalCents;
           if (renewalCents && patch.totalCents === undefined && total !== cur.totalCents) patch.totalCents = total;
         }

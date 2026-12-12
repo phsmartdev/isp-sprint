@@ -104,7 +104,7 @@ describe('editar produto do contrato', () => {
     // vira o novo período: começa no dia seguinte ao término anterior, com o mesmo prazo
     expect(after.current.termMonths).toBe(n);
     expect(after.current.startAt).toBe(addOne(before.endAt));
-    expect(after.current.totalCents).toBe(before.totalCents + before.monthlyCents * n);
+    expect(after.current.totalCents).toBe(before.totalCents); // valor global é o do período
     expect(after.renewed).toBe(true);
     const l1 = (await lines()).find((x) => x.itemNumber === '59')!;
     expect(l1.qty4).toBe(l0.qty4 + 100 * n * 10_000);
@@ -115,7 +115,7 @@ describe('editar produto do contrato', () => {
     const again = ok(await carlos.get(`/contracts/${cid}`)).json().current;
     expect(again.endAt > after.current.endAt).toBe(true);
     expect(again.termMonths).toBe(n);
-    expect(again.totalCents).toBe(before.totalCents + before.monthlyCents * n * 2);
+    expect(again.totalCents).toBe(before.totalCents);
     // correção de lançamento não desfaz a prorrogação
     const back = { termMonths: before.termMonths, endAt: before.endAt, startAt: before.startAt };
     expect(ok(await carlos.put(`/contracts/${cid}`, { version: back, correction: true, reason: 'Verificando persistência da vigência' }), 422).json().detail).toMatch(/prorrogada por aditivo/);
