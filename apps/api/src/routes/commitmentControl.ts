@@ -268,6 +268,23 @@ async function deleteCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; 
   await audit(tx, req, { action: 'contract.commitment_delete', entityType: 'contract', entityId: c.id, metadata: { commitmentId: ne.id, number: ne.number, amountCents: ne.amountCents } });
 }
 
+/**
+ * Exclui a medição com todas as versões (revisões): itens, retroativos de reajuste e o vínculo das vendas saem; o saldo do
+ * item do contrato e do empenho volta sozinho (é recalculado do histórico). Venda ganha que a gerou fica liberada.
+ */
+async function deleteMeasurement(tx: DbOrTx, auth: AuthContext, c: { id: string }, mid: string, req: Parameters<typeof audit>[1]) {
+  const [m] = await tx.select().from(s.contractMeasurements).where(and(eq(s.contractMeasurements.id, mid), eq(s.contractMeasurements.contractId, c.id))).limit(1);
+  if (!m) throw notFound('Medição não encontrada.');
+  const group = await tx.select({ id: s.contractMeasurements.id }).from(s.contractMeasurements).where(and(eq(s.contractMeasurements.groupId, m.groupId), eq(s.contractMeasurements.contractId, c.id)));
+  const ids = group.map((g) => g.id);
+  await tx.update(s.contractOpportunityLines).set({ status: 'liberada', measurementId: null, updatedAt: new Date() }).where(inArray(s.contractOpportunityLines.measurementId, ids));
+  await tx.delete(s.contractAdjustmentRetros).where(inArray(s.contractAdjustmentRetros.measurementId, ids));
+  await tx.delete(s.contractMeasurementItems).where(inArray(s.contractMeasurementItems.measurementId, ids));
+  await tx.delete(s.contractMeasurements).where(inArray(s.contractMeasurements.id, ids));
+  await addEvent(tx, auth.tenantId, c.id, auth.userId, 'medicao', `Medição "${m.title}" (${m.competence}) excluída${ids.length > 1 ? ` com ${ids.length} versões` : ''}: o saldo voltou aos itens e empenhos.`);
+  await audit(tx, req, { action: 'contract.measurement_delete', entityType: 'contract', entityId: c.id, metadata: { measurementId: m.id, groupId: m.groupId, title: m.title, competence: m.competence, status: m.status, versions: ids.length } });
+}
+
 function checkReviewedCommitmentPrice(item: { lineId: string; expectedPrice4?: number }, price4: number, d: ControlData) {
   if (item.expectedPrice4 === undefined || item.expectedPrice4 === price4) return;
   const number = d.lines.find((line) => line.id === item.lineId)?.itemNumber ?? '';
@@ -1145,6 +1162,29 @@ export const commitmentControlRoutes = [
       }
       await tx.update(s.contractMeasurements).set({ ...(body.title ? { title: body.title } : {}), ...(body.notes !== undefined ? { notes: body.notes } : {}), updatedAt: new Date() }).where(eq(s.contractMeasurements.id, m.id));
       return { ok: true };
+    }),
+  }),
+  defineRoute({
+    method: 'DELETE', url: '/contracts/:id/measurements/:mid', summary: 'Exclui a medição (com as versões), em qualquer status: o saldo volta ao item do contrato e ao empenho', tag: 'Contratos', module: 'contratos', params: MParams,
+    handler: async ({ auth, params, req, app }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      await deleteMeasurement(tx, auth, c, params.mid, req);
+      return { ok: true };
+    }),
+  }),
+  defineRoute({
+    method: 'POST', url: '/contracts/:id/measurements/bulk-delete', summary: 'Exclui várias medições de uma vez (com as versões); tudo ou nada', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }),
+    handler: async ({ auth, params, body, req, app }) => app.db.transaction(async (tx) => {
+      const c = await manageable(tx, auth, params.id);
+      const done = new Set<string>();
+      for (const id of body.ids) {
+        const [m] = await tx.select({ groupId: s.contractMeasurements.groupId }).from(s.contractMeasurements).where(and(eq(s.contractMeasurements.id, id), eq(s.contractMeasurements.contractId, c.id))).limit(1);
+        if (!m || done.has(m.groupId)) continue;
+        done.add(m.groupId);
+        await deleteMeasurement(tx, auth, c, id, req);
+      }
+      return { deleted: done.size };
     }),
   }),
   defineRoute({

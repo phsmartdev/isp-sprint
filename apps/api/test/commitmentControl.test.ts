@@ -133,4 +133,20 @@ describe('Controle de Empenhos', () => {
     for (const i of its) expect(i.allocations).toEqual([]);
     expect(its.some((i: { uncovered4: number }) => i.uncovered4 > 0)).toBe(true);
   });
+  it('exclui medição faturada (com as versões) e o saldo volta', async () => {
+    let g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    const m = g.measurements.find((x: { title: string; superseded: boolean }) => x.title === 'Migração escolas' && !x.superseded);
+    const before = g.lines.find((l: { id: string }) => l.id === L['15']);
+    ok(await carlos.del(`/contracts/${cid}/measurements/${m.id}`));
+    g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    expect(g.measurements.some((x: { title: string }) => x.title === 'Migração escolas')).toBe(false);
+    const after = g.lines.find((l: { id: string }) => l.id === L['15']);
+    expect(after.balance.available4).toBe(before.balance.available4 + 40 * 10_000);
+    expect(after.balance.executed4).toBe(before.balance.executed4 - 40 * 10_000);
+    // em lote: todas as que sobraram
+    const ids = g.measurements.map((x: { id: string }) => x.id);
+    if (ids.length) ok(await carlos.post(`/contracts/${cid}/measurements/bulk-delete`, { ids }));
+    g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    expect(g.measurements).toEqual([]);
+  });
 });

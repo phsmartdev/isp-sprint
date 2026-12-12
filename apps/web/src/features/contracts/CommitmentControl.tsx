@@ -299,6 +299,33 @@ function BulkDeleteModal({ d, contractId, blocked, onClose }: { d: Data; contrac
   );
 }
 
+/** Excluir várias medições (com as versões), em qualquer status: o saldo volta aos itens do contrato e aos empenhos. */
+function BulkDeleteMeasurementsModal({ d, contractId, onClose }: { d: Data; contractId: string; onClose: () => void }) {
+  const toast = useToast();
+  const refresh = useRefresh(contractId);
+  const list = d.measurements.filter((m) => !m.superseded).sort((a, b) => b.competence.localeCompare(a.competence) || b.createdAt.localeCompare(a.createdAt));
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const m = useMutation({ mutationFn: () => api<{ deleted: number }>(`/contracts/${contractId}/measurements/bulk-delete`, { method: 'POST', body: { ids: [...sel] } }), onSuccess: (r) => { refresh(); toast({ tone: 'success', message: `${r.deleted} medição(ões) excluída(s): o saldo voltou` }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
+  const toggle = (id: string) => setSel((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const total = list.filter((x) => sel.has(x.id)).reduce((a, x) => a + x.valueV4, 0);
+  return (
+    <Modal open onClose={onClose} title="Excluir medições" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="danger" disabled={!sel.size} loading={m.isPending} onClick={() => { if (confirm(`Excluir ${sel.size} medição(ões) (${money(total)})? Isso não se desfaz.`)) m.mutate(); }}>Excluir {sel.size} medição(ões)</Button></>}>
+      <p className="mb-2 text-sm text-muted">Exclui em qualquer status (inclusive atestada e faturada), com as versões revisadas. O saldo volta aos itens do contrato e aos empenhos; venda ganha que gerou a medição fica liberada.</p>
+      <div className="mb-1 flex gap-3 text-xs">
+        <button type="button" className="text-primary underline" onClick={() => setSel(new Set(list.map((x) => x.id)))}>Marcar todas</button>
+        <button type="button" className="text-primary underline" onClick={() => setSel(new Set())}>Desmarcar</button>
+      </div>
+      <ul className="max-h-[50vh] divide-y divide-line overflow-auto border border-line">{list.map((x) => (
+        <li key={x.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+          <input type="checkbox" aria-label={`Excluir ${x.title}`} checked={sel.has(x.id)} onChange={() => toggle(x.id)} />
+          <b className="text-ink">{x.title}</b><span className="text-xs text-muted">{monthLabel(x.competence)} · {x.statusLabel}{x.version > 1 ? ` · versão ${x.version}` : ''}</span>
+          <span className="num ml-auto">{money(x.valueV4)}</span>
+        </li>
+      ))}</ul>
+    </Modal>
+  );
+}
+
 /** Colar a relação de itens por NE copiada da planilha (Ctrl+C na planilha, Ctrl+V aqui), com o cabeçalho. */
 function PasteNeModal({ onClose, onRows }: { onClose: () => void; onRows: (rows: RelRow[]) => void }) {
   const [text, setText] = useState('');
@@ -579,6 +606,8 @@ function Measurements({ d, contractId }: { d: Data; contractId: string }) {
   const [invoice, setInvoice] = useState<Measurement | null>(null);
   const [revise, setRevise] = useState<Measurement | null>(null);
   const [edit, setEdit] = useState<Measurement | null>(null);
+  const [bulkDel, setBulkDel] = useState(false);
+  const delM = useMutation({ mutationFn: (m: Measurement) => api(`/contracts/${contractId}/measurements/${m.id}`, { method: 'DELETE' }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Medição excluída: o saldo voltou aos itens e empenhos' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const act = useMutation({ mutationFn: (x: { m: Measurement; action: string; reason?: string }) => api(`/contracts/${contractId}/measurements/${x.m.id}/status`, { method: 'POST', body: { action: x.action, reason: x.reason } }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Medição atualizada' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const list = d.measurements.filter((m) => showOld || !m.superseded).sort((a, b) => b.competence.localeCompare(a.competence) || b.createdAt.localeCompare(a.createdAt));
   const byComp = [...new Set(list.map((m) => m.competence))];
@@ -587,7 +616,7 @@ function Measurements({ d, contractId }: { d: Data; contractId: string }) {
   return (
     <div className="p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="text-muted">{revised ? `${revised} medição(ões) revisada(s)` : 'Nenhuma medição revisada'}</span>
+        <span className="flex items-center gap-2 text-muted">{revised ? `${revised} medição(ões) revisada(s)` : 'Nenhuma medição revisada'}{d.canManage && <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={() => setBulkDel(true)}>Excluir medições</Button>}</span>
         <label className="flex items-center gap-1.5"><input type="checkbox" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} />Mostrar versões anteriores (revisadas)</label>
       </div>
       {byComp.map((comp) => (
@@ -606,12 +635,16 @@ function Measurements({ d, contractId }: { d: Data; contractId: string }) {
                   <div className="mt-0.5 flex flex-wrap justify-end gap-1">{m.superseded ? <Chip>Substituída</Chip> : <Chip tone={STATUS_TONE[m.status]}>{m.statusLabel}</Chip>}{m.uncoveredV4 > 0 && !m.superseded && <Chip tone="red">{money(m.uncoveredV4)} sem empenho</Chip>}</div>
                 </div>
               </div>
+              {d.canManage && !m.superseded && m.status === 'cancelada' && (
+                <div className="mt-2"><Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} loading={delM.isPending} onClick={() => { if (confirm(`Excluir a medição "${m.title}"?`)) delM.mutate(m); }}>Excluir</Button></div>
+              )}
               {d.canManage && !m.superseded && m.status !== 'cancelada' && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {m.status === 'elaboracao' && <Button size="sm" variant="ghost" onClick={() => setEdit(m)}>Editar</Button>}
                   {m.status === 'elaboracao' && <Button size="sm" icon={<Send className="h-4 w-4" />} onClick={() => act.mutate({ m, action: 'enviar' })}>Enviar ao órgão</Button>}
                   {['elaboracao', 'enviada'].includes(m.status) && <Button size="sm" icon={<ShieldCheck className="h-4 w-4" />} onClick={() => act.mutate({ m, action: 'atestar' })}>Atestada</Button>}
                   <Button size="sm" variant="ghost" icon={<RotateCcw className="h-4 w-4" />} onClick={() => setRevise(m)}>Revisar</Button>
+                  <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} loading={delM.isPending} onClick={() => { if (confirm(`Excluir a medição "${m.title}" (${m.statusLabel.toLowerCase()})${m.version > 1 ? ' com as versões anteriores' : ''}? O saldo volta aos itens do contrato e aos empenhos.`)) delM.mutate(m); }}>Excluir</Button>
                   {['elaboracao', 'enviada'].includes(m.status) && <Button size="sm" variant="ghost" onClick={() => { const r = prompt('Motivo do cancelamento'); if (r && r.trim().length >= 5) act.mutate({ m, action: 'cancelar', reason: r }); }}>Cancelar</Button>}
                 </div>
               )}
@@ -622,6 +655,7 @@ function Measurements({ d, contractId }: { d: Data; contractId: string }) {
       {invoice && <InvoiceModal contractId={contractId} m={invoice} onClose={() => setInvoice(null)} />}
       {revise && <MeasurementModal d={d} contractId={contractId} revise={revise} onClose={() => setRevise(null)} />}
       {edit && <MeasurementModal d={d} contractId={contractId} edit={edit} onClose={() => setEdit(null)} />}
+      {bulkDel && <BulkDeleteMeasurementsModal d={d} contractId={contractId} onClose={() => setBulkDel(false)} />}
     </div>
   );
 }
