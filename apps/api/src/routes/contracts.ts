@@ -978,6 +978,14 @@ export const contractRoutes = [
         if (body.correction && body.version) {
           for (const k of CONTRACT_LOCKED_FIELDS) if (!(TERM_FIELDS as readonly string[]).includes(k)) delete (body.version as Record<string, unknown>)[k];
           if (!Object.keys(body.version).length) body.version = undefined;
+          // a correção de lançamento não desfaz um aditivo: a vigência não volta para antes do fim dado pela última prorrogação
+          const newEnd = body.version?.endAt as string | null | undefined;
+          if (newEnd) {
+            const [ad] = await app.db.select({ endAt: s.contractVersions.endAt, reason: s.contractVersions.reason }).from(s.contractVersions)
+              .where(and(eq(s.contractVersions.contractId, c.id), eq(s.contractVersions.changeKind, 'aditivo'), sql`${s.contractVersions.endAt} is not null`))
+              .orderBy(desc(s.contractVersions.version)).limit(1);
+            if (ad?.endAt && newEnd < ad.endAt) throw unprocessable(`A vigência foi prorrogada por aditivo até ${ad.endAt.split('-').reverse().join('/')} (${(ad.reason ?? '').slice(0, 80)}). A correção de lançamento não volta para antes disso; para encurtar, registre um aditivo.`, [{ path: 'endAt', message: 'Antes do fim do aditivo' }]);
+          }
         }
         const lockedV = body.version ? Object.keys(body.version).filter((k) => (CONTRACT_LOCKED_FIELDS as readonly string[]).includes(k) && !empty(curV[k]) && !(body.correction && (TERM_FIELDS as readonly string[]).includes(k))) : [];
         const lockedH = (['kind', 'billingType', 'legalRegime', 'legalLimitAt', 'renewalClause'] as const).filter((k) => body[k] !== undefined && JSON.stringify(body[k] ?? null) !== JSON.stringify((c as Record<string, unknown>)[k] ?? null) && (k === 'kind' || k === 'billingType' || k === 'legalRegime' || !empty((c as Record<string, unknown>)[k])));

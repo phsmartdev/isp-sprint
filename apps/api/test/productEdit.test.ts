@@ -109,5 +109,8 @@ describe('editar produto do contrato', () => {
     const again = ok(await carlos.get(`/contracts/${cid}`)).json().current;
     expect(again.endAt > after.current.endAt).toBe(true);
     expect(again.termMonths).toBe(before.termMonths + 24);
+    // correção de lançamento não desfaz a prorrogação
+    const back = { termMonths: before.termMonths, endAt: before.endAt, startAt: before.startAt };
+    expect(ok(await carlos.put(`/contracts/${cid}`, { version: back, correction: true, reason: 'Verificando persistência da vigência' }), 422).json().detail).toMatch(/prorrogada por aditivo/);
   });
 });
