@@ -1556,7 +1556,7 @@ export const commitmentControlRoutes = [
   }),
   defineRoute({
     method: 'PUT', url: '/opportunities/:id/contract-items', summary: 'Reserva itens do contrato para a oportunidade (compromete o saldo); vazio libera. Na venda ganha viram medição', tag: 'Oportunidades', module: 'oportunidades', params: IdParams,
-    body: z.object({ contractId: z.string().uuid().nullable(), lines: z.array(z.object({ lineId: z.string().uuid(), qty: z.number().positive().max(1_000_000_000), commitmentItemId: z.string().uuid().nullable().optional() })).max(500), syncProducts: z.boolean().default(true) }),
+    body: z.object({ contractId: z.string().uuid().nullable(), lines: z.array(z.object({ lineId: z.string().uuid(), qty: z.number().positive().max(1_000_000_000), commitmentItemId: z.string().uuid().nullable().optional() })).max(500), syncProducts: z.boolean().default(true), /** produtos lançados à mão que passam a ser os itens do contrato (saem e voltam com o preço do contrato) */ replaceItemIds: z.array(z.string().uuid()).max(500).default([]) }),
     handler: async ({ app, auth, params, body, req }) => app.db.transaction(async (tx) => {
       const o = await loadOpportunity(tx, auth, params.id);
       if (o.stage === 'ganha' || o.stage === 'perdida') throw unprocessable('Oportunidade encerrada: reabra para mudar os itens do contrato.');
@@ -1591,6 +1591,7 @@ export const commitmentControlRoutes = [
       }
       await tx.update(s.opportunities).set({ custom: sql`coalesce(${s.opportunities.custom}, '{}'::jsonb) || ${JSON.stringify({ objeto_item: objeto })}::jsonb` }).where(eq(s.opportunities.id, o.id));
       // os itens consumidos entram nos produtos da negociação (pedido do Paulo, 30/11): os que vieram do contrato são trocados a cada salvamento
+      if (body.replaceItemIds.length) await tx.delete(s.opportunityItems).where(and(eq(s.opportunityItems.tenantId, auth.tenantId), eq(s.opportunityItems.opportunityId, o.id), inArray(s.opportunityItems.id, body.replaceItemIds)));
       if (body.syncProducts) await syncContractProducts(tx, auth, o, body.contractId && body.lines.length ? body.contractId : null, body.lines);
       await tx.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: o.id, type: 'contrato_itens', actorId: auth.userId, payload: { contractId: body.contractId, lines: body.lines.length } });
       await audit(tx, req, { action: 'opportunity.contract_items', entityType: 'opportunity', entityId: o.id, metadata: body });

@@ -154,4 +154,17 @@ describe('Controle de Empenhos', () => {
     g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
     expect(g.measurements).toEqual([]);
   });
+  it('consumo de contrato: vincula produtos já lançados aos itens do contrato sem duplicar', async () => {
+    const lk = ok(await carlos.get('/meta/lookups')).json();
+    const o = ok(await carlos.post('/opportunities', { contactId, planId: lk.plans[0].id, cableMeters: 30, saleType: 'ativa', customerSuccess: false, title: 'Vincular produtos' }), 201).json();
+    const ln = ok(await carlos.get(`/opportunities/${o.id}/contract-items`)).json().contracts.find((x: { id: string }) => x.id === cid).lines.find((l: { available4: number }) => l.available4 >= 20_000);
+    const cur = ok(await carlos.get(`/opportunities/${o.id}/items`)).json();
+    const put = ok(await carlos.put(`/opportunities/${o.id}/items`, { rowVersion: cur.rowVersion, items: [{ description: ln.description, unit: 'un', qtyMilli: 2000, unitCents: 1, discountCents: 0, surchargeCents: 0, notes: null, dealKind: 'servico' }, { description: 'Outro produto', unit: 'un', qtyMilli: 1000, unitCents: 500, discountCents: 0, surchargeCents: 0, notes: null, dealKind: 'servico' }] })).json();
+    const mine = (put.items ?? ok(await carlos.get(`/opportunities/${o.id}/items`)).json().items).find((i: { description: string }) => i.description === ln.description);
+    ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: ln.id, qty: 2 }], replaceItemIds: [mine.id] }));
+    const after = ok(await carlos.get(`/opportunities/${o.id}/items`)).json().items as { description: string; qtyMilli: number; unitCents: number }[];
+    expect(after.filter((i) => i.description === ln.description)).toHaveLength(1);
+    expect(after.find((i) => i.description === ln.description)!.unitCents).toBe(Math.round(ln.price4 / 100));
+    expect(after.some((i) => i.description === 'Outro produto')).toBe(true);
+  });
 });

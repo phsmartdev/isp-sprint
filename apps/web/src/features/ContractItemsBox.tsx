@@ -15,6 +15,9 @@ type Line = { id: string; itemNumber: string | null; description: string; unit: 
 type Ctr = { id: string; code: number; number: string; object: string; lines: Line[] };
 type Res = { contracts: Ctr[]; reserved: { contractId: string; lineId: string; qty4: number; status: string; commitmentItemId?: string | null }[]; locked: boolean };
 
+type Product = { id: string; description: string; qtyMilli: number };
+/** especificação comparável: sem acento, caixa, pontuação e o nº do item na frente ("13 · …") */
+const key = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^\s*\d+\s*[·.\-–:)]\s*/, '').replace(/[^a-z0-9]+/g, '');
 const num = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
 const parse = (s: string) => { const n = Number(s.replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
 
@@ -29,6 +32,9 @@ export function ContractItemsBox({ opp, always = false }: { opp: Opportunity; /*
   // mudança feita pela pessoa: salva sozinho (os itens vão para Produtos logo após a seleção)
   const [dirty, setDirty] = useState(0);
   const [filter, setFilter] = useState('');
+  // produtos já lançados na negociação que viram itens do contrato (saem e voltam com o preço do contrato)
+  const [replaceIds, setReplaceIds] = useState<string[]>([]);
+  const prodQ = useQuery({ queryKey: ['opportunity-items', opp.id], queryFn: () => api<{ items: Product[] }>(`/opportunities/${opp.id}/items`) });
   useEffect(() => {
     if (!q.data || dirty) return;
     const r = q.data.reserved;
@@ -45,11 +51,12 @@ export function ContractItemsBox({ opp, always = false }: { opp: Opportunity; /*
   const save = useMutation({
     mutationFn: (_token: number) => {
       const body = picked.map((l) => ({ lineId: l.id, qty: parse(qty[l.id] ?? ''), commitmentItemId: ne[l.id] || null })).filter((x) => x.qty > 0);
-      return api(`/opportunities/${opp.id}/contract-items`, { method: 'PUT', body: { contractId: contractId || null, lines: body } });
+      return api(`/opportunities/${opp.id}/contract-items`, { method: 'PUT', body: { contractId: contractId || null, lines: body, replaceItemIds: replaceIds } });
     },
     onSuccess: (_r, token) => {
       // mudança feita durante o salvamento continua pendente e salva de novo
       setDirty((d) => (d === token ? 0 : d));
+      setReplaceIds([]);
       for (const k of [['opp-contract-items', opp.id], ['opportunity', opp.id], ['opportunity-items', opp.id], ['opportunity-economics', opp.id]]) qc.invalidateQueries({ queryKey: k });
       qc.invalidateQueries({ predicate: (x) => JSON.stringify(x.queryKey).includes(opp.id) && x.queryKey[0] !== 'opp-contract-items' });
     },
@@ -79,6 +86,26 @@ export function ContractItemsBox({ opp, always = false }: { opp: Opportunity; /*
     setNe((s) => { const n = { ...s }; for (const id of ids) delete n[id]; return n; });
     touch();
   };
+  // vincular os produtos já lançados: cada um casa com o item do contrato de mesma especificação (ou nº do item)
+  const synced = new Set((((opp.custom as Record<string, unknown> | null)?._produtos_do_contrato as string[] | undefined) ?? []).map((x) => x.trim().toLowerCase()));
+  const manual = (prodQ.data?.items ?? []).filter((p) => !synced.has(p.description.trim().toLowerCase()));
+  const linkProducts = () => {
+    const ls = q.data?.contracts.find((c) => c.id === contractId)?.lines ?? [];
+    const byKey = new Map(ls.map((l) => [key(l.description), l]));
+    const hits: { p: Product; l: Line }[] = [], miss: Product[] = [];
+    for (const p of manual) {
+      const lead = /^\s*(\d+)\s*[·.\-–:)]/.exec(p.description)?.[1];
+      const l = byKey.get(key(p.description)) ?? (lead ? ls.find((x) => x.itemNumber === lead) : undefined);
+      if (l && l.available4 > 0 && !hits.some((h) => h.l.id === l.id)) hits.push({ p, l }); else miss.push(p);
+    }
+    if (!hits.length) { toast({ tone: 'error', message: 'Nenhum produto da negociação bate com os itens deste contrato (mesma especificação). Marque os itens abaixo.' }); return; }
+    setShown((s) => [...new Set([...s, ...hits.map((h) => h.l.id)])]);
+    setQty((s) => ({ ...s, ...Object.fromEntries(hits.map(({ p, l }) => [l.id, num(Math.min(p.qtyMilli / 1000, fromQ4(l.available4)))])) }));
+    setNe((s) => ({ ...s, ...Object.fromEntries(hits.flatMap(({ l }) => { const w = neWithBalance(l); return w.length === 1 && !s[l.id] ? [[l.id, w[0]!.commitmentItemId]] : []; })) }));
+    setReplaceIds((s) => [...new Set([...s, ...hits.map((h) => h.p.id)])]);
+    touch();
+    toast({ tone: 'success', message: `${hits.length} produto(s) vinculado(s) ao contrato${miss.length ? `; sem item correspondente: ${miss.map((p) => p.description).slice(0, 5).join(', ')}${miss.length > 5 ? '…' : ''}` : ''}` });
+  };
   if (!q.data) return null;
   if (!q.data.contracts.length && !q.data.reserved.length) {
     if (!always) return null;
@@ -106,6 +133,7 @@ export function ContractItemsBox({ opp, always = false }: { opp: Opportunity; /*
             {!locked && (
               <div className="flex flex-wrap items-center gap-2 border-b border-line pb-2">
                 <label className="flex items-center gap-2 text-sm font-semibold text-ink"><input type="checkbox" aria-label="Selecionar todos os itens do contrato" checked={allOn} disabled={!selectable.length} onChange={(e) => (e.target.checked ? pick(selectable) : unpick(selectable.map((l) => l.id)))} />Selecionar todos ({selectable.length})</label>
+                {manual.length > 0 && <button type="button" className="rounded-sm border border-[#0E7490]/50 px-2 py-1 text-xs font-semibold text-[#0E7490] hover:bg-[#0E7490]/10" title="Casa cada produto já lançado na negociação com o item do contrato de mesma especificação e usa a quantidade dele" onClick={linkProducts}>Vincular os {manual.length} produto(s) da negociação</button>}
                 {lines.length > 6 && <Input aria-label="Filtrar itens" className="h-8 min-w-[120px] flex-1" placeholder="Filtrar itens…" value={filter} onChange={(e) => setFilter(e.target.value)} />}
               </div>
             )}
