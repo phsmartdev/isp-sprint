@@ -18,6 +18,8 @@ type Res = { contracts: Ctr[]; reserved: { contractId: string; lineId: string; q
 type Product = { id: string; description: string; qtyMilli: number };
 /** especificação comparável: sem acento, caixa, pontuação e o nº do item na frente ("13 · …") */
 const key = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^\s*\d+\s*[·.\-–:)]\s*/, '').replace(/[^a-z0-9]+/g, '');
+/** sem o que vem entre parênteses ((7,5), (12,5)…): o mesmo item com e sem a observação */
+const bare = (v: string) => key(v.replace(/\([^)]*\)/g, ' '));
 const num = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 4 });
 const parse = (s: string) => { const n = Number(s.replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
 
@@ -89,22 +91,32 @@ export function ContractItemsBox({ opp, always = false }: { opp: Opportunity; /*
   // vincular os produtos já lançados: cada um casa com o item do contrato de mesma especificação (ou nº do item)
   const synced = new Set((((opp.custom as Record<string, unknown> | null)?._produtos_do_contrato as string[] | undefined) ?? []).map((x) => x.trim().toLowerCase()));
   const manual = (prodQ.data?.items ?? []).filter((p) => !synced.has(p.description.trim().toLowerCase()));
-  const linkProducts = () => {
-    const ls = q.data?.contracts.find((c) => c.id === contractId)?.lines ?? [];
-    const byKey = new Map(ls.map((l) => [key(l.description), l]));
-    const hits: { p: Product; l: Line }[] = [], miss: Product[] = [];
-    for (const p of manual) {
-      const lead = /^\s*(\d+)\s*[·.\-–:)]/.exec(p.description)?.[1];
-      const l = byKey.get(key(p.description)) ?? (lead ? ls.find((x) => x.itemNumber === lead) : undefined);
-      if (l && l.available4 > 0 && !hits.some((h) => h.l.id === l.id)) hits.push({ p, l }); else miss.push(p);
-    }
-    if (!hits.length) { toast({ tone: 'error', message: 'Nenhum produto da negociação bate com os itens deste contrato (mesma especificação). Marque os itens abaixo.' }); return; }
+  // casa o produto com o item do contrato: mesma especificação; sem o que vem entre parênteses; nº do item na frente; ou
+  // uma especificação contida na outra (quando só um item bate)
+  const matchOf = (p: Product, ls: Line[]) => {
+    const k = key(p.description), b = bare(p.description);
+    const lead = /^\s*(\d+)\s*[·.\-–:)]/.exec(p.description)?.[1];
+    const one = (xs: Line[]) => (xs.length === 1 ? xs[0] : undefined);
+    return ls.find((l) => key(l.description) === k) ?? one(ls.filter((l) => bare(l.description) === b)) ?? (lead ? ls.find((x) => x.itemNumber === lead) : undefined)
+      ?? (b.length >= 12 ? one(ls.filter((l) => { const lb = bare(l.description); return lb.length >= 12 && (lb.includes(b) || b.includes(lb)); })) : undefined);
+  };
+  const linkPairs = (hits: { p: Product; l: Line }[]) => {
     setShown((s) => [...new Set([...s, ...hits.map((h) => h.l.id)])]);
     setQty((s) => ({ ...s, ...Object.fromEntries(hits.map(({ p, l }) => [l.id, num(Math.min(p.qtyMilli / 1000, fromQ4(l.available4)))])) }));
     setNe((s) => ({ ...s, ...Object.fromEntries(hits.flatMap(({ l }) => { const w = neWithBalance(l); return w.length === 1 && !s[l.id] ? [[l.id, w[0]!.commitmentItemId]] : []; })) }));
     setReplaceIds((s) => [...new Set([...s, ...hits.map((h) => h.p.id)])]);
     touch();
-    toast({ tone: 'success', message: `${hits.length} produto(s) vinculado(s) ao contrato${miss.length ? `; sem item correspondente: ${miss.map((p) => p.description).slice(0, 5).join(', ')}${miss.length > 5 ? '…' : ''}` : ''}` });
+  };
+  const linkProducts = () => {
+    const ls = (q.data?.contracts.find((c) => c.id === contractId)?.lines ?? []).filter((l) => l.available4 > 0);
+    const hits: { p: Product; l: Line }[] = [], miss: Product[] = [];
+    for (const p of manual) {
+      const l = matchOf(p, ls.filter((x) => !hits.some((h) => h.l.id === x.id)));
+      if (l) hits.push({ p, l }); else miss.push(p);
+    }
+    if (!hits.length) { toast({ tone: 'error', message: 'Nenhum produto da negociação bate com os itens deste contrato. Escolha o item de cada produto na lista abaixo.' }); return; }
+    linkPairs(hits);
+    toast({ tone: 'success', message: `${hits.length} produto(s) vinculado(s) ao contrato${miss.length ? `; ${miss.length} sem item correspondente: escolha o item na lista "Produtos sem item do contrato"` : ''}` });
   };
   if (!q.data) return null;
   if (!q.data.contracts.length && !q.data.reserved.length) {
@@ -162,6 +174,20 @@ export function ContractItemsBox({ opp, always = false }: { opp: Opportunity; /*
               })}
             </ul>
           </>
+        )}
+        {ctr && !locked && manual.filter((p) => !replaceIds.includes(p.id)).length > 0 && (
+          <div className="rounded-sm border border-[#C2610C]/40 bg-[#C2610C]/5 p-2">
+            <p className="text-xs font-semibold text-ink">Produtos sem item do contrato ({manual.filter((p) => !replaceIds.includes(p.id)).length}) — não entram no consumo nem na medição</p>
+            <ul className="mt-1 space-y-1">{manual.filter((p) => !replaceIds.includes(p.id)).map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="min-w-0 flex-1 truncate" title={p.description}>{p.description} · {num(p.qtyMilli / 1000)}</span>
+                <Select aria-label={`Item do contrato para ${p.description}`} className="h-7 max-w-[320px] text-xs" value="" onChange={(e) => { const l = lines.find((x) => x.id === e.target.value); if (l) linkPairs([{ p, l }]); }}>
+                  <option value="">Vincular ao item…</option>
+                  {lines.filter((l) => l.available4 > 0 && !shown.includes(l.id)).map((l) => <option key={l.id} value={l.id}>{l.itemNumber ? `${l.itemNumber} · ` : ''}{l.description.slice(0, 90)}</option>)}
+                </Select>
+              </li>
+            ))}</ul>
+          </div>
         )}
         {ctr && <p className="text-sm text-text">{picked.length} item(ns) · total <strong>{fmtBRL(total)}</strong> · <Link className="link" to={`/contracts/${ctr.id}`}>abrir contrato</Link></p>}
         {!locked && <p className="text-xs text-muted" aria-live="polite">{invalid ? 'Quantidade inválida: corrija para salvar.' : save.isPending || dirty ? 'Salvando e atualizando Produtos…' : 'Salvo: os itens marcados estão em Produtos da negociação, com o saldo reservado.'}</p>}
