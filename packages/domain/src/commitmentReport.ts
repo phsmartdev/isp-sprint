@@ -70,12 +70,37 @@ export function monthlyCommitmentReport(d: { lines: CLine[]; commitments: CCommi
   const measuredQty = new Map<string, number>();
   for (const x of d.mItems) if (monthIds.has(x.measurementId)) measuredQty.set(x.lineId, (measuredQty.get(x.lineId) ?? 0) + x.qty4);
   const rec = (opts.recurring ?? []).map((r) => ({ ...r, qty4: r.qty4 - (measuredQty.get(r.lineId) ?? 0) })).filter((r) => r.qty4 > 0 && lineOf.has(r.lineId));
-  if (rec.length) {
-    const rows = rec.map((r): ReportRow => {
-      const l = lineOf.get(r.lineId)!;
-      return { commitmentItemId: null, code: null, itemNumber: l.itemNumber, description: l.description, unit: l.unit, price4: r.price4, qty4: r.qty4, valueCents: cents(value4(r.qty4, r.price4)), saldo4: null, saldoCents: null, capex: false };
-    }).sort((a, b) => (Number(a.itemNumber) || 0) - (Number(b.itemNumber) || 0) || a.itemNumber.localeCompare(b.itemNumber));
-    groups.push({ commitmentId: null, number: 'SERVIÇOS RECORRENTES', fiscalYear: null, rows, monthCents: rows.reduce((a, r) => a + r.valueCents, 0), saldoCents: 0 });
+  // cada mensalidade sai na NE que cobre o item no exercício (nº do empenho e código do item da NE), baixando do saldo
+  // dela; a mais antiga com saldo, senão a do exercício. Sem NE: "SERVIÇOS RECORRENTES (SEM EMPENHO)"
+  const neOf = new Map(d.commitments.map((c) => [c.id, c]));
+  const sinEmpenho: ReportRow[] = [];
+  const order = (a: ReportRow, b: ReportRow) => (Number(a.itemNumber) || 0) - (Number(b.itemNumber) || 0) || a.itemNumber.localeCompare(b.itemNumber);
+  const left = new Map(bal);
+  for (const r of rec) {
+    const l = lineOf.get(r.lineId)!;
+    const opts2 = d.items.filter((i) => i.lineId === r.lineId && neOf.has(i.commitmentId) && live(neOf.get(i.commitmentId)!))
+      .sort((a, b) => neOf.get(a.commitmentId)!.issuedOn.localeCompare(neOf.get(b.commitmentId)!.issuedOn));
+    const it = opts2.find((i) => (left.get(i.id) ?? 0) > 0) ?? opts2[0];
+    const v = cents(value4(r.qty4, r.price4));
+    if (!it) { sinEmpenho.push({ commitmentItemId: null, code: null, itemNumber: l.itemNumber, description: l.description, unit: l.unit, price4: r.price4, qty4: r.qty4, valueCents: v, saldo4: null, saldoCents: null, capex: false }); continue; }
+    const c = neOf.get(it.commitmentId)!;
+    let g = groups.find((x) => x.commitmentId === c.id);
+    if (!g) { g = { commitmentId: c.id, number: c.number, fiscalYear: c.fiscalYear, rows: [], monthCents: 0, saldoCents: 0 }; groups.push(g); }
+    const saldo4 = (left.get(it.id) ?? 0) - r.qty4;
+    left.set(it.id, saldo4);
+    const row = g.rows.find((x) => x.commitmentItemId === it.id);
+    if (row) { row.qty4 += r.qty4; row.valueCents += v; row.saldo4 = saldo4; row.saldoCents = cents(value4(saldo4, it.price4 ?? l.price4)); }
+    else g.rows.push({ commitmentItemId: it.id, code: it.code, itemNumber: it.itemNumber || l.itemNumber, description: l.description, unit: l.unit, price4: r.price4, qty4: r.qty4, valueCents: v, saldo4, saldoCents: cents(value4(saldo4, it.price4 ?? l.price4)), capex: false });
+    g.rows.sort(order);
+    g.monthCents = g.rows.reduce((a, x) => a + x.valueCents, 0);
+    g.saldoCents = g.rows.reduce((a, x) => a + (x.saldoCents ?? 0), 0);
+  }
+  // NEs em ordem de emissão; os grupos sem NE no fim
+  const issued = (g: ReportGroup) => (g.commitmentId ? neOf.get(g.commitmentId)?.issuedOn ?? '' : '9999');
+  groups.sort((a, b) => (a.commitmentId ? 0 : 1) - (b.commitmentId ? 0 : 1) || issued(a).localeCompare(issued(b)) || a.number.localeCompare(b.number));
+  if (sinEmpenho.length) {
+    sinEmpenho.sort(order);
+    groups.push({ commitmentId: null, number: 'SERVIÇOS RECORRENTES (SEM EMPENHO)', fiscalYear: null, rows: sinEmpenho, monthCents: sinEmpenho.reduce((a, r) => a + r.valueCents, 0), saldoCents: 0 });
   }
   const all = groups.flatMap((g) => g.rows);
   const sum = (rs: ReportRow[]) => ({ monthCents: rs.reduce((a, r) => a + r.valueCents, 0), saldoCents: rs.reduce((a, r) => a + (r.saldoCents ?? 0), 0) });

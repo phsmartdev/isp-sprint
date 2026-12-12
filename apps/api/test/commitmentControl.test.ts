@@ -99,9 +99,9 @@ describe('Controle de Empenhos', () => {
     expect(ct.lines.some((l: { id: string }) => l.id === rec.ids[0])).toBe(false);
     expect(ok(await carlos.put(`/opportunities/${o.id}/contract-items`, { contractId: cid, lines: [{ lineId: rec.ids[0], qty: 1 }] }), 422).json().detail).toMatch(/recorrente/);
     const sem = ok(await carlos.get(`/contracts/${cid}/commitment-control/monthly-report?competence=${comp}&recurring=0`)).json();
-    expect(sem.report.groups.some((g: { number: string }) => g.number === 'SERVIÇOS RECORRENTES')).toBe(false);
+    expect(sem.report.groups.some((g: { number: string }) => g.number.startsWith('SERVIÇOS RECORRENTES'))).toBe(false);
     const com = ok(await carlos.get(`/contracts/${cid}/commitment-control/monthly-report?competence=${comp}&recurring=1`)).json();
-    const g = com.report.groups.find((x: { number: string }) => x.number === 'SERVIÇOS RECORRENTES');
+    const g = com.report.groups.find((x: { number: string }) => x.number === 'SERVIÇOS RECORRENTES (SEM EMPENHO)');
     expect(g.rows).toEqual([expect.objectContaining({ itemNumber: '50', qty4: 10_000, valueCents: 150_000, capex: false })]);
     expect(com.report.totals.monthCents - sem.report.totals.monthCents).toBe(150_000);
   });
@@ -109,7 +109,7 @@ describe('Controle de Empenhos', () => {
     // recorrente sem franquia: 24 no contrato de 12 meses = 2 por mês
     const rec = ok(await carlos.post(`/contracts/${cid}/lines`, { items: [{ itemNumber: '51', description: 'Manutenção proativa', unit: 'UN', classification: 'recorrente', qty: 24, price: 300 }] }), 201).json();
     const base = ok(await carlos.get(`/contracts/${cid}/commitment-control/monthly-report?competence=${comp}&recurring=1`)).json();
-    const r51 = base.report.groups.find((x: { number: string }) => x.number === 'SERVIÇOS RECORRENTES').rows.find((r: { itemNumber: string }) => r.itemNumber === '51');
+    const r51 = base.report.groups.find((x: { number: string }) => x.number === 'SERVIÇOS RECORRENTES (SEM EMPENHO)').rows.find((r: { itemNumber: string }) => r.itemNumber === '51');
     expect(r51).toMatchObject({ qty4: 20_000, valueCents: 60_000 });
     // venda ganha no mês cujos itens ficaram reservados (sem medição): entra no relatório
     const [o] = (await ctx.db.execute(sql`select id, code from opportunities where contact_id = ${contactId} and stage = 'ganha' and deleted_at is null order by created_at desc limit 1`)).rows as { id: string; code: number }[];

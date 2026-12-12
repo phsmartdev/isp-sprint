@@ -263,8 +263,14 @@ describe('mensalidade x medição', () => {
     const d = { lines, commitments: [], items: [], measurements: [], mItems: [] };
     expect(monthlyCommitmentReport(d, '2026-11', {}).groups).toHaveLength(0);
     const r = monthlyCommitmentReport(d, '2026-11', { recurring: [{ lineId: 'r', qty4: 10_000, price4: 1_000_000 }] });
-    expect(r.groups[0]!.number).toBe('SERVIÇOS RECORRENTES');
+    expect(r.groups[0]!.number).toBe('SERVIÇOS RECORRENTES (SEM EMPENHO)');
     expect(r.totals.opex.monthCents).toBe(10_000);
     expect(r.totals.capex.monthCents).toBe(0);
+    // com NE do item: sai no grupo da NE, com o código do item, baixando do saldo
+    const d2 = { ...d, commitments: [{ id: 'ne', number: '2026NE000001', fiscalYear: 2026, issuedOn: '2026-01-10', cancelled: false }], items: [{ id: 'ci', commitmentId: 'ne', lineId: 'r', code: '460233-1', itemNumber: '1', qty4: 120_000, adjust4: 0, price4: 1_000_000 }] } as never;
+    const r2 = monthlyCommitmentReport(d2, '2026-11', { recurring: [{ lineId: 'r', qty4: 10_000, price4: 1_000_000 }] });
+    expect(r2.groups).toHaveLength(1);
+    expect(r2.groups[0]).toMatchObject({ number: '2026NE000001', monthCents: 10_000 });
+    expect(r2.groups[0]!.rows[0]).toMatchObject({ code: '460233-1', qty4: 10_000, saldo4: 110_000 });
   });
 });
