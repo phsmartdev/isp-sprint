@@ -78,7 +78,7 @@ async function recurringOfMonth(db: DbOrTx, tenantId: string, contactId: string,
   const ctrs = (await db.execute<{ id: string; items: s.ContractItem[] | null; term_months: number | null }>(sql`
     select c.id, v.items, v.term_months from contracts c join contract_versions v on v.contract_id = c.id and v.version = c.current_version
     where c.tenant_id = ${tenantId} and c.contact_id = ${contactId} and c.stage <> 'arquivado'
-      and (v.start_at is null or v.start_at <= ${to}::date) and (v.end_at is null or v.end_at >= ${from}::date)`)).rows;
+      and coalesce((select min(v0.start_at) from contract_versions v0 where v0.contract_id = c.id), v.start_at, ${to}::date) <= ${to}::date and (v.end_at is null or v.end_at >= ${from}::date)`)).rows;
   const data = await controlDataMany(db, ctrs.map((c) => c.id));
   const out: { description: string; unit: string; qtyMilli: number; unitCents: number; totalCents: number }[] = [];
   const numbering: { description: string; number?: string | null; unit?: string | null }[] = [];

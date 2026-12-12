@@ -170,8 +170,13 @@ export const contractAmendmentRoutes = [
           while (m < 240 && addDays(addMonths(addDays(cur.endAt!, 1), m + 1), -1) <= newEndAt) m++;
           return m;
         })();
-        // prazo somado: o prazo total do contrato acompanha
-        if (extraMonths && cur.termMonths) patch.termMonths = cur.termMonths + extraMonths;
+        // renovação: a vigência passa a ser o novo período (do dia seguinte ao término anterior até o novo término), com o
+        // prazo do período; nunca menor que o período anterior (contratos de 12 meses renováveis até o limite legal)
+        if (newEndAt && cur.endAt) {
+          if (cur.termMonths && extraMonths < cur.termMonths) throw unprocessable(`Renovação por ${extraMonths || 'menos de 1'} mês(es): o novo período precisa ser de no mínimo ${cur.termMonths} meses, o mesmo prazo do período anterior.`, [{ path: 'purposes.prazo', message: `Mínimo ${cur.termMonths} meses` }]);
+          patch.startAt = addDays(cur.endAt, 1);
+          if (extraMonths) patch.termMonths = extraMonths;
+        }
         // prorrogação/renovação: o recorrente continua sendo cobrado nos meses a mais. O valor global cresce
         // (mensalidade × meses) e a quantidade dos itens recorrentes no Controle de Empenhos acompanha
         let renewalCents = 0;

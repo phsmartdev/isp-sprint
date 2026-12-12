@@ -6,7 +6,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
   natureOf, BILLING_TYPES, BILLING_TYPE_LABELS, CONTRACT_KINDS, CONTRACT_STAGES, CONTRACT_STAGE_LABELS, CONTRACT_TABS, DASHBOARD_SECTIONS, DEFAULT_CONTRACT_SETTINGS, LEGAL_REGIMES, ALERT_LABELS, PROFILE_KEYS,
-  SEGMENT_LABELS, addDays, annualValueCents, backlogCents, concentration, daysBetween, revenueAtRisk, endFromTerm, ledgerTotals, nextAnniversary, recurringBilledInPeriod, HEALTH_STATES, adjustmentsDue, contractHealth, contractPerformance, expiringPlan, healthSummary, pareto, renewalState, type AlertKind, type Segment,
+  SEGMENT_LABELS, addDays, monthsBetween, annualValueCents, backlogCents, concentration, daysBetween, revenueAtRisk, endFromTerm, ledgerTotals, nextAnniversary, recurringBilledInPeriod, HEALTH_STATES, adjustmentsDue, contractHealth, contractPerformance, expiringPlan, healthSummary, pareto, renewalState, type AlertKind, type Segment,
   SECTOR_KEY, CONTRACT_ITEM_KINDS, itemKindOf, contractItemFromOpportunity, contractValuesFromItems, reportTermsIssues, type ReportTerms,
   CONTRACT_COMM_TYPES, NOTICE_CHANNELS, dashboardFor, normalizeContractComm,
 } from '@isp/domain';
@@ -1016,9 +1016,16 @@ export const contractRoutes = [
           const endAt = patch.endAt === undefined ? cur.endAt : (patch.endAt as string | null);
           if (patch.endAt !== undefined && patch.endAt !== cur.endAt && patch.renewalAt === undefined && endAt) patch.renewalAt = addDays(endAt, 1);
           if (startAt && endAt && endAt < startAt) throw unprocessable('O término da vigência é anterior ao início.', [{ path: 'version.endAt', message: 'Término antes do início' }]);
-          if (body.version.items !== undefined || body.version.termMonths !== undefined) {
+          // meses desde o início do contrato (primeira versão) até o término: com renovações, o valor global e a quantidade
+          // dos recorrentes cobrem todos os períodos, não só o atual
+          const [{ first } = { first: null }] = (await tx.execute<{ first: string | null }>(sql`select min(start_at)::text first from contract_versions where contract_id = ${c.id}`)).rows;
+          const origin = [first, startAt].filter((x): x is string => !!x).sort()[0] ?? null;
+          const spanMonths = origin && endAt ? monthsBetween(origin, addDays(endAt, 1)) : null;
+          const termChanged = body.version.termMonths !== undefined || body.version.startAt !== undefined || body.version.endAt !== undefined;
+          const correctionTerm = c.validatedAt && body.correction && termChanged && spanMonths ? spanMonths : null;
+          if (body.version.items !== undefined || body.version.termMonths !== undefined || correctionTerm) {
             const amounts = contractValuesFromItems(body.version.items ?? cur.items,
-              body.version.termMonths === undefined ? cur.termMonths : body.version.termMonths);
+              correctionTerm ?? (body.version.termMonths === undefined ? cur.termMonths : body.version.termMonths));
             if (body.version.items !== undefined && patch.monthlyCents === undefined) patch.monthlyCents = amounts.monthlyCents;
             const previous = contractValuesFromItems(cur.items, cur.termMonths);
             if (patch.totalCents === undefined && (cur.totalCents == null || cur.totalCents === previous.totalCents || (c.validatedAt && body.correction))) patch.totalCents = amounts.totalCents;
@@ -1034,8 +1041,8 @@ export const contractRoutes = [
               body.version.termMonths === undefined ? cur.termMonths : body.version.termMonths);
           }
           // contrato validado com prazo corrigido: a quantidade na vigência dos itens recorrentes acompanha (franquia × meses)
-          if (c.validatedAt && body.correction && body.version.termMonths !== undefined && body.version.termMonths !== cur.termMonths && body.version.termMonths) {
-            const months = body.version.termMonths;
+          if (correctionTerm) {
+            const months = correctionTerm;
             const d = await controlData(tx, c.id);
             const st = controlState(d, { startAt: (patch.startAt as string | undefined) ?? cur.startAt, endAt: (patch.endAt as string | undefined) ?? cur.endAt });
             for (const l of d.raw.lines.filter((x) => x.classification === 'recorrente' && (x.monthlyQty4 ?? 0) > 0)) {

@@ -8,7 +8,7 @@ let carlos: Client;
 beforeAll(async () => { ctx = await makeApp(); carlos = await login(ctx.app, 'carlos@yepnet.test'); });
 afterAll(async () => ctx.close());
 
-it('prazo +12 meses soma ao término; reajuste só no item escolhido; oportunidade intacta', async () => {
+it('renovação pelo prazo do período soma ao término; reajuste só no item escolhido; oportunidade intacta', async () => {
   const list = (await carlos.get('/contracts?pageSize=100')).json().items as { id: string; stage: string }[];
   let c: { id: string; opportunityId: string | null; current: { endAt: string; termMonths: number | null; items: { description: string; unitCents: number }[] } } | null = null;
   for (const x of list.filter((y) => ['vigente', 'implantacao'].includes(y.stage))) {
@@ -18,16 +18,18 @@ it('prazo +12 meses soma ao término; reajuste só no item escolhido; oportunida
   expect(c, 'precisa de um contrato validado com término e itens').toBeTruthy();
   const opp = c!.opportunityId ? (await carlos.get(`/opportunities/${c!.opportunityId}`)).json() : null;
 
-  const r = await carlos.post(`/contracts/${c!.id}/amendments`, { number: `AD-T-${Date.now() % 100000}`, signedOn: new Date().toISOString().slice(0, 10), description: 'Aditivo fictício: prorrogação e reajuste de um item', purposes: { prazo: { months: 12 }, reajuste: { items: [{ index: 0, pct: 10 }] } } });
+  const months = Math.max(12, c!.current.termMonths ?? 12);
+  const r = await carlos.post(`/contracts/${c!.id}/amendments`, { number: `AD-T-${Date.now() % 100000}`, signedOn: new Date().toISOString().slice(0, 10), description: 'Aditivo fictício: prorrogação e reajuste de um item', purposes: { prazo: { months }, reajuste: { items: [{ index: 0, pct: 10 }] } } });
   expect(r.statusCode, r.body).toBe(201);
   const after = (await carlos.get(`/contracts/${c!.id}`)).json();
-  expect(after.current.endAt).toBe(addDays(addMonths(addDays(c!.current.endAt, 1), 12), -1));
-  if (c!.current.termMonths) expect(after.current.termMonths).toBe(c!.current.termMonths + 12);
+  expect(after.current.endAt).toBe(addDays(addMonths(addDays(c!.current.endAt, 1), months), -1));
+  expect(after.current.termMonths).toBe(months);
+  expect(after.current.startAt).toBe(addDays(c!.current.endAt, 1));
   expect(after.current.items[0].unitCents).toBe(Math.round(c!.current.items[0]!.unitCents * 1.1));
   for (let i = 1; i < c!.current.items.length; i++) expect(after.current.items[i].unitCents).toBe(c!.current.items[i]!.unitCents);
 
   const am = (await carlos.get(`/contracts/${c!.id}/amendments`)).json();
-  const prazo = am.items.find((a: { kind: string; extendMonths: number | null }) => a.kind === 'prazo' && a.extendMonths === 12);
+  const prazo = am.items.find((a: { kind: string; extendMonths: number | null }) => a.kind === 'prazo' && a.extendMonths === months);
   expect(prazo).toBeTruthy();
   expect(am.items.some((a: { kind: string; itemAdjustments: unknown[] | null }) => a.kind === 'reajuste' && a.itemAdjustments?.length === 1)).toBe(true);
   expect(am.soldItems.length).toBeGreaterThan(0);

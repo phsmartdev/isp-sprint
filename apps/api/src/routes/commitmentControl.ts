@@ -169,7 +169,9 @@ async function reportOf(db: DbOrTx, auth: AuthContext, contractId: string, compe
   const d = await controlData(db, c.id);
   const [v] = await db.select({ number: s.contractVersions.number, object: s.contractVersions.object, startAt: s.contractVersions.startAt, endAt: s.contractVersions.endAt, termMonths: s.contractVersions.termMonths, items: s.contractVersions.items }).from(s.contractVersions).where(and(eq(s.contractVersions.contractId, c.id), eq(s.contractVersions.version, c.currentVersion))).limit(1);
   // mensalidades: itens recorrentes pela franquia (sem ela, a quantidade do produto recorrente na versão do contrato), se o contrato estava vigente na competência
-  const live = (!v?.startAt || v.startAt.slice(0, 7) <= competence) && (!v?.endAt || v.endAt.slice(0, 7) >= competence);
+  // início do contrato = o da primeira versão (renovações mudam o início da versão vigente para o do período novo)
+  const [{ first } = { first: null }] = (await db.execute<{ first: string | null }>(sql`select min(start_at)::text first from contract_versions where contract_id = ${c.id}`)).rows;
+  const live = (!first || first.slice(0, 7) <= competence) && (!v?.endAt || v.endAt.slice(0, 7) >= competence);
   const fr = recurringFranchises(d.raw.lines, v?.items, v?.termMonths);
   const recurring = withRecurring && live ? [...fr].map(([lineId, m]) => ({ lineId, qty4: m, price4: linePriceAt(d, lineId, competence) })) : [];
   // vendas ganhas na competência com itens ainda reservados (sem medição): entram como consumo do mês

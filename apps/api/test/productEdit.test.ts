@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { login, makeApp, type Client } from './helpers';
 
+const addOne = (iso: string) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
 let ctx: Awaited<ReturnType<typeof makeApp>>;
 let carlos: Client;
 const ok = <T extends { statusCode: number; body: string }>(r: T, code = 200) => { expect(r.statusCode, r.body).toBe(code); return r; };
@@ -97,20 +98,32 @@ describe('editar produto do contrato', () => {
     await ctx.db.execute(sql`update contracts set stage = 'implantacao' where id = ${cid}`);
     const before = ok(await carlos.get(`/contracts/${cid}`)).json().current;
     const l0 = (await lines()).find((x) => x.itemNumber === '59')!;
-    ok(await carlos.post(`/contracts/${cid}/amendments`, { number: '1/2026', signedOn: `${year}-07-20`, description: 'Prorrogação por mais 12 meses', purposes: { prazo: { months: 12 } } }), 201);
+    const n = before.termMonths as number;
+    ok(await carlos.post(`/contracts/${cid}/amendments`, { number: '1/2026', signedOn: `${year}-07-20`, description: 'Renovação pelo mesmo prazo', purposes: { prazo: { months: n } } }), 201);
     const after = ok(await carlos.get(`/contracts/${cid}`)).json();
-    expect(after.current.termMonths).toBe(before.termMonths + 12);
-    expect(after.current.totalCents).toBe(before.totalCents + before.monthlyCents * 12);
+    // vira o novo período: começa no dia seguinte ao término anterior, com o mesmo prazo
+    expect(after.current.termMonths).toBe(n);
+    expect(after.current.startAt).toBe(addOne(before.endAt));
+    expect(after.current.totalCents).toBe(before.totalCents + before.monthlyCents * n);
     expect(after.renewed).toBe(true);
     const l1 = (await lines()).find((x) => x.itemNumber === '59')!;
-    expect(l1.qty4).toBe(l0.qty4 + 100 * 12 * 10_000);
+    expect(l1.qty4).toBe(l0.qty4 + 100 * n * 10_000);
     // segundo aditivo soma ao término novo, não ao antigo
-    ok(await carlos.post(`/contracts/${cid}/amendments`, { number: '2/2026', signedOn: `${year}-08-01`, description: 'Prorrogação por mais 12 meses', purposes: { prazo: { months: 12 } } }), 201);
+    // renovação menor que o período anterior é recusada
+    expect(ok(await carlos.post(`/contracts/${cid}/amendments`, { number: '2/2026', signedOn: `${year}-08-01`, description: 'Prorrogação curta', purposes: { prazo: { months: 6 } } }), 422).json().detail).toMatch(new RegExp(`no mínimo ${n} meses`));
+    ok(await carlos.post(`/contracts/${cid}/amendments`, { number: '2/2026', signedOn: `${year}-08-01`, description: 'Renovação pelo mesmo prazo', purposes: { prazo: { months: n } } }), 201);
     const again = ok(await carlos.get(`/contracts/${cid}`)).json().current;
     expect(again.endAt > after.current.endAt).toBe(true);
-    expect(again.termMonths).toBe(before.termMonths + 24);
+    expect(again.termMonths).toBe(n);
+    expect(again.totalCents).toBe(before.totalCents + before.monthlyCents * n * 2);
     // correção de lançamento não desfaz a prorrogação
     const back = { termMonths: before.termMonths, endAt: before.endAt, startAt: before.startAt };
     expect(ok(await carlos.put(`/contracts/${cid}`, { version: back, correction: true, reason: 'Verificando persistência da vigência' }), 422).json().detail).toMatch(/prorrogada por aditivo/);
+    // correção do período atual mantém o valor e a quantidade de todos os períodos desde o início
+    const l2 = (await lines()).find((x) => x.itemNumber === '59')!;
+    ok(await carlos.put(`/contracts/${cid}`, { version: { startAt: again.startAt, termMonths: n, endAt: again.endAt }, correction: true, reason: 'Conferindo o período atual da renovação' }));
+    const fixed = ok(await carlos.get(`/contracts/${cid}`)).json().current;
+    expect(fixed.totalCents).toBe(again.totalCents);
+    expect((await lines()).find((x) => x.itemNumber === '59')!.qty4).toBe(l2.qty4);
   });
 });

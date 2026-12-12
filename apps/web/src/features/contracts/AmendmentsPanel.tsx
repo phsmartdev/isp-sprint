@@ -95,7 +95,7 @@ export function AmendmentsPanel({ c }: { c: ContractDetail }) {
 
 type ItemDraft = { description: string; qty: string; unit: string; kind: ContractItemKind; original?: ContractItem };
 const PURPOSE_HINT: Partial<Record<AmendmentKind, string>> = {
-  acrescimo: 'Aumenta valor ou quantidade (conta no limite legal).', supressao: 'Reduz valor ou quantidade (conta no limite legal).', prazo: 'Estende a vigência.',
+  acrescimo: 'Aumenta valor ou quantidade (conta no limite legal).', supressao: 'Reduz valor ou quantidade (conta no limite legal).', prazo: 'Renova ou prorroga: a vigência vira o novo período (mínimo o prazo do período atual).',
   reajuste: 'Percentual no contrato todo ou só em itens escolhidos.', reequilibrio: 'Recompõe o equilíbrio econômico-financeiro.', itens: 'Inclui, retira ou muda os itens do contrato.', outro: 'Outra alteração (só registro).',
 };
 
@@ -113,7 +113,8 @@ function AmendmentDialog({ c, d, onClose }: { c: ContractDetail; d: Data; onClos
   const [newEndAt, setNewEndAt] = useState('');
   // prazo: somar meses/dias ao término atual (padrão) ou informar a nova data
   const [termMode, setTermMode] = useState<'somar' | 'data'>(c.current.endAt ? 'somar' : 'data');
-  const [addM, setAddM] = useState('');
+  // renovação: por padrão, o mesmo prazo do período atual (mínimo)
+  const [addM, setAddM] = useState(c.current.termMonths ? String(c.current.termMonths) : '');
   const [addD, setAddD] = useState('');
   const nM = Number(addM) || 0, nD = Number(addD) || 0;
   const summedEnd = c.current.endAt && (nM || nD) ? addDays(addMonths(addDays(c.current.endAt, 1), nM), nD - 1) : '';
@@ -201,9 +202,9 @@ function AmendmentDialog({ c, d, onClose }: { c: ContractDetail; d: Data; onClos
                 </div>
                 {termMode === 'somar' ? (
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-[120px_120px_minmax(0,1fr)] sm:items-end">
-                    <FormField label="Meses" htmlFor="am-add-m"><Input id="am-add-m" inputMode="numeric" value={addM} onChange={(e) => setAddM(e.target.value.replace(/\D/g, '').slice(0, 3))} placeholder="12" /></FormField>
+                    <FormField label="Meses" htmlFor="am-add-m" hint={c.current.termMonths ? `Mínimo ${c.current.termMonths} (prazo do período atual)` : undefined}><Input id="am-add-m" inputMode="numeric" value={addM} onChange={(e) => setAddM(e.target.value.replace(/\D/g, '').slice(0, 3))} placeholder="12" /></FormField>
                     <FormField label="Dias" htmlFor="am-add-d"><Input id="am-add-d" inputMode="numeric" value={addD} onChange={(e) => setAddD(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="0" /></FormField>
-                    <p className="col-span-2 text-sm sm:col-span-1" aria-live="polite">Término atual <b className="num text-ink">{fmtDate(c.current.endAt!)}</b>{summedEnd ? <> → novo término <b className="num text-ink">{fmtDate(summedEnd)}</b></> : ''}</p>
+                    <p className="col-span-2 text-sm sm:col-span-1" aria-live="polite">Término atual <b className="num text-ink">{fmtDate(c.current.endAt!)}</b>{summedEnd ? <> → novo período <b className="num text-ink">{fmtDate(addDays(c.current.endAt!, 1))} a {fmtDate(summedEnd)}</b></> : ''}</p>
                   </div>
                 ) : (
                   <FormField label="Novo término" htmlFor="am-end" required hint={c.current.endAt ? `Término atual: ${fmtDate(c.current.endAt)}` : undefined}><Input id="am-end" type="date" value={newEndAt} onChange={(e) => setNewEndAt(e.target.value)} /></FormField>
