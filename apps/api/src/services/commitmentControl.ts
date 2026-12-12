@@ -7,6 +7,7 @@ import {
   allocateRateio, commitmentAlerts, commitmentCurve, commitmentItemBalances, commitmentItemValues, commitmentProjection, contractTotals, lineBalances, priceAt, toCommitForYear,
   type CCommitment, type CCommitmentItem, type CLine, type CMeasurement, type CMeasurementItem, type CPrice, type CReservation, type CShare, type CommitmentMoveKind, type LineClass, type MeasurementKind, type MeasurementStatus,
 } from '@isp/domain';
+import { recurringMonthlyQty4 } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import type { AuthContext } from '../http/context';
@@ -216,4 +217,25 @@ export function availableFor(d: ControlData, lineId: string, opts: { exceptMeasu
   const rs = d.reservations.filter((r) => r.opportunityId !== opts.exceptOpportunity);
   const b = lineBalances({ lines: d.lines.filter((l) => l.id === lineId), commitments: d.commitments, items: d.items, measurements: ms, mItems: d.mItems, reservations: rs })[0];
   return b?.available4 ?? 0;
+}
+
+/**
+ * Franquia mensal de cada linha recorrente: a informada na linha; sem ela, a quantidade do produto recorrente na versão
+ * vigente do contrato (mesmo nº do item, senão a mesma descrição); por último, o contratado ÷ meses de vigência.
+ */
+export function recurringFranchises(lines: { id: string; itemNumber: string; description: string; classification: string; qty4: number; monthlyQty4: number | null }[], versionItems: { description: string; qty: number; kind?: string | null; recurring?: boolean | null; itemNumber?: string | null }[] | null | undefined, termMonths: number | null | undefined) {
+  const rec = (versionItems ?? []).filter((i) => (i.kind === 'recorrente' || i.recurring === true) && Number(i.qty) > 0);
+  const norm = (v: string) => v.trim().toLowerCase();
+  const out = new Map<string, number>();
+  for (const l of lines) {
+    if (l.classification !== 'recorrente') continue;
+    let m = l.monthlyQty4 && l.monthlyQty4 > 0 ? l.monthlyQty4 : 0;
+    if (!m) {
+      const it = rec.find((i) => i.itemNumber?.trim() && i.itemNumber.trim() === l.itemNumber) ?? rec.find((i) => norm(i.description) === norm(l.description));
+      if (it) m = Math.round(Number(it.qty) * 10_000);
+    }
+    if (!m) m = recurringMonthlyQty4(l, termMonths);
+    if (m > 0) out.set(l.id, m);
+  }
+  return out;
 }

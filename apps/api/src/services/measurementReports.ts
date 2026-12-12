@@ -12,8 +12,8 @@ import {
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { sendEmail } from './email';
-import { controlDataMany, linePriceAt } from './commitmentControl';
-import { itemKindOf, recurringMonthlyQty4 } from '@isp/domain';
+import { controlDataMany, linePriceAt, recurringFranchises } from './commitmentControl';
+import { itemKindOf } from '@isp/domain';
 
 export type ReportData = { referenceMonth: string; texts: MeasurementTexts; proposals: MeasurementProposal[]; items: ConsolidatedItem[]; partial: boolean; tables?: MeasurementTables | null };
 
@@ -85,7 +85,8 @@ async function recurringOfMonth(db: DbOrTx, tenantId: string, contactId: string,
   for (const c of ctrs) {
     const d = data.get(c.id);
     // franquia mensal; sem ela informada, o contratado dividido pelos meses de vigência
-    const ls = (d?.raw.lines ?? []).map((l) => ({ l, m: recurringMonthlyQty4(l, c.term_months) })).filter((x) => x.m > 0);
+    const fr = recurringFranchises(d?.raw.lines ?? [], c.items, c.term_months);
+    const ls = (d?.raw.lines ?? []).filter((l) => fr.has(l.id)).map((l) => ({ l, m: fr.get(l.id)! }));
     if (d && d.raw.lines.length) {
       for (const { l, m } of ls) {
         const price4 = linePriceAt(d, l.id, month);

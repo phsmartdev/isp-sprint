@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, CONTRACT_ITEM_KINDS, contractItemAmounts, contractValuesFromItems, coversYear, lineContractedCents, recurringMonthlyQty4, itemKindOf, LINE_CLASSES, itemsTotals, commitmentItemBalances, commitmentAmountCents, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
+import { COMMITMENT_MOVE_KINDS, COMMITMENT_MOVE_LABELS, CONTRACT_ITEM_KINDS, contractItemAmounts, contractValuesFromItems, coversYear, lineContractedCents, itemKindOf, LINE_CLASSES, itemsTotals, commitmentItemBalances, commitmentAmountCents, MEASUREMENT_KINDS, MEASUREMENT_STATUS_LABELS, PPM, REVISION_REASONS, REVISION_REASON_LABELS, adjustmentTable, cents, factorToPct, fromQ4, parseAdjustmentIndex, q4, retroactiveFor, value4, type CommitmentMoveKind, type MeasurementStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -16,7 +16,7 @@ import { addEvent, contractScope, currentVersion, usersBySector, loadContract, n
 import { bumpVersion, loadOpportunity } from '../services/opportunities';
 import { agencyShort, brl, monthName, monthlyCommitmentReport, reportHtml, reportXlsx } from '../services/measurementReport';
 import { sendAlert } from '../services/email';
-import { allocateItems, availableFor, commitmentOptionsFor, canManageCommitments, controlCurve, controlData, controlDataMany, controlState, linePriceAt, settingsOf, sharesAt, toCommitIn, todayIso, type ControlData } from '../services/commitmentControl';
+import { allocateItems, availableFor, commitmentOptionsFor, canManageCommitments, controlCurve, controlData, controlDataMany, controlState, linePriceAt, recurringFranchises, settingsOf, sharesAt, toCommitIn, todayIso, type ControlData } from '../services/commitmentControl';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Competência no formato AAAA-MM');
@@ -167,10 +167,11 @@ async function deleteLines(tx: DbOrTx, auth: AuthContext, c: { id: string }, ids
 async function reportOf(db: DbOrTx, auth: AuthContext, contractId: string, competence: string, all: boolean, withRecurring = false) {
   const c = await loadContract(db, auth, contractId);
   const d = await controlData(db, c.id);
-  const [v] = await db.select({ number: s.contractVersions.number, object: s.contractVersions.object, startAt: s.contractVersions.startAt, endAt: s.contractVersions.endAt, termMonths: s.contractVersions.termMonths }).from(s.contractVersions).where(and(eq(s.contractVersions.contractId, c.id), eq(s.contractVersions.version, c.currentVersion))).limit(1);
-  // mensalidades: itens recorrentes pela franquia (sem ela, contratado ÷ meses), se o contrato estava vigente na competência
+  const [v] = await db.select({ number: s.contractVersions.number, object: s.contractVersions.object, startAt: s.contractVersions.startAt, endAt: s.contractVersions.endAt, termMonths: s.contractVersions.termMonths, items: s.contractVersions.items }).from(s.contractVersions).where(and(eq(s.contractVersions.contractId, c.id), eq(s.contractVersions.version, c.currentVersion))).limit(1);
+  // mensalidades: itens recorrentes pela franquia (sem ela, a quantidade do produto recorrente na versão do contrato), se o contrato estava vigente na competência
   const live = (!v?.startAt || v.startAt.slice(0, 7) <= competence) && (!v?.endAt || v.endAt.slice(0, 7) >= competence);
-  const recurring = withRecurring && live ? d.raw.lines.map((l) => ({ l, m: recurringMonthlyQty4(l, v?.termMonths) })).filter((x) => x.m > 0).map(({ l, m }) => ({ lineId: l.id, qty4: m, price4: linePriceAt(d, l.id, competence) })) : [];
+  const fr = recurringFranchises(d.raw.lines, v?.items, v?.termMonths);
+  const recurring = withRecurring && live ? [...fr].map(([lineId, m]) => ({ lineId, qty4: m, price4: linePriceAt(d, lineId, competence) })) : [];
   // vendas ganhas na competência com itens ainda reservados (sem medição): entram como consumo do mês
   const pend = await db.execute<{ line_id: string; qty4: string; code: number }>(sql`
     select ol.line_id, ol.qty4, o.code from contract_opportunity_lines ol join opportunities o on o.id = ol.opportunity_id join tenants t on t.id = o.tenant_id
@@ -806,7 +807,7 @@ export const commitmentControlRoutes = [
     method: 'GET', url: '/contracts/:id/commitment-control/monthly-report', summary: 'Relatório mensal de medição por empenho (formato do Financeiro): itens medidos no mês por NE, saldo de cada item ao fim do mês, totais, CAPEX e OPEX', tag: 'Contratos', module: 'contratos', params: IdParams,
     query: z.object({ competence: z.string().regex(/^\d{4}-\d{2}$/), all: z.enum(['0', '1']).optional(), recurring: z.enum(['0', '1']).optional() }),
     handler: async ({ app, auth, params, query }) => {
-      const x = await reportOf(app.db, auth, params.id, query.competence, query.all === '1', query.recurring === '1');
+      const x = await reportOf(app.db, auth, params.id, query.competence, query.all === '1', query.recurring !== '0');
       const fin = await usersBySector(app.db, auth.tenantId, ['financeiro']);
       return { ...x.meta, report: x.report, financeEmails: fin.map((u) => u.email).filter(Boolean) };
     },
@@ -815,14 +816,14 @@ export const commitmentControlRoutes = [
     method: 'GET', url: '/contracts/:id/commitment-control/monthly-report/xlsx', summary: 'Baixa o relatório mensal de medição em Excel', tag: 'Contratos', module: 'contratos', params: IdParams,
     query: z.object({ competence: z.string().regex(/^\d{4}-\d{2}$/), all: z.enum(['0', '1']).optional(), recurring: z.enum(['0', '1']).optional() }),
     handler: async ({ app, auth, params, query, req, reply }) => {
-      const x = await reportOf(app.db, auth, params.id, query.competence, query.all === '1', query.recurring === '1');
+      const x = await reportOf(app.db, auth, params.id, query.competence, query.all === '1', query.recurring !== '0');
       await audit(app.db, req, { action: 'contract.monthly_report_download', entityType: 'contract', entityId: params.id, metadata: { competence: query.competence } });
       return reply.header('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(x.meta.fileName)}`).send(reportXlsx(x.report, x.meta.agency));
     },
   }),
   defineRoute({
     method: 'POST', url: '/contracts/:id/commitment-control/monthly-report/send', summary: 'Envia o relatório mensal de medição por e-mail (quadro no corpo, planilha e notas de empenho originais anexas)', tag: 'Contratos', module: 'contratos', params: IdParams,
-    body: z.object({ competence: z.string().regex(/^\d{4}-\d{2}$/), all: z.boolean().default(false), recurring: z.boolean().default(false), to: z.array(z.string().trim().email()).min(1).max(20), cc: z.array(z.string().trim().email()).max(20).default([]), subject: z.string().trim().min(3).max(200).optional(), message: z.string().trim().max(4000).optional(), attachNes: z.boolean().default(true) }),
+    body: z.object({ competence: z.string().regex(/^\d{4}-\d{2}$/), all: z.boolean().default(false), recurring: z.boolean().default(true), to: z.array(z.string().trim().email()).min(1).max(20), cc: z.array(z.string().trim().email()).max(20).default([]), subject: z.string().trim().min(3).max(200).optional(), message: z.string().trim().max(4000).optional(), attachNes: z.boolean().default(true) }),
     handler: async ({ app, auth, params, body, req }) => {
       const c = await manageable(app.db, auth, params.id);
       const x = await reportOf(app.db, auth, c.id, body.competence, body.all, body.recurring);

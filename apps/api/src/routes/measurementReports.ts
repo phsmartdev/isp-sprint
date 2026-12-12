@@ -48,7 +48,7 @@ export const measurementReportRoutes = [
   }),
   defineRoute({
     method: 'PUT', url: '/contacts/:id/measurement/settings', summary: 'Marca a conta com envio de Relatório de Medição: dia previsto, destinatários e textos do e-mail', tag: 'Contratos', module: 'contratos', params: IdParams,
-    body: z.object({ enabled: z.boolean(), includeRecurring: z.boolean().default(false), dueDay: z.number().int().min(1).max(31), toAddress: Emails, ccAddress: Emails, texts: Texts }),
+    body: z.object({ enabled: z.boolean(), includeRecurring: z.boolean().default(true), dueDay: z.number().int().min(1).max(31), toAddress: Emails, ccAddress: Emails, texts: Texts }),
     handler: async ({ app, auth, params, body, req }) => {
       const c = await contactOr404(app.db, auth, params.id);
       if (body.enabled && !body.toAddress.trim()) throw unprocessable('Informe quem recebe o relatório.', [{ path: 'toAddress', message: 'Obrigatório' }]);
