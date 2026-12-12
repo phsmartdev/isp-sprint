@@ -291,6 +291,20 @@ function checkReviewedCommitmentPrice(item: { lineId: string; expectedPrice4?: n
   throw unprocessable(`O preço do item ${number} mudou desde a conferência. Confira a nota novamente antes de registrar.`);
 }
 
+/**
+ * NE de item recorrente com o valor unitário ANUAL (a planilha do órgão: "Valor Unit. Anual" = mensal × 12): o item do
+ * contrato é contado em unidade × mês, pelo preço mensal. Converte para o mesmo padrão: quantidade × 12 e preço ÷ 12
+ * (o valor da NE não muda). Devolve 12 quando o preço informado é 12 vezes o mensal do item (com folga de arredondamento).
+ */
+function annualFactor(d: ControlData, lineId: string, price: number | null | undefined, month: string) {
+  const l = d.lines.find((x) => x.id === lineId);
+  if (!l || l.classification !== 'recorrente' || price == null) return 1;
+  const monthly4 = linePriceAt(d, lineId, month);
+  if (!monthly4) return 1;
+  const p4 = q4(price);
+  return Math.abs(p4 - monthly4 * 12) <= Math.max(12 * 100, monthly4 * 12 * 0.005) ? 12 : 1;
+}
+
 /** Nova NE com itens. RN10: o que não pode passar do contrato é a soma dos empenhos válidos (sem os suprimidos). */
 async function createCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; commitmentAllocation: string }, body: z.infer<typeof commitmentBody>) {
   const [dup] = await tx.select({ id: s.contractCommitments.id }).from(s.contractCommitments).where(and(eq(s.contractCommitments.contractId, c.id), eq(s.contractCommitments.number, body.number))).limit(1);
@@ -300,6 +314,8 @@ async function createCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; 
   if (c.commitmentAllocation === 'rateio' && !body.sourceId) throw unprocessable('Este contrato faz rateio entre fontes: informe a fonte de receita da NE.', [{ path: 'sourceId', message: 'Obrigatório' }]);
   const src = body.sourceId ? await sourceOf(tx, c.id, body.sourceId) : null;
   const fy = body.fiscalYear ?? (Number(/^(\d{4})NE/i.exec(body.number)?.[1]) || Number(body.issuedOn.slice(0, 4)));
+  // recorrente com valor unitário anual: vira unidade × mês pelo preço mensal (o valor da NE é o mesmo)
+  body = { ...body, items: body.items.map((it) => { const f = annualFactor(d, it.lineId, it.price, body.issuedOn.slice(0, 7)); return f === 1 ? it : { ...it, qty: it.qty * f, price: undefined, expectedPrice4: undefined }; }) };
   // várias NEs no ano (e no mesmo mês) valem, desde que a soma não passe do saldo total do contrato no exercício
   for (const it of body.items) {
     const l = d.lines.find((x) => x.id === it.lineId);
@@ -920,7 +936,12 @@ export const commitmentControlRoutes = [
           m.saldo = it.saldo != null || m.saldo != null ? (m.saldo ?? m.qty - it.qty) + (it.saldo ?? it.qty) : null;
           merged.set(lineId, m);
         }
-        const items = [...merged.values()];
+        // recorrente com valor unitário anual: quantidade e saldo × 12, preço mensal (createCommitment acha o preço da linha)
+        const dImp = await controlData(tx, c.id);
+        const items = [...merged.values()].map((x) => {
+          const f = annualFactor(dImp, x.lineId, x.price, ne.issuedOn.slice(0, 7));
+          return f === 1 ? x : { ...x, qty: x.qty * f, saldo: x.saldo != null ? x.saldo * f : null, price: undefined };
+        });
         let id: string;
         try { id = await createCommitment(tx, auth, c, { ...ne, number: ne.number.toUpperCase(), items: items.map((x) => ({ lineId: x.lineId, qty: x.qty, code: x.codes.join(' / ').slice(0, 40) || null, itemNumber: x.itemNumber, ...(x.price != null ? { price: x.price } : {}) })) }); }
         catch (e) { if (e instanceof Error) e.message = `${ne.number}: ${e.message}`; throw e; }

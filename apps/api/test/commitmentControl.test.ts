@@ -119,7 +119,12 @@ describe('Controle de Empenhos', () => {
     const g = com.report.groups.find((x: { number: string }) => x.number === 'VENDAS GANHAS SEM MEDIÇÃO');
     expect(g.rows).toEqual([expect.objectContaining({ itemNumber: '99', qty4: 20_000, valueCents: 20_000, code: `OP-${o!.code}` })]);
     expect(com.report.totals.monthCents - base.report.totals.monthCents).toBe(20_000);
-    void rec;
+    // NE do recorrente com o valor unitário anual (planilha do órgão): vira unidade × mês pelo preço mensal
+    ok(await carlos.post(`/contracts/${cid}/commitment-control/commitments`, { number: `${year}NE007777`, issuedOn: `${year}-02-01`, items: [{ lineId: rec.ids[0], qty: 1, price: 3600, code: '777-1' }] }), 201);
+    const gn = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();
+    const ne7 = gn.commitments.find((x: { number: string }) => x.number === `${year}NE007777`);
+    expect(ne7.items[0]).toMatchObject({ qty4: 120_000, price4: 3_000_000 });
+    expect(ne7.valueV4).toBe(36_000_000);
   });
   it('exclui NE com consumo faturado só quando forçado: a medição fica, sem empenho', async () => {
     let g = ok(await carlos.get(`/contracts/${cid}/commitment-control`)).json();

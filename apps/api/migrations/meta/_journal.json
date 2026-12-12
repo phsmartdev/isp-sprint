@@ -1548,6 +1548,13 @@
       "when": 1797049594201,
       "tag": "0220_recorrentes_por_periodo",
       "breakpoints": true
+    },
+    {
+      "idx": 221,
+      "version": "7",
+      "when": 1797116669633,
+      "tag": "0221_ne_recorrente_preco_anual",
+      "breakpoints": true
     }
   ]
 }
