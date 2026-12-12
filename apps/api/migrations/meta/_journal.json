@@ -1541,6 +1541,13 @@
       "when": 1797046574092,
       "tag": "0219_franquia_recorrentes_da_versao",
       "breakpoints": true
+    },
+    {
+      "idx": 220,
+      "version": "7",
+      "when": 1797049594201,
+      "tag": "0220_recorrentes_por_periodo",
+      "breakpoints": true
     }
   ]
 }

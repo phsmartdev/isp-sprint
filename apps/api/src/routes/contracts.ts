@@ -6,7 +6,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
   natureOf, BILLING_TYPES, BILLING_TYPE_LABELS, CONTRACT_KINDS, CONTRACT_STAGES, CONTRACT_STAGE_LABELS, CONTRACT_TABS, DASHBOARD_SECTIONS, DEFAULT_CONTRACT_SETTINGS, LEGAL_REGIMES, ALERT_LABELS, PROFILE_KEYS,
-  SEGMENT_LABELS, addDays, monthsBetween, annualValueCents, backlogCents, concentration, daysBetween, revenueAtRisk, endFromTerm, ledgerTotals, nextAnniversary, recurringBilledInPeriod, HEALTH_STATES, adjustmentsDue, contractHealth, contractPerformance, expiringPlan, healthSummary, pareto, renewalState, type AlertKind, type Segment,
+  SEGMENT_LABELS, addDays, annualValueCents, backlogCents, concentration, daysBetween, revenueAtRisk, endFromTerm, ledgerTotals, nextAnniversary, recurringBilledInPeriod, HEALTH_STATES, adjustmentsDue, contractHealth, contractPerformance, expiringPlan, healthSummary, pareto, renewalState, type AlertKind, type Segment,
   SECTOR_KEY, CONTRACT_ITEM_KINDS, itemKindOf, contractItemFromOpportunity, contractValuesFromItems, reportTermsIssues, type ReportTerms,
   CONTRACT_COMM_TYPES, NOTICE_CHANNELS, dashboardFor, normalizeContractComm,
 } from '@isp/domain';
@@ -1016,13 +1016,9 @@ export const contractRoutes = [
           const endAt = patch.endAt === undefined ? cur.endAt : (patch.endAt as string | null);
           if (patch.endAt !== undefined && patch.endAt !== cur.endAt && patch.renewalAt === undefined && endAt) patch.renewalAt = addDays(endAt, 1);
           if (startAt && endAt && endAt < startAt) throw unprocessable('O término da vigência é anterior ao início.', [{ path: 'version.endAt', message: 'Término antes do início' }]);
-          // meses desde o início do contrato (primeira versão) até o término: com renovações, a quantidade dos recorrentes no
-          // Controle de Empenhos cobre todos os períodos (as medições de cada mês saem dela); o valor global é o do período
-          const [{ first } = { first: null }] = (await tx.execute<{ first: string | null }>(sql`select min(start_at)::text first from contract_versions where contract_id = ${c.id}`)).rows;
-          const origin = [first, startAt].filter((x): x is string => !!x).sort()[0] ?? null;
-          const spanMonths = origin && endAt ? monthsBetween(origin, addDays(endAt, 1)) : null;
+          // valor global e quantidade dos recorrentes no Controle de Empenhos são os do período de vigência (franquia × prazo)
           const termChanged = body.version.termMonths !== undefined || body.version.startAt !== undefined || body.version.endAt !== undefined;
-          const correctionTerm = c.validatedAt && body.correction && termChanged && spanMonths ? spanMonths : null;
+          const correctionTerm = c.validatedAt && body.correction && termChanged && termMonths ? termMonths : null;
           if (body.version.items !== undefined || body.version.termMonths !== undefined || correctionTerm) {
             // valor global = o do período (recorrente × prazo do período + venda/consumo); renovações não somam ao global
             const amounts = contractValuesFromItems(body.version.items ?? cur.items,

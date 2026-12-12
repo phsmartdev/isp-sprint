@@ -93,7 +93,7 @@ export type LineBalance = {
 };
 
 /** Saldos por item (RN06: sempre recalculados do histórico). */
-export function lineBalances(data: { lines: CLine[]; commitments: CCommitment[]; items: CCommitmentItem[]; measurements: CMeasurement[]; mItems: CMeasurementItem[]; reservations: CReservation[]; /** exercício do "falta empenhar" (sem ele: contratado − todo o empenhado) */ year?: number }): LineBalance[] {
+export function lineBalances(data: { lines: CLine[]; commitments: CCommitment[]; items: CCommitmentItem[]; measurements: CMeasurement[]; mItems: CMeasurementItem[]; reservations: CReservation[]; /** exercício do "falta empenhar" (sem ele: contratado − todo o empenhado) */ year?: number; /** recorrentes: só as medições do período de vigência atual (desde esta competência) consomem o contratado do período */ recurringFrom?: string | null }): LineBalance[] {
   const active = new Set(data.commitments.filter((c) => !c.cancelled).map((c) => c.id));
   const ciBal = data.year != null ? commitmentItemBalances(data.items, data.measurements, data.mItems) : null;
   const neOf = new Map(data.commitments.map((c) => [c.id, c]));
@@ -101,7 +101,8 @@ export function lineBalances(data: { lines: CLine[]; commitments: CCommitment[];
   return data.lines.map((l) => {
     const cis = data.items.filter((i) => i.lineId === l.id && active.has(i.commitmentId));
     const committed4 = cis.reduce((s, i) => s + i.qty4 + i.adjust4, 0);
-    const mis = data.mItems.filter((x) => x.lineId === l.id && live.has(x.measurementId));
+    const periodOnly = l.classification === 'recorrente' && !!data.recurringFrom;
+    const mis = data.mItems.filter((x) => x.lineId === l.id && live.has(x.measurementId) && (!periodOnly || live.get(x.measurementId)!.competence >= data.recurringFrom!));
     let executed4 = 0, pending4 = 0, invoiced4 = 0, uncovered4 = 0, allocated4 = 0;
     for (const x of mis) {
       const m = live.get(x.measurementId)!;

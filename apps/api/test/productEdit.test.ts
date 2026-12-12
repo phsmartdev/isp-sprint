@@ -107,7 +107,8 @@ describe('editar produto do contrato', () => {
     expect(after.current.totalCents).toBe(before.totalCents); // valor global é o do período
     expect(after.renewed).toBe(true);
     const l1 = (await lines()).find((x) => x.itemNumber === '59')!;
-    expect(l1.qty4).toBe(l0.qty4 + 100 * n * 10_000);
+    expect(l1.qty4).toBe(100 * n * 10_000); // o contratado do novo período
+    void l0;
     // segundo aditivo soma ao término novo, não ao antigo
     // renovação menor que o período anterior é recusada
     expect(ok(await carlos.post(`/contracts/${cid}/amendments`, { number: '2/2026', signedOn: `${year}-08-01`, description: 'Prorrogação curta', purposes: { prazo: { months: 6 } } }), 422).json().detail).toMatch(new RegExp(`no mínimo ${n} meses`));

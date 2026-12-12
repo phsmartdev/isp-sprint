@@ -15,3 +15,15 @@ describe('franquia mensal dos recorrentes', () => {
     expect(Object.fromEntries(fr)).toEqual({ a: 1_050_000_000, b: 15_000_000, c: 10_000, d: 10_000 });
   });
 });
+
+import { lineBalances } from '@isp/domain';
+describe('recorrente por período', () => {
+  it('medições de períodos anteriores não consomem o contratado do período atual', () => {
+    const lines = [{ id: 'r', itemNumber: '1', description: 'x', unit: 'UN', classification: 'recorrente' as const, qty4: 120_000, price4: 10_000, monthlyQty4: 10_000 }];
+    const measurements = [{ id: 'm1', competence: '2026-06', status: 'atestada' }, { id: 'm2', competence: '2026-08', status: 'atestada' }].map((m) => ({ ...m, superseded: false, title: '', kind: 'mensal', createdAt: '' })) as never;
+    const mItems = [{ measurementId: 'm1', lineId: 'r', qty4: 10_000, price4: 10_000, allocations: [], uncovered4: 10_000 }, { measurementId: 'm2', lineId: 'r', qty4: 10_000, price4: 10_000, allocations: [], uncovered4: 10_000 }];
+    const b = lineBalances({ lines, commitments: [], items: [], measurements, mItems, reservations: [], recurringFrom: '2026-07' })[0]!;
+    expect(b.executed4 + b.pending4).toBe(10_000);
+    expect(b.available4).toBe(110_000);
+  });
+});

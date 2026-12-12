@@ -177,7 +177,8 @@ export const contractAmendmentRoutes = [
           patch.startAt = addDays(cur.endAt, 1);
           if (extraMonths) patch.termMonths = extraMonths;
         }
-        // prorrogação/renovação: a quantidade dos itens recorrentes no Controle de Empenhos cresce com os meses a mais;
+        // prorrogação/renovação: a quantidade dos recorrentes no Controle de Empenhos passa a ser a do novo período
+        // (franquia × meses do período); as medições do período anterior não consomem o período novo
         // valor global = o do período: renovar pelo mesmo prazo mantém o global; período maior soma só os meses a mais
         let renewalCents = 0;
         if (extraMonths) {
@@ -190,7 +191,7 @@ export const contractAmendmentRoutes = [
         const v = await newVersion(tx, c, auth.userId, patch, 'aditivo', `Termo aditivo ${body.number} (${labels}): ${body.description}`);
         if (extraMonths) {
           const rec = await tx.select().from(s.contractLines).where(and(eq(s.contractLines.contractId, c.id), eq(s.contractLines.classification, 'recorrente')));
-          for (const l of rec) if ((l.monthlyQty4 ?? 0) > 0) await tx.update(s.contractLines).set({ qty4: l.qty4 + l.monthlyQty4! * extraMonths, updatedAt: new Date() }).where(eq(s.contractLines.id, l.id));
+          for (const l of rec) if ((l.monthlyQty4 ?? 0) > 0) await tx.update(s.contractLines).set({ qty4: l.monthlyQty4! * extraMonths, updatedAt: new Date() }).where(eq(s.contractLines.id, l.id));
           await tx.update(s.contracts).set({ renewed: true }).where(eq(s.contracts.id, c.id));
         }
         const franchises: { lineId: string; itemNumber: string; previousMonthlyQty4: number | null; monthlyQty4: number }[] = [];

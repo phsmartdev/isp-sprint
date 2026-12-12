@@ -42,6 +42,10 @@ export async function controlDataMany(db: DbOrTx, contractIds: string[]) {
     db.select().from(s.contractAdjustments).where(inArray(s.contractAdjustments.contractId, ids)).orderBy(asc(s.contractAdjustments.startCompetence), asc(s.contractAdjustments.createdAt)),
     db.select().from(s.contractAdjustmentRetros).where(inArray(s.contractAdjustmentRetros.contractId, ids)),
   ]);
+  // início do período de vigência atual (renovações abrem um período novo): os recorrentes contam o contratado do período
+  const periods = await db.select({ id: s.contracts.id, startAt: s.contractVersions.startAt }).from(s.contracts)
+    .innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion))).where(inArray(s.contracts.id, ids));
+  const periodOf = new Map(periods.map((p) => [p.id, p.startAt ? p.startAt.slice(0, 7) : null]));
   const cIds = commitments.map((c) => c.id), mIds = measurements.map((m) => m.id), aIds = adjustments.map((a) => a.id);
   const [cItems, mItems, priceRows] = await Promise.all([
     cIds.length ? db.select().from(s.contractCommitmentItems).where(inArray(s.contractCommitmentItems.commitmentId, cIds)) : Promise.resolve([]),
@@ -66,7 +70,7 @@ export async function controlDataMany(db: DbOrTx, contractIds: string[]) {
       lines: g.lines.get(id) ?? [], commitments: g.commitments.get(id) ?? [], measurements: g.measurements.get(id) ?? [], reservations: g.reservations.get(id) ?? [],
       lineMoves: g.lineMoves.get(id) ?? [], sources: g.sources.get(id) ?? [], shareVersions: g.shareVersions.get(id) ?? [], adjustments: g.adjustments.get(id) ?? [],
       retros: g.retros.get(id) ?? [], cItems: g.cItems.get(id) ?? [], mItems: g.mItems.get(id) ?? [], priceRows: g.priceRows.get(id) ?? [], moves: g.moves.get(id) ?? [],
-    }));
+    }, periodOf.get(id) ?? null));
   }
   return out;
 }
@@ -80,7 +84,7 @@ type RawRows = {
   moves: (typeof s.contractCommitmentMoves.$inferSelect)[];
 };
 
-function buildControlData(raw: RawRows) {
+function buildControlData(raw: RawRows, recurringFrom: string | null = null) {
   const { lines, commitments, measurements, reservations, lineMoves, cItems, moves, mItems, priceRows } = raw;
   const prices: CPrice[] = priceRows.map((p) => ({ lineId: p.lineId, price4: p.price4, from: p.fromCompetence, adjustmentId: p.adjustmentId }));
   const today = todayIso().slice(0, 7);
@@ -99,7 +103,7 @@ function buildControlData(raw: RawRows) {
   const dm: CMeasurement[] = measurements.map((m) => ({ id: m.id, competence: m.competence, status: m.status as MeasurementStatus, superseded: m.superseded, title: m.title, kind: m.kind as MeasurementKind, createdAt: m.createdAt.toISOString(), attestedAt: m.attestedAt?.toISOString() ?? null }));
   const dmi: CMeasurementItem[] = mItems.map((x) => ({ measurementId: x.measurementId, lineId: x.lineId, qty4: x.qty4, price4: x.price4, allocations: x.allocations, uncovered4: x.uncovered4 }));
   const dr: CReservation[] = reservations.map((x) => ({ lineId: x.r.lineId, qty4: x.r.qty4, opportunityId: x.r.opportunityId }));
-  return { raw, lines: dl, commitments: dc, items: di, measurements: dm, mItems: dmi, reservations: dr, prices };
+  return { raw, lines: dl, commitments: dc, items: di, measurements: dm, mItems: dmi, reservations: dr, prices, recurringFrom };
 }
 export type ControlData = ReturnType<typeof buildControlData>;
 
@@ -111,7 +115,7 @@ export const settingsOf = (c: { commitmentAllocation: string; commitmentAgingDay
 /** Saldos, totais, projeção, alertas e pendências a partir do histórico. */
 export function controlState(d: ControlData, contract: { startAt: string | null; endAt: string | null }, settings?: ControlSettings) {
   const today = todayIso();
-  const bal = lineBalances({ lines: d.lines, commitments: d.commitments, items: d.items, measurements: d.measurements, mItems: d.mItems, reservations: d.reservations, year: Number(today.slice(0, 4)) });
+  const bal = lineBalances({ lines: d.lines, commitments: d.commitments, items: d.items, measurements: d.measurements, mItems: d.mItems, reservations: d.reservations, year: Number(today.slice(0, 4)), recurringFrom: d.recurringFrom });
   const ciBal = commitmentItemBalances(d.items, d.measurements, d.mItems);
   const totals = contractTotals(d.lines, bal, { measurements: d.measurements, mItems: d.mItems });
   // empenho em R$: valor da nota fixo (preço da emissão + reforços de valor) − consumo pelo preço da medição
@@ -215,7 +219,7 @@ export function commitmentOptionsFor(d: ControlData, lineId: string) {
 export function availableFor(d: ControlData, lineId: string, opts: { exceptMeasurement?: string; exceptOpportunity?: string } = {}) {
   const ms = d.measurements.map((m) => (m.id === opts.exceptMeasurement ? { ...m, status: 'cancelada' as const } : m));
   const rs = d.reservations.filter((r) => r.opportunityId !== opts.exceptOpportunity);
-  const b = lineBalances({ lines: d.lines.filter((l) => l.id === lineId), commitments: d.commitments, items: d.items, measurements: ms, mItems: d.mItems, reservations: rs })[0];
+  const b = lineBalances({ lines: d.lines.filter((l) => l.id === lineId), commitments: d.commitments, items: d.items, measurements: ms, mItems: d.mItems, reservations: rs, recurringFrom: d.recurringFrom })[0];
   return b?.available4 ?? 0;
 }
 
