@@ -34,6 +34,7 @@ async function main() {
   await opsDemo(url);
   await csByAccount(url);
   await opportunityValues(url);
+  await contractGlobalValues(url);
   const re = process.env.ADMIN_RESET_EMAIL, rp = process.env.ADMIN_RESET_PASSWORD;
   if (re && rp) {
     const r = await recoverAccess(url, re, rp);
@@ -48,6 +49,36 @@ async function opportunityValues(url: string) {
     const { backfillOpportunityValues } = await import('./services/economics');
     console.log(`[setup] valor das oportunidades pela viabilidade: ${await backfillOpportunityValues(db)} atualizada(s).`);
   } catch (e) { console.warn('[setup] valor das oportunidades: não atualizado', (e as Error).message); } finally { await pool.end(); }
+}
+
+/**
+ * Valor global do período (12/12/2026): correções de vigência feitas enquanto o global era calculado desde o início do
+ * contrato somaram os períodos anteriores. Recalcula pelo prazo do período numa versão nova (versões são só INSERT).
+ */
+async function contractGlobalValues(url: string) {
+  const { db, pool } = createDb(url);
+  try {
+    const { contractValuesFromItems } = await import('@isp/domain');
+    const { newVersion } = await import('./services/contracts');
+    const s = await import('./db/schema');
+    const { eq } = await import('drizzle-orm');
+    const rows = (await db.execute<{ id: string; total: string | null; term: number | null; items: unknown[] | null; by: string | null }>(sql`
+      select c.id, v.total_cents total, v.term_months term, v.items, c.created_by by from contracts c
+      join contract_versions v on v.contract_id = c.id and v.version = c.current_version
+      where c.validated_at is not null and v.reason like 'Correção de lançamento da vigência%' and v.term_months > 0`)).rows;
+    let n = 0;
+    for (const r of rows) {
+      const want = contractValuesFromItems((r.items ?? []) as never, r.term).totalCents;
+      if (want == null || Number(r.total) === want) continue;
+      await db.transaction(async (tx) => {
+        const [c] = await tx.select().from(s.contracts).where(eq(s.contracts.id, r.id)).limit(1);
+        if (c) await newVersion(tx, c, r.by, { totalCents: want }, 'edicao', 'Valor global recalculado pelo prazo do período (renovação não soma ao global)');
+      });
+      n++;
+    }
+    console.log(`[setup] valor global do período: ${n} contrato(s) recalculado(s).`);
+  } catch (e) { console.error('[setup] valor global do período falhou:', (e as Error).message); }
+  finally { await pool.end(); }
 }
 
 /** Indicadores principais de demonstração: só com KPI_DEMO=true (desligado por padrão: nunca recarrega dado fictício sozinho). */
