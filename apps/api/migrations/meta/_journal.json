@@ -1555,6 +1555,13 @@
       "when": 1797116669633,
       "tag": "0221_ne_recorrente_preco_anual",
       "breakpoints": true
+    },
+    {
+      "idx": 222,
+      "version": "7",
+      "when": 1797118038103,
+      "tag": "0222_itens_pela_numeracao_da_ne",
+      "breakpoints": true
     }
   ]
 }

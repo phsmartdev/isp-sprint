@@ -130,12 +130,12 @@ export async function productsToLines(db: DbOrTx, tenantId: string, actorId: str
   if (!row || (row.kind !== 'publico' && row.billingType !== 'medicao')) return 0;
   const lines = await db.select({ description: s.contractLines.description, itemNumber: s.contractLines.itemNumber, position: s.contractLines.position }).from(s.contractLines).where(eq(s.contractLines.contractId, contractId));
   const have = new Set(lines.map((l) => normDesc(l.description)));
-  const missing = ((row.items ?? []) as s.ContractItem[]).flatMap((item) => {
+  const missing = ((row.items ?? []) as s.ContractItem[]).flatMap((item, index) => {
     const amounts = contractItemAmounts(item, row.termMonths);
     const key = normDesc(item.description ?? '');
     if (!key || !amounts.quantityInTerm || have.has(key)) return [];
     have.add(key);
-    return [{ item, amounts }];
+    return [{ item, amounts, index }];
   });
   if (dry || !missing.length) return missing.length;
   const lineKeys = await db.select({ itemNumber: s.contractLines.itemNumber, arp: s.contractLines.arpItemNumber }).from(s.contractLines).where(eq(s.contractLines.contractId, contractId));
@@ -143,17 +143,20 @@ export async function productsToLines(db: DbOrTx, tenantId: string, actorId: str
   let n = Math.max(0, ...lines.map((l) => Number(l.itemNumber) || 0));
   let pos = Math.max(0, ...lines.map((l) => l.position));
   const q4 = (x: number) => Math.round(x * 10_000);
-  // numeração do órgão quando o produto traz (e não colide); senão a próxima livre
-  const numberOf = (i: s.ContractItem) => {
+  // numeração do órgão quando o produto traz (e não colide); senão a posição do produto no contrato (1º produto = item 1,
+  // como na relação do órgão), se livre; por último a próxima livre
+  const numberOf = (i: s.ContractItem, index: number) => {
     const own = i.itemNumber?.trim();
     if (own && !used.has(`${own.toLowerCase()}|${(i.arpItemNumber ?? '').toLowerCase()}`)) { used.add(`${own.toLowerCase()}|${(i.arpItemNumber ?? '').toLowerCase()}`); return own; }
+    const byPos = String(index + 1);
+    if (!own && !used.has(`${byPos}|`)) { used.add(`${byPos}|`); return byPos; }
     while (used.has(`${String(++n)}|`));
     used.add(`${String(n)}|`);
     return String(n);
   };
-  await db.insert(s.contractLines).values(missing.map(({ item: i, amounts }) => {
+  await db.insert(s.contractLines).values(missing.map(({ item: i, amounts, index }) => {
     const kind = itemKindOf(i);
-    const itemNumber = numberOf(i);
+    const itemNumber = numberOf(i, index);
     return { tenantId, contractId, position: ++pos, itemNumber, arpItemNumber: itemNumber === i.itemNumber?.trim() ? i.arpItemNumber?.trim() || null : null, description: i.description.trim().slice(0, 500), unit: i.unit?.trim().slice(0, 20) || 'UN', classification: kind === 'recorrente' ? 'recorrente' : kind === 'venda' ? 'fornecimento' : 'demanda', qty4: q4(amounts.quantityInTerm!), price4: Math.round(Math.max(0, i.unitCents) * 100), monthlyQty4: amounts.monthlyQty === null ? null : q4(amounts.monthlyQty), createdBy: actorId };
   }));
   await addEvent(db, tenantId, contractId, actorId, 'empenho', `${missing.length} produto(s) do contrato incluído(s) no controle de empenhos.`);
