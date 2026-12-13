@@ -82,6 +82,11 @@ function TicketCard({ t, refreshKey }: { t: Ticket; refreshKey: unknown[] }) {
           <button type="button" className="text-left font-semibold text-ink hover:text-primary" aria-expanded={open} aria-controls={`glpi-h-${t.id}`} onClick={() => setOpen(!open)}><span className="num text-muted">#{t.glpiId}</span> {t.title}</button>
           <p className="mt-1 text-xs text-muted">{[t.entityName, t.categoryName, t.groupName && `Grupo ${t.groupName}`, GLPI_TYPE_LABELS[t.type], `Urgência ${GLPI_URGENCY_LABELS[t.urgency]?.toLowerCase()}`].filter(Boolean).join(' · ')}</p>
           <p className="text-xs text-muted">{t.origin && t.origin !== 'oportunidade' ? `${ORIGIN_LABEL[t.origin]} · ` : ''}Aberto por {t.openedByName} em {fmtDateTime(t.createdAt)}{t.lastSyncAt ? ` · lido no GLPI em ${fmtDateTime(t.lastSyncAt)}` : ''}</p>
+          {/* texto principal do chamado à vista; as interações abrem no histórico */}
+          {!open && (() => { const ab = t.events.find((e) => e.kind === 'Abertura')?.text; const last = [...t.events].reverse().find((e) => e.kind !== 'Abertura' && e.kind !== 'Status' && e.text); return <>
+            {ab && <p className="mt-1 line-clamp-3 whitespace-pre-line text-sm text-text">{ab}</p>}
+            {last && <p className="mt-1 line-clamp-2 text-xs text-muted"><b className="text-ink">Última interação</b> · {last.author ?? 'GLPI'} · {fmtDateTime(last.occurredAt)}: {last.text}</p>}
+          </>; })()}
           {!!t.attachments?.length && <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs"><Paperclip className="h-3.5 w-3.5 text-muted" aria-hidden />{t.attachments.map((a, i) => <span key={i} className={clsx('rounded-sm px-1.5 py-0.5', a.error ? 'bg-danger-soft text-danger' : a.status === 'enviando' ? 'bg-warning-soft text-[#C2610C]' : 'bg-surface-2 text-text')} title={a.error ?? (a.status === 'enviando' ? 'Ainda sendo enviado ao GLPI' : 'Enviado ao GLPI')}>{a.name}{a.error ? ' (não enviado)' : a.status === 'enviando' ? ' (enviando…)' : ''}</span>)}</p>}
         </div>
         <Chip tone={STATUS_TONE(t.status)}>{t.statusName}</Chip>

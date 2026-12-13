@@ -11,7 +11,7 @@
  * Por isso a trava fica aqui: só a operação `listar`, só as tabelas abaixo, e nenhum outro método ou cabeçalho.
  */
 
-export const IXC_READ_TABLES = ['cliente', 'cliente_contrato', 'fn_areceber', 'su_oss_chamado', 'su_oss_assunto'] as const;
+export const IXC_READ_TABLES = ['cliente', 'cliente_contrato', 'fn_areceber', 'su_oss_chamado', 'su_oss_assunto', 'su_oss_chamado_mensagem', 'su_ticket', 'su_mensagens', 'funcionarios'] as const;
 export type IxcTable = (typeof IXC_READ_TABLES)[number];
 export const IXC_OPERS = ['=', '>', '<', '>=', '<=', '!='] as const;
 export type IxcOper = (typeof IXC_OPERS)[number];
@@ -114,6 +114,26 @@ export function ixcOrder(r: Record<string, unknown>): IxcOrder {
   return {
     id: String(r.id), protocolo: (r.protocolo as string) || null, assuntoId: (r.id_assunto as string) || null, status, statusLabel: IXC_OS_STATUS[status] ?? status,
     prioridade: IXC_OS_PRIORITY[p] ?? null, abertura: ixcDate(r.data_abertura), agenda: ixcDate(r.data_agenda), fechamento: ixcDate(r.data_fechamento) ?? ixcDate(r.data_final),
-    mensagem: r.mensagem ? String(r.mensagem).slice(0, 400) : null, aberta: status !== 'F',
+    mensagem: r.mensagem ? String(r.mensagem).slice(0, 8000) : null, aberta: status !== 'F',
   };
+}
+
+/** Interação (mensagem) de uma OS ou de um atendimento no IXC: texto, data e quem escreveu (id do funcionário). */
+export type IxcMessage = { id: string; at: string | null; text: string; operatorId: string | null; status: string | null };
+export function ixcMessage(r: Record<string, unknown>): IxcMessage {
+  const text = String(r.mensagem ?? r.menssagem ?? r.descricao ?? r.texto ?? '').trim();
+  return { id: String(r.id), at: ixcDateTime(r.data ?? r.data_hora ?? r.data_inicio), text, operatorId: (r.id_operador as string) || (r.id_tecnico as string) || (r.id_usuarios as string) || null, status: (r.status as string) || (r.su_status as string) || null };
+}
+/** Data e hora do IXC ("2026-12-10 14:32:00"); vazio/"0000-…" vira null. */
+export function ixcDateTime(v: unknown): string | null {
+  const t = String(v ?? '').trim();
+  if (!t || t.startsWith('0000')) return null;
+  return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.replace(' ', 'T').slice(0, 19) : null;
+}
+/** Atendimento (ticket) do IXC: assunto, texto de abertura e situação. */
+export type IxcTicket = { id: string; protocolo: string | null; titulo: string | null; assuntoId: string | null; abertura: string | null; mensagem: string | null; status: string | null; aberto: boolean };
+export const IXC_TICKET_STATUS: Record<string, string> = { N: 'Novo', P: 'Pendente', EP: 'Em progresso', S: 'Solucionado', C: 'Cancelado' };
+export function ixcTicket(r: Record<string, unknown>): IxcTicket {
+  const st = String(r.su_status ?? r.status ?? '');
+  return { id: String(r.id), protocolo: (r.protocolo as string) || null, titulo: (r.titulo as string) || null, assuntoId: (r.id_assunto as string) || null, abertura: ixcDateTime(r.data_criacao ?? r.data_abertura), mensagem: r.menssagem || r.mensagem ? String(r.menssagem ?? r.mensagem).slice(0, 8000) : null, status: IXC_TICKET_STATUS[st] ?? (st || null), aberto: !['S', 'C'].includes(st) };
 }

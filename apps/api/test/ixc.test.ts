@@ -26,6 +26,10 @@ const TABLES: Record<string, Record<string, unknown>[]> = {
   ],
   su_oss_chamado: [{ id: '9', id_cliente: '77', status: 'AG', prioridade: 'A', id_assunto: '4', data_abertura: '2026-10-01 08:00:00', protocolo: '2026100001' }],
   su_oss_assunto: [{ id: '4', assunto: 'Sem conexão' }],
+  su_oss_chamado_mensagem: [{ id: '50', id_chamado: '9', data: '2026-10-01 09:10:00', mensagem: 'Técnico a caminho', id_operador: '3' }, { id: '51', id_chamado: '9', data: '2026-10-01 11:00:00', mensagem: 'Fibra emendada, cliente ok', id_operador: '3' }],
+  su_ticket: [{ id: '21', id_cliente: '77', titulo: 'Lentidão', menssagem: 'Internet lenta no prédio B', data_criacao: '2026-10-02 10:00:00', su_status: 'EP', id_assunto: '4' }],
+  su_mensagens: [{ id: '70', id_ticket: '21', data: '2026-10-02 10:30:00', mensagem: 'Verificando a OLT', id_operador: '3' }],
+  funcionarios: [{ id: '3', funcionario: 'Ana Técnica' }],
 };
 
 beforeAll(async () => {
@@ -86,13 +90,21 @@ describe('IXC somente leitura', () => {
 
     const os = ok(await carlos.get(`/contacts/${o.contactId}/ixc/atendimentos`)).json();
     expect(os.orders[0]).toMatchObject({ statusLabel: 'Agendada', prioridade: 'Alta', assunto: 'Sem conexão', aberta: true });
+    // texto e interações da OS e do atendimento, com o nome de quem escreveu
+    const th = ok(await carlos.get(`/contacts/${o.contactId}/ixc/os/9/mensagens`)).json();
+    expect(th.messages.map((m: { text: string; author: string }) => [m.text, m.author])).toEqual([['Técnico a caminho', 'Ana Técnica'], ['Fibra emendada, cliente ok', 'Ana Técnica']]);
+    const tk = ok(await carlos.get(`/contacts/${o.contactId}/ixc/tickets`)).json();
+    expect(tk.tickets[0]).toMatchObject({ titulo: 'Lentidão', mensagem: 'Internet lenta no prédio B', status: 'Em progresso', assunto: 'Sem conexão', aberto: true });
+    const tt = ok(await carlos.get(`/contacts/${o.contactId}/ixc/atendimento/21/mensagens`)).json();
+    expect(tt).toMatchObject({ text: 'Internet lenta no prédio B', messages: [expect.objectContaining({ text: 'Verificando a OLT', author: 'Ana Técnica' })] });
+    ok(await carlos.get(`/contacts/${o.contactId}/ixc/os/999/mensagens`), 404);
 
     // trava: toda requisição foi POST com ixcsoft: listar, só em tabelas liberadas
     expect(seen.length).toBeGreaterThan(4);
     for (const r of seen) {
       expect(r.method).toBe('POST');
       expect(r.ixcsoft).toBe('listar');
-      expect(['cliente', 'fn_areceber', 'su_oss_chamado', 'su_oss_assunto']).toContain(r.path.replace('/webservice/v1/', ''));
+      expect(['cliente', 'fn_areceber', 'su_oss_chamado', 'su_oss_assunto', 'su_oss_chamado_mensagem', 'su_ticket', 'su_mensagens', 'funcionarios']).toContain(r.path.replace('/webservice/v1/', ''));
     }
   });
 

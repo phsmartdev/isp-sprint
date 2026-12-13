@@ -23,7 +23,7 @@ import { LifecycleChip, StageChip, productLabel } from '../components/badges';
 import { ActivityRow } from '../features/ActivityRow';
 import { ClassificationSection } from '../features/Classification';
 import { AccountContracts } from '../features/contracts/AccountContracts';
-import { IxcFinance, IxcOrders } from '../features/ixc/IxcPanels';
+import { IxcFinance, IxcOrders, IxcTickets } from '../features/ixc/IxcPanels';
 import { GlpiTicketsPanel } from '../features/GlpiTickets';
 import { EntitySupport } from '../features/support/EntitySupport';
 import { AccountEditButtons } from '../features/accounts/AccountEdit';
@@ -292,7 +292,8 @@ function CustomerDetail({ id, area }: { id: string; area: 'comercial' | 'cs' }) 
           {cs && tab === 'financeiro' && feature('crm.conta_financeiro') && (action('ver_financeiro') ? <IxcFinance contactId={c.id} /> : <EmptyState title="Sem acesso aos valores financeiros" description="Seu perfil não vê valores financeiros. Fale com a administração." />)}
           {tab === 'atendimentos' && (
             <div className="space-y-6">
-              <section aria-label="Atendimentos e OS do IXC"><h3 className="mb-2 font-bold text-ink">Atendimentos e OS do IXC</h3><IxcOrders contactId={c.id} /></section>
+              <section aria-label="Atendimentos do IXC"><h3 className="mb-2 font-bold text-ink">Atendimentos do IXC</h3><IxcTickets contactId={c.id} /></section>
+              <section aria-label="Ordens de serviço do IXC"><h3 className="mb-2 font-bold text-ink">Ordens de serviço do IXC</h3><IxcOrders contactId={c.id} /></section>
               <GlpiTicketsPanel origin={{ kind: 'conta', id: c.id }} listQuery={`contactId=${c.id}`} contactName={c.name}
                 intro="Chamados do GLPI desta conta: os abertos aqui e os das oportunidades dela. Situação e retornos voltam sozinhos."
                 empty="Abra um chamado para o suporte ou para a equipe técnica, já na entidade do cliente (ou interno)." />
