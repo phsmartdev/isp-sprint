@@ -15,6 +15,7 @@ import { api } from '../../lib/api';
 import { fmtBRL, fmtDate, fmtDateTime } from '../../lib/format';
 import { Logo } from '../../components/brand';
 import { Button, ErrorState, LoadingRows } from '../../components/ui/primitives';
+import { FitText } from '../../components/ui/FitText';
 
 type Signal = { key: string; label: string; tone: SignalTone; text: string };
 type Journey = { id: string; templateName: string; status: string; startedAt: string; done: number; total: number; late: number; phase: string | null; phases: { phase: string; label: string; done: number; total: number }[]; lateItems: { title: string; plannedAt: string | null }[]; upcoming: { title: string; plannedAt: string | null; phase: string }[] };
@@ -27,7 +28,7 @@ export type AccountPresentationData = {
 
 const TONE: Record<SignalTone, string> = { ok: 'bg-success-soft text-success', atencao: 'bg-warning-soft text-[#9A4F08]', risco: 'bg-danger-soft text-danger' };
 const DOT: Record<SignalTone, string> = { ok: 'bg-success', atencao: 'bg-[#F59E0B]', risco: 'bg-danger' };
-const BILLING: Record<string, string> = { recorrente: 'Recorrente', medicao: 'Medição', frequente: 'Frequente' };
+const BILLING: Record<string, string> = { recorrente: 'Recorrente', medicao: 'Medição', frequente: 'Frequente', hibrido: 'Híbrido' };
 const pct = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 100)}%`);
 
 export function useAccountPresentation(contactId: string) {
@@ -98,8 +99,8 @@ export function AccountPresentationViewer({ contactId, onClose }: { contactId: s
         <span className="num ml-auto text-sm text-white/70">{i + 1} / {n}</span>
         <button type="button" className="p-1.5 text-white/80 hover:text-white" aria-label="Fechar apresentação" onClick={onClose}><X className="h-6 w-6" /></button>
       </header>
-      <main className="flex flex-1 items-center justify-center overflow-auto px-6 pb-6">
-        <div className="w-full max-w-6xl rounded-xl bg-white p-8 text-ink shadow-2xl">
+      <main className="flex min-h-0 flex-1 items-start justify-center overflow-auto px-3 pb-4 sm:px-6 lg:items-center">
+        <div className="w-full min-w-0 max-w-6xl rounded-xl bg-white p-4 text-ink shadow-2xl sm:p-6 lg:p-8">
           {!d ? (q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : <LoadingRows rows={8} />) : i === 0 ? <AccountSlide d={d} /> : <ContractSlide c={d.contracts[i - 1]!} />}
         </div>
       </main>
@@ -113,7 +114,8 @@ export function AccountPresentationViewer({ contactId, onClose }: { contactId: s
 }
 
 function Kpi({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
-  return <div className="rounded-lg bg-surface-2/70 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-muted">{label}</p><p className="mt-1 text-2xl font-extrabold text-ink">{children}</p>{hint && <p className="mt-0.5 text-xs text-muted">{hint}</p>}</div>;
+  // o número encolhe para caber no quadro (valores grandes como R$ 12.325.464,62 não passam da borda)
+  return <div className="min-w-0 rounded-lg bg-surface-2/70 p-3 sm:p-4"><p className="truncate text-xs font-semibold uppercase tracking-wide text-muted" title={label}>{label}</p><FitText className="num mt-1 text-xl font-extrabold text-ink xl:text-2xl" min={11}>{children}</FitText>{hint && <p className="mt-0.5 truncate text-xs text-muted" title={hint}>{hint}</p>}</div>;
 }
 
 function AccountSlide({ d }: { d: AccountPresentationData }) {
@@ -121,13 +123,15 @@ function AccountSlide({ d }: { d: AccountPresentationData }) {
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-end gap-3">
-        <div><p className="text-sm font-semibold uppercase tracking-wide text-primary">Visão geral da conta</p><h2 className="text-3xl font-extrabold">{a.name}</h2><p className="text-sm text-muted">CSM: {a.csm ?? 'sem CSM'}{a.card ? ` · ${a.card.stageName}${a.card.macro ? ` (${a.card.macro.name})` : ''}` : ''}</p></div>
+        <div className="min-w-0"><p className="text-sm font-semibold uppercase tracking-wide text-primary">Visão geral da conta</p><h2 className="break-words text-2xl font-extrabold lg:text-3xl">{a.name}</h2><p className="text-sm text-muted">CSM: {a.csm ?? 'sem CSM'}{a.card ? ` · ${a.card.stageName}${a.card.macro ? ` (${a.card.macro.name})` : ''}` : ''}</p></div>
         <ToneChip tone={a.status} className="ml-auto text-base" />
       </div>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi label="Saúde (Health Score)" hint={a.health?.label}>{a.health?.score ?? '—'}</Kpi>
         <Kpi label="Criticidade">{a.criticality ? CS_LEVEL_LABELS[a.criticality] : '—'}</Kpi>
         <Kpi label="Receita mensal recorrente">{fmtBRL(a.mrrCents)}</Kpi>
+        <Kpi label="Valor global dos contratos">{fmtBRL(d.contracts.reduce((t, c) => t + (c.totalCents ?? 0), 0))}</Kpi>
+        <Kpi label="Consumido" hint="medições dos contratos">{fmtBRL(d.contracts.reduce((t, c) => t + (c.consumption?.consumed ?? 0), 0))}</Kpi>
         <Kpi label="Tier · valor anual" hint={a.acvCents != null ? fmtBRL(a.acvCents) : undefined}>{a.tier ? TIER_LABELS[a.tier] : '—'}</Kpi>
         <Kpi label="Score IPC" hint={a.ipcReviewDue ? 'revisão vencida' : undefined}>{a.ipc ?? '—'}</Kpi>
         <Kpi label="Classe estratégica">{a.classKey ?? '—'}</Kpi>
@@ -156,11 +160,11 @@ function ContractSlide({ c }: { c: Contract }) {
   return (
     <div>
       <div className="mb-5 flex flex-wrap items-end gap-3">
-        <div><p className="text-sm font-semibold uppercase tracking-wide text-primary">Contrato</p><h2 className="text-3xl font-extrabold">{c.number}</h2><p className="text-sm text-muted">{c.object ?? ''}</p></div>
+        <div className="min-w-0"><p className="text-sm font-semibold uppercase tracking-wide text-primary">Contrato</p><h2 className="text-2xl font-extrabold lg:text-3xl">{c.number}</h2><p className="line-clamp-3 text-sm text-muted" title={c.object ?? ''}>{c.object ?? ''}</p></div>
         <ToneChip tone={c.status} className="ml-auto text-base" />
       </div>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <div>
             <p className="mb-1 flex justify-between text-sm"><b>Vigência</b><span className="text-muted">{c.startAt ? `${fmtDate(c.startAt)} a ${fmtDate(c.endAt)}` : 'sem datas'}</span></p>
             <Bar value={c.elapsedShare} label="Vigência decorrida" />
@@ -168,13 +172,14 @@ function ContractSlide({ c }: { c: Contract }) {
           </div>
           {c.consumption && (
             <div>
-              <p className="mb-1 flex justify-between text-sm"><b>Consumo do saldo</b><span className="text-muted">{fmtBRL(c.consumption.consumed)} de {fmtBRL(c.consumption.credited)}</span></p>
+              <p className="mb-1 flex flex-wrap justify-between gap-x-2 text-sm"><b>Consumo do saldo</b><span className="num text-muted">{fmtBRL(c.consumption.consumed)} de {fmtBRL(c.consumption.credited)}</span></p>
               <Bar value={c.consumption.share} tone="bg-[#06B6D4]" label="Consumo do saldo" />
               <p className="mt-1 text-xs text-muted">{pct(c.consumption.share)} consumido{c.consumption.exhaustAt ? ` · no ritmo atual acaba em ${fmtDate(c.consumption.exhaustAt)}` : ''}</p>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-3">
-            <Kpi label={c.billingType === 'recorrente' ? 'Mensal' : 'Valor global'}>{fmtBRL(c.billingType === 'recorrente' ? c.monthlyCents : c.totalCents)}</Kpi>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Kpi label="Mensal (recorrente)">{fmtBRL(c.monthlyCents)}</Kpi>
+            <Kpi label="Valor global">{fmtBRL(c.totalCents)}</Kpi>
             <Kpi label="Tipo">{BILLING[c.billingType] ?? c.billingType}</Kpi>
           </div>
           <div>
@@ -182,11 +187,11 @@ function ContractSlide({ c }: { c: Contract }) {
             <ul className="space-y-1.5">{c.signals.map((s) => <li key={s.key} className={clsx('flex items-start gap-2 rounded-md px-3 py-2 text-sm', TONE[s.tone])}><b className="w-20 shrink-0">{s.label}</b><span>{s.text}</span></li>)}</ul>
           </div>
         </div>
-        <div>
+        <div className="min-w-0">
           <p className="mb-2 font-bold">Jornada do cliente{j ? ` · ${j.templateName}` : ''}</p>
           {!j ? <p className="rounded-md bg-warning-soft px-3 py-2 text-sm text-[#9A4F08]">Sem jornada iniciada para este contrato.</p> : (
             <div className="space-y-3">
-              <div className="grid grid-cols-3 gap-2">{j.phases.map((p) => <div key={p.phase} className={clsx('rounded-md border p-2 text-center', j.phase === p.phase ? 'border-primary bg-primary-soft' : 'border-line')}><p className="text-xs font-semibold">{p.label}</p><p className="num text-lg font-extrabold">{p.done}/{p.total}</p></div>)}</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">{j.phases.map((p) => <div key={p.phase} className={clsx('rounded-md border p-2 text-center', j.phase === p.phase ? 'border-primary bg-primary-soft' : 'border-line')}><p className="text-xs font-semibold">{p.label}</p><p className="num text-lg font-extrabold">{p.done}/{p.total}</p></div>)}</div>
               <Bar value={j.total ? j.done / j.total : 0} label="Marcos concluídos" />
               {!!j.lateItems.length && <div><p className="mb-1 text-sm font-semibold text-danger">Atrasados</p><ul className="space-y-1 text-sm">{j.lateItems.map((m, k) => <li key={k} className="flex justify-between gap-2"><span>{m.title}</span><span className="num text-danger">{fmtDate(m.plannedAt)}</span></li>)}</ul></div>}
               <div><p className="mb-1 text-sm font-semibold">Próximos passos</p>{!j.upcoming.length ? <p className="text-sm text-muted">Nenhum marco futuro.</p> : <ul className="space-y-1 text-sm">{j.upcoming.map((m, k) => <li key={k} className="flex justify-between gap-2"><span>{m.title}</span><span className="num text-muted">{fmtDate(m.plannedAt)}</span></li>)}</ul>}</div>
