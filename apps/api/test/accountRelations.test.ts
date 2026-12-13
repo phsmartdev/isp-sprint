@@ -59,4 +59,17 @@ describe('relações entre contas', () => {
     ok(await lucas.post(`/account-relations/${rel.id}/remove`, { reason: 'Saiu do consórcio' }));
     expect(ok(await lucas.get(`/accounts/${sme.contactId}/account-relations`)).json().items).toHaveLength(1);
   });
+  it('cadeia de contratação sem contrato: paga › gerencia › executa', async () => {
+    const mk = async (name: string) => { let r = await lucas.post('/abm/new-account', { name: `${name} ${stamp}`, reason: 'Cadeia do contrato' }); if (r.statusCode === 422 && r.json().duplicates) r = await lucas.post('/abm/new-account', { name: `${name} ${stamp}`, reason: 'Cadeia do contrato', ignoreDuplicates: { ids: r.json().duplicates.map((d: { id: string }) => d.id), justification: 'Outra organização de teste' } }); return ok(r, 201).json() as { contactId: string }; };
+    const [secc, seplan, emgetis] = [await mk('SECC'), await mk('SEPLAN'), await mk('EMGETIS')];
+    ok(await lucas.post(`/accounts/${secc.contactId}/account-relations`, { otherContactId: seplan.contactId, kind: 'gestora' }), 201);
+    ok(await lucas.post(`/accounts/${seplan.contactId}/account-relations`, { otherContactId: emgetis.contactId, kind: 'executora' }), 201);
+    expect(ok(await lucas.get(`/accounts/${secc.contactId}/account-relations`)).json().roles).toEqual(['paga']);
+    const sp = ok(await lucas.get(`/accounts/${seplan.contactId}/account-relations`)).json();
+    expect(sp.roles).toEqual(['gerencia']);
+    expect(sp.items.map((i: { label: string }) => i.label).sort()).toEqual(['gerencia (é gestora) para', 'tem a execução feita por']);
+    const em = ok(await lucas.get(`/accounts/${emgetis.contactId}/account-relations`)).json();
+    expect(em.roles).toEqual(['executa']);
+    expect(em.network.nodes).toHaveLength(3);
+  });
 });

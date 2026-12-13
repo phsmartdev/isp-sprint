@@ -7,7 +7,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Building2, Lightbulb, Plus, Trash2 } from 'lucide-react';
-import { ACCOUNT_RELATION_LABELS, hierarchyTree, type AccountRelationKind } from '@isp/domain';
+import { ACCOUNT_CHAIN_ROLE_LABELS, ACCOUNT_RELATION_LABELS, accountChainRoles, hierarchyTree, type AccountRelationKind } from '@isp/domain';
 import { api } from '../../lib/api';
 import { IpcQuestion } from './IpcQuestion';
 import { fmtDate } from '../../lib/format';
@@ -20,14 +20,15 @@ import { AccountStructuresPanel } from './Structures';
 export type NetNode = { contactId: string; name: string; visible: boolean; segment: string | null; city: string | null; abmId: string | null; inAbm?: boolean };
 export type NetEdge = { id: string; fromId: string; toId: string; kind: AccountRelationKind };
 type Item = { id: string; kind: AccountRelationKind; direction: 'saida' | 'entrada'; label: string; group: string; other: NetNode; notes: string | null; createdByName: string | null; createdAt: string; ipcFollower: 'esta' | 'outra' | null };
-type Data = { account: { contactId: string; name: string }; items: Item[]; network: { nodes: NetNode[]; edges: NetEdge[] }; suggestions: { contactId: string; name: string; reasons: string[]; kind: AccountRelationKind }[] };
+type Data = { account: { contactId: string; name: string }; roles?: (keyof typeof ACCOUNT_CHAIN_ROLE_LABELS)[]; items: Item[]; network: { nodes: NetNode[]; edges: NetEdge[] }; suggestions: { contactId: string; name: string; reasons: string[]; kind: AccountRelationKind }[] };
 
 export const accountPath = (n: Pick<NetNode, 'contactId' | 'abmId'>, prefer: 'crm' | 'abm' = 'crm') => (prefer === 'abm' && n.abmId ? `/abm/contas/${n.abmId}?t=relacoes` : `/customers/${n.contactId}?t=relacoes`);
-const KIND_TONE: Record<AccountRelationKind, string> = { matriz: 'border-primary', orgao_superior: 'border-primary', membro: 'border-sky', parceira: 'border-success', fornecedora: 'border-[#C2610C]', concorrente: 'border-danger', influencia: 'border-warning', outro: 'border-line-strong' };
+const KIND_TONE: Record<AccountRelationKind, string> = { matriz: 'border-primary', orgao_superior: 'border-primary', gestora: 'border-[#0E7490]', executora: 'border-[#7C3AED]', membro: 'border-sky', parceira: 'border-success', fornecedora: 'border-[#C2610C]', concorrente: 'border-danger', influencia: 'border-warning', outro: 'border-line-strong' };
 
-function AccNode({ n, focus, prefer }: { n: NetNode; focus?: boolean; prefer: 'crm' | 'abm' }) {
+function AccNode({ n, focus, prefer, roles = [] }: { n: NetNode; focus?: boolean; prefer: 'crm' | 'abm'; roles?: (keyof typeof ACCOUNT_CHAIN_ROLE_LABELS)[] }) {
   const body = (
     <>
+      {!!roles.length && <span className="mb-0.5 flex flex-wrap gap-1">{roles.map((r) => <span key={r} className="bg-[#0E7490]/10 px-1 text-2xs font-semibold text-[#0E7490]">{ACCOUNT_CHAIN_ROLE_LABELS[r]}</span>)}</span>}
       <span className="flex items-center gap-1 truncate text-sm font-bold text-ink" title={n.name}><Building2 className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />{n.name}</span>
       <span className="block truncate text-2xs text-muted">{[n.segment, n.city].filter(Boolean).join(' · ') || '—'}{n.abmId ? ' · ABM' : ''}</span>
     </>
@@ -45,7 +46,7 @@ export function RelationMap({ nodes, edges, focusId, prefer = 'crm' }: { nodes: 
   const Branch = ({ id, kind }: { id: string; kind?: AccountRelationKind }) => (
     <li>
       {kind && <span className="mb-1 bg-surface-2 px-1 text-2xs text-muted">{ACCOUNT_RELATION_LABELS[kind].in}</span>}
-      <AccNode n={byId.get(id)!} focus={id === focusId} prefer={prefer} />
+      <AccNode n={byId.get(id)!} focus={id === focusId} prefer={prefer} roles={accountChainRoles(id, edges.map((e) => ({ id: e.id, fromId: e.fromId, toId: e.toId, kind: e.kind })))} />
       {!!tree.children.get(id)?.length && <ul>{tree.children.get(id)!.map((c) => <Branch key={c.id} id={c.id} kind={c.kind} />)}</ul>}
     </li>
   );
@@ -151,6 +152,7 @@ export function AccountRelationsPanel({ contactId, prefer = 'crm' }: { contactId
         <div><h3 className="font-bold text-ink">Contas relacionadas</h3><p className="max-w-3xl text-sm text-muted">Grupo econômico, estrutura pública, consórcios, parcerias, fornecimento e concorrência. O sistema sugere quando acha relação; quem registra é você.</p></div>
         <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding({ preset: null })}>Relacionar conta</Button>
       </div>
+      {!!d.roles?.length && <p className="text-sm">Papel desta conta na contratação: {d.roles.map((r) => <b key={r} className="ml-1 bg-[#0E7490]/10 px-1.5 py-0.5 text-[#0E7490]">{ACCOUNT_CHAIN_ROLE_LABELS[r]}</b>)}</p>}
 
       {!!d.suggestions.length && (
         <section className="border border-dashed border-warning/70 p-3" aria-label="Relações sugeridas">
@@ -161,7 +163,7 @@ export function AccountRelationsPanel({ contactId, prefer = 'crm' }: { contactId
         </section>
       )}
 
-      {!d.items.length ? <EmptyState title="Nenhuma conta relacionada" description="Registre se esta conta é matriz ou filial, órgão superior ou vinculado, membro de consórcio, parceira, fornecedora ou concorrente de outra." /> : (
+      {!d.items.length ? <EmptyState title="Nenhuma conta relacionada" description="Registre se esta conta é matriz ou filial, órgão superior ou vinculado, quem paga, gerencia ou executa (sem precisar de contrato), membro de consórcio, parceira, fornecedora ou concorrente de outra." /> : (
         <>
           <div className="space-y-3">
             {groups.map((g) => (

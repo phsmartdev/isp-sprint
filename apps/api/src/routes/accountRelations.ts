@@ -5,7 +5,7 @@
  */
 import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ACCOUNT_RELATION_KINDS, ACCOUNT_RELATION_LABELS, accountRelationError, cnpjRoot, relationComponent, type AccountRel, type AccountRelationKind } from '@isp/domain';
+import { ACCOUNT_RELATION_KINDS, ACCOUNT_RELATION_LABELS, accountChainRoles, accountRelationError, cnpjRoot, relationComponent, type AccountRel, type AccountRelationKind } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -79,6 +79,8 @@ export const accountRelationRoutes = [
       const related = new Set([params.id, ...direct.map((d) => d.other.contactId)]);
       return {
         account: { contactId: acc.id, name: acc.name },
+        /** papel desta conta na cadeia de contratação (paga › gerencia › executa) */
+        roles: accountChainRoles(params.id, compRels),
         kinds: ACCOUNT_RELATION_KINDS.map((k) => ({ key: k, ...ACCOUNT_RELATION_LABELS[k] })),
         items: direct,
         network: { nodes: [...comp].map(node), edges: compRels.map((r) => ({ id: r.id, fromId: r.fromId, toId: r.toId, kind: r.kind })) },

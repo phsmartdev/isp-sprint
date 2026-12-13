@@ -4399,7 +4399,7 @@ export const accountRelations = pgTable(
   (t) => ({
     fromIdx: index('account_relations_from_idx').on(t.tenantId, t.fromContactId),
     toIdx: index('account_relations_to_idx').on(t.tenantId, t.toContactId),
-    kindCk: check('account_relations_kind_ck', inList('kind', ['matriz', 'orgao_superior', 'membro', 'parceira', 'fornecedora', 'concorrente', 'influencia', 'outro'])),
+    kindCk: check('account_relations_kind_ck', inList('kind', ['matriz', 'orgao_superior', 'gestora', 'executora', 'membro', 'parceira', 'fornecedora', 'concorrente', 'influencia', 'outro'])),
     selfCk: check('account_relations_self_ck', sql`from_contact_id <> to_contact_id`),
   }),
 );
