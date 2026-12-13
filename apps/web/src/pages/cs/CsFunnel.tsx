@@ -21,6 +21,7 @@ type Card = {
   id: string; contactId: string; name: string; stage: string; rowVersion: number; stageChangedAt: string; mrrCents: number; csmId: string; csmName: string;
   health: number | null; healthLabel: string | null; tier: string | null; ipc: number | null; ipcReviewDue: boolean; daysToEnd: number | null;
   nextAction: string | null; nextActionAt: string | null; openOpportunities: number; openOpportunitiesCents: number; contracts: number; openTasks: number; lateTasks: number;
+  globalCents?: number; recurringCents?: number; consumedCents?: number;
 };
 type Kpi = { key: string; label: string; value: number | null; unit?: '%' | 'brl' | 'brl_mes'; hint: string };
 type Funnel = { pipeline: { id: string; name: string } | null; stages: { key: string; name: string; color: string | null }[]; cards: Card[]; kpis: Kpi[] | null; riskPct: number };
@@ -125,7 +126,11 @@ export function CsFunnelPage() {
                       <button type="button" className="block w-full text-left" onClick={() => nav(`/sucesso/contas/${c.contactId}`)} aria-label={`Abrir a conta ${c.name}`}>
                         <span className="flex items-start justify-between gap-2"><b className="text-sm text-ink">{c.name}</b><span className={clsx('num shrink-0 px-1.5 text-xs font-bold', healthTone(c.health))} title={c.healthLabel ?? 'Health Score'}>{c.health === null ? 'HS —' : `HS ${c.health}`}</span></span>
                         <span className="mt-1 block text-xs text-muted">{c.csmName}{c.tier ? ` · Tier ${c.tier}` : ''}</span>
-                        <span className="num mt-2 block text-sm font-semibold text-ink">{fmtBRL(c.mrrCents)}/mês</span>
+                        <span className="mt-2 grid grid-cols-3 gap-1 text-2xs">
+                          {([['Recorrente', c.recurringCents ?? c.mrrCents, '/mês'], ['Global', c.globalCents ?? 0, ''], ['Consumido', c.consumedCents ?? 0, '']] as const).map(([l, v, suf]) => (
+                            <span key={l} className="min-w-0"><span className="block text-muted">{l}</span><span className="num block truncate font-bold text-ink" title={`${fmtBRL(v)}${suf}`}>{fmtBRL(v)}</span></span>
+                          ))}
+                        </span>
                         <span className="mt-2 flex flex-wrap gap-1.5 text-2xs">
                           <span className="border border-line px-1.5 py-0.5">{c.contracts} contrato(s)</span>
                           <span className="border border-line px-1.5 py-0.5">{c.openOpportunities} oportunidade(s){c.openOpportunitiesCents ? ` · ${fmtBRL(c.openOpportunitiesCents)}` : ''}</span>

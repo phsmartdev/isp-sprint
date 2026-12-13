@@ -58,17 +58,19 @@ function Lista() {
       ) : (
         <div className="card overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1080px] text-left text-sm">
-              <thead className="bg-surface-2 text-xs text-muted"><tr>{['Contrato', 'Cliente', 'Etapa', 'Responsável', 'Vigência', 'Valor mensal', 'Dias restantes', 'Pendências', 'Próxima ação'].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}</tr></thead>
+            <table className="w-full min-w-[1280px] text-left text-sm">
+              <thead className="bg-surface-2 text-xs text-muted"><tr>{['Contrato', 'Cliente', 'Etapa', 'Responsável', 'Vigência', 'Valor mensal', 'Global', 'Consumido', 'Dias restantes', 'Pendências', 'Próxima ação'].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}</tr></thead>
               <tbody>
                 {q.data!.items.map((r) => (
                   <tr key={r.id} className="cursor-pointer border-t border-line hover:bg-surface-2/60" onClick={() => nav(`/contracts/${r.id}`)}>
                     <td className="px-4 py-3"><span className="flex items-center gap-2"><Link to={`/contracts/${r.id}`} className="font-semibold text-ink hover:underline" onClick={(e) => e.stopPropagation()}>{r.number}</Link><button type="button" className="rounded p-1 text-muted hover:bg-surface-2 hover:text-primary" title="Vida do contrato" aria-label={`Vida do contrato ${r.number}`} onClick={(e) => { e.stopPropagation(); setLife(r.id); }}><Activity className="h-4 w-4" /></button></span><span className="block text-xs text-muted">CT-{r.code} · {BILLING_TYPE_LABELS[r.billingType]} · {KIND_LABEL[r.kind]}</span></td>
-                    <td className="px-4 py-3 text-ink">{r.clientName}</td>
+                    <td className="px-4 py-3 text-ink">{r.clientName}<span className="block text-xs text-muted">{r.accountOpportunities ?? 0} oport. · {r.accountContracts ?? 0} contrato(s)</span></td>
                     <td className="px-4 py-3"><StageChip stage={r.stage} /></td>
                     <td className="px-4 py-3">{r.ownerName ?? '—'}</td>
                     <td className="num px-4 py-3">{fmtDate(r.startAt)} a {fmtDate(r.endAt)}</td>
                     <td className="num px-4 py-3 font-semibold">{fmtBRL(r.monthlyCents)}</td>
+                    <td className="num px-4 py-3">{fmtBRL(r.globalCents ?? r.totalCents ?? 0)}</td>
+                    <td className="num px-4 py-3">{fmtBRL(r.consumedCents ?? 0)}</td>
                     <td className="px-4 py-3"><DaysLeft days={r.daysLeft} archived={r.stage === 'arquivado'} /></td>
                     <td className="px-4 py-3"><PendBadge p={r.pendencies} /></td>
                     <td className="px-4 py-3">{r.nextAction ?? '—'}{r.nextActionAt && <span className="block text-xs text-muted">{fmtDate(r.nextActionAt)}</span>}</td>
@@ -86,6 +88,20 @@ function Lista() {
 }
 
 // ------------------------------------------------------------------ funil
+/** Mensal, global e consumido no cartão (o consumido com a % do global). */
+export function CardMoney({ monthly, global, consumed }: { monthly: number; global: number; consumed: number }) {
+  const pct = global > 0 ? Math.min(100, Math.round((consumed / global) * 100)) : 0;
+  return (
+    <div className="mt-2">
+      <dl className="grid grid-cols-3 gap-1 text-2xs">
+        <div className="min-w-0"><dt className="text-muted">Recorrente</dt><dd className="num truncate font-bold text-ink" title={`${fmtBRL(monthly)}/mês`}>{fmtBRL(monthly)}</dd></div>
+        <div className="min-w-0"><dt className="text-muted">Global</dt><dd className="num truncate font-bold text-ink" title={fmtBRL(global)}>{fmtBRL(global)}</dd></div>
+        <div className="min-w-0"><dt className="text-muted">Consumido</dt><dd className="num truncate font-bold text-ink" title={`${fmtBRL(consumed)} (${pct}%)`}>{fmtBRL(consumed)}</dd></div>
+      </dl>
+      {global > 0 && <div className="mt-1 h-1 bg-surface-2" aria-hidden><div className="h-1 bg-primary" style={{ width: `${pct}%` }} /></div>}
+    </div>
+  );
+}
 function BoardCard({ r }: { r: ContractRow }) {
   const nav = useNavigate();
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: r.id, data: { r }, disabled: r.stage === 'cadastro_validacao' || r.stage === 'arquivado' });
@@ -97,7 +113,8 @@ function BoardCard({ r }: { r: ContractRow }) {
       className={clsx('cursor-pointer rounded-md bg-surface p-3 shadow-card ring-1 ring-line/70 hover:ring-line-strong', isDragging && 'z-30 opacity-90 shadow-overlay')}>
       <p className="line-clamp-2 text-sm font-bold leading-tight text-ink">{r.clientName}</p>
       <p className="text-xs text-muted">{r.number} · {BILLING_TYPE_LABELS[r.billingType]} · {KIND_LABEL[r.kind]}</p>
-      <div className="mt-2 flex items-center justify-between gap-2"><span className="num text-sm font-bold text-ink">{fmtBRL(r.monthlyCents)}</span><DaysLeft days={r.daysLeft} archived={r.stage === 'arquivado'} /></div>
+      <CardMoney monthly={r.monthlyCents} global={r.globalCents ?? r.totalCents ?? 0} consumed={r.consumedCents ?? 0} />
+      <div className="mt-1 flex items-center justify-between gap-2"><span className="text-2xs text-muted">Conta: {r.accountOpportunities ?? 0} oport. · {r.accountContracts ?? 0} contrato(s)</span><DaysLeft days={r.daysLeft} archived={r.stage === 'arquivado'} /></div>
       <p className="mt-1 truncate text-xs text-text">{r.nextAction ?? 'Sem próxima ação'}</p>
       <div className="mt-1 flex items-center justify-between gap-2 text-xs"><span className="truncate text-muted">{r.ownerName}</span>{(r.pendencies.alerts + r.pendencies.steps) > 0 && <span className={clsx('font-semibold', r.pendencies.overdue ? 'text-danger' : 'text-[#C2610C]')}>{r.pendencies.alerts + r.pendencies.steps} pend.</span>}</div>
     </li>

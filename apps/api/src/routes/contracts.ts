@@ -18,7 +18,7 @@ import { defineRoute, IdParams } from '../http/route';
 import { AppError, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import * as s from '../db/schema';
-import { controlData, controlState } from '../services/commitmentControl';
+import { accountCounts, contractMoney, controlData, controlState } from '../services/commitmentControl';
 import { groupBy } from '../services/group';
 import type { DbOrTx } from '../db/client';
 import { handoffContractToCs } from '../services/customerSuccess';
@@ -470,7 +470,10 @@ export const contractRoutes = [
       const cond = and(...where);
       const rows = await listQuery(app.db).where(cond).orderBy(sql`${v.endAt} asc nulls last`, desc(s.contracts.code)).limit(query.pageSize).offset((query.page - 1) * query.pageSize);
       const [{ n } = { n: 0 }] = await app.db.select({ n: sql<number>`count(*)::int` }).from(s.contracts).innerJoin(v, and(eq(v.contractId, s.contracts.id), eq(v.version, s.contracts.currentVersion))).innerJoin(s.contacts, eq(s.contacts.id, s.contracts.contactId)).where(cond);
-      return { items: await decorate(app.db, rows), total: n, page: query.page, pageSize: query.pageSize };
+      const items = await decorate(app.db, rows);
+      // cartão: global, mensalidade e consumido do contrato; oportunidades e contratos da conta
+      const [money, counts] = await Promise.all([contractMoney(app.db, items.map((r) => ({ id: r.id, monthlyCents: r.monthlyCents, totalCents: r.totalCents }))), accountCounts(app.db, auth.tenantId, items.map((r) => r.contactId))]);
+      return { items: items.map((r) => ({ ...r, globalCents: money.get(r.id)?.globalCents ?? r.totalCents ?? 0, consumedCents: money.get(r.id)?.consumedCents ?? 0, accountOpportunities: counts.get(r.contactId)?.opportunities ?? 0, accountContracts: counts.get(r.contactId)?.contracts ?? 0 })), total: n, page: query.page, pageSize: query.pageSize };
     },
   }),
 

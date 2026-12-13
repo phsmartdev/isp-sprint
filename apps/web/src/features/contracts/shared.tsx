@@ -26,6 +26,8 @@ export type ContractRow = {
   id: string; code: number; stage: ContractStage; kind: 'publico' | 'privado'; billingType: BillingType; legalRegime: string; contactId: string; clientName: string; segment: string; opportunityId: string | null;
   ownerId: string; ownerName: string | null; validatedAt: string | null; renewed: boolean; closureExpected: boolean; closureAt: string | null; nextAction: string | null; nextActionAt: string | null;
   number: string; object: string; startAt: string | null; endAt: string | null; monthlyCents: number; totalCents: number | null; termMonths: number | null; daysLeft: number | null; pendencies: Pend; erpRef: string | null;
+  /** cartão: valores do contrato e o tamanho da conta */
+  globalCents?: number; consumedCents?: number; accountOpportunities?: number; accountContracts?: number;
 };
 export type ContractDetail = {
   id: string; code: number; stage: ContractStage; kind: 'publico' | 'privado'; billingType: BillingType; legalRegime: 'privado' | 'lei_8666' | 'lei_14133' | 'outro'; contactId: string; customerId: string | null; opportunityId: string | null;

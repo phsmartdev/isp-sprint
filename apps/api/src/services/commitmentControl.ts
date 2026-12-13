@@ -2,12 +2,12 @@
  * Controle de Empenhos: carrega o histórico do contrato (itens, NEs, itens de empenho, medições e reservas da pipeline)
  * e calcula os saldos pelo domínio (packages/domain/src/commitments.ts). Nada aqui guarda saldo: tudo é recalculado.
  */
-import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   allocateRateio, commitmentAlerts, commitmentCurve, commitmentItemBalances, commitmentItemValues, commitmentProjection, contractTotals, lineBalances, priceAt, toCommitForYear,
   type CCommitment, type CCommitmentItem, type CLine, type CMeasurement, type CMeasurementItem, type CPrice, type CReservation, type CShare, type CommitmentMoveKind, type LineClass, type MeasurementKind, type MeasurementStatus,
 } from '@isp/domain';
-import { recurringMonthlyQty4 } from '@isp/domain';
+import { lineContractedCents, recurringMonthlyQty4 } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import type { AuthContext } from '../http/context';
@@ -241,5 +241,44 @@ export function recurringFranchises(lines: { id: string; itemNumber: string; des
     if (!m) m = recurringMonthlyQty4(l, termMonths);
     if (m > 0) out.set(l.id, m);
   }
+  return out;
+}
+
+/**
+ * Valores para os cartões (contrato e conta): global (contratado dos itens; sem itens, o valor global da versão),
+ * mensalidade (recorrente) e consumido (medido + em medição aberta), pelo preço vigente.
+ */
+export async function contractMoney(db: DbOrTx, rows: { id: string; monthlyCents: number; totalCents: number | null }[]) {
+  const out = new Map<string, { globalCents: number; monthlyCents: number; consumedCents: number }>();
+  if (!rows.length) return out;
+  const many = await controlDataMany(db, rows.map((r) => r.id));
+  const month = new Date().toISOString().slice(0, 7);
+  for (const r of rows) {
+    const d = many.get(r.id);
+    const lines = d?.raw.lines ?? [];
+    if (!d || !lines.length) { out.set(r.id, { globalCents: r.totalCents ?? 0, monthlyCents: r.monthlyCents, consumedCents: 0 }); continue; }
+    const bal = lineBalances({ lines: d.lines, commitments: d.commitments, items: d.items, measurements: d.measurements, mItems: d.mItems, reservations: d.reservations, recurringFrom: d.recurringFrom });
+    let g = 0, c = 0;
+    for (const l of lines) {
+      const price4 = linePriceAt(d, l.id, month);
+      g += lineContractedCents(l, price4);
+      const b = bal.find((x) => x.lineId === l.id);
+      c += Math.round(((b?.executed4 ?? 0) + (b?.pending4 ?? 0)) * price4 / 1_000_000);
+    }
+    out.set(r.id, { globalCents: g, monthlyCents: r.monthlyCents, consumedCents: c });
+  }
+  return out;
+}
+
+/** Por conta: oportunidades em aberto (fora do funil de Sucesso do Cliente) e contratos não arquivados. */
+export async function accountCounts(db: DbOrTx, tenantId: string, contactIds: string[]) {
+  const out = new Map<string, { opportunities: number; contracts: number }>();
+  if (!contactIds.length) return out;
+  const r = await db.execute<{ contact_id: string; opps: number; contracts: number }>(sql`
+    select x.contact_id,
+      (select count(*)::int from opportunities o join pipelines p on p.id = o.pipeline_id where o.tenant_id = ${tenantId} and o.contact_id = x.contact_id and o.deleted_at is null and p.key <> 'sucesso_cliente' and o.stage not in ('ganha','perdida')) as opps,
+      (select count(*)::int from contracts k where k.tenant_id = ${tenantId} and k.contact_id = x.contact_id and k.stage <> 'arquivado') as contracts
+    from unnest(array[${sql.join([...new Set(contactIds)].map((i) => sql`${i}::uuid`), sql`, `)}]) as x(contact_id)`);
+  for (const x of r.rows) out.set(x.contact_id, { opportunities: x.opps, contracts: x.contracts });
   return out;
 }

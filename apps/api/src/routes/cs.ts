@@ -13,6 +13,7 @@ import type { DbOrTx } from '../db/client';
 import type { AuthContext } from '../http/context';
 import { audit } from '../services/audit';
 import { level, ownerScope } from '../services/scope';
+import { contractMoney } from '../services/commitmentControl';
 import { CONTRACT_ITEM_KIND_LABELS, JOURNEY_PHASE_LABELS, contractSignals, csMacroOf, worstTone, SLIDE_TABLE_SOURCES, atLeast, itemKindOf, milestoneChanges } from '@isp/domain';
 import { logMilestone } from '../services/journeyTrail';
 import {
@@ -107,6 +108,13 @@ export const csRoutes = [
           (select count(*)::int from activities t where t.tenant_id = ${auth.tenantId} and t.contact_id = x.contact_id and t.deleted_at is null and t.status not in ('concluida','cancelada') and t.due_at < now()) as late
         from unnest(array[${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}]) as x(contact_id)`)).rows : [];
       const byContact = new Map(counts.map((c) => [c.contact_id, c]));
+      // valores dos contratos da conta (não arquivados): global, mensalidade e consumido
+      const ctrs = ids.length ? await app.db.select({ id: s.contracts.id, contactId: s.contracts.contactId, monthlyCents: s.contractVersions.monthlyCents, totalCents: s.contractVersions.totalCents }).from(s.contracts)
+        .innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion)))
+        .where(and(eq(s.contracts.tenantId, auth.tenantId), inArray(s.contracts.contactId, ids), sql`${s.contracts.stage} <> 'arquivado'`)) : [];
+      const money = await contractMoney(app.db, ctrs.map((c) => ({ id: c.id, monthlyCents: Number(c.monthlyCents ?? 0), totalCents: c.totalCents == null ? null : Number(c.totalCents) })));
+      const moneyOf = new Map<string, { globalCents: number; monthlyCents: number; consumedCents: number }>();
+      for (const c of ctrs) { const m = money.get(c.id); const t = moneyOf.get(c.contactId) ?? { globalCents: 0, monthlyCents: 0, consumedCents: 0 }; if (m) { t.globalCents += m.globalCents; t.monthlyCents += m.monthlyCents; t.consumedCents += m.consumedCents; } moneyOf.set(c.contactId, t); }
       const cards = rows.rows.map((r) => {
         const sn = r.snapshot, c = byContact.get(r.contact_id);
         return {
@@ -115,6 +123,7 @@ export const csRoutes = [
           health: sn?.health.score ?? null, healthLabel: sn?.health.label ?? null, tier: sn?.tier ?? null, ipc: sn?.ipc.total ?? null, ipcReviewDue: sn?.ipc.reviewDue ?? false,
           daysToEnd: sn?.daysToEnd ?? null, nextAction: r.next_action, nextActionAt: r.next_action_at,
           openOpportunities: c?.opps ?? 0, openOpportunitiesCents: Number(c?.opp_cents ?? 0), contracts: c?.contracts ?? 0, openTasks: c?.tasks ?? 0, lateTasks: c?.late ?? 0,
+          globalCents: moneyOf.get(r.contact_id)?.globalCents ?? 0, recurringCents: moneyOf.get(r.contact_id)?.monthlyCents ?? 0, consumedCents: moneyOf.get(r.contact_id)?.consumedCents ?? 0,
         };
       });
       // KPIs do playbook (4.2 Indicadores Operacionais): % contas saudáveis, receita em risco (R$ e %), mais carteira, renovações e expansão
