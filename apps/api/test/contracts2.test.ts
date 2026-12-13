@@ -196,7 +196,7 @@ describe('relatório completo', () => {
   it('traz todos os contratos com faturamento do período, saldo e pendências; exporta planilha', async () => {
     const r = (await carlos.get(`/contracts/reports/full?from=${today.slice(0, 4)}-01-01&to=${today}`)).json();
     expect(r.summary.contracts).toBe(r.items.length);
-    expect(r.summary.byType.map((x: { type: string }) => x.type)).toEqual(['recorrente', 'frequente', 'medicao']);
+    expect(r.summary.byType.map((x: { type: string }) => x.type)).toEqual(['recorrente', 'frequente', 'medicao', 'hibrido']);
     const med = r.items.find((x: { billingType: string; number: string }) => x.number === 'T-medicao');
     expect(med.balance.available).toBe(60_000);
     expect(med.billedCents).toBe(40_000);

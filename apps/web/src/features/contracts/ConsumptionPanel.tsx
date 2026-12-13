@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Plus } from 'lucide-react';
-import { PACE_LABELS, toCents, type ConsumptionIndicator } from '@isp/domain';
+import { PACE_LABELS, toCents, type ConsumptionIndicator, isMeasured } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtBRL, fmtDate } from '../../lib/format';
 import { Button, EmptyState, FormField, Input, LoadingRows } from '../../components/ui/primitives';
@@ -26,9 +26,9 @@ export function ConsumptionPanel({ c }: { c: ContractDetail }) {
   const d = q.data;
   return (
     <div className="space-y-6">
-      {d.billingType === 'medicao' && <Indicator d={d} />}
+      {isMeasured(d.billingType) && <Indicator d={d} />}
       {d.kind === 'publico' && <Commitments c={c} d={d} />}
-      {d.billingType !== 'medicao' && d.kind !== 'publico' && <EmptyState title="Sem consumo a acompanhar" description="O indicador de consumo é dos contratos por medição; os empenhos, dos contratos públicos." />}
+      {!isMeasured(d.billingType) && d.kind !== 'publico' && <EmptyState title="Sem consumo a acompanhar" description="O indicador de consumo é dos contratos por medição; os empenhos, dos contratos públicos." />}
     </div>
   );
 }

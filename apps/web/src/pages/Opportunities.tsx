@@ -1,3 +1,4 @@
+import { isMeasured } from '@isp/domain';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -126,7 +127,7 @@ const Card = memo(function Card({ opp, onMove, onAction, column, canMove, stages
               <li key={c.id}>
                 <a href={`/contracts/${c.id}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); nav(`/contracts/${c.id}`); }} onPointerDown={(e) => e.stopPropagation()} className="flex items-baseline justify-between gap-2 text-xs hover:text-primary" title={c.object}>
                   <span className="min-w-0 truncate text-ink">{c.number} · {c.object.replace(/ \(fictício\)$/, '')}</span>
-                  <span className="num shrink-0 text-muted">{c.billingType === 'recorrente' ? `${fmtBRL(c.monthlyCents)}/mês` : c.billingType === 'medicao' ? 'medição' : 'frequente'}</span>
+                  <span className="num shrink-0 text-muted">{c.billingType === 'recorrente' ? `${fmtBRL(c.monthlyCents)}/mês` : isMeasured(c.billingType) ? 'medição' : 'frequente'}</span>
                 </a>
               </li>
             ))}

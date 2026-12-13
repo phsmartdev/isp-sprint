@@ -8,8 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import {
   CS_ACTIVITY_LABELS, DEFAULT_CS_CONFIG, accountAcv, IPC_CRITERIA, cadenceDates, contractAcv, criticality, effectivePriority, healthScore, ipcScore, levelRank, ledgerTotals, monthsToIpc, policyFor, tierOf, tierToIpc,
-  type CsActivityKind, type CsConfig, type CsLevel, type IpcInput, type JourneyTpl, type Tier,
-} from '@isp/domain';
+  type CsActivityKind, type CsConfig, type CsLevel, type IpcInput, type JourneyTpl, type Tier, isMeasured } from '@isp/domain';
 import type { Config } from '../config';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
@@ -550,7 +549,7 @@ export async function alertsFor(db: DbOrTx, tenantId: string, cfg: CsConfig, con
     if (k.share * 100 >= A.consumptionHighPct) add({ key: `consumo_limite:${c.id}`, category: 'contrato', level: 'alta', text: `Contrato ${c.number}: ${Math.round(k.share * 100)}% do saldo consumido.` });
     else if (k.exhaustAt && c.endAt && k.exhaustAt < c.endAt) add({ key: `esgotamento:${c.id}`, category: 'contrato', level: 'media', text: `Contrato ${c.number}: no ritmo atual, o saldo acaba em ${fmtD(k.exhaustAt)}, antes do fim da vigência.` });
     if (k.elapsedShare !== null && k.elapsedShare > 0.5 && k.share * 100 <= A.consumptionLowPct) add({ key: `baixo_consumo:${c.id}`, category: 'contrato', level: 'media', text: `Contrato ${c.number}: só ${Math.round(k.share * 100)}% consumido com ${Math.round(k.elapsedShare * 100)}% da vigência.` });
-    if (c.billingType === 'medicao' && (!k.lastConsumptionAt || daysBetween(k.lastConsumptionAt, today) > 45)) add({ key: `medicao_pendente:${c.id}`, category: 'contrato', level: 'media', text: `Contrato ${c.number}: sem medição lançada há mais de 45 dias.` });
+    if (isMeasured(c.billingType) && (!k.lastConsumptionAt || daysBetween(k.lastConsumptionAt, today) > 45)) add({ key: `medicao_pendente:${c.id}`, category: 'contrato', level: 'media', text: `Contrato ${c.number}: sem medição lançada há mais de 45 dias.` });
   }
   if (sn.ipc.levels.potencial === 'alto' && !sn.expansion.openCount) add({ key: 'expansao_sem_acao', category: 'comercial', level: 'media', text: 'Potencial de expansão alto sem negociação aberta.' });
   const [stuck] = await db.select({ n: sql<number>`count(*)::int` }).from(s.opportunities).where(and(eq(s.opportunities.tenantId, tenantId), eq(s.opportunities.contactId, contactId), isNull(s.opportunities.deletedAt), sql`${s.opportunities.stage} not in ('ganha','perdida')`, sql`(${s.opportunities.nextActionAt} is null or ${s.opportunities.nextActionAt} < now() - interval '7 days')`));

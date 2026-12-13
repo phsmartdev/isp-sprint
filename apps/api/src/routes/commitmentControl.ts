@@ -12,7 +12,7 @@ import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
-import { addEvent, contractScope, currentVersion, usersBySector, loadContract, newVersion, normDesc, productsToLines, type VersionPatch } from '../services/contracts';
+import { addEvent, contractScope, currentVersion, usersBySector, loadContract, newVersion, normDesc, productsToLines, syncBillingType, type VersionPatch } from '../services/contracts';
 import { bumpVersion, loadOpportunity } from '../services/opportunities';
 import { agencyShort, brl, monthName, monthlyCommitmentReport, reportHtml, reportXlsx } from '../services/measurementReport';
 import { sendAlert } from '../services/email';
@@ -521,6 +521,7 @@ export const commitmentControlRoutes = [
       let pos = Math.max(0, ...existing.map((e) => e.position));
       const rows = await tx.insert(s.contractLines).values(body.items.map((it) => ({ tenantId: auth.tenantId, contractId: c.id, position: ++pos, itemNumber: it.itemNumber, arpItemNumber: it.arpItemNumber ?? null, description: it.description, unit: it.unit, classification: it.classification, qty4: q4(it.qty), price4: q4(it.price), monthlyQty4: it.monthlyQty != null ? q4(it.monthlyQty) : null, createdBy: auth.userId }))).returning({ id: s.contractLines.id });
       await addEvent(tx, auth.tenantId, c.id, auth.userId, 'empenho', `${rows.length} item(ns) incluído(s) no controle de empenhos.`);
+      await syncBillingType(tx, c.id);
       await audit(tx, req, { action: 'contract.lines', entityType: 'contract', entityId: c.id, metadata: { count: rows.length } });
       reply.code(201);
       return { ids: rows.map((r) => r.id) };

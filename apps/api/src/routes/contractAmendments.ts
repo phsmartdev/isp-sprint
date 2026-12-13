@@ -2,7 +2,7 @@
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { AMENDMENT_KINDS, AMENDMENT_LABELS, CONTRACT_ITEM_KINDS, q4, addDays, addMonths, amendmentError, amendmentLimits, contractValuesFromItems, itemKindOf, originalValue, type AmendmentKind } from '@isp/domain';
+import { AMENDMENT_KINDS, AMENDMENT_LABELS, CONTRACT_ITEM_KINDS, q4, addDays, addMonths, amendmentError, amendmentLimits, contractValuesFromItems, itemKindOf, originalValue, type AmendmentKind, isMeasured } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
@@ -225,7 +225,7 @@ export const contractAmendmentRoutes = [
         });
         const ins = await tx.insert(s.contractAmendments).values(rows).returning({ id: s.contractAmendments.id });
         // medição: o acréscimo vira crédito de saldo
-        if (c.billingType === 'medicao' && p.acrescimo?.valueCents) {
+        if (isMeasured(c.billingType) && p.acrescimo?.valueCents) {
           await tx.insert(s.contractLedger).values({ tenantId: auth.tenantId, contractId: c.id, kind: 'credito', amountCents: p.acrescimo.valueCents, occurredOn: body.signedOn, description: `Termo aditivo ${body.number} (acréscimo)`, createdBy: auth.userId });
         }
         const parts = [

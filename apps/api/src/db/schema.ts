@@ -1633,7 +1633,7 @@ export const contracts = pgTable(
   (t) => ({
     stageCk: check('contracts_stage_ck', inList('stage', ['cadastro_validacao', 'implantacao', 'vigente', 'renovacao', 'reajuste', 'encerramento', 'arquivado'])),
     kindCk: check('contracts_kind_ck', inList('kind', ['privado', 'publico'])),
-    billingCk: check('contracts_billing_ck', inList('billing_type', ['recorrente', 'frequente', 'medicao'])),
+    billingCk: check('contracts_billing_ck', inList('billing_type', ['recorrente', 'frequente', 'medicao', 'hibrido'])),
     regimeCk: check('contracts_regime_ck', inList('legal_regime', ['privado', 'lei_8666', 'lei_14133', 'lei_13303', 'outro'])),
     codeUq: uniqueIndex('contracts_code_uq').on(t.code),
     oppIdx: index('contracts_opp_idx').on(t.opportunityId),

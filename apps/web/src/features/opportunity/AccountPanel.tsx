@@ -2,6 +2,7 @@
  * Conta na tela da oportunidade: resumo na lateral e "Saiba mais sobre a conta" com o histórico autorizado.
  * Só lê o que já existe (ficha do cliente, contratos, projetos, tarefas, interações e pessoas). Nada é duplicado.
  */
+import { isMeasured } from '@isp/domain';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -170,7 +171,7 @@ function AccountContracts({ contactId }: { contactId: string }) {
           {items.map((c) => (
             <li key={c.id}>
               <Link to={`/contracts/${c.id}`} className="block hover:text-primary">
-                <span className="flex items-baseline justify-between gap-2 text-sm"><span className="truncate font-semibold text-ink">{c.number}</span><span className="num shrink-0 text-xs text-muted">{c.billingType === 'recorrente' ? `${fmtBRL(c.monthlyCents)}/mês` : c.billingType === 'medicao' ? 'medição' : 'frequente'}</span></span>
+                <span className="flex items-baseline justify-between gap-2 text-sm"><span className="truncate font-semibold text-ink">{c.number}</span><span className="num shrink-0 text-xs text-muted">{c.billingType === 'recorrente' ? `${fmtBRL(c.monthlyCents)}/mês` : isMeasured(c.billingType) ? 'medição' : 'frequente'}</span></span>
                 <span className="block truncate text-xs text-muted" title={c.object}>{c.object}{c.endAt ? ` · até ${fmtDate(c.endAt)}` : ''}</span>
               </Link>
               <span className="flex items-center justify-between gap-2 text-xs">

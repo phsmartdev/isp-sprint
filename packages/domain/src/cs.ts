@@ -1,3 +1,4 @@
+import { isMeasured } from './contracts';
 /**
  * Sucesso do Cliente: regras puras e versionáveis (jornada, Tier, IPC, saúde, criticidade, prioridade, cadência e cobertura).
  * Nada aqui inventa dado: critério sem informação fica `null` e aparece como pendente/indisponível.
@@ -169,7 +170,7 @@ export type AcvOpportunity = { id: string; valueCents: number | null; monthly: b
 export function accountAcv(contracts: AcvContract[], wonOpps: AcvOpportunity[]) {
   const parts = { recorrente: 0, medicao: 0, frequente: 0, semContrato: 0 };
   for (const c of contracts) {
-    const k = c.billingType === 'medicao' ? 'medicao' : c.billingType === 'frequente' ? 'frequente' : 'recorrente';
+    const k = isMeasured(c.billingType) ? 'medicao' : c.billingType === 'frequente' ? 'frequente' : 'recorrente';
     parts[k] += c.acvCents;
   }
   const withContract = new Set(contracts.map((c) => c.opportunityId).filter(Boolean));

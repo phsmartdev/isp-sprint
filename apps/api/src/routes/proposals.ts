@@ -28,7 +28,7 @@ const TemplateBody = z.object({
   variables: z.array(Variable).max(40).default([]),
   active: z.boolean().default(true),
   purpose: z.enum(['proposta', 'contrato']).default('proposta'),
-  billingType: z.enum(['recorrente', 'frequente', 'medicao']).nullable().default(null),
+  billingType: z.enum(['recorrente', 'frequente', 'medicao', 'hibrido']).nullable().default(null),
   sections: z.object({
     enabled: z.boolean(), backgroundPage: z.number().int().min(0).max(40).nullable(), insertAfter: z.number().int().min(-1).max(40),
     margins: z.object({ top: z.number().min(0).max(40), bottom: z.number().min(0).max(40), left: z.number().min(0).max(40), right: z.number().min(0).max(40) }),

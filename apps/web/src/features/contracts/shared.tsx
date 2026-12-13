@@ -78,8 +78,8 @@ export function MoneyRows({ items, colorOf }: { items: { key: string; label: str
   );
 }
 
-export const TYPE_TONE: Record<BillingType, 'blue' | 'purple' | 'orange'> = { recorrente: 'blue', frequente: 'purple', medicao: 'orange' };
-export const TYPE_COLOR: Record<BillingType, string> = { recorrente: '#2F5986', frequente: '#7C3AED', medicao: '#EA7A0C' };
+export const TYPE_TONE: Record<BillingType, 'blue' | 'purple' | 'orange'> = { recorrente: 'blue', frequente: 'purple', medicao: 'orange', hibrido: 'purple' };
+export const TYPE_COLOR: Record<BillingType, string> = { recorrente: '#2F5986', frequente: '#7C3AED', medicao: '#EA7A0C', hibrido: '#0E7490' };
 export function TypeChip({ type }: { type: BillingType }) {
   return <Chip tone={TYPE_TONE[type]}>{BILLING_TYPE_LABELS[type]}</Chip>;
 }

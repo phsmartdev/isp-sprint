@@ -8,7 +8,7 @@ import { ContractJourney } from '../../features/cs/ContractJourney';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, FileSignature, FileText, Pencil } from 'lucide-react';
-import { cents, CONTRACT_STAGES, CONTRACT_STAGE_LABELS, LEGAL_REGIME_LABELS, type ContractStage, CONTRACT_ITEM_KIND_LABELS, itemKindOf } from '@isp/domain';
+import { cents, CONTRACT_STAGES, CONTRACT_STAGE_LABELS, LEGAL_REGIME_LABELS, type ContractStage, CONTRACT_ITEM_KIND_LABELS, itemKindOf, isMeasured } from '@isp/domain';
 import { api, ApiError, qs } from '../../lib/api';
 import { useDebounced } from '../../lib/hooks';
 import { fmtBRL, fmtDate, fmtDateTime } from '../../lib/format';
@@ -204,7 +204,7 @@ export function ContractDetailPage() {
   const q = useQuery({ queryKey: ['contract', id], queryFn: () => api<ContractDetail>(`/contracts/${id}`) });
   const executed = useQuery({
     ...commitmentControlQuery(id),
-    enabled: q.data?.billingType === 'medicao',
+    enabled: isMeasured(q.data?.billingType),
     select: (data) => cents(executedCommitmentValue(data.totals)),
   });
   if (q.isLoading) return <div className="card"><LoadingRows rows={8} /></div>;
@@ -246,7 +246,7 @@ export function ContractDetailPage() {
       <section aria-label="Situação" className="card mb-4 grid grid-cols-2 gap-4 p-4 sm:grid-cols-3 xl:grid-cols-6">
         <Info label="Vigência">{fmtDate(v.startAt)} a {fmtDate(v.endAt)}</Info>
         <Info label="Dias restantes"><DaysLeft days={c.daysLeft} archived={c.stage === 'arquivado'} /></Info>
-        <Info label={c.billingType === 'medicao' ? 'Saldo contratado' : c.billingType === 'frequente' ? 'Valor mensal estimado' : 'Valor mensal'}><span className="num font-semibold" title={c.billingType === 'medicao' ? 'Executado no Controle de Empenhos' : undefined}>{fmtBRL(c.billingType === 'medicao' ? executed.data : v.monthlyCents)}</span></Info>
+        <Info label={isMeasured(c.billingType) ? 'Saldo contratado' : c.billingType === 'frequente' ? 'Valor mensal estimado' : 'Valor mensal'}><span className="num font-semibold" title={isMeasured(c.billingType) ? 'Executado no Controle de Empenhos' : undefined}>{fmtBRL(isMeasured(c.billingType) ? executed.data : v.monthlyCents)}</span></Info>
         <Info label="Responsável">{c.commercialOwnerName ?? '—'}</Info>
         <Info label="Pendências"><PendBadge p={c.pendencies} /></Info>
         <Info label="Próxima ação">{c.nextAction ?? '—'}{c.nextActionAt ? <span className="block text-xs text-muted">{fmtDate(c.nextActionAt)}</span> : null}</Info>
@@ -259,9 +259,9 @@ export function ContractDetailPage() {
         <div className="px-5 pt-2">
           <Tabs<Tab> label="Ficha do contrato" value={tab} onChange={setTab} tabs={[
             { key: 'resumo', label: 'Resumo' },
-            ...(c.billingType === 'medicao' || c.kind === 'publico' ? [{ key: 'empenhos' as Tab, label: 'Controle de Empenhos' }] : []),
-            ...(c.billingType === 'medicao' || c.kind === 'publico' ? [{ key: 'consumo' as Tab, label: c.billingType === 'medicao' ? (c.kind === 'publico' ? 'Consumo por valor' : 'Consumo') : 'Empenho por valor' }] : []),
-            ...(c.billingType !== 'recorrente' ? [{ key: 'extrato' as Tab, label: c.billingType === 'medicao' ? 'Saldo e consumo' : 'Lançamentos' }] : []),
+            ...(isMeasured(c.billingType) || c.kind === 'publico' ? [{ key: 'empenhos' as Tab, label: 'Controle de Empenhos' }] : []),
+            ...(isMeasured(c.billingType) || c.kind === 'publico' ? [{ key: 'consumo' as Tab, label: isMeasured(c.billingType) ? (c.kind === 'publico' ? 'Consumo por valor' : 'Consumo') : 'Empenho por valor' }] : []),
+            ...(c.billingType !== 'recorrente' ? [{ key: 'extrato' as Tab, label: isMeasured(c.billingType) ? 'Saldo e consumo' : 'Lançamentos' }] : []),
             ...(c.stage !== 'cadastro_validacao' ? [{ key: 'execucao' as Tab, label: 'Execução' }, { key: 'aditivos' as Tab, label: 'Aditivos' }] : []),
             ...(needsZenith(v.serviceType) ? [{ key: 'zenith' as Tab, label: 'Zenith' }] : []),
             { key: 'processos', label: 'Processos', count: openProcs.length },
@@ -306,7 +306,7 @@ export function ContractDetailPage() {
               </Info>
                 <Info label="Validado">{c.validatedAt ? `${fmtDateTime(c.validatedAt)} · ${c.validatedByName ?? ''}` : 'Ainda não'}</Info>
               </dl>
-              <ContractProducts contractId={c.id} items={v.items} termMonths={v.termMonths} validated={!!c.validatedAt} withCommitments={c.billingType === 'medicao' || c.kind === 'publico'} onOpenControl={() => setTab('empenhos')} />
+              <ContractProducts contractId={c.id} items={v.items} termMonths={v.termMonths} validated={!!c.validatedAt} withCommitments={isMeasured(c.billingType) || c.kind === 'publico'} onOpenControl={() => setTab('empenhos')} />
               <DeliveryList value={v.deliveryAddresses} />
               {v.specialConditions && <div><h2 className="mb-1 font-bold text-ink">Condições específicas</h2><p className="whitespace-pre-line text-sm text-text">{v.specialConditions}</p></div>}
               <div><h2 className="mb-1 font-bold text-ink">Cliente</h2><p className="text-sm text-text">{c.contact.name}{c.contact.email ? ` · ${c.contact.email}` : ''}{c.contact.phone ? ` · ${c.contact.phone}` : ''}{c.address ? ` · ${[c.address.street, c.address.number, c.address.district, c.address.city, c.address.state].filter(Boolean).join(', ')}` : ''}</p><p className="text-xs text-muted">Dados do cadastro do cliente no CRM (não são copiados para o contrato).</p></div>

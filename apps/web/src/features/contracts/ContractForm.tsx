@@ -1,7 +1,7 @@
 /** Formulário do contrato (cadastro e edição). Datas de assinatura, vigência, ativação e faturamento ficam separadas. */
 import { useSectors } from '../../lib/hooks';
 import { useMemo, useState } from 'react';
-import { deliveryErrors, type DeliveryAddresses, EMPTY_ZENITH, zenithErrors, normalizeZenith, type ZenithContract, CONTRACT_SERVICE_TYPES, CONTRACT_SERVICE_LABELS, needsZenith, type ContractServiceType } from '@isp/domain';
+import { deliveryErrors, type DeliveryAddresses, EMPTY_ZENITH, zenithErrors, normalizeZenith, type ZenithContract, CONTRACT_SERVICE_TYPES, CONTRACT_SERVICE_LABELS, needsZenith, type ContractServiceType, isMeasured } from '@isp/domain';
 import { ZenithFieldset } from './Zenith';
 import { DeliveryEditor, EMPTY_DELIVERY } from './DeliveryAddresses';
 import { AlertTriangle, ClipboardPaste, Download, FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
@@ -71,7 +71,7 @@ export function payloadOf(f: FormState, opts: { allowNoService?: boolean } = {})
     if (unit == null || unit < 0 || Math.round(unit * 10_000) / 10_000 !== unit) throw new Error(`${row.description}: informe um preço unitário válido com até quatro casas decimais.`);
   }
   const auto = autoValues(f);
-  const monthlyCents = !f.monthlyAuto && f.monthly.trim() ? toCents(f.monthly) : f.billingType === 'medicao' && !auto.monthlyCents ? 0 : auto.monthlyCents;
+  const monthlyCents = !f.monthlyAuto && f.monthly.trim() ? toCents(f.monthly) : isMeasured(f.billingType) && !auto.monthlyCents ? 0 : auto.monthlyCents;
   if (monthlyCents === null) throw new Error('Valor mensal inválido. Use o formato 1.500,00.');
   const totalCents = !f.totalAuto && f.total.trim() ? toCents(f.total) : f.totalAuto ? (items.length ? auto.totalCents : null) : null;
   if (!f.totalAuto && f.total.trim() && totalCents === null) throw new Error('Valor global inválido.');
@@ -362,7 +362,7 @@ export function ContractForm({ value, onChange, editing, validated, contactId, a
       </section>
 
       <Fieldset title="Valores e faturamento" disabled={lock}>
-        {f.billingType === 'medicao' && !editing && <FormField label="Saldo contratado (R$)" htmlFor="cf-balance" required hint="Crédito inicial do contrato; as oportunidades consomem esse saldo."><Input id="cf-balance" inputMode="decimal" value={f.initialBalance} onChange={(e) => onChange({ initialBalance: e.target.value })} placeholder="100.000,00" /></FormField>}
+        {isMeasured(f.billingType) && !editing && <FormField label="Saldo contratado (R$)" htmlFor="cf-balance" required hint="Crédito inicial do contrato; as oportunidades consomem esse saldo."><Input id="cf-balance" inputMode="decimal" value={f.initialBalance} onChange={(e) => onChange({ initialBalance: e.target.value })} placeholder="100.000,00" /></FormField>}
         <AutoValue id="cf-monthly" label={f.billingType === 'recorrente' ? 'Valor mensal (R$)' : 'Valor mensal estimado (R$)'} auto={f.monthlyAuto} autoCents={auto.monthlyCents} value={f.monthly}
           autoHint="Automático: soma dos itens recorrentes." onManual={(monthly) => onChange({ monthly, monthlyAuto: false })} onAuto={() => onChange({ monthlyAuto: true, monthly: '' })} />
         <AutoValue id="cf-total" label="Valor global (R$)" auto={f.totalAuto} autoCents={auto.totalCents} value={f.total}

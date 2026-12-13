@@ -448,14 +448,24 @@ Atenciosamente,
 {{empresa.nome}}`;
 
 // ------------------------------------------------------------------ tipos de contrato e extrato
-export const BILLING_TYPES = ['recorrente', 'frequente', 'medicao'] as const;
+export const BILLING_TYPES = ['recorrente', 'frequente', 'medicao', 'hibrido'] as const;
 export type BillingType = (typeof BILLING_TYPES)[number];
-export const BILLING_TYPE_LABELS: Record<BillingType, string> = { recorrente: 'Recorrente', frequente: 'Frequente', medicao: 'Medição' };
+export const BILLING_TYPE_LABELS: Record<BillingType, string> = { recorrente: 'Recorrente', frequente: 'Frequente', medicao: 'Medição', hibrido: 'Híbrido' };
 export const BILLING_TYPE_HINTS: Record<BillingType, string> = {
   recorrente: 'Mensalidade fixa durante a vigência.',
   frequente: 'Cobranças lançadas a cada ocorrência, com valor variável.',
   medicao: 'Saldo contratado consumido pelas negociações (oportunidades).',
+  hibrido: 'Mensalidade (itens recorrentes) e medição (saldo consumido pelas negociações) no mesmo contrato.',
 };
+/** Tem medição (saldo consumido por medição/negociação): Medição e Híbrido. */
+export const isMeasured = (t: string | null | undefined) => t === 'medicao' || t === 'hibrido';
+/** Tipo pelo que o contrato tem: recorrente + medição/venda = Híbrido; mantém Frequente. */
+export function billingTypeFor(current: BillingType, has: { recurring: boolean; measured: boolean }): BillingType {
+  if (current === 'frequente') return current;
+  if (has.recurring && has.measured) return 'hibrido';
+  if (current === 'hibrido') return has.recurring ? 'recorrente' : 'medicao';
+  return current;
+}
 export const LEDGER_KINDS = ['credito', 'consumo', 'estorno', 'faturamento'] as const;
 export type LedgerKind = (typeof LEDGER_KINDS)[number];
 export const LEDGER_LABELS: Record<LedgerKind, string> = { credito: 'Crédito de saldo', consumo: 'Consumo', estorno: 'Estorno', faturamento: 'Lançamento de faturamento' };
@@ -682,7 +692,7 @@ export function annualValueCents(r: { monthlyCents: number; totalCents: number |
  * Recorrente = mensal × meses restantes; medição = saldo disponível; frequente = global − faturado.
  */
 export function backlogCents(r: { billingType: string; monthlyCents: number; totalCents: number | null; endAt: string | null }, today: string, ledger: { available: number; billed: number }) {
-  if (r.billingType === 'medicao') return Math.max(0, ledger.available);
+  if (isMeasured(r.billingType)) return Math.max(0, ledger.available);
   if (r.billingType === 'frequente') return r.totalCents ? Math.max(0, r.totalCents - ledger.billed) : 0;
   if (!r.endAt || r.endAt < today) return 0;
   const months = Math.max(0, Math.round((daysBetween(today, r.endAt) / 30.4) * 10) / 10);

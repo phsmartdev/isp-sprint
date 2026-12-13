@@ -6,7 +6,7 @@
 import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
 import { eq } from 'drizzle-orm';
-import { BILLING_TYPE_LABELS, CONTRACT_TEMPLATE_VARIABLES, type BillingType } from '@isp/domain';
+import { BILLING_TYPE_LABELS, CONTRACT_TEMPLATE_VARIABLES, type BillingType, isMeasured } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import type { AuthContext } from '../http/context';
@@ -83,7 +83,7 @@ export async function contractTemplateValues(db: DbOrTx, auth: AuthContext, c: C
   const [contact] = await db.select().from(s.contacts).where(eq(s.contacts.id, c.contactId)).limit(1);
   const [addr] = await db.select().from(s.addresses).where(eq(s.addresses.contactId, c.contactId)).limit(1);
   const [owner] = await db.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, c.commercialOwnerId)).limit(1);
-  const ledger = c.billingType === 'medicao' ? (await ledgerOf(db, c.id)).totals : null;
+  const ledger = isMeasured(c.billingType) ? (await ledgerOf(db, c.id)).totals : null;
   const today = new Date().toISOString().slice(0, 10);
   const base: Record<string, unknown> = {
     'cliente.nome': contact?.name ?? '', 'cliente.documento': contact?.document ?? '', 'cliente.email': contact?.email ?? '', 'cliente.telefone': contact?.phone ?? '',

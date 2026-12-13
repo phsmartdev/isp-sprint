@@ -19,7 +19,7 @@ const Q = PeriodQuery.and(z.object({
   regionId: z.string().uuid().optional(),
   termMonths: z.coerce.number().int().min(1).max(600).optional(),
   kind: z.enum(CONTRACT_KINDS).optional(),
-  billingType: z.enum(['recorrente', 'frequente', 'medicao']).optional(),
+  billingType: z.enum(['recorrente', 'frequente', 'medicao', 'hibrido']).optional(),
 }));
 
 export const contractInsightRoutes = [

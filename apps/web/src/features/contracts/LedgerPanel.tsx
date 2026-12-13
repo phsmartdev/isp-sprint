@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Plus } from 'lucide-react';
-import { toCents } from '@isp/domain';
+import { toCents, isMeasured } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtBRL, fmtDate, fmtPct } from '../../lib/format';
 import { Button, EmptyState, FormField, Input, LoadingRows, Select } from '../../components/ui/primitives';
@@ -18,7 +18,7 @@ export function LedgerPanel({ c }: { c: ContractDetail }) {
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: ['contract-ledger', c.id], queryFn: () => api<Ledger>(`/contracts/${c.id}/ledger`) });
-  const med = c.billingType === 'medicao';
+  const med = isMeasured(c.billingType);
   const [open, setOpen] = useState(false);
   const [kind, setKind] = useState<Entry['kind']>(med ? 'credito' : 'faturamento');
   const [amount, setAmount] = useState('');

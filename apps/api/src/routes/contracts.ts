@@ -8,8 +8,7 @@ import {
   natureOf, BILLING_TYPES, BILLING_TYPE_LABELS, CONTRACT_KINDS, CONTRACT_STAGES, CONTRACT_STAGE_LABELS, CONTRACT_TABS, DASHBOARD_SECTIONS, DEFAULT_CONTRACT_SETTINGS, LEGAL_REGIMES, ALERT_LABELS, PROFILE_KEYS,
   SEGMENT_LABELS, addDays, annualValueCents, backlogCents, concentration, daysBetween, revenueAtRisk, endFromTerm, ledgerTotals, nextAnniversary, recurringBilledInPeriod, HEALTH_STATES, adjustmentsDue, contractHealth, contractPerformance, expiringPlan, healthSummary, pareto, renewalState, type AlertKind, type Segment,
   SECTOR_KEY, CONTRACT_ITEM_KINDS, itemKindOf, contractItemFromOpportunity, contractValuesFromItems, reportTermsIssues, type ReportTerms,
-  CONTRACT_COMM_TYPES, NOTICE_CHANNELS, dashboardFor, normalizeContractComm,
-} from '@isp/domain';
+  CONTRACT_COMM_TYPES, NOTICE_CHANNELS, dashboardFor, normalizeContractComm, isMeasured } from '@isp/domain';
 import { deliveryErrors, DELIVERY_MAX_COLUMNS, DELIVERY_MAX_ROWS } from '@isp/domain';
 import { ZenithBody, syncZenithSlas } from './zenith';
 import { EMPTY_ZENITH, CONTRACT_SERVICE_TYPES, needsZenith } from '@isp/domain';
@@ -417,7 +416,7 @@ export const contractRoutes = [
       if (ver.serviceType !== undefined && !needsZenith(ver.serviceType)) ver.zenith = null;
       if (needsZenith(ver.serviceType) && !ver.zenith) throw unprocessable('Serviço de telecom: preencha o cadastro Zenith.', [{ path: 'version.zenith', message: 'Obrigatório' }]);
       if (ver.reportTerms?.validatorId) await assertUsers(app.db, auth, [ver.reportTerms.validatorId]);
-      if (body.billingType === 'medicao' && !ver.totalCents && body.initialBalanceCents) ver.totalCents = body.initialBalanceCents;
+      if (isMeasured(body.billingType) && !ver.totalCents && body.initialBalanceCents) ver.totalCents = body.initialBalanceCents;
       const c = await app.db.transaction(async (tx) => {
         if (body.opportunityId) await wonSourceOpportunity(tx, auth, body.opportunityId, true);
         const [c] = await tx.insert(s.contracts).values({
@@ -426,7 +425,7 @@ export const contractRoutes = [
           nextAction: body.nextAction ?? 'Validar cadastro', nextActionAt: body.nextActionAt ?? null, createdBy: auth.userId,
         }).returning();
         await tx.insert(s.contractVersions).values({ ...ver, tenantId: auth.tenantId, contractId: c!.id, version: 1, changeKind: 'cadastro', reason: 'Cadastro inicial', guarantee: ver.guarantee ?? null, publicTerms: ver.publicTerms ?? null, reportTerms: ver.reportTerms ?? null, createdBy: auth.userId } as typeof s.contractVersions.$inferInsert);
-        if (body.billingType === 'medicao' && body.initialBalanceCents > 0) {
+        if (isMeasured(body.billingType) && body.initialBalanceCents > 0) {
           await tx.insert(s.contractLedger).values({ tenantId: auth.tenantId, contractId: c!.id, kind: 'credito', amountCents: body.initialBalanceCents, occurredOn: ver.signedAt ?? new Date().toISOString().slice(0, 10), description: 'Saldo inicial do contrato', createdBy: auth.userId });
         }
         await syncZenithSlas(tx, auth.tenantId, c!.id, ver.zenith, auth.userId);
@@ -526,7 +525,7 @@ export const contractRoutes = [
         for (const r of withBilling.filter((x) => (x.stage !== 'arquivado' && x.validatedAt) || x.billedCents)) { const k = keyOf(r); const v = m.get(k) ?? { n: 0, monthlyCents: 0, billedCents: 0 }; if (r.stage !== 'arquivado') { v.n++; v.monthlyCents += r.monthlyCents; } v.billedCents += r.billedCents; m.set(k, v); }
         return [...m.entries()].map(([key, v]) => ({ key, label: label(key), ...v })).sort((a, b) => b.billedCents - a.billedCents || b.monthlyCents - a.monthlyCents);
       };
-      const meas = withBilling.filter((r) => r.billingType === 'medicao' && r.stage !== 'arquivado');
+      const meas = withBilling.filter((r) => isMeasured(r.billingType) && r.stage !== 'arquivado');
       const byType = BILLING_TYPES.map((t) => {
         const list = withBilling.filter((r) => r.billingType === t);
         const act = list.filter((r) => r.stage !== 'arquivado' && r.validatedAt);
@@ -786,7 +785,7 @@ export const contractRoutes = [
         return {
           ...r, document: x?.document ?? null, operationalOwnerName: pname(x?.operationalOwnerId), csmName: pname(x?.csmId), closureReason: x?.closureReason ?? null, legalLimitAt: x?.legalLimitAt ?? null,
           renewalAt: x?.renewalAt ?? null, adjustmentRule: x?.adjustmentRule ?? null, billingDay: x?.billingDay ?? null, opportunityCode: x?.opportunityCode ?? null,
-          billedCents, balance: r.billingType === 'medicao' ? totals : null,
+          billedCents, balance: isMeasured(r.billingType) ? totals : null,
           openProcesses: (procBy.get(r.id) ?? []).filter((p) => p.status === 'aberto').map((p) => p.kind),
         };
       });
@@ -1083,7 +1082,7 @@ export const contractRoutes = [
       const cur = await currentVersion(app.db, c);
       const missing = [
         !cur.signedAt && 'data de assinatura', !cur.startAt && 'início da vigência', !cur.endAt && 'término da vigência', c.billingType === 'recorrente' && !cur.monthlyCents && 'valor mensal',
-        c.billingType === 'medicao' && !(await ledgerOf(app.db, c.id)).totals.credited && 'saldo do contrato (medição)', c.billingType !== 'medicao' && !cur.items.length && 'produtos e serviços',
+        isMeasured(c.billingType) && !(await ledgerOf(app.db, c.id)).totals.credited && 'saldo do contrato (medição)', !isMeasured(c.billingType) && !cur.items.length && 'produtos e serviços',
         c.kind === 'publico' && !cur.publicTerms?.agency && 'órgão contratante',
       ].filter(Boolean);
       if (missing.length) throw unprocessable(`Complete antes de validar: ${missing.join(', ')}.`, missing.map((m) => ({ path: 'version', message: String(m) })));

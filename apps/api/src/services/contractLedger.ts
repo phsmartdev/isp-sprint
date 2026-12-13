@@ -1,6 +1,6 @@
 /** Extrato dos contratos: saldo de medição, consumo pelas oportunidades e lançamentos de faturamento. */
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
-import { commitmentBalances, consumptionIndicator, ledgerTotals, monthlyConsumption } from '@isp/domain';
+import { commitmentBalances, consumptionIndicator, ledgerTotals, monthlyConsumption, isMeasured } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { unprocessable } from '../http/errors';
@@ -32,7 +32,7 @@ export async function consumeForOpportunity(db: DbOrTx, tenantId: string, actorI
   const amount = opp.measurementCents ?? opp.valueCents ?? 0;
   if (amount <= 0) throw unprocessable('Informe o valor a consumir do contrato por medição.', [{ path: 'measurementCents', message: 'Valor obrigatório' }]);
   const [c] = await db.select({ id: s.contracts.id, stage: s.contracts.stage, billingType: s.contracts.billingType, tenantId: s.contracts.tenantId }).from(s.contracts).where(and(eq(s.contracts.id, opp.measurementContractId), eq(s.contracts.tenantId, tenantId))).limit(1);
-  if (!c || c.billingType !== 'medicao' || c.stage === 'arquivado') throw unprocessable('O contrato por medição escolhido não está disponível.');
+  if (!c || !isMeasured(c.billingType) || c.stage === 'arquivado') throw unprocessable('O contrato por medição escolhido não está disponível.');
   // trava o contrato para dois fechamentos simultâneos não passarem do saldo
   await db.execute(sql`select id from contracts where id = ${c.id} for update`);
   const { totals } = await ledgerOf(db, c.id);
@@ -73,7 +73,7 @@ export async function pickCommitment(db: DbOrTx, contractId: string, amount: num
 export async function consumptionOf(db: DbOrTx, c: { id: string; billingType: string; kind: string }, v: { startAt: string | null; endAt: string | null }, today = new Date().toISOString().slice(0, 10)) {
   const { entries, totals } = await ledgerOf(db, c.id);
   const monthly = monthlyConsumption(entries.map((e) => ({ kind: e.kind, amountCents: e.amountCents, occurredOn: String(e.occurredOn) })));
-  const indicator = c.billingType === 'medicao' && totals.credited > 0 ? consumptionIndicator({ credited: totals.credited, consumed: totals.consumed, startAt: v.startAt, endAt: v.endAt, today, monthly }) : null;
+  const indicator = isMeasured(c.billingType) && totals.credited > 0 ? consumptionIndicator({ credited: totals.credited, consumed: totals.consumed, startAt: v.startAt, endAt: v.endAt, today, monthly }) : null;
   const commitments = c.kind === 'publico' ? await commitmentsOf(db, c.id) : null;
   return { indicator, monthly, commitments, billed: totals.billed };
 }

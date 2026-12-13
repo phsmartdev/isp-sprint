@@ -1,7 +1,7 @@
 /** Extrato do contrato (saldo, consumos, estornos, lançamentos) e vínculo da oportunidade com um contrato por medição. */
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { LEDGER_LABELS } from '@isp/domain';
+import { LEDGER_LABELS, isMeasured } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
@@ -94,8 +94,8 @@ export const contractLedgerRoutes = [
       if (body.kind === 'credito' && !(manager || hasSector(auth, ['financeiro']))) throw forbidden('Crédito de saldo é com Financeiro, Administração ou gestão de contratos.');
       if (body.kind === 'faturamento' && !(manager || hasSector(auth, ['financeiro']))) throw forbidden('Lançamentos de faturamento são do Financeiro.');
       if ((body.kind === 'consumo' || body.kind === 'estorno') && !(manager || hasSector(auth, ['financeiro']) || c.commercialOwnerId === auth.userId)) throw forbidden();
-      if (body.kind !== 'faturamento' && c.billingType !== 'medicao') throw unprocessable('Saldo, consumo e estorno são de contratos por medição.');
-      if (body.kind === 'faturamento' && c.billingType === 'medicao') throw unprocessable('Em contratos por medição, o faturamento é o próprio consumo.');
+      if (body.kind !== 'faturamento' && !isMeasured(c.billingType)) throw unprocessable('Saldo, consumo e estorno são de contratos por medição.');
+      if (body.kind === 'faturamento' && isMeasured(c.billingType)) throw unprocessable('Em contratos por medição, o faturamento é o próprio consumo.');
       const out = await app.db.transaction(async (tx) => {
         await tx.execute(sql`select id from contracts where id = ${c.id} for update`);
         const { totals, entries } = await ledgerOf(tx, c.id);
@@ -145,7 +145,7 @@ export const contractLedgerRoutes = [
       const o = await loadOpportunity(app.db, auth, params.id);
       const rows = await app.db.select({ id: s.contracts.id, code: s.contracts.code, stage: s.contracts.stage, number: s.contractVersions.number, object: s.contractVersions.object, endAt: s.contractVersions.endAt })
         .from(s.contracts).innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion)))
-        .where(and(eq(s.contracts.tenantId, auth.tenantId), eq(s.contracts.contactId, o.contactId), eq(s.contracts.billingType, 'medicao'), sql`${s.contracts.stage} not in ('arquivado','cadastro_validacao')`));
+        .where(and(eq(s.contracts.tenantId, auth.tenantId), eq(s.contracts.contactId, o.contactId), inArray(s.contracts.billingType, ['medicao', 'hibrido']), sql`${s.contracts.stage} not in ('arquivado','cadastro_validacao')`));
       const totals = await ledgerTotalsFor(app.db, rows.map((r) => r.id));
       return { items: rows.map((r) => ({ ...r, ...totals.get(r.id)! })) };
     },
@@ -164,7 +164,7 @@ export const contractLedgerRoutes = [
       if (body.contractId) {
         const [c] = await app.db.select({ id: s.contracts.id, contactId: s.contracts.contactId, billingType: s.contracts.billingType, stage: s.contracts.stage }).from(s.contracts).where(and(eq(s.contracts.id, body.contractId), eq(s.contracts.tenantId, auth.tenantId))).limit(1);
         if (!c) throw notFound('Contrato não encontrado.');
-        if (c.contactId !== o.contactId || c.billingType !== 'medicao' || ['arquivado', 'cadastro_validacao'].includes(c.stage)) throw unprocessable('Escolha um contrato por medição ativo deste cliente.');
+        if (c.contactId !== o.contactId || !isMeasured(c.billingType) || ['arquivado', 'cadastro_validacao'].includes(c.stage)) throw unprocessable('Escolha um contrato por medição ativo deste cliente.');
         const { totals } = await ledgerOf(app.db, c.id);
         const amount = body.amountCents ?? o.valueCents ?? 0;
         if (amount > totals.available) throw unprocessable(`Saldo insuficiente: disponível ${brl(totals.available)}.`, [{ path: 'amountCents', message: 'Saldo insuficiente' }]);

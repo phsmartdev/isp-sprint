@@ -4,7 +4,7 @@
  * Nada é encerrado sozinho: o sistema avisa, abre o processo e cria tarefas; pessoas validam.
  */
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
-import { ALERT_LABELS, addDays, daysBetween, dueAlerts, fillSubject, reportKindsLabel, type AlertKind, type ContractCommConfig, type ContractStage, type DueAlert } from '@isp/domain';
+import { ALERT_LABELS, addDays, daysBetween, dueAlerts, fillSubject, reportKindsLabel, type AlertKind, type ContractCommConfig, type ContractStage, type DueAlert, isMeasured } from '@isp/domain';
 import { publicLink } from './alerts';
 import { zapiCfg } from './contractNotify';
 import { sendZapiText, waPhone } from './whatsapp';
@@ -31,7 +31,7 @@ async function inputFor(db: DbOrTx, c: ContractRow, today: string) {
   const ren = procs.find((p) => p.kind === 'renovacao');
   const asked = ren && (ren.steps.solicitar_aditivo ?? ren.steps.formalizacao);
   const signaturesOpen = ren && asked && (!ren.steps.assinatura_diretoria || !ren.steps.assinatura_cliente);
-  const cons = c.billingType === 'medicao' || c.kind === 'publico' ? await consumptionOf(db, c, { startAt: v!.startAt, endAt: v!.endAt }, today) : null;
+  const cons = isMeasured(c.billingType) || c.kind === 'publico' ? await consumptionOf(db, c, { startAt: v!.startAt, endAt: v!.endAt }, today) : null;
   return {
     v: v!,
     input: {

@@ -6,8 +6,7 @@
 import { and, asc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import {
   CONTRACT_TAB_LABELS, DEFAULT_CONTRACT_SETTINGS, contractItemAmounts, itemKindOf, DEFAULT_OFICIO, SECTOR_LABELS, allowedContractTabs, dashboardFor, isContractTab, normalizeContractComm, normalizeDashboard, processSteps,
-  type ContractCommConfig, type ContractKind, type ContractSettings, type ContractTab, type ContractTabAccess, type ContractUserDashboards, type ContractUserTabs, type ProcessKind, type Sector, type StepDef,
-} from '@isp/domain';
+  type ContractCommConfig, type ContractKind, type ContractSettings, type ContractTab, type ContractTabAccess, type ContractUserDashboards, type ContractUserTabs, type ProcessKind, type Sector, type StepDef, isMeasured, billingTypeFor, type BillingType } from '@isp/domain';
 import type { Config } from '../config';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
@@ -124,10 +123,20 @@ export const normDesc = (t: string) => t.normalize('NFD').replace(/\p{Diacritic}
  * (pela especificação) entra com quantidade e preço do produto. Recorrente entra pela vigência (qtd mensal × meses).
  * Item já existente não é alterado (pode ter medição, aditivo ou reajuste). `dry` só conta.
  */
+/** Recorrente + medição/venda no mesmo contrato = Híbrido (e volta quando um dos lados deixa de existir). */
+export async function syncBillingType(db: DbOrTx, contractId: string) {
+  const [c] = await db.select({ billingType: s.contracts.billingType }).from(s.contracts).where(eq(s.contracts.id, contractId)).limit(1);
+  if (!c) return;
+  const ls = await db.select({ classification: s.contractLines.classification }).from(s.contractLines).where(eq(s.contractLines.contractId, contractId));
+  if (!ls.length) return;
+  const next = billingTypeFor(c.billingType as BillingType, { recurring: ls.some((l) => l.classification === 'recorrente'), measured: ls.some((l) => l.classification !== 'recorrente') });
+  if (next !== c.billingType) await db.update(s.contracts).set({ billingType: next, updatedAt: new Date() }).where(eq(s.contracts.id, contractId));
+}
+
 export async function productsToLines(db: DbOrTx, tenantId: string, actorId: string | null, contractId: string, dry = false) {
   const [row] = await db.select({ items: s.contractVersions.items, termMonths: s.contractVersions.termMonths, kind: s.contracts.kind, billingType: s.contracts.billingType }).from(s.contracts).innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion))).where(eq(s.contracts.id, contractId)).limit(1);
   // só contratos com Controle de Empenhos (público ou por medição); recorrente privado segue pelo cadastro
-  if (!row || (row.kind !== 'publico' && row.billingType !== 'medicao')) return 0;
+  if (!row || (row.kind !== 'publico' && !isMeasured(row.billingType))) return 0;
   const lines = await db.select({ description: s.contractLines.description, itemNumber: s.contractLines.itemNumber, position: s.contractLines.position }).from(s.contractLines).where(eq(s.contractLines.contractId, contractId));
   const have = new Set(lines.map((l) => normDesc(l.description)));
   const missing = ((row.items ?? []) as s.ContractItem[]).flatMap((item, index) => {
@@ -160,6 +169,7 @@ export async function productsToLines(db: DbOrTx, tenantId: string, actorId: str
     return { tenantId, contractId, position: ++pos, itemNumber, arpItemNumber: itemNumber === i.itemNumber?.trim() ? i.arpItemNumber?.trim() || null : null, description: i.description.trim().slice(0, 500), unit: i.unit?.trim().slice(0, 20) || 'UN', classification: kind === 'recorrente' ? 'recorrente' : kind === 'venda' ? 'fornecimento' : 'demanda', qty4: q4(amounts.quantityInTerm!), price4: Math.round(Math.max(0, i.unitCents) * 100), monthlyQty4: amounts.monthlyQty === null ? null : q4(amounts.monthlyQty), createdBy: actorId };
   }));
   await addEvent(db, tenantId, contractId, actorId, 'empenho', `${missing.length} produto(s) do contrato incluído(s) no controle de empenhos.`);
+  await syncBillingType(db, contractId);
   return missing.length;
 }
 
