@@ -272,6 +272,11 @@ async function deleteCommitment(tx: DbOrTx, auth: AuthContext, c: { id: string; 
  * Exclui a medição com todas as versões (revisões): itens, retroativos de reajuste e o vínculo das vendas saem; o saldo do
  * item do contrato e do empenho volta sozinho (é recalculado do histórico). Venda ganha que a gerou fica liberada.
  */
+/** Corpo padrão do e-mail ao Financeiro: a mensagem e o quadro do relatório (editável na tela antes de enviar). */
+function monthlyEmailHtml(msg: string, report: Parameters<typeof reportHtml>[0], agency: string) {
+  return `<div style="font:13px Arial,sans-serif;color:#111">${msg.split(/\n/).map((l) => `<p style="margin:0 0 8px">${l.replace(/&/g, '&amp;').replace(/</g, '&lt;') || '&nbsp;'}</p>`).join('')}${reportHtml(report, agency)}</div>`;
+}
+
 async function deleteMeasurement(tx: DbOrTx, auth: AuthContext, c: { id: string }, mid: string, req: Parameters<typeof audit>[1]) {
   const [m] = await tx.select().from(s.contractMeasurements).where(and(eq(s.contractMeasurements.id, mid), eq(s.contractMeasurements.contractId, c.id))).limit(1);
   if (!m) throw notFound('Medição não encontrada.');
@@ -850,7 +855,7 @@ export const commitmentControlRoutes = [
     handler: async ({ app, auth, params, query }) => {
       const x = await reportOf(app.db, auth, params.id, query.competence, query.all === '1', query.recurring !== '0');
       const fin = await usersBySector(app.db, auth.tenantId, ['financeiro']);
-      return { ...x.meta, report: x.report, financeEmails: fin.map((u) => u.email).filter(Boolean) };
+      return { ...x.meta, report: x.report, financeEmails: fin.map((u) => u.email).filter(Boolean), emailHtml: monthlyEmailHtml(x.meta.message, x.report, x.meta.agency) };
     },
   }),
   defineRoute({
@@ -863,8 +868,8 @@ export const commitmentControlRoutes = [
     },
   }),
   defineRoute({
-    method: 'POST', url: '/contracts/:id/commitment-control/monthly-report/send', summary: 'Envia o relatório mensal de medição por e-mail (quadro no corpo, planilha e notas de empenho originais anexas)', tag: 'Contratos', module: 'contratos', params: IdParams,
-    body: z.object({ competence: z.string().regex(/^\d{4}-\d{2}$/), all: z.boolean().default(false), recurring: z.boolean().default(true), to: z.array(z.string().trim().email()).min(1).max(20), cc: z.array(z.string().trim().email()).max(20).default([]), subject: z.string().trim().min(3).max(200).optional(), message: z.string().trim().max(4000).optional(), attachNes: z.boolean().default(true) }),
+    method: 'POST', url: '/contracts/:id/commitment-control/monthly-report/send', bodyLimit: 30_000_000, summary: 'Envia o relatório mensal de medição por e-mail (quadro no corpo, planilha e notas de empenho originais anexas)', tag: 'Contratos', module: 'contratos', params: IdParams,
+    body: z.object({ competence: z.string().regex(/^\d{4}-\d{2}$/), all: z.boolean().default(false), recurring: z.boolean().default(true), to: z.array(z.string().trim().email()).min(1).max(20), cc: z.array(z.string().trim().email()).max(20).default([]), subject: z.string().trim().min(3).max(200).optional(), message: z.string().trim().max(4000).optional(), attachNes: z.boolean().default(true) , /** corpo do e-mail editado na tela (HTML); sem ele, a mensagem + o quadro */ html: z.string().max(800_000).optional(), /** arquivos anexados na tela */ files: z.array(z.object({ filename: z.string().trim().min(1).max(150), contentType: z.string().trim().max(120).default('application/octet-stream'), dataBase64: z.string().max(14_000_000) })).max(10).default([]) }),
     handler: async ({ app, auth, params, body, req }) => {
       const c = await manageable(app.db, auth, params.id);
       const x = await reportOf(app.db, auth, c.id, body.competence, body.all, body.recurring);
@@ -880,14 +885,26 @@ export const commitmentControlRoutes = [
           attachments.push({ filename: `${ne.number}.${ext}`, content: doc.data, contentType: doc.mime });
         }
       }
+      let extra = 0;
+      for (const f of body.files) {
+        const content = Buffer.from(f.dataBase64, 'base64');
+        if (!content.length) continue;
+        if (content.length > 10_000_000) throw unprocessable(`O anexo ${f.filename} passa de 10 MB.`);
+        attachments.push({ filename: f.filename.replace(/[\\/]/g, '-'), content, contentType: f.contentType || 'application/octet-stream' });
+        extra++;
+      }
+      if (attachments.reduce((a, x) => a + x.content.length, 0) > 20_000_000) throw unprocessable('Os anexos passam de 20 MB no total: tire algum arquivo.');
       const subject = body.subject || x.meta.subject;
       const msg = body.message?.trim() || x.meta.message;
-      const html = `<div style="font:13px Arial,sans-serif;color:#111">${msg.split(/\n/).map((l) => `<p style="margin:0 0 8px">${l.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join('')}${reportHtml(x.report, x.meta.agency)}${missing.length ? `<p style="margin-top:10px;color:#9a3412">Sem a nota original anexada: ${missing.join(', ')}.</p>` : ''}</div>`;
-      const text = `${msg}\n\nRelatório em anexo (${x.meta.fileName}). Total do mês: ${brl(x.report.totals.monthCents)} · CAPEX ${brl(x.report.totals.capex.monthCents)} · OPEX ${brl(x.report.totals.opex.monthCents)}.`;
+      const missNote = missing.length ? `<p style="margin-top:10px;color:#9a3412">Sem a nota original anexada: ${missing.join(', ')}.</p>` : '';
+      // corpo editado na tela: sem scripts nem eventos (vai por e-mail)
+      const edited = body.html?.trim() ? body.html.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '') : null;
+      const html = edited ? `<div style="font:13px Arial,sans-serif;color:#111">${edited}${missNote}</div>` : `${monthlyEmailHtml(msg, x.report, x.meta.agency).replace(/<\/div>$/, '')}${missNote}</div>`;
+      const text = `${edited ? edited.replace(/<br\s*\/?>|<\/p>|<\/tr>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000) : msg}\n\nRelatório em anexo (${x.meta.fileName}). Total do mês: ${brl(x.report.totals.monthCents)} · CAPEX ${brl(x.report.totals.capex.monthCents)} · OPEX ${brl(x.report.totals.opex.monthCents)}.`;
       const r = await sendAlert(app.db, { tenantId: auth.tenantId, kind: 'medicao_mensal', to: body.to.join(', '), cc: body.cc.join(', ') || null, subject, text, html, attachments, contractId: c.id, createdBy: auth.userId });
       const status = r?.ok ? 'enviado' : r && 'notConfigured' in r && r.notConfigured ? 'nao_configurado' : 'falhou';
       if (status !== 'enviado') throw unprocessable(status === 'nao_configurado' ? 'O envio de e-mail não está configurado (Configurações → E-mail).' : `O e-mail não foi enviado: ${(r && !r.ok && r.error) || 'falha no servidor de e-mail'}.`);
-      await addEvent(app.db, auth.tenantId, c.id, auth.userId, 'medicao', `Relatório de medição de ${monthName(body.competence)}/${body.competence.slice(0, 4)} enviado a ${body.to.join(', ')} (${brl(x.report.totals.monthCents)}; ${attachments.length - 1} NE anexada(s)).`);
+      await addEvent(app.db, auth.tenantId, c.id, auth.userId, 'medicao', `Relatório de medição de ${monthName(body.competence)}/${body.competence.slice(0, 4)} enviado a ${body.to.join(', ')} (${brl(x.report.totals.monthCents)}; ${attachments.length - 1 - extra} NE anexada(s)${extra ? `, ${extra} outro(s) anexo(s)` : ''}).`);
       await audit(app.db, req, { action: 'contract.monthly_report_send', entityType: 'contract', entityId: c.id, metadata: { competence: body.competence, to: body.to, cc: body.cc, attachments: attachments.length } });
       return { status, attachments: attachments.length, missingNes: missing };
     },

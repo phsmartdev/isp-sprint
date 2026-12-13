@@ -354,6 +354,15 @@ describe('relatório mensal de medição por empenho (ADR-092)', () => {
     const m = sent.at(-1)!;
     expect(m.attachments!.map((a) => a.filename)).toEqual([expect.stringMatching(/^Medicao .*\.xlsx$/), `${n}.pdf`]);
     expect(m.html).toContain('VALOR OPEX');
+    // corpo editado na tela (sem script) e arquivo anexado
+    const g = ok(await carlos.get(`/contracts/${c.id}/commitment-control/monthly-report?competence=${comp}`)).json();
+    expect(g.emailHtml).toContain('VALOR OPEX');
+    const s2 = ok(await carlos.post(`/contracts/${c.id}/commitment-control/monthly-report/send`, { competence: comp, to: ['financeiro@yepnet.test'], html: `<p>Prezados, segue com ajuste.</p><script>alert(1)</script>${g.emailHtml}`, files: [{ filename: 'planilha-apoio.csv', contentType: 'text/csv', dataBase64: Buffer.from('a;b\n1;2').toString('base64') }] })).json();
+    expect(s2.attachments).toBe(3);
+    const m2 = sent.at(-1)!;
+    expect(m2.html).toContain('segue com ajuste');
+    expect(m2.html).not.toContain('<script');
+    expect(m2.attachments!.map((a) => a.filename)).toContain('planilha-apoio.csv');
     await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: false });
   });
 });

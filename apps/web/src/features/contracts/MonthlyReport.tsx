@@ -3,7 +3,7 @@
  * (Nº do empenho, código, item do órgão, especificação, und, valor unitário, medição do mês e saldo, com CAPEX/OPEX),
  * download em Excel e envio por e-mail com as notas de empenho originais anexadas.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { FileText, Mail, Paperclip, Download } from 'lucide-react';
@@ -15,7 +15,7 @@ import { Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from './shared';
 import { useRefresh, type Commitment } from './commitmentShared';
 
-type ReportRes = { client: string; agency: string; contract: { number: string; object: string }; nes: { id: string; number: string; documentId: string | null }[]; fileName: string; subject: string; message: string; report: MonthlyReport; financeEmails: string[] };
+type ReportRes = { client: string; agency: string; contract: { number: string; object: string }; nes: { id: string; number: string; documentId: string | null }[]; fileName: string; subject: string; message: string; report: MonthlyReport; financeEmails: string[]; emailHtml?: string };
 
 const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const label = (c: string) => `${MONTHS[Number(c.slice(5, 7)) - 1]}/${c.slice(0, 4)}`;
@@ -99,26 +99,66 @@ function SendModal({ contractId, competence, all, rec, d, onClose }: { contractI
   const [to, setTo] = useState(d.financeEmails.join(', '));
   const [cc, setCc] = useState('');
   const [subject, setSubject] = useState(d.subject);
-  const [message, setMessage] = useState(d.message);
   const [attachNes, setAttachNes] = useState(true);
+  // corpo do e-mail editável (mensagem + quadro do relatório), como o Financeiro vai receber
+  const body = useRef<HTMLDivElement>(null);
+  const model = d.emailHtml ?? '';
+  useEffect(() => { if (body.current && !body.current.innerHTML) body.current.innerHTML = model; }, [model]);
+  const [files, setFiles] = useState<{ filename: string; contentType: string; dataBase64: string; size: number }[]>([]);
+  const fileIn = useRef<HTMLInputElement>(null);
+  const addFiles = async (list: FileList | null) => {
+    const out: typeof files = [];
+    for (const f of Array.from(list ?? [])) {
+      if (f.size > 10_000_000) { toast({ tone: 'error', message: `${f.name} passa de 10 MB.` }); continue; }
+      const buf = new Uint8Array(await f.arrayBuffer());
+      let bin = ''; for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+      out.push({ filename: f.name, contentType: f.type || 'application/octet-stream', dataBase64: btoa(bin), size: f.size });
+    }
+    setFiles((x) => [...x, ...out].slice(0, 10));
+  };
+  const downloadHtml = () => {
+    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${subject.replace(/</g, '&lt;')}</title></head><body>${body.current?.innerHTML ?? model}</body></html>`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    a.download = `${d.fileName.replace(/\.xlsx$/i, '')}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
   const send = useMutation({
-    mutationFn: () => api<{ attachments: number; missingNes: string[] }>(`/contracts/${contractId}/commitment-control/monthly-report/send`, { method: 'POST', body: { competence, all, recurring: rec, to: emails(to), cc: emails(cc), subject, message, attachNes } }),
+    mutationFn: () => api<{ attachments: number; missingNes: string[] }>(`/contracts/${contractId}/commitment-control/monthly-report/send`, { method: 'POST', body: { competence, all, recurring: rec, to: emails(to), cc: emails(cc), subject, html: body.current?.innerHTML || undefined, attachNes, files: files.map(({ size: _s, ...f }) => f) } }),
     onSuccess: (x) => { toast({ tone: 'success', message: `Relatório enviado com ${x.attachments} anexo(s)${x.missingNes.length ? ` (sem a nota original: ${x.missingNes.join(', ')})` : ''}` }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   const withDoc = d.nes.filter((n) => n.documentId);
+  const kb = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
   return (
-    <Modal open onClose={onClose} title={`Enviar relatório de ${label(competence)}`} footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" icon={<Mail className="h-4 w-4" />} disabled={!emails(to).length} loading={send.isPending} onClick={() => send.mutate()}>Enviar</Button></>}>
+    <Modal open onClose={onClose} size="lg" title={`Enviar relatório de ${label(competence)}`} footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" icon={<Mail className="h-4 w-4" />} disabled={!emails(to).length} loading={send.isPending} onClick={() => send.mutate()}>Enviar</Button></>}>
       <div className="space-y-3">
         <FormField label="Para" htmlFor="mr-to" required hint={d.financeEmails.length ? 'Preenchido com o setor Financeiro; separe por vírgula' : 'Ninguém no setor Financeiro: informe os e-mails, separados por vírgula'}><Input id="mr-to" value={to} onChange={(e) => setTo(e.target.value)} /></FormField>
         <FormField label="Cópia" htmlFor="mr-cc"><Input id="mr-cc" value={cc} onChange={(e) => setCc(e.target.value)} /></FormField>
         <FormField label="Assunto" htmlFor="mr-s"><Input id="mr-s" value={subject} onChange={(e) => setSubject(e.target.value)} /></FormField>
-        <FormField label="Mensagem" htmlFor="mr-m" hint="O quadro do relatório vai logo abaixo da mensagem"><Textarea id="mr-m" rows={5} value={message} onChange={(e) => setMessage(e.target.value)} /></FormField>
+        <div>
+          <div className="mb-1 flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold text-ink">E-mail (editável)</span>
+            <span className="text-xs text-muted">Clique no texto ou no quadro para editar; vai assim para o Financeiro.</span>
+            <span className="ml-auto flex gap-1.5">
+              <Button size="sm" variant="ghost" onClick={() => { if (body.current) body.current.innerHTML = model; }}>Restaurar modelo</Button>
+              <Button size="sm" variant="ghost" icon={<Download className="h-4 w-4" />} onClick={downloadHtml}>Baixar HTML</Button>
+            </span>
+          </div>
+          <div ref={body} contentEditable suppressContentEditableWarning role="textbox" aria-multiline aria-label="Corpo do e-mail" className="max-h-[45vh] overflow-auto border border-line bg-white p-3 text-[13px] text-[#111] focus:outline-none focus:ring-2 focus:ring-primary/40" />
+        </div>
         <div className="border border-line bg-surface-2 p-2 text-sm">
           <p className="mb-1 flex items-center gap-1.5 font-semibold text-ink"><Paperclip className="h-4 w-4" />Anexos</p>
           <p className="flex items-center gap-1.5"><FileText className="h-4 w-4 text-muted" />{d.fileName}</p>
           <label className="mt-1 flex items-center gap-2"><input type="checkbox" checked={attachNes} onChange={(e) => setAttachNes(e.target.checked)} />Notas de empenho originais ({withDoc.length} de {d.nes.length})</label>
           {attachNes && d.nes.length > withDoc.length && <p className="mt-1 text-xs text-[#C2610C]">Sem a nota original: {d.nes.filter((n) => !n.documentId).map((n) => n.number).join(', ')}.</p>}
+          {files.length > 0 && <ul className="mt-1 space-y-0.5">{files.map((f, i) => (
+            <li key={`${f.filename}-${i}`} className="flex items-center gap-1.5"><FileText className="h-4 w-4 text-muted" /><span className="min-w-0 flex-1 truncate">{f.filename}</span><span className="text-xs text-muted">{kb(f.size)}</span><button type="button" className="text-xs text-[#B42318] underline" onClick={() => setFiles((x) => x.filter((_, j) => j !== i))}>tirar</button></li>
+          ))}</ul>}
+          <input ref={fileIn} type="file" multiple className="hidden" aria-label="Anexar arquivos" onChange={(e) => { void addFiles(e.target.files); e.target.value = ''; }} />
+          <Button size="sm" variant="ghost" className="mt-1" icon={<Paperclip className="h-4 w-4" />} disabled={files.length >= 10} onClick={() => fileIn.current?.click()}>Anexar arquivos</Button>
+          <p className="text-2xs text-muted">Até 10 arquivos, 10 MB cada (20 MB no total com o relatório e as NEs).</p>
         </div>
       </div>
     </Modal>
