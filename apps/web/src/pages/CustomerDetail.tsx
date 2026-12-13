@@ -19,6 +19,7 @@ import { Avatar, Breadcrumb, Button, Chip, EmptyState, ErrorState, Input, Loadin
 import { StakeholdersPanel } from '../features/abm/stakeholders';
 import { AccountGifts } from '../features/gifts/AccountGifts';
 import { AccountRelationsPanel } from '../features/accounts/AccountRelations';
+import { AccountJourneys } from '../features/cs/AccountJourneys';
 import { LifecycleChip, StageChip, productLabel } from '../components/badges';
 import { ActivityRow } from '../features/ActivityRow';
 import { ClassificationSection } from '../features/Classification';
@@ -232,6 +233,7 @@ function CustomerDetail({ id, area }: { id: string; area: 'comercial' | 'cs' }) 
           <Tabs label={cs ? 'Conta no Sucesso do Cliente' : 'Ficha do cliente'} value={tab} onChange={setTab} tabs={cs ? [
             { key: 'resumo', label: 'Resumo' },
             ...(can('contratos') ? [{ key: 'contratos', label: 'Contratos' }, { key: 'medicao', label: 'Medição' }] : []),
+            { key: 'jornada', label: 'Jornada' },
             { key: 'evolucao', label: 'Evolução' },
             ...(feature('crm.conta_financeiro') ? [{ key: 'financeiro', label: 'Financeiro' }] : []),
             { key: 'atendimentos', label: 'Atendimento/OS' },
@@ -242,6 +244,7 @@ function CustomerDetail({ id, area }: { id: string; area: 'comercial' | 'cs' }) 
             { key: 'resumo', label: 'Resumo' },
             ...(can('oportunidades') ? [{ key: 'oportunidades', label: 'Oportunidades', count: c.opportunities.length }] : []),
             ...(can('contratos') ? [{ key: 'contratos', label: 'Contratos' }, { key: 'medicao', label: 'Medição' }] : []),
+            ...(feature('crm.sucesso_cliente') ? [{ key: 'jornada', label: 'Jornada' }] : []),
             { key: 'evolucao', label: 'Evolução' },
             { key: 'atendimentos', label: 'Atendimento/OS' },
             { key: 'stakeholders', label: 'Stakeholders' }, { key: 'relacoes', label: 'Contas relacionadas' },
@@ -302,6 +305,7 @@ function CustomerDetail({ id, area }: { id: string; area: 'comercial' | 'cs' }) 
           {tab === 'stakeholders' && <StakeholdersPanel contactId={c.id} />}
           {cs && tab === 'brindes' && feature('crm.conta_brindes') && <AccountGifts contactId={c.id} name={c.name} />}
           {tab === 'relacoes' && <AccountRelationsPanel contactId={c.id} />}
+          {tab === 'jornada' && <AccountJourneys contactId={c.id} />}
           {tab === 'apoio' && <EntitySupport entityType="conta" entityId={c.id} />}
           {FUTURE_TABS[tab] && <EmptyState title="Ainda sem dados" description={FUTURE_TABS[tab]} />}
         </div>

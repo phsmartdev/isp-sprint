@@ -232,6 +232,11 @@ function KickoffDialog({ d, open, onClose, onDone }: { d: Data; open: boolean; o
 
 export function JourneyPage() {
   const { id = '' } = useParams();
+  return <JourneyBody id={id} />;
+}
+
+/** A jornada (trilha, linha do tempo, kickoff e links). `embedded`: dentro da conta, sem o cabeçalho de página. */
+export function JourneyBody({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['cs-journey', id], queryFn: () => api<Data>(`/cs/journeys/${id}`) });
   const [tab, setTab] = useState<'trilha' | 'jornada' | 'kickoff' | 'links'>('trilha');
@@ -243,9 +248,14 @@ export function JourneyPage() {
   const d = q.data!;
   return (
     <div className="w-full">
-      <Breadcrumb items={[{ label: 'Sucesso do Cliente', to: '/sucesso?t=jornadas' }, { label: d.client.name, to: `/sucesso/contas/${d.client.id}` }, { label: 'Jornada' }]} />
-      <PageHeader icon={<RouteIcon className="h-9 w-9" strokeWidth={2.2} />} title={`Jornada · ${d.client.name}`} subtitle={`${d.journey.templateName} · ${d.journey.isNewCustomer ? 'cliente novo' : 'cliente da base'} · início ${fmtDate(d.journey.startedAt)}${d.contract ? ` · contrato ${d.contract.number}` : ''}${d.csmName ? ` · CSM ${d.csmName}` : ''}`}
-        actions={d.canEdit && !d.journey.kickoffAt ? <Button variant="primary" icon={<CalendarCheck className="h-5 w-5" />} onClick={() => setKo(true)}>Registrar kickoff</Button> : d.journey.kickoffAt ? <span className="text-sm text-muted">Kickoff em {fmtDateTime(d.journey.kickoffAt)}</span> : undefined} />
+      {!embedded && <Breadcrumb items={[{ label: 'Sucesso do Cliente', to: '/sucesso?t=jornadas' }, { label: d.client.name, to: `/sucesso/contas/${d.client.id}` }, { label: 'Jornada' }]} />}
+      {embedded ? (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          <p className="text-sm text-muted">{d.journey.templateName} · {d.journey.isNewCustomer ? 'cliente novo' : 'cliente da base'} · início {fmtDate(d.journey.startedAt)}{d.csmName ? ` · CSM ${d.csmName}` : ''}</p>
+          <span className="ml-auto">{d.canEdit && !d.journey.kickoffAt ? <Button size="sm" variant="primary" icon={<CalendarCheck className="h-4 w-4" />} onClick={() => setKo(true)}>Registrar kickoff</Button> : d.journey.kickoffAt ? <span className="text-sm text-muted">Kickoff em {fmtDate(d.journey.kickoffAt)}</span> : null}</span>
+        </div>
+      ) : <PageHeader icon={<RouteIcon className="h-9 w-9" strokeWidth={2.2} />} title={`Jornada · ${d.client.name}`} subtitle={`${d.journey.templateName} · ${d.journey.isNewCustomer ? 'cliente novo' : 'cliente da base'} · início ${fmtDate(d.journey.startedAt)}${d.contract ? ` · contrato ${d.contract.number}` : ''}${d.csmName ? ` · CSM ${d.csmName}` : ''}`}
+        actions={d.canEdit && !d.journey.kickoffAt ? <Button variant="primary" icon={<CalendarCheck className="h-5 w-5" />} onClick={() => setKo(true)}>Registrar kickoff</Button> : d.journey.kickoffAt ? <span className="text-sm text-muted">Kickoff em {fmtDateTime(d.journey.kickoffAt)}</span> : undefined} />}
       {d.contract && <p className="mb-4 text-sm text-muted">Contrato: <Link className="font-semibold text-primary hover:underline" to={`/contracts/${d.contract.id}`}>{d.contract.number}</Link>{d.contract.endAt ? ` · vigência até ${fmtDate(d.contract.endAt)} (os marcos de renovação usam esta data)` : ''}</p>}
       <div className="mb-4 inline-flex rounded-md border border-line bg-white p-0.5" role="group" aria-label="Visualização">
         {([['tradicional', 'Visualização tradicional'], ['montanha', 'Jornada do cliente']] as const).map(([k, label]) => <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)} className={clsx('px-3 py-1.5 text-sm font-semibold', view === k ? 'bg-primary text-white' : 'text-muted hover:text-ink')}>{label}</button>)}
