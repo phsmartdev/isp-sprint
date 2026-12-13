@@ -150,7 +150,7 @@ export function LinkedProjects({ prefill, title = 'Projetos' }: { prefill: LinkP
   if (!allowed) return null;
   return (
     <section className="card p-5">
-      <div className="mb-3 flex items-center justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-lg font-bold text-ink"><FolderKanban className="h-5 w-5 text-primary" aria-hidden />{title}</h2>
         <Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setOpen(true)}>Criar projeto</Button>
       </div>

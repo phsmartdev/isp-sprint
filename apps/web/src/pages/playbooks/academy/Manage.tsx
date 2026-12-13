@@ -18,6 +18,7 @@ import { api, qs } from '../../../lib/api';
 import { fmtDate, fmtDateTime } from '../../../lib/format';
 import { Breadcrumb, Button, EmptyState, ErrorState, FormField, Input, LoadingRows, Select, Textarea } from '../../../components/ui/primitives';
 import { Modal, useToast } from '../../../components/ui/overlay';
+import { FitText } from '../../../components/ui/FitText';
 import { errMsg } from '../../../features/contracts/shared';
 import { usePbSetup } from '../Library';
 import { Multi } from '../Editor';
@@ -143,7 +144,7 @@ function FollowUp() {
       </div>
       {r.isLoading ? <LoadingRows rows={4} /> : r.isError ? <ErrorState error={r.error} onRetry={() => r.refetch()} /> : (() => {
         const d = r.data!;
-        const stat = (label: string, v: string, tone?: string) => <div className="bg-surface px-5 py-3"><p className="text-sm text-muted">{label}</p><p className={clsx('num font-display text-2xl font-extrabold', tone ?? 'text-ink')}>{v}</p></div>;
+        const stat = (label: string, v: string, tone?: string) => <div className="min-w-0 bg-surface px-5 py-3"><p className="text-sm text-muted">{label}</p><FitText min={14} className={clsx('num font-display text-2xl font-extrabold', tone ?? 'text-ink')}>{v}</FitText></div>;
         return (
           <>
             <div className="grid grid-cols-2 gap-px border border-line bg-line lg:grid-cols-6">

@@ -40,13 +40,13 @@ function Fields({ schema, depth = 0 }: { schema: JsonSchema; depth?: number }) {
   const props = schema.properties ?? schema.items?.properties;
   const req = schema.properties ? schema.required ?? [] : schema.items?.required ?? [];
   if (!props) return <p className="text-xs text-muted">{typeOf(schema)}</p>;
-  return (
-    <table className={clsx('w-full text-xs', depth > 0 && 'mt-1 border-l-2 border-line')}>
+  const table = (
+    <table className={clsx('w-full text-xs', depth > 0 ? 'mt-1 border-l-2 border-line' : 'min-w-[560px]')}>
       <tbody>{Object.entries(props).map(([k, v]) => {
         const nested = v.properties || v.items?.properties;
         return (
           <tr key={k} className="border-t border-line align-top">
-            <td className="w-48 py-1 pl-2 pr-2 font-mono text-ink">{k}{req.includes(k) && <span className="text-danger" title="obrigatório"> *</span>}</td>
+            <td className="w-48 break-all py-1 pl-2 pr-2 font-mono text-ink">{k}{req.includes(k) && <span className="text-danger" title="obrigatório"> *</span>}</td>
             <td className="py-1 pr-2 text-muted">{nested ? (v.type === 'array' ? 'lista de objetos' : 'objeto') : typeOf(v)}</td>
             <td className="py-1 pr-2 text-text">{v.description}{nested && depth < 2 ? <Fields schema={v} depth={depth + 1} /> : null}</td>
           </tr>
@@ -54,6 +54,8 @@ function Fields({ schema, depth = 0 }: { schema: JsonSchema; depth?: number }) {
       })}</tbody>
     </table>
   );
+  // no celular a tabela de campos rola dentro do quadro em vez de passar da borda
+  return depth > 0 ? table : <div className="overflow-x-auto">{table}</div>;
 }
 
 function CopyBox({ text, label }: { text: string; label: string }) {

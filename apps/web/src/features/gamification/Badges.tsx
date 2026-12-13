@@ -59,25 +59,22 @@ export function MyBadges({ badges, year, compact, preview }: { badges: BadgeProg
           const top = b.tiers[b.tiers.length - 1]!.minPoints;
           const pct = Math.min(100, (b.points / top) * 100);
           return (
-            <li key={b.key} aria-label={`Badge ${b.name}`} className="flex flex-col border border-line p-3">
-              <div className="flex items-center gap-3">
-                <BadgeIcon badgeKey={b.key} tierIndex={b.tierIndex} size={48} label={`Badge ${b.name}${b.tier ? `: ${b.tier}` : ': ainda sem faixa'}`} />
-                <div className="min-w-0">
-                  <p className="font-display text-base font-bold leading-tight text-ink">{b.name}</p>
-                  <p className={clsx('text-sm font-semibold', b.tier ? 'text-primary' : 'text-muted')}>{b.tier ?? 'Ainda sem faixa'}</p>
-                </div>
-              </div>
-              <p className="mt-2 text-sm"><span className="num font-bold text-ink">{fmtPts(b.points)}</span> <span className="text-muted">pts no ano</span></p>
+            <li key={b.key} aria-label={`Badge ${b.name}`} className="flex min-w-0 flex-col border border-line p-3">
+              {/* ícone em cima e nome na largura toda do card: nomes longos (Humanização, Compromisso) não passam da borda */}
+              <BadgeIcon badgeKey={b.key} tierIndex={b.tierIndex} size={44} label={`Badge ${b.name}${b.tier ? `: ${b.tier}` : ': ainda sem faixa'}`} />
+              <p lang="pt-BR" className="mt-2 hyphens-auto break-words font-display text-[15px] font-bold leading-tight text-ink">{b.name}</p>
+              <p className={clsx('break-words text-sm font-semibold', b.tier ? 'text-primary' : 'text-muted')}>{b.tier ?? 'Ainda sem faixa'}</p>
+              <p className="mt-2 break-words text-sm"><span className="num font-bold text-ink">{fmtPts(b.points)}</span> <span className="text-muted">pts no ano</span></p>
               <div className="relative mt-1 h-2 bg-line" aria-hidden>
                 <div className="absolute inset-y-0 left-0 bg-primary" style={{ width: `${pct}%` }} />
                 {b.tiers.map((t) => <span key={t.name} className="absolute inset-y-0 w-0.5 bg-surface" style={{ left: `${(t.minPoints / top) * 100}%` }} />)}
               </div>
-              <p className="mt-1 text-xs text-muted">{b.next ? `Faltam ${fmtPts(b.next.missing)} pts para ${b.next.name.toLowerCase()} (${fmtPts(b.next.minPoints)})` : 'Faixa mais alta alcançada'}</p>
+              <p className="mt-1 break-words text-xs text-muted">{b.next ? `Faltam ${fmtPts(b.next.missing)} pts para ${b.next.name.toLowerCase()} (${fmtPts(b.next.minPoints)})` : 'Faixa mais alta alcançada'}</p>
               {!compact && <p className="mt-2 text-xs text-muted">{b.description}</p>}
               {b.parts.length > 0 && (
                 <details className="mt-auto pt-2 text-xs">
                   <summary className="cursor-pointer font-semibold text-primary">De onde vieram</summary>
-                  <ul className="mt-1 space-y-0.5">{b.parts.map((p) => <li key={p.source} className="flex justify-between gap-2"><span className="text-muted">{p.label}</span><span className="num font-semibold">{fmtPts(p.points)}</span></li>)}</ul>
+                  <ul className="mt-1 space-y-0.5">{b.parts.map((p) => <li key={p.source} className="flex justify-between gap-2"><span className="min-w-0 break-words text-muted">{p.label}</span><span className="num shrink-0 font-semibold">{fmtPts(p.points)}</span></li>)}</ul>
                 </details>
               )}
             </li>

@@ -448,9 +448,9 @@ function Concentration({ d, money }: { d: Dash; money: Money }) {
         </div>
         {!p.items.length ? <p className="text-sm text-muted">Sem receita contratada.</p> : (
           <ul className="space-y-2">{p.items.map((x) => (
-            <li key={x.key} className="grid grid-cols-[minmax(0,160px)_1fr_auto] items-center gap-3 text-sm">
+            <li key={x.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-sm sm:grid-cols-[minmax(0,160px)_minmax(0,1fr)_auto]">
               <Link to={`/customers/${x.key}`} className="link truncate" title={x.name}>{x.name}</Link>
-              <span className="h-3 rounded-r bg-surface-2" aria-hidden><span className="block h-3 rounded-r bg-[#2F5986]" style={{ width: `${(x.share / max) * 100}%` }} /></span>
+              <span className="col-span-2 row-start-2 h-3 rounded-r bg-surface-2 sm:col-span-1 sm:row-start-auto" aria-hidden><span className="block h-3 rounded-r bg-[#2F5986]" style={{ width: `${(x.share / max) * 100}%` }} /></span>
               <span className="num whitespace-nowrap text-right text-xs"><strong className="text-ink">{fmtPct(x.share)}</strong> <span className="text-muted">· {money(x.cents)} · acum. {fmtPct(x.cumulative)}</span></span>
             </li>
           ))}</ul>
@@ -482,7 +482,7 @@ function ErpPipeline({ o }: { o: Ops }) {
         {ERP_ORDER.map(([k, l]) => {
           const n = o.erp.byStatus[k] ?? 0;
           const tone = k === 'divergente' ? 'border-danger text-danger' : k === 'conferido_ixc' ? 'border-success text-success' : ['aguardando_conferencia', 'devolvido', 'aguardando_lancamento'].includes(k) ? 'border-[#E0A400] text-[#C2610C]' : 'border-line text-ink';
-          return <li key={k} className={clsx('min-w-0 rounded-md border-t-4 bg-surface-2/60 p-2', n ? tone : 'border-line text-muted')}><span className="num block text-xl font-extrabold">{n}</span><span className="block text-[11px] leading-tight text-text">{l}</span></li>;
+          return <li key={k} className={clsx('min-w-0 rounded-md border-t-4 bg-surface-2/60 p-2', n ? tone : 'border-line text-muted')}><FitText as="span" min={13} className="num text-xl font-extrabold">{n}</FitText><span className="block hyphens-auto break-words text-[11px] leading-tight text-text" lang="pt-BR">{l}</span></li>;
         })}
       </ol>
     </section>

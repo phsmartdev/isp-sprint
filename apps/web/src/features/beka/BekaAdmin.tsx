@@ -3,6 +3,7 @@
  * do mês e Biblioteca de Skills. Só para quem tem Configurações · Total. Detalhes em painéis laterais e modais.
  */
 import { useMemo, useState } from 'react';
+import { FitText } from '../../components/ui/FitText';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Download, FileText, FlaskConical, PackagePlus, Plus, Upload } from 'lucide-react';
@@ -184,7 +185,7 @@ function Routing({ d }: { d: Overview }) {
 
 function Usage({ d }: { d: Overview }) {
   const u = d.usage;
-  const k = (l: string, v: string) => <div className="border border-line px-3 py-2"><div className="text-lg font-bold text-ink">{v}</div><div className="text-xs text-muted">{l}</div></div>;
+  const k = (l: string, v: string) => <div className="min-w-0 border border-line px-3 py-2"><FitText as="div" min={12} className="num text-lg font-bold text-ink">{v}</FitText><div lang="pt-BR" className="hyphens-auto break-words text-xs text-muted">{l}</div></div>;
   const table = (title: string, rows: Row[]) => rows.length ? (
     <div><h3 className="mb-1 text-xs font-bold uppercase text-muted">{title}</h3><table className="w-full text-sm"><tbody>{rows.map((r) => <tr key={r.key ?? '-'} className="border-t border-line"><td className="py-1 pr-2">{r.key ?? '—'}</td><td className="pr-2 text-right">{num(r.calls)} cham.</td><td className="pr-2 text-right">{num(r.tokens)} tok.</td><td className="text-right">{brl(r.costBrlCents)}</td></tr>)}</tbody></table></div>
   ) : null;

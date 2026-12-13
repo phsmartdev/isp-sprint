@@ -108,7 +108,7 @@ const tones: Record<Tone, string> = {
   yellow: 'bg-[#FFF6D6] text-[#9A6B00]',
 };
 export function Chip({ tone = 'neutral', children, className, title }: { tone?: Tone; children: ReactNode; className?: string; title?: string }) {
-  return <span title={title} className={clsx('inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2.5 py-1 text-xs font-semibold', tones[tone], className)}>{children}</span>;
+  return <span title={title} className={clsx('inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-sm px-2.5 py-1 text-xs font-semibold max-sm:whitespace-normal max-sm:break-words', tones[tone], className)}>{children}</span>;
 }
 
 // ------------------------------------------------------------------ Avatar

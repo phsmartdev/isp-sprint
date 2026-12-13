@@ -31,7 +31,7 @@ export function AccountTasks({ contactId, cardId }: { contactId: string; /** car
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <h3 className="font-bold text-ink">Tarefas da conta</h3>
         {view === 'abertas' && !!q.data && <span className="text-sm text-muted">{q.data.total} em aberto{late ? <b className="ml-1 text-danger">· {late} atrasada(s)</b> : null}</span>}
-        <span className="ml-auto flex gap-1">
+        <span className="ml-auto flex flex-wrap gap-1">
           <Button size="sm" variant={view === 'abertas' ? 'primary' : 'ghost'} onClick={() => setView('abertas')}>Em aberto</Button>
           <Button size="sm" variant={view === 'concluidas' ? 'primary' : 'ghost'} onClick={() => setView('concluidas')}>Concluídas</Button>
           <Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setAdding(true)}>Nova tarefa</Button>

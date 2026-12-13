@@ -11,6 +11,7 @@ import { api } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
 import { Button, Chip, ErrorState, LoadingRows, Notice, Select } from '../../components/ui/primitives';
 import { useToast } from '../../components/ui/overlay';
+import { FitText } from '../../components/ui/FitText';
 import { errMsg } from '../contracts/shared';
 import { ACTION_LABEL, ACTION_TONE, Counters, ModeChip, RunStatusChip, pretty, scopeText, useImportSchema, useRunDriver, type Caps, type RecordItem, type RunSummary } from './shared';
 
@@ -36,7 +37,7 @@ function QualityCards({ q }: { q: Quality }) {
   return (
     <section aria-label="Indicadores de qualidade" className="space-y-3">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {cards.map(([l, v, sub, warn]) => <div key={l} className={clsx('rounded-md border bg-surface p-3', warn ? 'border-warning/40' : 'border-line')}><p className="text-xs text-muted">{l}</p><p className={clsx('num text-2xl font-bold', warn ? 'text-[#9A4B07]' : 'text-ink')}>{v}</p><p className="text-[11px] text-muted">{sub}</p></div>)}
+        {cards.map(([l, v, sub, warn]) => <div key={l} className={clsx('rounded-md border bg-surface p-3', warn ? 'border-warning/40' : 'border-line')}><p className="text-xs text-muted">{l}</p><FitText min={14} className={clsx('num text-2xl font-bold', warn ? 'text-[#9A4B07]' : 'text-ink')}>{v}</FitText><p className="text-[11px] text-muted">{sub}</p></div>)}
       </div>
       {!!q.porCampo.length && (
         <div className="rounded-md border border-line bg-surface p-3">

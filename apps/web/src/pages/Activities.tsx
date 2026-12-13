@@ -184,7 +184,7 @@ export function ActivitiesPage() {
                 { t: 'email', label: 'E-mails', icon: <FileText className="h-5 w-5" />, tone: 'bg-warning-soft text-[#F59E0B]' },
               ] as const).map((x) => (
                 <li key={x.t} className="flex flex-col items-center rounded-md border border-line p-2.5 text-center">
-                  <span className="flex items-center gap-1.5"><span className={clsx('flex h-8 w-8 items-center justify-center rounded-sm', x.tone)}>{x.icon}</span><span className="num text-xl font-extrabold text-ink">{cal.data?.week[x.t] ?? '—'}</span></span>
+                  <span className="flex max-w-full flex-wrap items-center justify-center gap-1.5"><span className={clsx('flex h-8 w-8 shrink-0 items-center justify-center rounded-sm', x.tone)}>{x.icon}</span><span className="num min-w-0 break-all text-xl font-extrabold text-ink">{cal.data?.week[x.t] ?? '—'}</span></span>
                   <span className="mt-1 text-xs text-muted">{x.label}</span>
                 </li>
               ))}

@@ -314,7 +314,7 @@ function DaysChart({ days }: { days: Data['days'] }) {
           </div>
         ))}
       </div>
-      <div className="mt-1 flex gap-1">{days.map((d, i) => <span key={d.date} className="num flex-1 text-center text-[11px] text-muted">{i % step === 0 ? `${d.date.slice(8)}/${d.date.slice(5, 7)}` : ''}</span>)}</div>
+      <div className="mt-1 flex gap-1">{days.map((d, i) => <span key={d.date} className={clsx('num flex min-w-0 flex-1 whitespace-nowrap text-[11px] text-muted', i === 0 ? 'justify-start' : i + step >= days.length ? 'justify-end' : 'justify-center')}>{i % step === 0 ? `${d.date.slice(8)}/${d.date.slice(5, 7)}` : ''}</span>)}</div>
     </section>
   );
 }

@@ -36,10 +36,16 @@
  * Celular (pedido do Paulo, 30/11: números e cards desconfigurados): itens de grade podem encolher, números grandes
  * diminuem e quebram em vez de estourar o card, e nada empurra a página para os lados (tabelas largas rolam dentro do card).
  */
+/*
+ * Em qualquer largura (pedido do Paulo, 12/12: textos e números saindo dos quadros também no notebook): coluna de grade
+ * e card em linha flexível podem encolher até a largura do quadro, e número/palavra longa quebra dentro do quadro
+ * em vez de atravessar a borda. Tabelas ficam de fora (rolam dentro do card e não devem partir valores).
+ */
+main#conteudo .grid > *, main#conteudo dl > div, main#conteudo .flex > .card, main#conteudo .card > *, main#conteudo dd { min-width: 0; }
+main#conteudo .num:not(td, th, td *, th *), main#conteudo .card :is(h2, h3, dt, dd, p) { overflow-wrap: break-word; }
+
 @media (max-width: 639px) {
   main#conteudo { overflow-x: clip; }
-  main#conteudo .grid > *, main#conteudo dl > div, main#conteudo .flex > .card { min-width: 0; }
-  main#conteudo .num { overflow-wrap: anywhere; }
   main#conteudo .num.text-2xl, main#conteudo .text-2xl .num { font-size: 1.5rem; line-height: 1.9rem; }
   main#conteudo .num.text-xl, main#conteudo .text-xl .num, main#conteudo dd.text-xl { font-size: 1rem; line-height: 1.375rem; }
   main#conteudo .num.text-lg { font-size: 1rem; line-height: 1.375rem; }

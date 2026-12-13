@@ -41,9 +41,9 @@ export function CommissionsReport({ from, to }: { from: string; to: string }) {
           <h2 className="mb-3 text-lg font-bold text-ink">Por vendedor</h2>
           <ul className="divide-y divide-line">
             {d.sellers.map((s) => (
-              <li key={s.userId} className="grid grid-cols-[1fr_80px_140px_140px] items-center gap-3 py-2.5 text-sm">
-                <span className="flex items-center gap-2 text-ink"><Avatar name={s.name} userId={s.userId} size={30} />{s.name}</span>
-                <span className="num text-right text-text">{s.sales} venda(s)</span>
+              <li key={s.userId} className="grid grid-cols-2 items-center gap-x-3 gap-y-1 py-2.5 text-sm sm:grid-cols-[minmax(0,1fr)_80px_140px_140px] sm:gap-3">
+                <span className="col-span-2 flex min-w-0 items-center gap-2 break-words text-ink sm:col-span-1"><Avatar name={s.name} userId={s.userId} size={30} />{s.name}</span>
+                <span className="num text-text sm:text-right">{s.sales} venda(s)</span>
                 <span className="num text-right text-muted">{fmtBRL(s.revenueCents)}/mês</span>
                 <span className="num text-right font-bold text-success">{fmtBRL(s.commissionCents)}</span>
               </li>

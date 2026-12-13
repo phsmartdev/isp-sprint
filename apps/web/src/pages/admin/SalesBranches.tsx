@@ -72,8 +72,8 @@ function BranchEnvelope({ branch, year }: { branch: Row & { id: string }; year: 
         {q.data && <Chip tone="blue">Vigência {year} · {q.data.regimeLabel}</Chip>}
       </div>
       {q.isLoading ? <LoadingRows rows={2} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : (
-        <div className="bg-surface-2 p-3">
-          <table className="w-full text-sm">
+        <div className="overflow-x-auto bg-surface-2 p-3">
+          <table className="w-full min-w-[520px] text-sm">
             <thead className="text-xs text-muted"><tr><th className="py-1 text-left font-medium">Item</th><th className="py-1 text-left font-medium">Alíquota %</th><th className="py-1 text-left font-medium">Onde entra</th></tr></thead>
             <tbody>
               <tr className="border-t border-line">

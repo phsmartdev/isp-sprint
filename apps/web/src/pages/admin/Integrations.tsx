@@ -68,7 +68,7 @@ function IntegrationCard({ item }: { item: Item }) {
   return (
     <section className="card p-5">
       <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
+        <div className="flex min-w-0 items-start gap-3">
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-circle bg-primary-soft text-primary"><Icon className="h-6 w-6" /></span>
           <div>
             <h2 className="text-md font-bold text-ink">{item.name}</h2>
@@ -76,8 +76,8 @@ function IntegrationCard({ item }: { item: Item }) {
             {item.lastEventAt && <p className="text-xs text-muted">Último evento: {fmtDateTime(item.lastEventAt)}</p>}
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          {item.status && <Chip tone="neutral">{item.status}</Chip>}
+        <div className="flex min-w-0 flex-wrap items-center gap-3">
+          {item.status && <Chip tone="neutral" className="whitespace-normal break-words">{item.status}</Chip>}
           <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{enabled ? 'Ligada' : 'Desligada'}</label>
         </div>
       </div>

@@ -135,7 +135,7 @@ function LiveConsumption({ contactId }: { contactId: string }) {
     <section aria-label="Consumo ao vivo" className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><h3 className="font-display text-lg font-bold text-ink">Consumo dos contratos</h3><p className="text-sm text-muted">Propostas enviadas no mês pelas oportunidades de consumo, exatamente como sairão no e-mail. Atualiza a cada abertura.</p></div>
-        <div className="flex items-end gap-2">
+        <div className="flex flex-wrap items-end gap-2">
           <FormField label="Mês" htmlFor="mr-month"><Input id="mr-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></FormField>
           <Button icon={<RefreshCw className="h-4 w-4" />} onClick={() => void q.refetch()}>Atualizar</Button>
           <Button variant="primary" loading={gen.isPending} disabled={!q.data?.totals.proposals} onClick={() => gen.mutate()}>Gerar relatório para envio</Button>

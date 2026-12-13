@@ -32,7 +32,7 @@ const KIND_LABEL: Record<string, string> = { tier: 'Tier', saude: 'Saúde', crit
 function Card({ title, children, action, className }: { title: string; children: ReactNode; action?: ReactNode; className?: string }) {
   return <section className={clsx('rounded-lg border border-line p-4', className)}><div className="mb-3 flex items-center justify-between gap-2"><h3 className="font-bold text-ink">{title}</h3>{action}</div>{children}</section>;
 }
-const Stat = ({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) => <div><p className="text-xs text-muted">{label}</p><div className="mt-0.5 font-semibold text-ink">{children}</div>{hint && <p className="text-xs text-muted">{hint}</p>}</div>;
+const Stat = ({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) => <div><p className="text-xs text-muted">{label}</p><div className="mt-0.5 font-semibold text-ink [overflow-wrap:anywhere]">{children}</div>{hint && <p className="text-xs text-muted">{hint}</p>}</div>;
 
 function useAct(contactId: string, close: () => void, msg: string) {
   const qc = useQueryClient();

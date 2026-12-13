@@ -99,9 +99,9 @@ function Funnel({ stages }: { stages: HomeData['pipeline'] }) {
         const c = stageColor(p.stage, p.color, i);
         const w = 100 - (i * 55) / Math.max(1, stages.length - 1);
         return (
-          <li key={p.stage} className="grid grid-cols-[1fr_auto] items-center gap-3">
+          <li key={p.stage} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
             <span className="flex justify-center"><span className="flex h-9 items-center justify-between gap-2 px-3 text-sm font-semibold text-white" style={{ width: `${Math.min(100, Math.max(30, w))}%`, background: c }}><span className="truncate">{p.name}</span><span className="num">{p.count}</span></span></span>
-            <span className="num w-24 whitespace-nowrap text-right text-sm text-ink">{fmtBRL(p.valueCents)}</span>
+            <span className="num min-w-24 whitespace-nowrap text-right text-sm text-ink">{fmtBRL(p.valueCents)}</span>
           </li>
         );
       })}
@@ -290,8 +290,8 @@ export function HomePage() {
             d.goal.target > 0 ? (
               <div className="flex items-center gap-6" title={d.goal.formula}>
                 <GoalRing value={d.goal.sales} target={d.goal.target} />
-                <div className="flex-1">
-                  <p className="flex items-center justify-between text-md text-text">Vendas fechadas <span className="num text-xl font-extrabold text-ink">{d.goal.progress === null ? 'N/D' : `${Math.round(d.goal.progress * 100)}%`}</span></p>
+                <div className="min-w-0 flex-1">
+                  <p className="flex flex-wrap items-center justify-between gap-x-2 text-md text-text">Vendas fechadas <span className="num break-all text-xl font-extrabold text-ink">{d.goal.progress === null ? 'N/D' : `${Math.round(d.goal.progress * 100)}%`}</span></p>
                   <p className="mt-2 text-right"><Delta k={{ delta: d.goal.delta }} /></p>
                   <p className="mt-2 text-right text-sm text-muted">{isMonth ? 'em relação ao mês passado' : 'em relação ao período anterior'}</p>
                 </div>
