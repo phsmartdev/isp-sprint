@@ -719,3 +719,13 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
   - (a) o RevOps desenha as perguntas e abre o chamado imitando o destino do formulário (categoria/grupo), sem as automações do formulário;
   - (b) um plugin no GLPI que receba o envio do formulário;
   - (c) um link direto para o formulário no portal do GLPI.
+
+## ADR-104 — Execução do contrato: entregas para faturamento e conversão de itens De/Para (14/12/2026)
+
+- **Abas:** "Consumo por valor" e "Saldo e consumo" saíram da ficha do contrato. Tudo fica em **Execução**, em partes: Entregas para faturamento, Saldo dos itens e conversões, Consumo e saldo (indicador + extrato) e SLA/ocorrências/atestados. Links antigos `?aba=consumo|extrato` abrem a Execução na parte de consumo.
+- **Entregas para faturamento:** a planilha de demandas passou para o sistema. Entram os chamados do GLPI da conta marcados **Para faturamento** (`glpi_tickets.billable`). A marcação é feita no RevOps, na abertura do chamado (caixa "Para faturamento"), ou depois, na própria Execução. Cada linha mostra a proposta (PC), o cartão (OP), o chamado, a situação, o mês da entrega (solução no GLPI), o valor e se já foi medido/faturado.
+- **Conferência com a proposta:** o valor dos itens do contrato na demanda (medição; sem medição, a reserva na negociação) tem de bater com a proposta **no centavo** (`billingCheck`). Abaixo = cobraria menos; acima = cobraria mais.
+- **Conversão:** é feita pelo **mesmo valor em R$** (`conversionPlan`). Entra no destino a quantidade que falta; sai da origem exatamente esse valor, com a quantidade em 4 casas.
+  - Aplicada, vira supressão/acréscimo nos itens do contrato e anulação (com o valor exato) e reforço na mesma NE. Se o destino não tem item nessa NE, o item é criado. Tudo leva a referência `CV-n`.
+  - O total contratado e o empenhado não mudam.
+- **Alçada:** a diretoria (perfil Diretoria/Administrador ou setor Diretoria) aplica na hora. A gestão (Gerência ou quem cuida dos empenhos do contrato) pede, e a diretoria recebe o aviso no sino e aprova (aplica) ou recusa com motivo. Ao aprovar, o saldo é conferido de novo.

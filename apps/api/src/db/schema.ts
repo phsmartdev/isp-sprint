@@ -2213,6 +2213,44 @@ export const contractCommitmentMoves = pgTable('contract_commitment_moves', {
   createdAt: createdAt(),
 }, (t) => ({ kindCk: check('contract_commitment_moves_kind_ck', inList('kind', ['reforco', 'anulacao', 'supressao', 'reforco_valor'])), qtyCk: check('contract_commitment_moves_qty_ck', sql`qty4 > 0 or (kind = 'reforco_valor' and qty4 = 0 and value4 > 0)`) }));
 
+/**
+ * Conversão de itens (De/Para): o cliente alinha tirar saldo de um item para compor outro sem saldo, pelo mesmo valor
+ * em R$ (o valor da proposta não muda). Diretoria aplica direto; a gestão pede e a diretoria aprova. Aplicada, vira
+ * supressão/acréscimo nos itens do contrato e anulação/reforço na NE (registros com o nº da conversão).
+ */
+export const contractLineConversions = pgTable('contract_line_conversions', {
+  id: id(),
+  tenantId: tenantId(),
+  contractId: uuid('contract_id').notNull().references(() => contracts.id),
+  /** nº sequencial no contrato (CV-1, CV-2...) */
+  number: integer('number').notNull(),
+  fromLineId: uuid('from_line_id').notNull().references(() => contractLines.id),
+  toLineId: uuid('to_line_id').notNull().references(() => contractLines.id),
+  /** NE em que o saldo troca de item (sem NE: só os itens do contrato) */
+  commitmentId: uuid('commitment_id').references(() => contractCommitments.id),
+  fromQty4: bigint('from_qty4', { mode: 'number' }).notNull(),
+  toQty4: bigint('to_qty4', { mode: 'number' }).notNull(),
+  /** valor convertido (R$ ×10.000): sai igual do item de origem e entra igual no de destino */
+  value4: bigint('value4', { mode: 'number' }).notNull(),
+  fromPrice4: bigint('from_price4', { mode: 'number' }).notNull(),
+  toPrice4: bigint('to_price4', { mode: 'number' }).notNull(),
+  reason: text('reason').notNull(),
+  /** demanda que pediu a conversão (chamado do GLPI marcado para faturamento), quando houver */
+  ticketId: uuid('ticket_id').references(() => glpiTickets.id),
+  status: text('status').notNull().default('pendente'),
+  requestedBy: uuid('requested_by').notNull().references(() => users.id),
+  requestedAt: ts('requested_at').notNull().defaultNow(),
+  decidedBy: uuid('decided_by').references(() => users.id),
+  decidedAt: ts('decided_at'),
+  decisionNote: text('decision_note'),
+  createdAt: createdAt(),
+}, (t) => ({
+  uq: uniqueIndex('contract_line_conversions_uq').on(t.contractId, t.number),
+  ctIdx: index('contract_line_conversions_ct_idx').on(t.contractId, t.status),
+  statusCk: check('contract_line_conversions_status_ck', inList('status', ['pendente', 'aplicada', 'recusada', 'cancelada'])),
+  qtyCk: check('contract_line_conversions_qty_ck', sql`from_qty4 > 0 and to_qty4 > 0 and value4 > 0 and from_line_id <> to_line_id`),
+}));
+
 /** Fonte de receita do cliente (RN09-a): ex. educação estadual e municipal, cada uma com empenhos próprios. */
 export const contractRevenueSources = pgTable('contract_revenue_sources', {
   id: id(),
@@ -5238,6 +5276,10 @@ export const glpiTickets = pgTable(
     syncError: text('sync_error'),
     /** Retornos do GLPI ainda não vistos por quem abriu/é dono da oportunidade. */
     unseen: integer('unseen').notNull().default(0),
+    /** "Para faturamento": a demanda entra na Execução do contrato da conta (entregas do mês a medir e faturar) */
+    billable: boolean('billable').notNull().default(false),
+    billableBy: uuid('billable_by').references(() => users.id),
+    billableAt: ts('billable_at'),
     openedBy: uuid('opened_by').notNull().references(() => users.id),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

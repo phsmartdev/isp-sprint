@@ -57,13 +57,14 @@ describe('chamados GLPI de qualquer origem', () => {
       origin: { kind: 'conta', id: contactId }, entityId: 4, entityName: 'Hospital São Lucas', type: 1, urgency: 4,
       title: 'Lentidão no link principal', content: 'Cliente relata lentidão desde ontem à tarde, prints em anexo.',
       files: [{ name: 'print.png', mime: 'image/png', base64: Buffer.from('fake-png').toString('base64') }],
+      billable: true,
     }), 201).json();
     expect(r).toMatchObject({ internal: false, attachments: 1, warning: null });
     const t = glpi.tickets.get(r.glpiId)!;
     expect(t.entity).toBe(4);
     expect(t.timeline.filter((x) => x.type === 'Document').map((x) => x.item.filename)).toEqual(['print.png']);
     const list = ok(await lucas.get(`/glpi-tickets?contactId=${contactId}`)).json().items;
-    expect(list[0]).toMatchObject({ glpiId: r.glpiId, origin: 'conta', attachments: [{ name: 'print.png', glpiDocumentId: expect.any(Number), error: null }] });
+    expect(list[0]).toMatchObject({ glpiId: r.glpiId, origin: 'conta', billable: true, attachments: [{ name: 'print.png', glpiDocumentId: expect.any(Number), error: null }] });
   });
 
   it('orçamento: modelo "Pagamento de orçamento" com as variáveis do lançamento e do título; NF do lançamento anexada', async () => {

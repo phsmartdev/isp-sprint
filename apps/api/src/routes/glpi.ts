@@ -38,6 +38,8 @@ const OpenFields = {
   files: z.array(z.object({ name: z.string().trim().min(1).max(200), mime: z.string().max(150).default('application/octet-stream'), base64: z.string().min(1).max(14_500_000) })).max(10).default([]),
   budgetDocumentIds: z.array(z.string().uuid()).max(10).default([]),
   uploadIds: z.array(z.string().uuid()).max(20).default([]),
+  /** "Para faturamento": a demanda entra nas entregas da Execução do contrato da conta */
+  billable: z.boolean().default(false),
 };
 const Origin = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('oportunidade'), id: z.string().uuid() }),
@@ -54,7 +56,7 @@ async function ticketsView(db: DB, tenantId: string, rows: { t: typeof s.glpiTic
   const base = r.config.baseUrl ?? null;
   return rows.map(({ t, openedByName }) => ({
     id: t.id, glpiId: t.glpiId, title: t.title, entityName: t.entityName, categoryName: t.categoryName, groupName: t.groupName, type: t.type, urgency: t.urgency,
-    origin: t.origin, internal: t.internal, opportunityId: t.opportunityId, budgetLineId: t.budgetLineId,
+    origin: t.origin, internal: t.internal, opportunityId: t.opportunityId, budgetLineId: t.budgetLineId, billable: t.billable,
     status: t.status, statusName: t.statusName ?? glpiStatusLabel(t.status), open: glpiOpen(t.status), solvedAt: t.solvedAt, closedAt: t.closedAt,
     lastSyncAt: t.lastSyncAt, syncError: t.syncError, unseen: t.unseen, openedByName, createdAt: t.createdAt, url: base ? glpiTicketUrl(base, t.glpiId) : null,
     attachments: atts.filter((a) => a.ticketId === t.id).map(({ ticketId: _t, ...a }) => a),

@@ -86,6 +86,7 @@ import { ixcRoutes } from './routes/ixc';
 import { economicsRoutes } from './routes/economics';
 import { financeStudioRoutes } from './routes/financeStudio';
 import { commitmentControlRoutes } from './routes/commitmentControl';
+import { contractBillingRoutes } from './routes/contractBilling';
 import { opportunityContactRoutes } from './routes/opportunityContacts';
 import { salesBranchRoutes } from './routes/salesBranches';
 import { opportunityItemRoutes } from './routes/opportunityItems';
@@ -340,6 +341,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...economicsRoutes,
     ...financeStudioRoutes,
     ...commitmentControlRoutes,
+    ...contractBillingRoutes,
     ...opportunityContactRoutes,
     ...salesBranchRoutes,
     ...opportunityItemRoutes,

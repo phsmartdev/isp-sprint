@@ -285,7 +285,9 @@ test('modelos com timbrado, gerar contrato, saldo de medição, painel por tipo 
   await page.goto('/contracts?t=lista');
   await page.getByLabel('Buscar contratos').fill('ATA-2025-007');
   await page.getByRole('link', { name: 'ATA-2025-007' }).click();
-  await page.getByRole('tab', { name: 'Saldo e consumo' }).click();
+  // consumo e extrato ficam dentro de Execução (14/12/2026)
+  await page.getByRole('tab', { name: 'Execução' }).click();
+  await page.getByRole('tab', { name: 'Consumo e saldo' }).click();
   await expect(page.getByText('Disponível', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/contracts-saldo.png', fullPage: true });
   // relatório completo
@@ -356,7 +358,8 @@ test('consumo e empenho: ritmo contra o tempo, esgotamento previsto e empenho co
   expect((await api.post(`/api/v1/contracts/${id}/ledger`, { data: { kind: 'consumo', amountCents: 900_000, occurredOn: today, description: 'Medição do mês' } })).status()).toBe(201);
 
   await page.goto(`/contracts/${id}`);
-  await page.getByRole('tab', { name: 'Consumo por valor' }).click();
+  await page.getByRole('tab', { name: 'Execução' }).click();
+  await page.getByRole('tab', { name: 'Consumo e saldo' }).click();
   const ind = page.getByRole('region', { name: 'Indicador de consumo' });
   await expect(ind).toContainText('75%');
   await expect(ind.getByRole('alert')).toContainText('antes do fim da vigência');
@@ -368,6 +371,44 @@ test('consumo e empenho: ritmo contra o tempo, esgotamento previsto e empenho co
   await dlg.getByRole('button', { name: 'Registrar' }).click();
   await expect(emp).toContainText('2026NE000777');
   await expect(emp).toContainText('R$ 10.000,00 de R$ 10.000,00');
+});
+
+test('execução: item sem saldo, Converter mostra antes e depois pelo mesmo valor e a gestão pede aprovação', async ({ page }) => {
+  test.setTimeout(120_000);
+  await login(page, 'carlos@yepnet.test');
+  const api = page.request;
+  const year = new Date().getFullYear();
+  const comp = new Date().toISOString().slice(0, 7);
+  const me = await (await api.get('/api/v1/me')).json();
+  const lk = await (await api.get('/api/v1/meta/lookups')).json();
+  const o = await (await api.post('/api/v1/opportunities', { data: { newContact: { name: `Secretaria E2E Conversão ${Date.now().toString(36)}`, segment: 'governamental' }, planId: lk.plans[0].id } })).json();
+  const cur = await (await api.get(`/api/v1/opportunities/${o.id}`)).json();
+  expect((await api.post(`/api/v1/opportunities/${o.id}/transition`, { data: { toStage: 'ganha', confirm: true, rowVersion: cur.rowVersion } })).ok()).toBe(true);
+  const created = await api.post('/api/v1/contracts', { data: { opportunityId: o.id, billingType: 'medicao', kind: 'publico', legalRegime: 'lei_14133', commercialOwnerId: me.user.id, version: { number: `CV-${Date.now().toString(36)}`, object: 'Pontos e fibra', signedAt: `${year}-01-10`, startAt: `${year}-01-10`, termMonths: 12, monthlyCents: 0, totalCents: 1_000_000, items: [], publicTerms: { agency: 'Secretaria', processNumber: '1/2026', modality: 'Pregão', commitmentNote: null, budgetLine: null, extensionMaxMonths: null } } } });
+  expect(created.status(), await created.text()).toBe(201);
+  const id = (await created.json()).id;
+  const rows = [
+    { commitment: `${year}NE000501`, commitmentItem: '1', code: '1', itemNumber: '10', description: 'Lançamento de fibra óptica', unit: 'METRO', qty: 1000, unitPrice: 12.34, measured: [] },
+    { commitment: `${year}NE000501`, commitmentItem: '2', code: '2', itemNumber: '20', description: 'Novo ponto RIGES', unit: 'UN', qty: 1, unitPrice: 7716.5, measured: [] },
+  ];
+  expect((await api.post(`/api/v1/contracts/${id}/commitment-control/import`, { data: { rows, measurements: [], importMeasurements: false } })).ok()).toBe(true);
+  const g = await (await api.get(`/api/v1/contracts/${id}/commitment-control`)).json();
+  const L = Object.fromEntries(g.lines.map((l: { itemNumber: string; id: string }) => [l.itemNumber, l.id]));
+  expect((await api.post(`/api/v1/contracts/${id}/measurements`, { data: { competence: comp, kind: 'avulsa', title: 'Ponto entregue', items: [{ lineId: L['20'], qty: 1 }] } })).status()).toBe(201);
+
+  await page.goto(`/contracts/${id}?aba=execucao&sub=itens`);
+  const row = page.getByRole('row', { name: /Novo ponto RIGES/ });
+  await expect(row).toContainText('Sem saldo');
+  await page.getByRole('button', { name: 'Converter saldo para o item 20' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Converter saldo entre itens' });
+  await dlg.getByLabel('3. De qual item sai o saldo (De)').selectOption({ index: 1 });
+  await expect(dlg.getByRole('region', { name: 'Antes e depois' })).toContainText('Sai R$ 7.716,50 e entra R$ 7.716,50');
+  await expect(dlg).toContainText('−625,3241 METRO');
+  await dlg.getByLabel('4. Alinhamento com o cliente').fill('Cliente pediu mais um ponto por e-mail.');
+  await page.screenshot({ path: 'test-results/contracts-converter.png', fullPage: true });
+  await dlg.getByRole('button', { name: 'Enviar para aprovação da diretoria' }).click();
+  await expect(page.getByRole('region', { name: 'Conversões aguardando aprovação' })).toContainText('CV-1');
+  await expect(row).toContainText('Sem saldo'); // só muda depois da aprovação
 });
 
 test('aditivos: uso do limite legal de 25% e bloqueio acima dele em contrato público', async ({ page }) => {
@@ -491,6 +532,7 @@ test('execução do contrato: SLA, ocorrência com multa, fiscal, cláusula e at
 
   await page.goto(`/contracts/${id}?aba=execucao`);
   await expect(page.getByRole('tab', { name: 'Execução' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: 'SLA, ocorrências e atestados' }).click();
   const sla = page.getByRole('region', { name: 'SLA contratado e realizado' });
   await sla.getByRole('button', { name: 'Cadastrar SLA' }).click();
   let dlg = page.getByRole('dialog', { name: 'Cadastrar SLA' });

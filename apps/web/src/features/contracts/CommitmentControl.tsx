@@ -119,13 +119,13 @@ export function CommitmentControl({ contractId }: { contractId: string }) {
       {!empty && (
         <section className="card p-0">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 pt-3">
-            <div role="tablist" aria-label="Controle de empenhos" className="flex gap-5">
+            <div role="tablist" aria-label="Controle de empenhos" className="scroll-thin flex max-w-full gap-5 overflow-x-auto">
               {([['itens', 'Itens', d.lines.length], ['empenhos', 'Empenhos', d.commitments.length], ['medicoes', 'Medições', d.measurements.filter((m) => !m.superseded).length], ['pendencias', 'Pendências', d.pendencias.length], ['projecoes', 'Projeções', null], ['reajustes', 'Reajustes', d.adjustments.length]] as const).map(([k, l, n]) => (
                 <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 pb-2.5 text-sm font-semibold', tab === k ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink')}>{l}{n != null && <span className={clsx('ml-1 rounded-full px-1.5 text-2xs', k === 'pendencias' && n ? 'bg-danger text-white' : 'bg-surface-2 text-muted')}>{n}</span>}</button>
               ))}
             </div>
             {tab === 'itens' && (
-              <div className="mb-2 flex items-center gap-2">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
                 <div className="flex border border-line text-xs font-semibold" role="group" aria-label="Mostrar">
                   {(['qtd', 'valor'] as const).map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={clsx('px-2.5 py-1', view === v ? 'bg-primary text-white' : 'text-ink hover:bg-surface-2')}>{v === 'qtd' ? 'Quantidade' : 'Valor (R$)'}</button>)}
                 </div>

@@ -17,13 +17,11 @@ import { Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { EntitySupport } from '../../features/support/EntitySupport';
 import { ContractForm, formFrom, payloadOf, type FormState } from '../../features/contracts/ContractForm';
 import { ProcessPanel } from '../../features/contracts/ProcessPanel';
-import { LedgerPanel } from '../../features/contracts/LedgerPanel';
-import { ConsumptionPanel } from '../../features/contracts/ConsumptionPanel';
 import { CommitmentControl } from '../../features/contracts/CommitmentControl';
 import { commitmentControlQuery, executedCommitmentValue, useRefresh } from '../../features/contracts/commitmentShared';
 import { ContractProducts } from '../../features/contracts/ContractProducts';
 import { AmendmentsPanel } from '../../features/contracts/AmendmentsPanel';
-import { ExecutionPanel } from '../../features/contracts/ExecutionPanel';
+import { ExecutionPanel, executionSubs } from '../../features/contracts/ExecutionPanel';
 import { ErpPanel } from '../../features/contracts/ErpPanel';
 import { ZenithPanel } from '../../features/contracts/Zenith';
 import { CONTRACT_SERVICE_LABELS, needsZenith } from '@isp/domain';
@@ -35,7 +33,7 @@ import { IssueOfficeModal, OfficesList } from '../../features/offices/ContractOf
 import { AlertsPanel, DocumentsPanel, TimelinePanel, UploadModal, VersionsPanel } from '../../features/contracts/ContractPanels';
 import { DaysLeft, KIND_LABEL, PendBadge, StageChip, TypeChip, errMsg, type ContractDetail } from '../../features/contracts/shared';
 
-type Tab = 'resumo' | 'zenith' | 'empenhos' | 'execucao' | 'aditivos' | 'consumo' | 'extrato' | 'processos' | 'erp' | 'documentos' | 'versoes' | 'notificacoes' | 'projetos' | 'pessoas' | 'apoio' | 'historico';
+type Tab = 'resumo' | 'zenith' | 'empenhos' | 'execucao' | 'aditivos' | 'processos' | 'erp' | 'documentos' | 'versoes' | 'notificacoes' | 'projetos' | 'pessoas' | 'apoio' | 'historico';
 
 function Info({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><dt className="text-sm text-muted">{label}</dt><dd className="text-ink">{children}</dd></div>;
@@ -192,7 +190,8 @@ function MoveModal({ c, open, onClose }: { c: ContractDetail; open: boolean; onC
 export function ContractDetailPage() {
   const { id = '' } = useParams();
   const { can, feature } = useAuth();
-  const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(window.location.search).get('aba') as Tab | null) ?? 'resumo');
+  // links antigos (?aba=consumo / ?aba=extrato) abrem a Execução na parte de consumo
+  const [tab, setTab] = useState<Tab>(() => { const a = new URLSearchParams(window.location.search).get('aba'); return (a === 'consumo' || a === 'extrato' ? 'execucao' : a as Tab | null) ?? 'resumo'; });
   const [edit, setEdit] = useState(false);
   const [linkSource, setLinkSource] = useState(false);
   const [validate, setValidate] = useState(false);
@@ -260,9 +259,9 @@ export function ContractDetailPage() {
           <Tabs<Tab> label="Ficha do contrato" value={tab} onChange={setTab} tabs={[
             { key: 'resumo', label: 'Resumo' },
             ...(isMeasured(c.billingType) || c.kind === 'publico' ? [{ key: 'empenhos' as Tab, label: 'Controle de Empenhos' }] : []),
-            ...(isMeasured(c.billingType) || c.kind === 'publico' ? [{ key: 'consumo' as Tab, label: isMeasured(c.billingType) ? (c.kind === 'publico' ? 'Consumo por valor' : 'Consumo') : 'Empenho por valor' }] : []),
-            ...(c.billingType !== 'recorrente' ? [{ key: 'extrato' as Tab, label: isMeasured(c.billingType) ? 'Saldo e consumo' : 'Lançamentos' }] : []),
-            ...(c.stage !== 'cadastro_validacao' ? [{ key: 'execucao' as Tab, label: 'Execução' }, { key: 'aditivos' as Tab, label: 'Aditivos' }] : []),
+            // consumo, saldo e extrato ficam dentro de Execução (pedido do Paulo, 14/12/2026)
+            ...(executionSubs(c).length ? [{ key: 'execucao' as Tab, label: 'Execução' }] : []),
+            ...(c.stage !== 'cadastro_validacao' ? [{ key: 'aditivos' as Tab, label: 'Aditivos' }] : []),
             ...(needsZenith(v.serviceType) ? [{ key: 'zenith' as Tab, label: 'Zenith' }] : []),
             { key: 'processos', label: 'Processos', count: openProcs.length },
             ...(c.stage !== 'cadastro_validacao' && feature('contratos.cadastro_erp') ? [{ key: 'erp' as Tab, label: 'Cadastro ERP' }] : []),
@@ -320,10 +319,8 @@ export function ContractDetailPage() {
           {tab === 'erp' && feature('contratos.cadastro_erp') && <ErpPanel c={c} />}
           {tab === 'zenith' && <ZenithPanel contractId={c.id} />}
           {tab === 'empenhos' && <CommitmentControl contractId={c.id} />}
-          {tab === 'consumo' && <ConsumptionPanel c={c} />}
           {tab === 'aditivos' && <AmendmentsPanel c={c} />}
           {tab === 'execucao' && <ExecutionPanel c={c} />}
-          {tab === 'extrato' && <LedgerPanel c={c} />}
           {tab === 'documentos' && <DocumentsPanel c={c} onUpload={(o) => setUpload({ newVersionOf: o.newVersionOf })} onGenerate={() => setGenerate(true)} onSign={setSign} />}
           {tab === 'versoes' && <VersionsPanel c={c} />}
           {tab === 'notificacoes' && <div className="space-y-6"><ContractCommRuns contractId={c.id} /><ReportNotices contractId={c.id} /><AlertsPanel c={c} /></div>}

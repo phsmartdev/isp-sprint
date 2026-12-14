@@ -1576,6 +1576,13 @@
       "when": 1797126579947,
       "tag": "0224_relacao_gestora_executora",
       "breakpoints": true
+    },
+    {
+      "idx": 225,
+      "version": "7",
+      "when": 1797271031018,
+      "tag": "0225_conversao_itens_faturamento",
+      "breakpoints": true
     }
   ]
 }

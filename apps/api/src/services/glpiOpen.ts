@@ -108,6 +108,8 @@ export type OpenInput = {
   categoryId?: number | null; categoryName?: string | null; groupId?: number | null; groupName?: string | null;
   type: number; urgency: number; title: string; content: string; templateId?: string | null;
   rememberEntity?: boolean;
+  /** marcado "Para faturamento" na abertura (só chamado de conta ou de oportunidade de cliente) */
+  billable?: boolean;
   files?: { name: string; mime: string; base64: string }[];
   budgetDocumentIds?: string[];
   /** arquivos já enviados em partes (POST /glpi/uploads) */
@@ -148,6 +150,7 @@ export async function openGlpiTicket(db: DbOrTx, auth: AuthContext, input: OpenI
       templateId: input.templateId ?? null, internal, glpiId: created.id, entityId, entityName,
       categoryId: input.categoryId ?? null, categoryName: input.categoryName ?? null, groupId: created.groupWarning ? null : input.groupId ?? null, groupName: created.groupWarning ? null : input.groupName ?? null,
       type: input.type, urgency: input.urgency, title: input.title, status: 1, statusName: glpiStatusLabel(1), openedBy: auth.userId,
+      ...(input.billable && !internal && (ctx.contactId || ctx.opportunityId) ? { billable: true, billableBy: auth.userId, billableAt: new Date() } : {}),
     }).returning();
     await tx.insert(s.glpiTicketEvents).values({ tenantId: auth.tenantId, ticketId: r!.id, kind: 'Abertura', externalId: `Abertura:${created.id}`, direction: 'saida', author: null, text: input.content, occurredAt: new Date(Math.floor(Date.now() / 1000) * 1000), actorId: auth.userId });
     if (uploads.length) await tx.insert(s.glpiTicketAttachments).values(uploads.map((u, i) => ({ tenantId: auth.tenantId, ticketId: r!.id, name: u.name, mime: files[i]!.mime, size: files[i]!.size, budgetDocumentId: files[i]!.budgetDocumentId ?? null, glpiDocumentId: u.id, error: u.error, status: background ? 'enviando' : u.error ? 'erro' : 'enviado', createdBy: auth.userId })));

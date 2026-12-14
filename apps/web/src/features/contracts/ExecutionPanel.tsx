@@ -1,5 +1,6 @@
 /**
- * Execução do contrato: SLA contratado × realizado, ocorrências e penalidades, fiscal e gestor do órgão,
+ * Execução do contrato, em partes: entregas para faturamento (GLPI), saldo dos itens e conversões (De/Para), consumo
+ * e extrato (antes abas próprias) e SLA contratado × realizado, ocorrências e penalidades, fiscal e gestor do órgão,
  * cláusulas críticas com prazo e atestados de capacidade técnica.
  */
 import { useState } from 'react';
@@ -8,15 +9,18 @@ import clsx from 'clsx';
 import { Download, Plus } from 'lucide-react';
 import {
   CERT_STATUS, CERT_STATUS_LABELS, CLAUSE_KINDS, CLAUSE_LABELS, OCCURRENCE_KINDS, OCCURRENCE_LABELS, OCCURRENCE_STATUS, OCCURRENCE_STATUS_LABELS,
-  PENALTY_KINDS, SLA_DEFAULTS, SLA_METRICS, SLA_METRIC_LABELS, allowedDowntimeHours, type OccurrenceKind, type SlaMetric,
+  PENALTY_KINDS, SLA_DEFAULTS, isMeasured, SLA_METRICS, SLA_METRIC_LABELS, allowedDowntimeHours, type OccurrenceKind, type SlaMetric,
 } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fileToBase64 } from '../../lib/files';
 import { fmtBRL, fmtDate, fmtDateTime } from '../../lib/format';
-import { Button, EmptyState, FormField, Input, LoadingRows, Select, Textarea } from '../../components/ui/primitives';
+import { Button, EmptyState, FormField, Input, LoadingRows, Select, Tabs, Textarea } from '../../components/ui/primitives';
 import { Modal, useToast } from '../../components/ui/overlay';
 import { MoneyInput } from '../DealFields';
 import { errMsg, todayIso, type ContractDetail } from './shared';
+import { ConsumptionPanel } from './ConsumptionPanel';
+import { LedgerPanel } from './LedgerPanel';
+import { DeliveriesSection, ItemsBalanceSection, itemsQuery } from './ExecutionBilling';
 
 type Meas = { id: string; period: string; value: number; note: string | null; status: 'cumprido' | 'violado' | 'sem_medicao' };
 type Sla = { id: string; metric: SlaMetric; metricLabel: string; label: string; target: number; unit: string; direction: 'maior' | 'menor'; penaltyNote: string | null; measurements: Meas[]; last: { period: string; value: number; status: string } | null };
@@ -42,7 +46,42 @@ function Section({ title, sub, action, children, label }: { title: string; sub?:
   );
 }
 
+type Sub = 'entregas' | 'itens' | 'consumo' | 'sla';
+/** Quais partes da Execução o contrato tem (as abas antigas "Consumo por valor" e "Saldo e consumo" vieram para cá). */
+export function executionSubs(c: Pick<ContractDetail, 'billingType' | 'kind' | 'stage'>) {
+  const control = isMeasured(c.billingType) || c.kind === 'publico';
+  const subs: { key: Sub; label: string }[] = [];
+  if (control) subs.push({ key: 'entregas', label: 'Entregas para faturamento' }, { key: 'itens', label: 'Saldo dos itens e conversões' });
+  if (control || c.billingType !== 'recorrente') subs.push({ key: 'consumo', label: isMeasured(c.billingType) ? 'Consumo e saldo' : c.kind === 'publico' ? 'Empenhos e lançamentos' : 'Lançamentos' });
+  if (c.stage !== 'cadastro_validacao') subs.push({ key: 'sla', label: 'SLA, ocorrências e atestados' });
+  return subs;
+}
+
 export function ExecutionPanel({ c }: { c: ContractDetail }) {
+  const subs = executionSubs(c);
+  const [sub, setSub] = useState<Sub>(() => {
+    const p = new URLSearchParams(window.location.search);
+    const want = (p.get('sub') ?? (['consumo', 'extrato'].includes(p.get('aba') ?? '') ? 'consumo' : null)) as Sub | null;
+    return subs.find((x) => x.key === want)?.key ?? subs[0]?.key ?? 'sla';
+  });
+  const items = useQuery({ ...itemsQuery(c.id), enabled: subs.some((x) => x.key === 'itens') });
+  const pending = items.data?.conversions.filter((x) => x.status === 'pendente').length ?? 0;
+  const pick = (k: Sub) => {
+    setSub(k);
+    const u = new URL(window.location.href); u.searchParams.set('aba', 'execucao'); u.searchParams.set('sub', k); window.history.replaceState(window.history.state, '', u);
+  };
+  return (
+    <div className="space-y-5">
+      {subs.length > 1 && <Tabs<Sub> label="Partes da execução" value={sub} onChange={pick} className="gap-4 text-sm" tabs={subs.map((x) => ({ ...x, count: x.key === 'itens' && pending ? pending : undefined }))} />}
+      {sub === 'entregas' && <DeliveriesSection c={c} />}
+      {sub === 'itens' && <ItemsBalanceSection c={c} />}
+      {sub === 'consumo' && <div className="space-y-8">{(isMeasured(c.billingType) || c.kind === 'publico') && <ConsumptionPanel c={c} />}{c.billingType !== 'recorrente' && <div><h3 className="mb-3 text-md font-bold text-ink">{isMeasured(c.billingType) ? 'Extrato do saldo' : 'Lançamentos'}</h3><LedgerPanel c={c} /></div>}</div>}
+      {sub === 'sla' && <SlaPanel c={c} />}
+    </div>
+  );
+}
+
+function SlaPanel({ c }: { c: ContractDetail }) {
   const q = useQuery({ queryKey: ['contract-execution', c.id], queryFn: () => api<Data>(`/contracts/${c.id}/execution`) });
   const [dlg, setDlg] = useState<null | { k: 'sla' } | { k: 'meas'; sla: Sla } | { k: 'occ' } | { k: 'upd'; occ: Occ } | { k: 'party'; role: string; label: string } | { k: 'clause' } | { k: 'cert' }>(null);
   if (q.isLoading || !q.data) return <LoadingRows rows={6} />;

@@ -18,7 +18,7 @@ type Ev = { id: string; kind: GlpiTimelineKind | 'Abertura'; direction: 'entrada
 type Ticket = {
   id: string; glpiId: number; title: string; entityName: string | null; categoryName: string | null; groupName: string | null; type: number; urgency: number;
   status: number | null; statusName: string; open: boolean; lastSyncAt: string | null; syncError: string | null; unseen: number; openedByName: string; createdAt: string; url: string | null; events: Ev[];
-  origin?: 'oportunidade' | 'conta' | 'orcamento' | 'interno'; internal?: boolean; opportunityId?: string | null;
+  origin?: 'oportunidade' | 'conta' | 'orcamento' | 'interno'; internal?: boolean; opportunityId?: string | null; billable?: boolean;
   attachments?: { name: string; size: number; glpiDocumentId: number | null; error: string | null; status?: string }[];
 };
 export type GlpiOrigin = { kind: 'oportunidade'; id: string } | { kind: 'conta'; id: string } | { kind: 'orcamento'; id: string; payableId?: string | null } | { kind: 'interno' };
@@ -80,6 +80,7 @@ function TicketCard({ t, refreshKey }: { t: Ticket; refreshKey: unknown[] }) {
         </button>
         <div className="min-w-0 flex-1">
           <button type="button" className="text-left font-semibold text-ink hover:text-primary" aria-expanded={open} aria-controls={`glpi-h-${t.id}`} onClick={() => setOpen(!open)}><span className="num text-muted">#{t.glpiId}</span> {t.title}</button>
+          {t.billable && <Chip tone="blue" className="ml-2 align-middle">Para faturamento</Chip>}
           <p className="mt-1 text-xs text-muted">{[t.entityName, t.categoryName, t.groupName && `Grupo ${t.groupName}`, GLPI_TYPE_LABELS[t.type], `Urgência ${GLPI_URGENCY_LABELS[t.urgency]?.toLowerCase()}`].filter(Boolean).join(' · ')}</p>
           <p className="text-xs text-muted">{t.origin && t.origin !== 'oportunidade' ? `${ORIGIN_LABEL[t.origin]} · ` : ''}Aberto por {t.openedByName} em {fmtDateTime(t.createdAt)}{t.lastSyncAt ? ` · lido no GLPI em ${fmtDateTime(t.lastSyncAt)}` : ''}</p>
           {/* texto principal do chamado à vista; as interações abrem no histórico */}
@@ -194,7 +195,7 @@ export function OpenGlpiTicket({ origin, onClose, payables, contactName, canReme
   const [who, setWho] = useState<'interno' | 'cliente'>(origin.kind === 'oportunidade' || origin.kind === 'conta' ? 'cliente' : 'interno');
   const [q, setQ] = useState('');
   const dq = useDebounced(q, 300);
-  const [f, setF] = useState({ entityId: '', categoryId: '', groupId: '', type: '2', urgency: '3', title: '', content: '', remember: true });
+  const [f, setF] = useState({ entityId: '', categoryId: '', groupId: '', type: '2', urgency: '3', title: '', content: '', remember: true, billable: false });
   const [files, setFiles] = useState<File[]>([]);
   const [docIds, setDocIds] = useState<string[]>([]);
   const ents = useQuery({ queryKey: ['glpi', 'entities', dq], enabled: who === 'cliente', queryFn: () => api<{ items: Opt[] }>(`/glpi/entities${qs({ q: dq || undefined })}`) });
@@ -257,6 +258,7 @@ export function OpenGlpiTicket({ origin, onClose, payables, contactName, canReme
         categoryId: f.categoryId ? Number(f.categoryId) : null, categoryName: nameOf(cats.data?.items, f.categoryId),
         groupId: f.groupId ? Number(f.groupId) : null, groupName: nameOf(groups.data?.items, f.groupId),
         type: Number(f.type), urgency: Number(f.urgency), title: f.title, content: f.content, rememberEntity: f.remember, templateId: tplId || null,
+        billable: who !== 'interno' && (origin.kind === 'oportunidade' || origin.kind === 'conta') && f.billable,
         uploadIds,
         budgetDocumentIds: docIds,
       },
@@ -310,6 +312,13 @@ export function OpenGlpiTicket({ origin, onClose, payables, contactName, canReme
           <FormField label="Tipo" htmlFor="gl-type"><Select id="gl-type" value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>{Object.entries(GLPI_TYPE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></FormField>
           <FormField label="Urgência" htmlFor="gl-urg"><Select id="gl-urg" value={f.urgency} onChange={(e) => setF({ ...f, urgency: e.target.value })}>{Object.entries(GLPI_URGENCY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></FormField>
         </div>
+        {/* demanda do cliente que vai ser medida e faturada: entra nas entregas da Execução do contrato da conta */}
+        {who !== 'interno' && (origin.kind === 'oportunidade' || origin.kind === 'conta') && (
+          <label className={clsx('flex items-start gap-3 rounded-md border p-3 text-sm', f.billable ? 'border-primary bg-primary-soft' : 'border-line')}>
+            <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-primary" checked={f.billable} onChange={(e) => setF({ ...f, billable: e.target.checked })} />
+            <span><b className="text-ink">Para faturamento</b><span className="block text-muted">Demanda do cliente que será medida e faturada: aparece em Contrato → Execução → Entregas para faturamento.</span></span>
+          </label>
+        )}
         {!!missing.length && <Notice tone="warning">O modelo pede dados que esta origem não tem ({missing.join(', ')}): ficaram como “—”. Complete no texto se precisar.</Notice>}
         <FormField label="Título" htmlFor="gl-title" required><Input id="gl-title" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="Ex.: Viabilidade de link dedicado 200 Mb" /></FormField>
         <FormField label="Descrição" htmlFor="gl-content" required hint={`${where} e o seu nome vão junto no chamado`}><Textarea id="gl-content" rows={7} value={f.content} onChange={(e) => setF({ ...f, content: e.target.value })} /></FormField>

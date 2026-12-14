@@ -107,7 +107,7 @@ export function DocumentsPanel({ c, onUpload, onGenerate, onSign }: { c: Contrac
                       {d.restrictedTo.length > 0 && <Chip tone="orange"><Lock className="h-3 w-3" aria-hidden />{d.restrictedTo.map((x) => sectorLabel(x, sectorList)).join(', ')}</Chip>}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     {d.canOpen ? <a className="rounded-sm p-2 text-ink hover:bg-surface-2" href={`/api/v1/contracts/${c.id}/documents/${d.id}/download`} aria-label={`Baixar ${d.name}`}><Download className="h-4 w-4" /></a> : <span className="p-2 text-muted" title="Restrito a outro setor"><Lock className="h-4 w-4" /></span>}
                     {d.canOpen && !d.signed && ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(d.mime) && c.stage !== 'arquivado' && <Button size="sm" variant="primary" icon={<PenLine className="h-4 w-4" />} onClick={() => onSign({ id: d.id, name: d.name })}>Assinar (ZapSign)</Button>}
                     {d.canOpen && <Button size="sm" onClick={() => onUpload({ newVersionOf: d })}>Nova versão</Button>}
