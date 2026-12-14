@@ -147,6 +147,28 @@ export const opportunityRoutes = [
 
   defineRoute({
     method: 'GET',
+    url: '/opportunities/recent-wins',
+    summary: 'Vendas fechadas desde um instante (até 24 h atrás), na carteira visível: o modo TV comemora cada uma com o parabéns',
+    tag: 'Oportunidades',
+    module: 'oportunidades',
+    query: z.object({ since: z.string().datetime({ offset: true }) }),
+    handler: async ({ app, auth, query }) => {
+      const floor = Date.now() - 24 * 3_600_000;
+      const since = new Date(Math.max(new Date(query.since).getTime(), floor));
+      const rows = await app.db
+        .select({ id: s.opportunities.id, title: s.opportunities.title, contactName: s.contacts.name, ownerName: s.users.name, wonAt: s.opportunities.wonAt })
+        .from(s.opportunities)
+        .leftJoin(s.contacts, eq(s.contacts.id, s.opportunities.contactId))
+        .leftJoin(s.users, eq(s.users.id, s.opportunities.ownerId))
+        .where(and(oppVisibility(auth), sql`${s.opportunities.wonAt} > ${since.toISOString()}::timestamptz`, isNull(s.opportunities.lostAt)))
+        .orderBy(asc(s.opportunities.wonAt))
+        .limit(20);
+      return { items: rows.map((r) => ({ id: r.id, title: r.title || r.contactName || 'Oportunidade', ownerName: r.ownerName ?? '', wonAt: r.wonAt })) };
+    },
+  }),
+
+  defineRoute({
+    method: 'GET',
     url: '/opportunities',
     summary: 'Lista oportunidades (tabela) com filtros e paginação',
     tag: 'Oportunidades',

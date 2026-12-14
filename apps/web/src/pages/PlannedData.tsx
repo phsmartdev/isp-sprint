@@ -9,6 +9,7 @@ import { fmtDateTime } from '../lib/format';
 import { Button, ErrorState, FormField, Input, LoadingRows, Notice, Select } from '../components/ui/primitives';
 import { Drawer, useToast } from '../components/ui/overlay';
 import { TvArea, TvBar, TvButton, useTvMode } from '../features/TvMode';
+import { TvWinCelebrations } from '../features/opportunity/TvWins';
 
 type Sit = 'atrasado' | 'a_vencer' | 'no_prazo' | 'sem_prazo';
 type Line = { open: number; ok: number; soon: number; late: number; solved: number; serviceLevel: number | null };
@@ -75,6 +76,18 @@ export function PlannedDataPage() {
   const tv = useTvMode(tvRef);
   const groupName = sector ?? (group === null ? (d?.filters.sectors?.length ? 'Todos os setores' : 'Todos os grupos') : (d?.filters.groups.find((g) => g.id === group)?.name ?? 'Grupo'));
   const fmtDay = (v: string) => new Date(`${v}T12:00:00Z`).toLocaleDateString('pt-BR');
+  // chamados em atraso: fora da TV vem antes dos indicadores; na TV, logo depois deles (sem o botão, que ninguém clica na TV)
+  const lateAlert = d && (d.kpi.late > 0 || d.kpi.soon4h > 0) ? (
+    <section role="alert" aria-label="Alerta" className="flex flex-wrap items-center gap-4 border border-[#F2B8B8] border-l-4 border-l-danger bg-danger-soft px-4 py-3">
+      <AlertTriangle className="h-5 w-5 shrink-0 text-danger" aria-hidden />
+      <p className="min-w-0 flex-1 text-[15px] text-[#7A1C1C]">
+        {d.kpi.late > 0 && <><b>{d.kpi.late} chamado(s) em atraso</b>{d.kpi.soon4h > 0 ? ' e ' : '. '}</>}
+        {d.kpi.soon4h > 0 && <><b>{d.kpi.soon4h} vence(m) nas próximas 4 horas</b>. </>}
+        {d.kpi.oldestLate && <>O mais antigo (#{d.kpi.oldestLate.glpiId}) {d.kpi.oldestLate.dueText}{d.kpi.oldestLate.unassigned ? `, sem responsável no grupo ${d.kpi.oldestLate.group}` : ''}.</>}
+      </p>
+      {!tv.active && <a href="#pendencias" className="inline-flex min-h-11 items-center bg-danger px-4 text-sm font-semibold text-white">Ver pendências</a>}
+    </section>
+  ) : null;
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
@@ -91,10 +104,13 @@ export function PlannedDataPage() {
       </header>
 
       <TvArea innerRef={tvRef} active={tv.active} fallback={tv.fallback}>
-      {tv.active && <TvBar title="Dados Planejados" period={`${groupName} · ${fmtDay(range.from)} a ${fmtDay(range.to)}`} tabs={TV_VIEWS} tab={view} onTab={setView} onExit={tv.exit} queryKeys={TV_KEYS} autoRotate />}
+      {tv.active && <TvBar title="Dados Planejados" period={`${groupName}${person ? ` · ${d?.filters.people.find((p) => p.id === person)?.name ?? 'Pessoa'}` : ''} · ${fmtDay(range.from)} a ${fmtDay(range.to)}`} tabs={TV_VIEWS} tab={view} onTab={setView} onExit={tv.exit} queryKeys={TV_KEYS} autoRotate />}
+      {/* na TV da sala: parabéns na tela a cada venda fechada pelo time */}
+      {tv.active && <TvWinCelebrations container={tvRef.current} />}
       <div className="space-y-5">
       {q.isLoading ? <div className="card"><LoadingRows rows={6} /></div> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : d && (
         <>
+          {!tv.active && <>
           {!d.configured.glpi && <Notice tone="warning">A integração com o GLPI não está configurada. {d.canConfigure ? <Link className="font-semibold text-primary hover:underline" to="/settings/integrations">Configurar em Integrações</Link> : 'Peça à administração.'}</Notice>}
           {d.configured.glpi && !d.configured.people && <Notice tone="warning">Ninguém está ligado ao GLPI ainda. Em <Link className="font-semibold text-primary hover:underline" to="/settings/users">Usuários</Link>, informe o usuário e os grupos do GLPI de cada pessoa.</Notice>}
           {d.configured.glpi && !!d.configured.people && !d.configured.enabled && <Notice tone="warning">O monitoramento está desligado: os chamados não são lidos e os avisos não saem. {d.canConfigure ? 'Ligue em Configurar alertas.' : 'Peça à administração.'}</Notice>}
@@ -129,18 +145,10 @@ export function PlannedDataPage() {
               <Select aria-label="Pessoa" value={person} onChange={(e) => setPerson(e.target.value)} className="!w-48"><option value="">Todas as pessoas</option>{d.filters.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
             </label>
           </section>
+          </>}
 
-          {(d.kpi.late > 0 || d.kpi.soon4h > 0) && (
-            <section role="alert" aria-label="Alerta" className="flex flex-wrap items-center gap-4 border border-[#F2B8B8] border-l-4 border-l-danger bg-danger-soft px-4 py-3">
-              <AlertTriangle className="h-5 w-5 shrink-0 text-danger" aria-hidden />
-              <p className="min-w-0 flex-1 text-[15px] text-[#7A1C1C]">
-                {d.kpi.late > 0 && <><b>{d.kpi.late} chamado(s) em atraso</b>{d.kpi.soon4h > 0 ? ' e ' : '. '}</>}
-                {d.kpi.soon4h > 0 && <><b>{d.kpi.soon4h} vence(m) nas próximas 4 horas</b>. </>}
-                {d.kpi.oldestLate && <>O mais antigo (#{d.kpi.oldestLate.glpiId}) {d.kpi.oldestLate.dueText}{d.kpi.oldestLate.unassigned ? `, sem responsável no grupo ${d.kpi.oldestLate.group}` : ''}.</>}
-              </p>
-              <a href="#pendencias" className="inline-flex min-h-11 items-center bg-danger px-4 text-sm font-semibold text-white">Ver pendências</a>
-            </section>
-          )}
+          {!tv.active && lateAlert}
+
 
           <section aria-label="Indicadores" className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Kpi label={view === 'requisitados' ? 'Requisitados em aberto' : 'Atribuídos em aberto'} value={d.kpi.open} hint={d.kpi.unassigned ? `${d.kpi.unassigned} sem responsável` : 'todos com responsável'} />
@@ -161,6 +169,7 @@ export function PlannedDataPage() {
             <Kpi label="Menções sem resposta" value={d.kpi.mentionsOpen} hint={`${d.kpi.mentions} menção(ões) na lista`} tone={d.kpi.mentionsOpen ? 'soon' : undefined} href="#mencoes" />
           </section>
           <p className="-mt-2 text-xs text-muted">SLA {d.sla.source === 'universal' ? 'universal' : 'do GLPI (sem SLA lá, o universal)'}: {d.sla.solveHours} h {d.sla.businessHoursOnly ? 'úteis' : 'corridas'} para solucionar, {d.sla.ownHours} h para assumir.</p>
+          {tv.active && lateAlert}
 
           <section id="pendencias" aria-label="Pendências" className="card">
             <div className="flex flex-wrap items-end justify-between gap-2 p-4 pb-2">

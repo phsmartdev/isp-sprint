@@ -15,7 +15,8 @@ type Celebration = { owner: { id: string; name: string; hasPhoto: boolean }; poi
 const COLORS = ['#22C55E', '#3885D3', '#F5B400', '#8B5CF6', '#EF4444', '#0EA5E9', '#C6F432'];
 const n1 = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
 
-export function OutcomeCelebration({ outcome, onClose }: { outcome: Outcome; onClose: () => void }) {
+/** `container`: onde desenhar (no modo TV, o elemento em tela cheia — fora dele o navegador não mostra nada). */
+export function OutcomeCelebration({ outcome, onClose, container }: { outcome: Outcome; onClose: () => void; container?: Element | null }) {
   const { me } = useAuth();
   const won = outcome?.kind === 'won';
   const cel = useQuery({
@@ -85,6 +86,6 @@ export function OutcomeCelebration({ outcome, onClose }: { outcome: Outcome; onC
         <p className="mt-4 text-xs text-muted">Clique em qualquer lugar para continuar</p>
       </div>
     </div>,
-    document.body,
+    container ?? document.body,
   );
 }
