@@ -118,7 +118,7 @@ test('Recursos e Orçamento: estrutura, líder planeja, Gerência aprova e envia
   await ana.goto('/orcamento/softwares'); // endereço antigo leva à tela única, filtrada no tipo
   await expect(ana.getByLabel('Tipo', { exact: true })).toHaveValue('software');
   await ana.getByRole('button', { name: 'Novo item' }).click();
-  await ana.getByRole('dialog', { name: 'Novo item' }).getByLabel('Tipo do lançamento').selectOption('software');
+  await ana.getByRole('dialog', { name: 'O que você vai cadastrar?' }).getByRole('listitem').filter({ hasText: 'Software ou licença' }).click();
   dlg = ana.getByRole('dialog', { name: 'Nova licença' });
   await dlg.getByLabel('Software').fill('Ferramenta fictícia de automação');
   await dlg.getByLabel('Moeda').selectOption('USD');

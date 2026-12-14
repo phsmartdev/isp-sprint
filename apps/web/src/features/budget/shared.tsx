@@ -1,13 +1,15 @@
 /** Recursos e Orçamento: tipos, cabeçalho do módulo, seletores e indicadores visuais compartilhados. */
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Wallet } from 'lucide-react';
+import { Info, Wallet } from 'lucide-react';
 import { EXECUTION_BAND_INFO, type ExecutionBand } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtBRL } from '../../lib/format';
-import { Select } from '../../components/ui/primitives';
+import { Button, Select } from '../../components/ui/primitives';
+import { useToast } from '../../components/ui/overlay';
+import { useAuth } from '../../auth/AuthProvider';
 import { PageHeader } from '../../components/layout/PageHeader';
 
 export type Account = { id: string; parentId: string | null; code: string; name: string; nature: 'despesa' | 'receita'; description: string | null; active: boolean; leaf: boolean; level: number; path: string };
@@ -105,6 +107,70 @@ export function Stat({ label, value, sub, tone }: { label: string; value: ReactN
       <dt className="text-xs text-muted">{label}</dt>
       <dd className={clsx('mt-0.5 text-xl font-bold tabular-nums', tone === 'danger' ? 'text-danger' : 'text-ink')}>{value}</dd>
       {sub && <dd className="mt-0.5 text-xs text-muted">{sub}</dd>}
+    </div>
+  );
+}
+
+/**
+ * Centros em que a pessoa LANÇA (ferramentas, softwares, contratos, compras): Dono do orçamento ou Responsável pela
+ * execução — ou nível Total. Só "ver" o centro não basta (o servidor recusaria depois do formulário preenchido).
+ * `keep` mantém o centro de um item já cadastrado na lista, para a edição não perder o valor.
+ */
+export function launchCenters(st: Structure | undefined, keep?: string | null) {
+  if (!st) return [];
+  return st.costCenters.filter((c) => c.id === keep || (c.active && (st.admin || !!c.myRole)));
+}
+
+/**
+ * Por que não dá para lançar e como resolver — no lugar de um botão desabilitado sem explicação.
+ * Nível Total: entra como Dono do orçamento de um centro (ou cria a estrutura sugerida) aqui mesmo.
+ */
+export function NoLaunchCenter({ st, what }: { st: Structure; what: string }) {
+  const { me } = useAuth();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const all = (st.allCostCenters ?? []).filter((c) => c.active);
+  const [ccId, setCcId] = useState(all[0]?.id ?? '');
+  const myId = me?.user.id ?? '';
+  const canOwn = (me?.profiles ?? []).some((p) => ['gerencia', 'diretoria', 'administrador'].includes(p));
+  const join = useMutation({
+    mutationFn: () => {
+      const c = all.find((x) => x.id === ccId)!;
+      return canOwn
+        ? api(`/budget/cost-centers/${c.id}`, { method: 'PATCH', body: { ownerIds: [...new Set([...(c.ownerIds ?? []), myId])] } })
+        : api(`/budget/cost-centers/${c.id}`, { method: 'PATCH', body: { executorIds: [...new Set([...(c.executorIds ?? []), myId])] } });
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['budget'] }); toast({ tone: 'success', message: canOwn ? 'Pronto: você é Dono do orçamento do centro' : 'Pronto: você é Responsável pela execução do centro' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  const setup = useMutation({
+    mutationFn: () => api('/budget/setup', { method: 'POST' }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['budget'] }); toast({ tone: 'success', message: 'Estrutura criada: agora entre em um centro de custo' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  const onlyViewer = st.costCenters.filter((c) => c.active && !c.myRole);
+  return (
+    <div className="space-y-3 text-sm">
+      <p className="flex items-start gap-2 text-ink"><Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden /><span>Para lançar {what}, você precisa ser <b>Dono do orçamento</b> ou <b>Responsável pela execução</b> de um centro de custo. Cada item fica no centro que paga por ele.</span></p>
+      {onlyViewer.length > 0 && <p className="text-text">Você está em {onlyViewer.map((c) => c.name).join(', ')} só para consumir o orçamento. Quem lança: {[...new Set(onlyViewer.flatMap((c) => [...(c.ownerNames ?? []), ...(c.executorNames ?? [])]))].join(', ') || 'o dono do centro'}.</p>}
+      {st.admin && !all.length && (
+        <div className="border border-line bg-surface-2 p-3">
+          <p className="mb-2 text-text">Ainda não há centros de custo. Crie a estrutura sugerida (Comercial, Marketing, Sucesso do Cliente, YepNet e Produto) e depois ajuste.</p>
+          <Button variant="primary" loading={setup.isPending} onClick={() => setup.mutate()}>Criar estrutura sugerida</Button>
+        </div>
+      )}
+      {st.admin && all.length > 0 && (
+        <div className="border border-line bg-surface-2 p-3">
+          <p className="mb-2 text-text">Você tem nível Total em Recursos e Orçamento: entre em um centro e já pode lançar.</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <Select aria-label="Centro de custo para entrar" className="h-11 w-auto min-w-[220px]" value={ccId} onChange={(e) => setCcId(e.target.value)}>
+              {all.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+            </Select>
+            <Button variant="primary" loading={join.isPending} disabled={!ccId || !myId} onClick={() => join.mutate()}>{canOwn ? 'Entrar como Dono do orçamento' : 'Entrar como Responsável pela execução'}</Button>
+          </div>
+        </div>
+      )}
+      {!st.admin && <p className="text-text">Peça à Diretoria para incluir você em um centro, em Recursos e Orçamento → Planejamento orçamentário → <b>Plano de contas e centros</b>.</p>}
     </div>
   );
 }

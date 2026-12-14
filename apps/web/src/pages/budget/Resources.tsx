@@ -3,7 +3,7 @@ import { MASK, moneyHidden } from '../../lib/privacy';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Plus, ShieldCheck } from 'lucide-react';
+import { FileSignature, KeyRound, Laptop, Plus, Repeat, ShieldCheck } from 'lucide-react';
 import {
   ASSET_CATEGORIES, ASSET_CATEGORY_LABELS, ASSET_STATUS, ASSET_STATUS_LABELS, PAYMENT_METHODS, PAYMENT_METHOD_LABELS, PURCHASE_KINDS, PURCHASE_KIND_LABELS, PURCHASE_STATUS_LABELS,
   RESOURCE_KIND_LABELS, RESOURCE_PERIODS, RESOURCE_PERIOD_LABELS, type AssetStatus, type PurchaseStatus, type ResourceKind,
@@ -13,7 +13,7 @@ import { fmtBRL, fmtDate } from '../../lib/format';
 import { useUrlState } from '../../lib/hooks';
 import { Button, EmptyState, FormField, Input, LoadingRows, Select, Textarea } from '../../components/ui/primitives';
 import { ConfirmDialog, Drawer, Modal, useToast } from '../../components/ui/overlay';
-import { AccountSelect, BudgetShell, CcSelect, Stat, errMsg, useStructure, type Structure } from '../../features/budget/shared';
+import { AccountSelect, BudgetShell, CcSelect, NoLaunchCenter, Stat, errMsg, launchCenters, useStructure, type Structure } from '../../features/budget/shared';
 
 const toCents = (v: string) => Math.round(Number(String(v).replace(/\./g, '').replace(',', '.')) * 100) || 0;
 const money = (c: number | null | undefined) => (c ? (c / 100).toFixed(2).replace('.', ',') : '');
@@ -43,7 +43,7 @@ function AssetModal({ st, a, onClose }: { st: Structure; a: Partial<Asset>; onCl
         <FormField label="Nome" htmlFor="as-n" required className="sm:col-span-2"><Input id="as-n" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} placeholder="Ex.: Notebook 14” do consultor" /></FormField>
         <FormField label="Categoria" htmlFor="as-c"><Select id="as-c" value={v.category} onChange={(e) => setV({ ...v, category: e.target.value })}>{ASSET_CATEGORIES.map((x) => <option key={x} value={x}>{ASSET_CATEGORY_LABELS[x]}</option>)}</Select></FormField>
         <FormField label="Situação" htmlFor="as-s"><Select id="as-s" value={v.status} onChange={(e) => setV({ ...v, status: e.target.value as AssetStatus })}>{ASSET_STATUS.map((x) => <option key={x} value={x}>{ASSET_STATUS_LABELS[x]}</option>)}</Select></FormField>
-        <FormField label="Centro de custo" htmlFor="as-cc" required><CcSelect className="w-full" value={v.costCenterId} onChange={(x) => setV({ ...v, costCenterId: x })} list={st.costCenters} all={false} /></FormField>
+        <FormField label="Centro de custo" htmlFor="as-cc" required><CcSelect className="w-full" value={v.costCenterId} onChange={(x) => setV({ ...v, costCenterId: x })} list={launchCenters(st, a.costCenterId)} all={false} /></FormField>
         <FormField label="Com quem está" htmlFor="as-h"><Select id="as-h" value={v.holderId} onChange={(e) => setV({ ...v, holderId: e.target.value })}><option value="">Ninguém (estoque)</option>{st.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>
         <FormField label="Patrimônio" htmlFor="as-t"><Input id="as-t" value={v.tag} onChange={(e) => setV({ ...v, tag: e.target.value })} /></FormField>
         <FormField label="Número de série" htmlFor="as-sr"><Input id="as-sr" value={v.serial} onChange={(e) => setV({ ...v, serial: e.target.value })} /></FormField>
@@ -60,6 +60,13 @@ function AssetModal({ st, a, onClose }: { st: Structure; a: Partial<Asset>; onCl
 // ================================================================== recursos numa tela só (ferramentas, softwares, contratos e assinaturas)
 type ItemType = 'equipamento' | 'software' | 'contrato' | 'assinatura';
 const ITEM_TYPE_LABELS: Record<ItemType, string> = { equipamento: 'Ferramenta ou equipamento', software: 'Software ou licença', contrato: 'Contrato de serviço', assinatura: 'Assinatura' };
+const TYPE_ICON: Record<ItemType, typeof Laptop> = { equipamento: Laptop, software: KeyRound, contrato: FileSignature, assinatura: Repeat };
+const TYPE_HINT: Record<ItemType, string> = {
+  equipamento: 'Notebook, celular, kit de demonstração: com quem está, patrimônio e vida útil.',
+  software: 'Licença por usuário (CRM, automação, design): custo, renovação e Vault.',
+  contrato: 'Serviço prestado por fornecedor: objeto, vigência, jurídico e assinatura.',
+  assinatura: 'Cobrança recorrente (mensal ou anual): plataforma, mídia, ferramenta online.',
+};
 const TYPE_FILTERS = [['', 'Todos os tipos'], ['equipamento', 'Ferramentas e equipamentos'], ['software', 'Softwares e licenças'], ['contratos', 'Contratos e assinaturas']] as const;
 
 /** Ferramentas, softwares, contratos e assinaturas numa tabela: o tipo é escolhido no lançamento e filtrado na própria tabela. */
@@ -81,15 +88,16 @@ export function BudgetToolsPage() {
   const items = byType.filter((r) => f.s === '' || (f.s === 'ativo' ? r.active : !r.active)).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
   const live = byType.filter((r) => r.active);
   const loading = assets.isLoading || soft.isLoading || ctr.isLoading || !st.data;
+  const mine = launchCenters(st.data);
   const start = (t: ItemType) => {
     setPicking(false);
-    const cc = f.cc || st.data?.costCenters[0]?.id;
+    const cc = mine.find((c) => c.id === f.cc)?.id ?? mine[0]?.id;
     if (t === 'equipamento') setEditA({ status: 'em_uso', category: 'notebook', acquiredOn: new Date().toISOString().slice(0, 10), usefulLifeMonths: 36, costCenterId: cc });
     else setEditR({ kind: t, currency: 'BRL', period: 'mensal', startOn: new Date().toISOString().slice(0, 10), costCenterId: cc, status: 'ativo' });
   };
   return (
     <BudgetShell subtitle="Ferramentas, equipamentos, softwares, contratos e assinaturas do comercial: custo, responsável, renovação e pendências."
-      actions={<Button variant="primary" icon={<Plus className="h-4 w-4" />} disabled={!st.data?.costCenters.length} onClick={() => setPicking(true)}>Novo item</Button>}>
+      actions={<Button variant="primary" icon={<Plus className="h-4 w-4" />} disabled={!st.data} onClick={() => setPicking(true)}>Novo item</Button>}>
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Select aria-label="Tipo" className="h-10 w-auto" value={f.tipo} onChange={(e) => setF({ tipo: e.target.value })}>{TYPE_FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>
         {st.data && <CcSelect value={f.cc} onChange={(cc) => setF({ cc })} list={st.data.costCenters} />}
@@ -99,7 +107,7 @@ export function BudgetToolsPage() {
         </p>
       </div>
       <section className="card overflow-x-auto p-0" aria-label="Ferramentas, softwares e contratos">
-        {loading ? <LoadingRows /> : !items.length ? <EmptyState title="Nada por aqui" description="Cadastre ferramentas, softwares, contratos e assinaturas para acompanhar custo e renovação e trazer o recorrente para o planejamento." /> : (
+        {loading ? <LoadingRows /> : !items.length ? <EmptyState title="Nada por aqui" description="Cadastre ferramentas, softwares, contratos e assinaturas para acompanhar custo e renovação e trazer o recorrente para o planejamento." action={<Button variant="outline" icon={<Plus className="h-4 w-4" />} onClick={() => setPicking(true)}>Cadastrar o primeiro item</Button>} /> : (
           <table className="w-full min-w-[980px] text-sm">
             <thead><tr className="border-b border-line bg-surface-2 text-left text-xs text-muted"><th className="px-4 py-2.5 font-semibold">Item</th><th className="px-3 py-2.5 font-semibold">Tipo</th><th className="px-3 py-2.5 font-semibold">Centro de custo</th><th className="px-3 py-2.5 text-right font-semibold">Valor</th><th className="px-3 py-2.5 text-right font-semibold">Por mês (R$)</th><th className="px-3 py-2.5 font-semibold">Início · renovação</th><th className="px-4 py-2.5 font-semibold">Situação</th></tr></thead>
             <tbody>
@@ -119,13 +127,21 @@ export function BudgetToolsPage() {
         )}
       </section>
       {(f.tipo === '' || f.tipo === 'software') && <p className="mt-3 flex items-start gap-2 text-xs text-muted"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />Usuário e senha de software ficam só no cofre de senhas corporativo (Vault); aqui você marca que está registrado lá.</p>}
-      <Modal open={picking} onClose={() => setPicking(false)} title="Novo item" size="sm">
-        <FormField label="Tipo do lançamento" htmlFor="ni-t">
-          <Select id="ni-t" defaultValue="" onChange={(e) => e.target.value && start(e.target.value as ItemType)}>
-            <option value="" disabled>Escolha o tipo…</option>
-            {(Object.keys(ITEM_TYPE_LABELS) as ItemType[]).map((t) => <option key={t} value={t}>{ITEM_TYPE_LABELS[t]}</option>)}
-          </Select>
-        </FormField>
+      <Modal open={picking} onClose={() => setPicking(false)} title={mine.length ? 'O que você vai cadastrar?' : 'Novo item'} size="md">
+        {!st.data ? null : !mine.length ? <NoLaunchCenter st={st.data} what="ferramentas, softwares, contratos e assinaturas" /> : (
+          <div className="grid gap-2 sm:grid-cols-2" role="list" aria-label="Tipo do lançamento">
+            {(Object.keys(ITEM_TYPE_LABELS) as ItemType[]).map((t) => {
+              const Icon = TYPE_ICON[t];
+              return (
+                <button key={t} type="button" role="listitem" onClick={() => start(t)} className="flex items-start gap-3 border border-line p-3 text-left hover:border-primary hover:bg-primary-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary"><Icon className="h-5 w-5" aria-hidden /></span>
+                  <span className="min-w-0"><b className="block text-ink">{ITEM_TYPE_LABELS[t]}</b><span className="text-xs text-muted">{TYPE_HINT[t]}</span></span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {mine.length > 0 && <p className="mt-3 text-xs text-muted">Lança em: {mine.map((c) => c.name).join(', ')}.</p>}
       </Modal>
       {editA && st.data && <AssetModal st={st.data} a={editA} onClose={() => setEditA(null)} />}
       {editR && st.data && <ResourceModal st={st.data} r={editR} onClose={() => setEditR(null)} />}
@@ -160,7 +176,7 @@ function ResourceModal({ st, r, onClose }: { st: Structure; r: Partial<Resource>
         <FormField label={soft ? 'Software' : 'Nome'} htmlFor="rs-n" required className="sm:col-span-2"><Input id="rs-n" value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} placeholder={soft ? 'Ex.: Plataforma de automação de marketing' : 'Ex.: Agência de conteúdo'} /></FormField>
         {!soft ? <FormField label="Tipo" htmlFor="rs-k"><Select id="rs-k" value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value as ResourceKind })}><option value="contrato">Contrato de serviço</option><option value="assinatura">Assinatura</option></Select></FormField> : <FormField label="Usuários" htmlFor="rs-se"><Input id="rs-se" inputMode="numeric" value={v.seats} onChange={(e) => setV({ ...v, seats: e.target.value.replace(/\D/g, '') })} /></FormField>}
         <FormField label="Objeto / para que serve" htmlFor="rs-o" className="sm:col-span-3"><Textarea id="rs-o" rows={2} value={v.object} onChange={(e) => setV({ ...v, object: e.target.value })} /></FormField>
-        <FormField label="Centro de custo" htmlFor="rs-cc" required><CcSelect className="w-full" value={v.costCenterId} onChange={(x) => setV({ ...v, costCenterId: x })} list={st.costCenters} all={false} /></FormField>
+        <FormField label="Centro de custo" htmlFor="rs-cc" required><CcSelect className="w-full" value={v.costCenterId} onChange={(x) => setV({ ...v, costCenterId: x })} list={launchCenters(st, r.costCenterId)} all={false} /></FormField>
         <FormField label="Conta (subcategoria)" htmlFor="rs-a"><AccountSelect id="rs-a" value={v.accountId} onChange={(x) => setV({ ...v, accountId: x })} accounts={st.accounts} /></FormField>
         <FormField label="Fornecedor" htmlFor="rs-f"><Select id="rs-f" value={v.supplierId} onChange={(e) => setV({ ...v, supplierId: e.target.value })}><option value="">—</option>{st.suppliers.filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></FormField>
         <FormField label="Moeda" htmlFor="rs-c"><Select id="rs-c" value={v.currency} onChange={(e) => setV({ ...v, currency: e.target.value as 'BRL' })}><option value="BRL">Real (R$)</option><option value="USD">Dólar (US$)</option></Select></FormField>
@@ -205,10 +221,11 @@ export function BudgetPurchasesPage() {
   const [edit, setEdit] = useState<Partial<Purchase> | null>(null);
   const [sup, setSup] = useState<Partial<Structure['suppliers'][number]> | null>(null);
   const [card, setCard] = useState<string | null>(null);
+  const [noCenter, setNoCenter] = useState(false);
   const items = q.data?.items ?? [];
   return (
     <BudgetShell subtitle="Pedidos de compra com o caminho da política: Financeiro, cotação de Compras ou negociação, Jurídico e assinatura da Diretoria."
-      actions={f.t === 'compras' ? <Button variant="primary" icon={<Plus className="h-4 w-4" />} disabled={!st.data?.costCenters.length} onClick={() => setEdit({ kind: 'consumo', costCenterId: f.cc || st.data?.costCenters[0]?.id })}>Novo pedido de compra</Button> : <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setSup({ active: true })}>Novo fornecedor</Button>}>
+      actions={f.t === 'compras' ? <Button variant="primary" icon={<Plus className="h-4 w-4" />} disabled={!st.data} onClick={() => { const mine = launchCenters(st.data); if (!mine.length) setNoCenter(true); else setEdit({ kind: 'consumo', costCenterId: mine.find((c) => c.id === f.cc)?.id ?? mine[0]!.id }); }}>Novo pedido de compra</Button> : <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setSup({ active: true })}>Novo fornecedor</Button>}>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="flex border border-line" role="group" aria-label="Compras ou fornecedores">
           {(['compras', 'fornecedores'] as const).map((t) => <button key={t} type="button" aria-pressed={f.t === t} onClick={() => setF({ t })} className={clsx('px-4 py-2 text-sm font-semibold', f.t === t ? 'bg-primary text-white' : 'bg-surface text-ink')}>{t === 'compras' ? 'Pedidos de compra' : 'Fornecedores'}</button>)}
@@ -248,6 +265,7 @@ export function BudgetPurchasesPage() {
         </section>
       )}
       {edit && st.data && <PurchaseModal st={st.data} p={edit} onClose={() => setEdit(null)} />}
+      <Modal open={noCenter} onClose={() => setNoCenter(false)} title="Novo pedido de compra" size="md">{st.data && <NoLaunchCenter st={st.data} what="pedidos de compra" />}</Modal>
       {sup && <SupplierModal s={sup} onClose={() => setSup(null)} />}
       {card && <SupplierDrawer id={card} onEdit={(s) => setSup(s)} onClose={() => setCard(null)} />}
     </BudgetShell>
@@ -269,7 +287,7 @@ function PurchaseModal({ st, p, onClose }: { st: Structure; p: Partial<Purchase>
         {isNew && <FormField label="O que comprar" htmlFor="pc-t" required className="sm:col-span-2"><Input id="pc-t" value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></FormField>}
         {isNew && <FormField label="Tipo de compra" htmlFor="pc-k" className="sm:col-span-2"><Select id="pc-k" value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value as 'consumo' })}>{PURCHASE_KINDS.map((k) => <option key={k} value={k}>{PURCHASE_KIND_LABELS[k]}</option>)}</Select></FormField>}
         <FormField label="Especificação completa" htmlFor="pc-s" required className="sm:col-span-2" hint="Quantidade, modelo, padrão de qualidade, prazo — o que Compras precisa para cotar"><Textarea id="pc-s" rows={3} value={v.specification} onChange={(e) => setV({ ...v, specification: e.target.value })} /></FormField>
-        {isNew && <FormField label="Centro de custo" htmlFor="pc-cc" required><CcSelect className="w-full" value={v.costCenterId} onChange={(x) => setV({ ...v, costCenterId: x })} list={st.costCenters} all={false} /></FormField>}
+        {isNew && <FormField label="Centro de custo" htmlFor="pc-cc" required><CcSelect className="w-full" value={v.costCenterId} onChange={(x) => setV({ ...v, costCenterId: x })} list={launchCenters(st)} all={false} /></FormField>}
         {isNew && <FormField label="Conta (subcategoria)" htmlFor="pc-a"><AccountSelect id="pc-a" value={v.accountId} onChange={(x) => setV({ ...v, accountId: x })} accounts={st.accounts} /></FormField>}
         <FormField label="Valor estimado (R$)" htmlFor="pc-e" required><Input id="pc-e" inputMode="decimal" value={v.estimated} onChange={(e) => setV({ ...v, estimated: e.target.value })} /></FormField>
         {isNew ? <FormField label="Preciso até" htmlFor="pc-n"><Input id="pc-n" type="date" value={v.neededBy} onChange={(e) => setV({ ...v, neededBy: e.target.value })} /></FormField> : (
