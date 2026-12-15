@@ -1,7 +1,7 @@
 === BKT RevOps Forms ===
 Requires at least: 5.8
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 
 Envia os formulários de contato do site para o CRM BKT RevOps.
 

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BKT RevOps Forms
  * Description: Envia os formulários de contato do site (Contact Form 7, Elementor Pro, WPForms e Gravity Forms) para o CRM BKT RevOps. O contato entra como lead ou já como oportunidade na etapa configurada no RevOps.
- * Version: 1.1.0
+ * Version: 1.1.1
  * Author: BKT Soluções e Tecnologia
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -215,10 +215,13 @@ final class BKT_RevOps_Forms {
 
 	public static function dispatch($source, $form_id, $form_title, array $raw) {
 		$o = self::opts();
-		if ($o['enabled'] !== '1' || !$o['url']) return;
 		$key = $source . ':' . preg_replace('/[^A-Za-z0-9_-]/', '', (string) $form_id);
+		$label = $form_title ?: (self::SOURCES[$source] ?? $source);
 		self::seen($key, $source, $form_title);
-		if ($o['mode'] !== 'todos' && !in_array($key, (array) $o['selected'], true)) return;
+		// todo envio aparece no registro, inclusive os que não vão ao CRM (e o motivo)
+		if ($o['enabled'] !== '1') { self::log($label, 'Não enviado: envio desligado no plugin'); return; }
+		if (!$o['url']) { self::log($label, 'Não enviado: endereço do RevOps não configurado'); return; }
+		if ($o['mode'] !== 'todos' && !in_array($key, (array) $o['selected'], true)) { self::log($label, 'Não enviado: formulário não está marcado para o CRM'); return; }
 		$payload = [];
 		foreach ($raw as $label => $value) {
 			if (strpos((string) $label, '_') === 0) continue; // campos internos dos plugins (_wpcf7, _wpnonce…)
@@ -229,7 +232,7 @@ final class BKT_RevOps_Forms {
 			if (isset($payload[$key])) { if ($key === 'nome' || $key === 'mensagem') $payload[$key] .= ' ' . $value; continue; }
 			$payload[$key] = substr($value, 0, 2000);
 		}
-		if (empty($payload['nome']) && empty($payload['email']) && empty($payload['telefone'])) return;
+		if (empty($payload['nome']) && empty($payload['email']) && empty($payload['telefone'])) { self::log($label, 'Não enviado: o plugin não achou nome, e-mail nem telefone nos campos'); return; }
 		// sem campo reconhecido como mensagem: o texto mais longo de um campo desconhecido faz esse papel
 		if (empty($payload['mensagem'])) {
 			$known = ['nome', 'email', 'telefone', 'empresa', 'cnpj', 'cidade', 'interesse'];
