@@ -15,7 +15,10 @@ import { sendEmail } from './email';
 import { controlDataMany, linePriceAt, recurringFranchises } from './commitmentControl';
 import { itemKindOf } from '@isp/domain';
 
-export type ReportData = { referenceMonth: string; texts: MeasurementTexts; proposals: MeasurementProposal[]; items: ConsolidatedItem[]; partial: boolean; tables?: MeasurementTables | null };
+/** Auditoria dos mensais no fechamento: a quantidade do mês pode subir ou descer em relação à franquia (com motivo). */
+export type RecurringAdjust = Record<string, { qtyMilli: number; reason: string }>;
+export type RecurringAudit = { key: string; description: string; itemNumber: string | null; unit: string | null; franchiseMilli: number; qtyMilli: number; unitCents: number; totalCents: number; reason: string | null };
+export type ReportData = { referenceMonth: string; texts: MeasurementTexts; proposals: MeasurementProposal[]; items: ConsolidatedItem[]; partial: boolean; tables?: MeasurementTables | null; recurring?: RecurringAudit[]; recurringAdjust?: RecurringAdjust };
 
 export async function settingsOf(db: DbOrTx, tenantId: string, contactId: string) {
   const [r] = await db.select().from(s.measurementReportSettings).where(and(eq(s.measurementReportSettings.tenantId, tenantId), eq(s.measurementReportSettings.contactId, contactId)));
@@ -23,7 +26,7 @@ export async function settingsOf(db: DbOrTx, tenantId: string, contactId: string
 }
 
 /** Propostas e itens do mês (ao vivo). `excluded` = oportunidades desmarcadas no rascunho. */
-export async function buildReport(db: DbOrTx, tenantId: string, contactId: string, referenceMonth: string, texts: MeasurementTexts, today: string, excluded: string[] = [], includeRecurring = false): Promise<ReportData> {
+export async function buildReport(db: DbOrTx, tenantId: string, contactId: string, referenceMonth: string, texts: MeasurementTexts, today: string, excluded: string[] = [], includeRecurring = false, adjust: RecurringAdjust = {}): Promise<ReportData> {
   const { from, to } = monthRange(referenceMonth);
   // oportunidades de consumo da conta no mês: ligadas a um contrato de medição (ou do tipo consumo de contrato). A data é o
   // envio da proposta; sem envio, a data em que foi ganha ou criada. Proposta enviada não é mais exigida (11/12/2026)
@@ -66,8 +69,18 @@ export async function buildReport(db: DbOrTx, tenantId: string, contactId: strin
   }
   const measured = lines.map((l) => ({ description: l.description, unit: l.unit, qtyMilli: Number(l.qtyMilli), unitCents: Number(l.unitCents), totalCents: Math.round((Number(l.qtyMilli) * Number(l.unitCents)) / 1000) - Number(l.discountCents) + Number(l.surchargeCents) }));
   const recurring = includeRecurring ? await recurringOfMonth(db, tenantId, contactId, referenceMonth, from, to) : { lines: [], numbering: [] };
-  const items = consolidateItems([...measured, ...recurring.lines], [...cItems, ...recurring.numbering]);
-  return { referenceMonth, texts, proposals, items, partial: today <= to };
+  // auditoria dos mensais: quantidade do mês ajustada no fechamento (ampliação ou redução), com motivo
+  const audit: RecurringAudit[] = recurring.lines.map((l, i) => {
+    const a = adjust[l.key];
+    const qtyMilli = a ? Math.max(0, a.qtyMilli) : l.qtyMilli;
+    return { key: l.key, description: l.description, itemNumber: recurring.numbering[i]?.number ?? null, unit: recurring.numbering[i]?.unit ?? null, franchiseMilli: l.qtyMilli, qtyMilli, unitCents: l.unitCents,
+      totalCents: a ? Math.round((qtyMilli * l.unitCents) / 1000) : l.totalCents, reason: a && qtyMilli !== l.qtyMilli ? a.reason : null };
+  });
+  const monthly = audit.filter((x) => x.qtyMilli > 0).map((x) => ({ description: x.description, unit: 'un', qtyMilli: x.qtyMilli, unitCents: x.unitCents, totalCents: x.totalCents }));
+  const monthlyNumbering = audit.map((x, i) => recurring.numbering[i]!).filter((_, i) => audit[i]!.qtyMilli > 0);
+  const items = consolidateItems([...measured, ...monthly], [...cItems, ...monthlyNumbering]);
+  const kept = Object.fromEntries(Object.entries(adjust).filter(([k]) => audit.some((x) => x.key === k)));
+  return { referenceMonth, texts, proposals, items, partial: today <= to, recurring: audit, recurringAdjust: kept };
 }
 
 /**
@@ -80,7 +93,7 @@ async function recurringOfMonth(db: DbOrTx, tenantId: string, contactId: string,
     where c.tenant_id = ${tenantId} and c.contact_id = ${contactId} and c.stage <> 'arquivado'
       and coalesce((select min(v0.start_at) from contract_versions v0 where v0.contract_id = c.id), v.start_at, ${to}::date) <= ${to}::date and (v.end_at is null or v.end_at >= ${from}::date)`)).rows;
   const data = await controlDataMany(db, ctrs.map((c) => c.id));
-  const out: { description: string; unit: string; qtyMilli: number; unitCents: number; totalCents: number }[] = [];
+  const out: { key: string; description: string; unit: string; qtyMilli: number; unitCents: number; totalCents: number }[] = [];
   const numbering: { description: string; number?: string | null; unit?: string | null }[] = [];
   for (const c of ctrs) {
     const d = data.get(c.id);
@@ -91,14 +104,14 @@ async function recurringOfMonth(db: DbOrTx, tenantId: string, contactId: string,
       for (const { l, m } of ls) {
         const price4 = linePriceAt(d, l.id, month);
         // valor = quantidade mensal × preço unitário (sem multiplicar pela vigência)
-        out.push({ description: l.description, unit: 'un', qtyMilli: Math.round(m / 10), unitCents: Math.round(price4 / 100), totalCents: Math.round((m * price4) / 1_000_000) });
+        out.push({ key: l.id, description: l.description, unit: 'un', qtyMilli: Math.round(m / 10), unitCents: Math.round(price4 / 100), totalCents: Math.round((m * price4) / 1_000_000) });
         numbering.push({ description: l.description, number: l.itemNumber, unit: l.unit });
       }
       continue;
     }
-    for (const i of c.items ?? []) {
+    for (const [idx, i] of (c.items ?? []).entries()) {
       if (itemKindOf(i) !== 'recorrente' || !(i.qty > 0)) continue;
-      out.push({ description: i.description, unit: 'un', qtyMilli: Math.round(i.qty * 1000), unitCents: Math.round(i.unitCents), totalCents: Math.round(i.qty * i.unitCents) });
+      out.push({ key: `${c.id}:${idx}`, description: i.description, unit: 'un', qtyMilli: Math.round(i.qty * 1000), unitCents: Math.round(i.unitCents), totalCents: Math.round(i.qty * i.unitCents) });
       numbering.push({ description: i.description, number: i.itemNumber ?? null, unit: i.unit ?? null });
     }
   }
@@ -115,7 +128,7 @@ export async function upsertDraft(db: DbOrTx, tenantId: string, contactId: strin
   if (cur?.status === 'enviado') return cur;
   const prev = (cur?.data ?? {}) as Partial<ReportData>;
   const excluded = (prev.proposals ?? []).filter((p) => !p.included).map((p) => p.opportunityId);
-  const data: ReportData = { ...(await buildReport(db, tenantId, contactId, referenceMonth, (prev.texts as MeasurementTexts) ?? cfg.texts, today, excluded, cfg.includeRecurring)), tables: prev.tables ?? null };
+  const data: ReportData = { ...(await buildReport(db, tenantId, contactId, referenceMonth, (prev.texts as MeasurementTexts) ?? cfg.texts, today, excluded, cfg.includeRecurring, prev.recurringAdjust ?? {})), tables: prev.tables ?? null };
   const [c] = await db.select({ name: s.contacts.name }).from(s.contacts).where(eq(s.contacts.id, contactId));
   const values = { data: data as unknown as Record<string, unknown>, subject: cur?.subject ?? subjectOf(c?.name ?? '', referenceMonth), generatedAt: new Date(), generatedBy: actorId, dueOn };
   if (cur) { const [r] = await db.update(s.measurementReports).set(values).where(eq(s.measurementReports.id, cur.id)).returning(); return r!; }

@@ -92,15 +92,17 @@ export const measurementReportRoutes = [
   }),
   defineRoute({
     method: 'PUT', url: '/measurement-reports/:id', summary: 'Ajusta o rascunho: assunto, textos e propostas incluídas (refaz o consolidado)', tag: 'Contratos', module: 'contratos', params: IdParams,
-    body: z.object({ subject: z.string().min(3).max(250), texts: Texts, excluded: z.array(z.string().uuid()).max(500), tables: z.object({ proposals: Grid, items: Grid }).nullable().optional(), resetTables: z.boolean().default(false) }),
+    body: z.object({ subject: z.string().min(3).max(250), texts: Texts, excluded: z.array(z.string().uuid()).max(500), tables: z.object({ proposals: Grid, items: Grid }).nullable().optional(), resetTables: z.boolean().default(false),
+      // auditoria dos mensais: quantidade do mês por item (franquia ajustada no fechamento), com motivo
+      recurringAdjust: z.record(z.string().max(80), z.object({ qtyMilli: z.number().int().min(0).max(1_000_000_000_000), reason: z.string().trim().min(3, 'Conte o motivo do ajuste').max(300) })).optional() }),
     handler: async ({ app, auth, params, body }) => {
       const r = await reportOr404(app.db, auth, params.id);
       if (r.status !== 'rascunho') throw unprocessable('Relatório já enviado: o conteúdo fica congelado.');
       const prev = r.data as unknown as ReportData;
       const st = await settingsOf(app.db, auth.tenantId, r.contactId);
-      const built = await buildReport(app.db, auth.tenantId, r.contactId, r.referenceMonth, body.texts, todayIn(auth.timezone), body.excluded, st.includeRecurring);
-      // tabelas: as editadas ficam; "refazer" volta ao que vem do CRM
-      const tables = body.resetTables ? null : body.tables ? { proposals: normalizeGrid(body.tables.proposals), items: normalizeGrid(body.tables.items) } : prev.tables ?? null;
+      const built = await buildReport(app.db, auth.tenantId, r.contactId, r.referenceMonth, body.texts, todayIn(auth.timezone), body.excluded, st.includeRecurring, body.recurringAdjust ?? prev.recurringAdjust ?? {});
+      // tabelas: as editadas ficam; "refazer" (ou ajuste dos mensais) volta ao que vem do CRM
+      const tables = body.resetTables || (body.recurringAdjust && !body.tables) ? null : body.tables ? { proposals: normalizeGrid(body.tables.proposals), items: normalizeGrid(body.tables.items) } : prev.tables ?? null;
       const d: ReportData = { ...built, tables };
       const [u] = await app.db.update(s.measurementReports).set({ subject: body.subject, data: d as unknown as Record<string, unknown>, generatedAt: new Date(), generatedBy: auth.userId }).where(eq(s.measurementReports.id, r.id)).returning();
       return view(u!);
