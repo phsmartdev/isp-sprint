@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BKT RevOps Forms
  * Description: Envia os formulários de contato do site (Contact Form 7, Elementor Pro, WPForms e Gravity Forms) para o CRM BKT RevOps. O contato entra como lead ou já como oportunidade na etapa configurada no RevOps.
- * Version: 1.1.1
+ * Version: 1.2.0
  * Author: BKT Soluções e Tecnologia
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -18,6 +18,8 @@ final class BKT_RevOps_Forms {
 	const QUEUE = 'bkt_revops_forms_queue';
 	const CRON = 'bkt_revops_forms_retry';
 	const SEEN = 'bkt_revops_forms_seen';
+	/** Campos do CRM que o RevOps entende (o que vier diferente vai para as anotações do contato). */
+	const TARGETS = ['nome' => 'Nome de quem preencheu', 'empresa' => 'Empresa (nome da conta)', 'cnpj' => 'CNPJ / CPF', 'email' => 'E-mail', 'telefone' => 'Telefone / WhatsApp', 'cidade' => 'Cidade', 'mensagem' => 'Mensagem', 'interesse' => 'Interesse (serviço)', 'assunto' => 'Assunto', 'notas' => 'Anotações (como está)', 'ignorar' => 'Não enviar'];
 	const SOURCES = ['cf7' => 'Contact Form 7', 'elementor' => 'Elementor', 'wpforms' => 'WPForms', 'gravity' => 'Gravity Forms'];
 
 	public static function init() {
@@ -69,7 +71,7 @@ final class BKT_RevOps_Forms {
 	/* ---------------------------------------------------------------- configuração */
 
 	public static function opts() {
-		return wp_parse_args(get_option(self::OPT, []), ['url' => '', 'mode' => 'marcados', 'selected' => [], 'enabled' => '1']);
+		return wp_parse_args(get_option(self::OPT, []), ['url' => '', 'mode' => 'marcados', 'selected' => [], 'map' => [], 'enabled' => '1']);
 	}
 
 	public static function menu() {
@@ -90,6 +92,7 @@ final class BKT_RevOps_Forms {
 				'url' => esc_url_raw($url),
 				'mode' => ($in['mode'] ?? '') === 'todos' ? 'todos' : 'marcados',
 				'selected' => array_values(array_filter(array_map('sanitize_text_field', (array) ($in['selected'] ?? [])), function ($k) { return (bool) preg_match('/^(cf7|elementor|wpforms|gravity):[A-Za-z0-9_-]{1,64}$/', $k); })),
+				'map' => self::clean_map($in['map'] ?? []),
 				'enabled' => empty($in['enabled']) ? '0' : '1',
 			];
 		}]);
@@ -136,6 +139,8 @@ final class BKT_RevOps_Forms {
 								<p class="description">Marque os formulários de contato comercial. Os que ficarem desmarcados continuam funcionando normalmente no site (e-mail etc.), só não vão para o CRM.</p>
 							<?php endif; ?>
 						</td></tr>
+					<tr><th scope="row">De → Para dos campos</th>
+						<td><?php self::mapping_ui($o, $forms); ?></td></tr>
 					<tr><th scope="row">Envio</th>
 						<td><label><input name="<?php echo self::OPT; ?>[enabled]" type="checkbox" value="1" <?php checked($o['enabled'], '1'); ?>> Ligado</label></td></tr>
 				</table>
@@ -158,11 +163,75 @@ final class BKT_RevOps_Forms {
 		<?php
 	}
 
+	/** De → Para: formulário → (md5 do campo) → campo do CRM. Só guarda o que difere do automático. */
+	private static function clean_map($in) {
+		$out = [];
+		foreach ((array) $in as $form => $fields) {
+			if (!preg_match('/^(cf7|elementor|wpforms|gravity):[A-Za-z0-9_-]{1,64}$/', (string) $form)) continue;
+			foreach ((array) $fields as $h => $to) {
+				if (preg_match('/^[a-f0-9]{32}$/', (string) $h) && isset(self::TARGETS[$to])) $out[$form][$h] = $to;
+			}
+		}
+		return $out;
+	}
+
+	/** Para onde o campo vai: escolha do De → Para, senão o reconhecimento automático pelo rótulo. */
+	private static function target($form, $field, array $map) {
+		$chosen = $map[$form][md5((string) $field)] ?? '';
+		if ($chosen) return $chosen;
+		$auto = self::canonical($field);
+		return isset(self::TARGETS[$auto]) ? $auto : 'notas';
+	}
+
+	/** Campos de cada formulário: pelo cadastro do plugin de formulário e pelos envios já vistos. */
+	private static function fields_of($key, array $f) {
+		$fields = [];
+		list($source, $id) = array_pad(explode(':', $key, 2), 2, '');
+		if ($source === 'cf7' && class_exists('WPCF7_ContactForm') && ($cf = WPCF7_ContactForm::get_instance((int) $id))) {
+			foreach ($cf->scan_form_tags() as $t) if (!empty($t->name) && !in_array($t->basetype, ['submit', 'acceptance', 'quiz', 'captchac', 'captchar', 'hidden'], true)) $fields[] = $t->name;
+		}
+		if ($source === 'wpforms' && function_exists('wpforms_decode') && ($post = get_post((int) $id))) {
+			$data = wpforms_decode($post->post_content);
+			foreach ((array) ($data['fields'] ?? []) as $fd) if (!empty($fd['label']) && !in_array($fd['type'] ?? '', ['divider', 'html', 'pagebreak', 'captcha'], true)) $fields[] = $fd['label'];
+		}
+		if ($source === 'gravity' && class_exists('GFAPI') && ($gf = GFAPI::get_form((int) $id))) {
+			foreach ((array) $gf['fields'] as $fd) { $l = is_object($fd) ? $fd->label : ($fd['label'] ?? ''); if ($l !== '') $fields[] = $l; }
+		}
+		foreach ((array) ($f['fields'] ?? []) as $l) $fields[] = $l;
+		return array_values(array_unique(array_filter($fields, function ($l) { return strpos((string) $l, '_') !== 0; })));
+	}
+
+	private static function mapping_ui(array $o, array $forms) {
+		$show = [];
+		foreach ($forms as $key => $f) if ($o['mode'] === 'todos' || in_array($key, (array) $o['selected'], true)) $show[$key] = $f;
+		if (!$show) { echo '<p class="description">Marque um formulário acima e salve: os campos dele aparecem aqui.</p>'; return; }
+		echo '<p class="description" style="margin-bottom:8px">Para cada campo do formulário, escolha onde ele entra no CRM. <strong>Automático</strong> reconhece pelo rótulo e mostra o que vai acontecer. Campos que não forem para um campo do CRM ficam nas anotações do contato.</p>';
+		foreach ($show as $key => $f) {
+			$fields = self::fields_of($key, $f);
+			echo '<details open style="margin:0 0 12px;max-width:760px"><summary style="cursor:pointer;font-weight:600;padding:6px 0">' . esc_html($f['title']) . ' <span style="font-weight:400;color:#646970">· ' . esc_html(self::SOURCES[$f['source']] ?? $f['source']) . '</span></summary>';
+			if (!$fields) { echo '<p class="description">Os campos deste formulário aparecem depois do primeiro envio pelo site.</p></details>'; continue; }
+			echo '<table class="widefat striped"><thead><tr><th>Campo do formulário</th><th style="width:300px">Vai para, no CRM</th></tr></thead><tbody>';
+			foreach ($fields as $field) {
+				$h = md5((string) $field);
+				$cur = $o['map'][$key][$h] ?? '';
+				$auto = self::target($key, $field, []);
+				$id = 'bkt-m-' . esc_attr(substr(md5($key . $h), 0, 12));
+				echo '<tr><td><label for="' . $id . '">' . esc_html($field) . '</label></td><td><select id="' . $id . '" name="' . self::OPT . '[map][' . esc_attr($key) . '][' . $h . ']">';
+				echo '<option value="">Automático → ' . esc_html(self::TARGETS[$auto]) . '</option>';
+				foreach (self::TARGETS as $v => $l) echo '<option value="' . esc_attr($v) . '"' . selected($cur, $v, false) . '>' . esc_html($l) . '</option>';
+				echo '</select></td></tr>';
+			}
+			echo '</tbody></table></details>';
+		}
+	}
+
 	/** Formulário que chegou a ser enviado no site (é assim que os do Elementor aparecem na lista). */
-	private static function seen($key, $source, $title) {
+	private static function seen($key, $source, $title, array $fields = []) {
 		$seen = (array) get_option(self::SEEN, []);
 		$page = wp_get_referer();
-		$seen[$key] = ['source' => $source, 'title' => $title ?: (self::SOURCES[$source] ?? $source), 'page' => $page ? esc_url_raw($page) : ($seen[$key]['page'] ?? '')];
+		$known = (array) ($seen[$key]['fields'] ?? []);
+		foreach ($fields as $l) if (strpos((string) $l, '_') !== 0 && !in_array($l, $known, true)) $known[] = (string) $l;
+		$seen[$key] = ['source' => $source, 'title' => $title ?: (self::SOURCES[$source] ?? $source), 'page' => $page ? esc_url_raw($page) : ($seen[$key]['page'] ?? ''), 'fields' => array_slice($known, 0, 40)];
 		update_option(self::SEEN, array_slice($seen, -100, null, true), false);
 	}
 
@@ -217,24 +286,28 @@ final class BKT_RevOps_Forms {
 		$o = self::opts();
 		$key = $source . ':' . preg_replace('/[^A-Za-z0-9_-]/', '', (string) $form_id);
 		$label = $form_title ?: (self::SOURCES[$source] ?? $source);
-		self::seen($key, $source, $form_title);
+		self::seen($key, $source, $form_title, array_map('strval', array_keys($raw)));
 		// todo envio aparece no registro, inclusive os que não vão ao CRM (e o motivo)
 		if ($o['enabled'] !== '1') { self::log($label, 'Não enviado: envio desligado no plugin'); return; }
 		if (!$o['url']) { self::log($label, 'Não enviado: endereço do RevOps não configurado'); return; }
 		if ($o['mode'] !== 'todos' && !in_array($key, (array) $o['selected'], true)) { self::log($label, 'Não enviado: formulário não está marcado para o CRM'); return; }
 		$payload = [];
-		foreach ($raw as $label => $value) {
-			if (strpos((string) $label, '_') === 0) continue; // campos internos dos plugins (_wpcf7, _wpnonce…)
+		$map = (array) ($o['map'] ?? []);
+		foreach ($raw as $field => $value) {
+			if (strpos((string) $field, '_') === 0) continue; // campos internos dos plugins (_wpcf7, _wpnonce…)
 			if (is_array($value)) $value = implode(', ', array_filter(array_map('strval', $value)));
 			$value = trim(wp_strip_all_tags((string) $value));
-			if ($value === '' || preg_match('/(senha|password|cartao|card)/i', (string) $label)) continue;
-			$key = self::canonical($label);
-			if (isset($payload[$key])) { if ($key === 'nome' || $key === 'mensagem') $payload[$key] .= ' ' . $value; continue; }
-			$payload[$key] = substr($value, 0, 2000);
+			if ($value === '' || preg_match('/(senha|password|cartao|card)/i', (string) $field)) continue;
+			$to = self::target($key, $field, $map);
+			if ($to === 'ignorar') continue;
+			// anotações: o campo vai com o próprio rótulo, para quem ler no CRM entender
+			$dest = $to === 'notas' ? substr(sanitize_text_field((string) $field), 0, 60) : $to;
+			if (isset($payload[$dest])) { if (in_array($dest, ['nome', 'mensagem'], true)) $payload[$dest] .= ' ' . $value; continue; }
+			$payload[$dest] = substr($value, 0, 2000);
 		}
 		if (empty($payload['nome']) && empty($payload['email']) && empty($payload['telefone'])) { self::log($label, 'Não enviado: o plugin não achou nome, e-mail nem telefone nos campos'); return; }
 		// sem campo reconhecido como mensagem: o texto mais longo de um campo desconhecido faz esse papel
-		if (empty($payload['mensagem'])) {
+		if (empty($payload['mensagem']) && empty($map[$key])) {
 			$known = ['nome', 'email', 'telefone', 'empresa', 'cnpj', 'cidade', 'interesse'];
 			$best = null;
 			foreach ($payload as $k => $v) if (!in_array($k, $known, true) && strlen($v) >= 20 && ($best === null || strlen($v) > strlen($payload[$best]))) $best = $k;

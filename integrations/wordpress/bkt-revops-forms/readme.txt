@@ -1,7 +1,7 @@
 === BKT RevOps Forms ===
 Requires at least: 5.8
 Requires PHP: 7.4
-Stable tag: 1.1.1
+Stable tag: 1.2.0
 
 Envia os formulários de contato do site para o CRM BKT RevOps.
 
@@ -15,6 +15,11 @@ Envia os formulários de contato do site para o CRM BKT RevOps.
    Formulários do Elementor entram na lista depois do primeiro envio pelo site: envie um teste em cada um,
    volte à tela e marque.
 4. Confira no RevOps: a oportunidade "Teste do site — contato pelo site" na etapa escolhida. Pode descartá-la.
+
+== De → Para dos campos ==
+Na mesma tela, para cada formulário marcado, a tabela "De → Para dos campos" lista os campos do formulário.
+Escolha para onde cada um vai no CRM: Nome, Empresa (nome da conta), CNPJ/CPF, E-mail, Telefone, Cidade,
+Mensagem, Interesse, Assunto, Anotações ou Não enviar. "Automático" reconhece pelo rótulo e mostra o resultado.
 
 == Formulários aceitos ==
 Contact Form 7, Elementor Pro (Formulário), WPForms e Gravity Forms. Não é preciso mudar os formulários:
