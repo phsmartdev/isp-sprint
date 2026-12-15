@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BKT RevOps Forms
  * Description: Envia os formulários de contato do site (formulários do tema, Contact Form 7, Elementor Pro, WPForms e Gravity Forms) para o CRM BKT RevOps. O contato entra como lead ou já como oportunidade na etapa configurada no RevOps.
- * Version: 1.4.0
+ * Version: 1.4.1
  * Author: BKT Soluções e Tecnologia
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -85,7 +85,8 @@ final class BKT_RevOps_Forms {
 		$adminPost = strpos($uri, 'admin-post.php') !== false;
 		$rest = strpos($uri, '/wp-json/') !== false || isset($_GET['rest_route']);
 		if (is_admin() && !$ajax && !$adminPost) return;
-		if (function_exists('current_user_can') && current_user_can('edit_posts')) return; // envios da equipe no painel
+		// telas do painel (salvar post, configurações…) não são formulário de visitante; quem testa logado no site, sim
+		if (strpos((string) ($_SERVER['HTTP_REFERER'] ?? ''), '/wp-admin/') !== false) return;
 		$data = wp_unslash($_POST);
 		if (!$data && $rest) {
 			$json = json_decode((string) file_get_contents('php://input'), true);
@@ -105,12 +106,16 @@ final class BKT_RevOps_Forms {
 		foreach ($flat as $k => $v) {
 			if (is_email(trim($v)) || (preg_match('/fone|tel|whats|celular|phone/i', $k) && strlen(preg_replace('/\D/', '', $v)) >= 8)) $hasContact = true;
 			// armadilha anti-robô (campo escondido "não preencha") preenchida: é spam
-			if (preg_match('/honeypot|hp_|_hp|nao[-_ ]?preench|dont[-_ ]?fill|^website$|^url$|^fax$/i', (string) $k) && trim($v) !== '') return;
+			if (preg_match('/honeypot|hp_|_hp|nao[-_ ]?preench|dont[-_ ]?fill|^_?site$|^website$|^url$|^fax$/i', (string) $k) && trim($v) !== '') return;
 		}
 		if (!$hasContact) return;
+		// vários formulários no mesmo endereço (ex.: tema BKT manda contato e newsletter para bkt/v1/enviar): separa pelo campo _form
+		$which = '';
+		foreach (['_form', 'form', 'formulario', 'form_id', 'form_name'] as $fk) if (!empty($data[$fk]) && is_scalar($data[$fk])) { $which = (string) $data[$fk]; break; }
 		$id = $action !== '' ? 'ajax-' . $action : ($rest ? 'rest-' . trim(preg_replace('#^.*?/wp-json/#', '', strtok($uri, '?')), '/') : 'pagina-' . trim(strtok($uri, '?'), '/'));
+		if ($which !== '') $id .= '-' . $which;
 		$id = substr(trim(preg_replace('/[^A-Za-z0-9_-]+/', '-', $id), '-'), 0, 64) ?: 'pagina';
-		$title = $action !== '' ? 'Formulário do tema (' . $action . ')' : 'Formulário do tema (' . (trim(strtok($uri, '?'), '/') ?: 'início') . ')';
+		$title = $which !== '' ? 'Formulário do tema: ' . $which : ($action !== '' ? 'Formulário do tema (' . $action . ')' : 'Formulário do tema (' . (trim(strtok($uri, '?'), '/') ?: 'início') . ')');
 		$skip = ['action', 'nonce', '_wpnonce', '_wp_http_referer', 'security', 'g-recaptcha-response', 'cf-turnstile-response', 'redirect', 'redirect_to'];
 		foreach ($skip as $k) unset($flat[$k]);
 		// manda depois de responder ao visitante (não atrasa o "Mensagem enviada!")
