@@ -1,0 +1,25 @@
+=== BKT RevOps Forms ===
+Requires at least: 5.8
+Requires PHP: 7.4
+Stable tag: 1.0.0
+
+Envia os formulários de contato do site para o CRM BKT RevOps.
+
+== Como instalar ==
+1. No RevOps: Configurações → Integrações → Site (formulário de contato).
+   Escolha o responsável, o canal ("Site BKT") e em "Onde o contato entra" a etapa do funil.
+   Ligue a integração, salve e copie o "Endereço de recebimento".
+2. No WordPress: Plugins → Adicionar novo → Enviar plugin → escolha bkt-revops-forms.zip → Ativar.
+3. Configurações → BKT RevOps Forms: cole o endereço, salve e clique em "Enviar contato de teste".
+4. Confira no RevOps: a oportunidade "Teste do site — contato pelo site" na etapa escolhida. Pode descartá-la.
+
+== Formulários aceitos ==
+Contact Form 7, Elementor Pro (Formulário), WPForms e Gravity Forms. Não é preciso mudar os formulários:
+o plugin reconhece os campos pelo nome ou rótulo (Nome, E-mail, Telefone/WhatsApp, Empresa, CNPJ, Cidade,
+Mensagem, Serviço de interesse). Os demais campos, a página do formulário e as UTMs da visita vão junto,
+nas anotações do contato.
+
+== Segurança ==
+O endereço do RevOps é secreto e fica só no servidor do site (nunca aparece na página).
+Campos de senha ou cartão nunca são enviados. Se o RevOps estiver fora do ar, o envio é guardado e
+o site tenta de novo a cada hora (até 24 vezes). O registro dos últimos envios fica na tela do plugin.

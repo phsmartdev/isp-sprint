@@ -10,7 +10,7 @@ import { useToast } from '../../components/ui/overlay';
 import { GlpiTemplates } from '../../features/GlpiTemplates';
 import { GlpiCatalogView } from '../../features/GlpiCatalog';
 
-type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' };
+type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' | 'stage' };
 type Item = { kind: 'ixc' | 'zapi' | 'zapsign' | 'glpi' | 'whatsapp' | 'meta' | 'site' | 'youtube' | 'zenith'; name: string; description: string; status: string; fields: Field[]; receivesLeads: boolean; enabled: boolean; config: Record<string, string | null>; secretsSet: Record<string, boolean>; webhookUrl: string | null; lastEventAt: string | null };
 type Event = { id: string; kind: string; status: string; summary: string; leadId: string | null; createdAt: string };
 
@@ -84,8 +84,20 @@ function IntegrationCard({ item }: { item: Item }) {
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {item.fields.map((f) => {
           const id = `in-${item.kind}-${f.key}`;
+          if (f.type === 'stage') return (
+            <FormField key={f.key} label={f.label} htmlFor={id} hint={config[f.key] ? 'Vira oportunidade nesta etapa, no nome do responsável, com uma ligação de retorno para hoje' : 'Entra em Leads para qualificar'}>
+              <Select id={id} value={config[f.key] ?? ''} onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })}>
+                <option value="">Lead (fila de leads)</option>
+                {lookups.data?.pipelines.map((p) => (
+                  <optgroup key={p.id} label={`Funil ${p.name}`}>
+                    {p.stages.filter((st) => st.kind === 'open').map((st) => <option key={st.key} value={`${p.id}:${st.key}`}>{p.name} › {st.name}</option>)}
+                  </optgroup>
+                ))}
+              </Select>
+            </FormField>
+          );
           if (f.type === 'user') return (
-            <FormField key={f.key} label={f.label} htmlFor={id} hint="Sem responsável, o lead fica na fila para distribuir">
+            <FormField key={f.key} label={f.label} htmlFor={id} hint={config.entryStage ? 'Obrigatório para entrar como oportunidade' : 'Sem responsável, o lead fica na fila para distribuir'}>
               <Select id={id} value={config[f.key] ?? ''} onChange={(e) => setConfig({ ...config, [f.key]: e.target.value })}>
                 <option value="">Ninguém (fila)</option>
                 {lookups.data?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
