@@ -12,6 +12,7 @@ import * as s from '../db/schema';
 import { seesAllTeams } from './results';
 import { leadsOrManages, todayIn, vacationOrg } from './vacations';
 import { ensureGamificationGuideline } from './gamificationGuideline';
+import { ensureDesignGuide } from './designGuide';
 
 export type PlaybookMeta = {
   title: string; description: string; keywords: string[]; type: PlaybookType; criticality: 'baixa' | 'media' | 'alta';
@@ -65,6 +66,7 @@ export async function ensurePlaybookSetup(db: DbOrTx, tenantId: string) {
   }
   const [tpl] = await db.select({ id: s.playbookTemplates.id }).from(s.playbookTemplates).where(and(eq(s.playbookTemplates.tenantId, tenantId), eq(s.playbookTemplates.system, true))).limit(1);
   await ensureGamificationGuideline(db, tenantId);
+  await ensureDesignGuide(db, tenantId);
   if (!tpl) await db.insert(s.playbookTemplates).values(SYSTEM_TEMPLATES.map((t) => ({ tenantId, name: t.name, type: t.type, description: t.description, content: t.content, system: true }))).onConflictDoNothing();
 }
 

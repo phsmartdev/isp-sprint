@@ -9,6 +9,7 @@ import type { DB } from '../db/client';
 import { decryptSecret } from '../services/email';
 import { audit } from '../services/audit';
 import { zapiStatus } from '../services/whatsapp';
+import { assertEntryStage, promoteSiteLead } from '../services/siteEntry';
 import { INTEGRATION_KINDS, INTEGRATION_SPECS, ingestLead, integrationRow, logEvent, rotateToken, saveIntegration, type IntegrationKind } from '../services/integrations';
 
 const ADMIN = { module: 'configuracoes' as const, min: 'total' as const };
@@ -75,6 +76,7 @@ export const integrationRoutes = [
     params: KindParams,
     body: z.object({ enabled: z.boolean(), config: z.record(z.string(), z.string().max(500).nullable()).default({}), secrets: z.record(z.string(), z.string().max(2000)).default({}) }),
     handler: async ({ app, auth, params, body, req }) => {
+      if (params.kind === 'site') await assertEntryStage(app.db, auth.tenantId, { entryStage: body.config.entryStage?.trim() || null, defaultOwnerId: body.config.defaultOwnerId?.trim() || null });
       await saveIntegration(app.db, auth.tenantId, params.kind, auth.userId, body);
       await audit(app.db, req, { action: 'integration.update', entityType: 'integration', entityId: params.kind, metadata: { enabled: body.enabled, secretsChanged: Object.keys(body.secrets) } });
       return { ok: true };
@@ -149,14 +151,28 @@ export const integrationRoutes = [
     params: HookParams,
     body: z.record(z.string(), z.unknown()),
     rateLimit: () => ({ max: 30, timeWindow: '1 minute' }),
-    handler: async ({ app, params, body, reply }) => {
+    handler: async ({ app, params, body, req, reply }) => {
       const r = await byToken(app, 'site', params.token);
       if (!r.enabled) { await logEvent(app.db, r.tenantId, 'site', 'ignorado', 'Recebido com a integração desligada.'); return reply.code(202).send({ ok: false, status: 'desligada' }); }
-      const pick = (...k: string[]) => k.map((x) => body[x]).find((v) => typeof v === 'string' && v.trim());
-      const known = new Set(['nome', 'name', 'telefone', 'phone', 'whatsapp', 'email', 'e-mail', 'mensagem', 'message', 'interesse', 'interest']);
-      const extra = Object.fromEntries(Object.entries(body).filter(([k, v]) => !known.has(k) && typeof v !== 'object').slice(0, 15));
-      const out = await ingestLead(app.db, r, { name: pick('nome', 'name'), phone: pick('telefone', 'phone', 'whatsapp'), email: pick('email', 'e-mail'), message: pick('mensagem', 'message'), interest: pick('interesse', 'interest'), extra });
-      return reply.code(out.status === 'ignorado' ? 422 : 201).send({ ok: out.status !== 'ignorado', status: out.status });
+      // nomes de campo do formulário próprio e dos plugins do WordPress (Contact Form 7, Elementor, WPForms)
+      const F = {
+        name: ['nome', 'name', 'your-name', 'nome_completo', 'seu-nome'],
+        phone: ['telefone', 'phone', 'whatsapp', 'celular', 'your-phone', 'your-tel', 'tel', 'fone'],
+        email: ['email', 'e-mail', 'your-email', 'seu-email'],
+        message: ['mensagem', 'message', 'your-message', 'sua-mensagem', 'comentario', 'comentarios'],
+        interest: ['interesse', 'interest', 'servico', 'serviço', 'solucao', 'solução', 'produto'],
+        company: ['empresa', 'company', 'razao_social', 'razao-social', 'organizacao', 'orgao', 'your-company'],
+        document: ['cnpj', 'cpf_cnpj', 'documento', 'document'],
+        city: ['cidade', 'city', 'municipio', 'município'],
+      };
+      const keyOf = (k: string) => k.toLowerCase().trim();
+      const flat = Object.fromEntries(Object.entries(body).map(([k, v]) => [keyOf(k), Array.isArray(v) ? v.filter((x) => typeof x === 'string').join(', ') : v]));
+      const pick = (keys: string[]) => keys.map((x) => flat[x]).find((v) => typeof v === 'string' && v.trim());
+      const known = new Set(Object.values(F).flat());
+      const extra = Object.fromEntries(Object.entries(flat).filter(([k, v]) => !known.has(k) && (typeof v === 'string' || typeof v === 'number') && String(v).trim() && !k.startsWith('_')).slice(0, 15));
+      const out = await ingestLead(app.db, r, { name: pick(F.name), phone: pick(F.phone), email: pick(F.email), message: pick(F.message), interest: pick(F.interest), company: pick(F.company), document: pick(F.document), city: pick(F.city), extra });
+      const opportunityId = out.status === 'lead_criado' ? await promoteSiteLead(app.db, app.config, req, r, out) : null;
+      return reply.code(out.status === 'ignorado' ? 422 : 201).send({ ok: out.status !== 'ignorado', status: opportunityId ? 'oportunidade_criada' : out.status });
     },
   }),
   verifyRoute('whatsapp'),

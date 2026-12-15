@@ -200,3 +200,20 @@ describe('Importar playbook de PDF', () => {
     expect((await ana.post('/playbooks/new', { categoryId: cat.id, meta: meta({ title: `Não PDF ${st}` }), imported: { content, source: { name: 'x.pdf', data: Buffer.from('não é pdf').toString('base64') } } })).statusCode).toBe(422);
   });
 });
+
+describe('Guia de Design RevOps', () => {
+  it('é criado uma vez, vigente para todos, com conteúdo válido e o link do kit', async () => {
+    const { contentErrors } = await import('@isp/domain');
+    const { designGuideContent, DESIGN_KIT_URL } = await import('../src/services/designGuide');
+    expect(contentErrors(designGuideContent())).toEqual([]);
+    ok(await lucas.get('/playbooks')); ok(await ana.get('/playbooks'));
+    const rows = (await ctx.db.execute<{ id: string; prefix: string }>(sql`select p.id, c.prefix from playbooks p join playbook_categories c on c.id = p.category_id join playbook_versions v on v.id = p.current_version_id where v.meta->'contexts' ? 'sistema:guia_design'`)).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.prefix).toBe('GOV');
+    const r = ok(await lucas.get(`/playbooks/${rows[0]!.id}`)).json();
+    expect(r.title ?? r.meta?.title ?? r.version?.meta?.title).toBe('Guia de Design RevOps');
+    const blocks = r.content.blocks as { type: string; url?: string; text?: string }[];
+    expect(blocks.some((b) => b.type === 'link' && b.url === DESIGN_KIT_URL)).toBe(true);
+    expect(JSON.stringify(blocks)).toMatch(/não quebrar o back-end/i);
+  });
+});

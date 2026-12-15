@@ -1,0 +1,67 @@
+/*
+ * Base do visual RevOps para outro sistema (ex.: Zenith). Requer Tailwind 3 com tailwind-preset.js.
+ * Ordem de import no CSS de entrada do app:
+ *   @import '@fontsource/work-sans/400.css'; (500, 600, 700)
+ *   @import '@fontsource/orbitron/700.css';  (800)
+ *   @import './tokens.css';
+ *   @import './base.css';   ← este arquivo (já traz as diretivas @tailwind)
+ * Adaptado de apps/web/src/styles/index.css. Troque ".rv-main" pelo seletor da área de conteúdo do seu layout
+ * (no RevOps é main#conteudo).
+ */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { font-size: 16px; }
+  body { @apply bg-bg font-sans text-base text-text antialiased; }
+  :focus-visible { outline: 2px solid rgb(var(--focus)); outline-offset: 2px; }
+  .num { font-variant-numeric: tabular-nums; }
+  h1 { font-family: theme('fontFamily.display'); letter-spacing: 0.02em; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+}
+
+@layer components {
+  .field-input {
+    @apply w-full rounded-sm border border-line bg-surface px-3 py-2 text-base text-text placeholder:text-faint
+      hover:border-line-strong disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-muted;
+  }
+  .field-input[aria-invalid='true'] { @apply border-danger; }
+  .card { @apply min-w-0 rounded-lg border border-line bg-surface shadow-card; }
+  .link { @apply text-primary underline-offset-2 hover:underline; }
+  .skeleton { @apply animate-pulse rounded-sm bg-surface-2; }
+  .scroll-thin { scrollbar-width: thin; }
+}
+
+/* Nada estoura o card: colunas de grade encolhem e números/palavras longas quebram dentro do quadro.
+   Tabelas ficam de fora (rolam dentro do card com overflow-x-auto e não partem valores). */
+.rv-main .grid > *, .rv-main dl > div, .rv-main .flex > .card, .rv-main .card > *, .rv-main dd { min-width: 0; }
+.rv-main .num:not(td, th, td *, th *), .rv-main .card :is(h2, h3, dt, dd, p) { overflow-wrap: break-word; }
+
+@media (max-width: 639px) {
+  .rv-main { overflow-x: clip; }
+  .rv-main .num.text-2xl, .rv-main .text-2xl .num { font-size: 1.5rem; line-height: 1.9rem; }
+  .rv-main .num.text-xl, .rv-main .text-xl .num, .rv-main dd.text-xl { font-size: 1rem; line-height: 1.375rem; }
+  .rv-main .num.text-lg { font-size: 1rem; line-height: 1.375rem; }
+  .rv-main h1 { overflow-wrap: anywhere; }
+}
+
+@media print {
+  @page { size: A4 landscape; margin: 10mm; }
+  body { background: #fff !important; }
+  [role='tablist'], .print\:hidden { display: none !important; }
+  .card { box-shadow: none !important; }
+}
+
+/*
+ * Tema escuro: mesmos nomes de token (tokens.css). Liga com <html data-theme="dark">.
+ * Abaixo, as poucas cores fixas que os chips e avisos usam para texto (contraste AA no claro) e o tom delas no escuro.
+ */
+:root[data-theme='dark'] .bg-white:not(iframe) { background-color: rgb(var(--surface)); }
+:root[data-theme='dark'] :is(.text-\[\#C2610C\], .text-\[\#B45309\], .text-\[\#9A4B07\], .text-\[\#9A4B00\], .text-\[\#EA580C\]) { color: #F5A35C; }
+:root[data-theme='dark'] .text-\[\#15803D\] { color: #4ADE80; }
+:root[data-theme='dark'] :is(.text-\[\#9A5B00\], .text-\[\#9A6B00\], .text-\[\#E5A100\]) { color: #F5C451; }
+:root[data-theme='dark'] :is(.text-\[\#1F7DB8\], .text-\[\#1E40AF\]) { color: #7CC4F5; }
+:root[data-theme='dark'] :is(.bg-\[\#FFF6D6\], .bg-\[\#FFF3CC\], .bg-\[\#FFF9E6\], .bg-\[\#FEF7DC\], .bg-\[\#FFE58A\]) { background-color: #3A3115; }

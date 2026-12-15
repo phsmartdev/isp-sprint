@@ -75,6 +75,31 @@ describe('Relatório de Medição', () => {
   });
 });
 
+describe('Fechamento flexível dos mensais', () => {
+  it('ajusta a quantidade do mensal no mês (com motivo), refaz o consolidado e volta à franquia', async () => {
+    const [y, mm] = month.split('-').map(Number) as [number, number];
+    const prev = mm === 1 ? `${y - 1}-12` : `${y}-${String(mm - 1).padStart(2, '0')}`;
+    const g = ok(await carlos.post(`/contacts/${contactId}/measurement/reports`, { month: prev }), 201).json();
+    let r = ok(await carlos.get(`/measurement-reports/${g.id}`)).json();
+    const rec = r.data.recurring.find((x: { itemNumber: string }) => x.itemNumber === '59');
+    expect(rec).toMatchObject({ franchiseMilli: 10_000, qtyMilli: 10_000, reason: null });
+    const body = { subject: 'Relatório', texts: { greeting: 'Bom dia.', intro: 'Mês de {mes}.', closing: 'Obrigado.' }, excluded: [] };
+    ok(await carlos.put(`/measurement-reports/${g.id}`, { ...body, recurringAdjust: { [rec.key]: { qtyMilli: 8_000, reason: '' } } }), 422);
+    ok(await carlos.put(`/measurement-reports/${g.id}`, { ...body, recurringAdjust: { [rec.key]: { qtyMilli: 8_000, reason: 'Dois pontos desativados em 12/11' } } }));
+    r = ok(await carlos.get(`/measurement-reports/${g.id}`)).json();
+    expect(r.data.recurring.find((x: { key: string }) => x.key === rec.key)).toMatchObject({ qtyMilli: 8_000, totalCents: 33_096 * 8, reason: 'Dois pontos desativados em 12/11' });
+    expect(r.data.items.find((i: { item: string }) => i.item === '59')).toMatchObject({ qtyMilli: 8_000, totalCents: 33_096 * 8 });
+    // salvar de novo sem mandar o ajuste mantém o ajuste
+    ok(await carlos.put(`/measurement-reports/${g.id}`, body));
+    expect(ok(await carlos.get(`/measurement-reports/${g.id}`)).json().data.items.find((i: { item: string }) => i.item === '59').qtyMilli).toBe(8_000);
+    // ampliação também cabe; e zerar tira o item do consolidado
+    ok(await carlos.put(`/measurement-reports/${g.id}`, { ...body, recurringAdjust: { [rec.key]: { qtyMilli: 0, reason: 'Serviço suspenso no mês' } } }));
+    expect(ok(await carlos.get(`/measurement-reports/${g.id}`)).json().data.items.find((i: { item: string }) => i.item === '59')).toBeUndefined();
+    ok(await carlos.put(`/measurement-reports/${g.id}`, { ...body, recurringAdjust: {} }));
+    expect(ok(await carlos.get(`/measurement-reports/${g.id}`)).json().data.items.find((i: { item: string }) => i.item === '59').qtyMilli).toBe(10_000);
+  });
+});
+
 describe('Exemplo e número da proposta', () => {
   it('carrega 1 contrato com 6 medições pelas oportunidades, sem duplicar, com PC AAMMDD', async () => {
     const r = ok(await carlos.post('/admin/demo/measurement-example', {})).json();

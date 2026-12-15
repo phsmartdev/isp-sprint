@@ -10,7 +10,7 @@ import { encryptSecret } from './email';
 
 export const INTEGRATION_KINDS = ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith', 'openai', 'anthropic'] as const;
 export type IntegrationKind = (typeof INTEGRATION_KINDS)[number];
-type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' };
+type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' | 'stage' };
 
 /** O que cada integração pede. A tela é montada a partir daqui. */
 export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; description: string; fields: Field[]; receivesLeads: boolean; status: string; webhook?: boolean }> = {
@@ -131,12 +131,13 @@ export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; descript
   },
   site: {
     name: 'Site (formulário de contato)',
-    description: 'O formulário do site envia nome, telefone, e-mail e mensagem para o endereço abaixo e o lead entra no CRM na hora.',
+    description: 'O formulário do site (WordPress ou outro) envia nome, empresa, telefone, e-mail e mensagem para o endereço abaixo. O contato entra no CRM na hora: como lead ou já como oportunidade na etapa escolhida, com tarefa de retorno para o responsável.',
     receivesLeads: true,
     status: '',
     fields: [
-      { key: 'defaultOwnerId', label: 'Responsável pelos leads', type: 'user' },
+      { key: 'defaultOwnerId', label: 'Responsável pelos contatos', type: 'user' },
       { key: 'sourceName', label: 'Canal de entrada', hint: 'Padrão: Site' },
+      { key: 'entryStage', label: 'Onde o contato entra', type: 'stage', hint: 'Lead (fila) ou uma etapa do funil' },
     ],
   },
 };
@@ -187,10 +188,12 @@ const digits = (v: string | null) => (v ? v.replace(/\D/g, '') : '');
 export async function ingestLead(
   db: DbOrTx,
   integ: typeof s.integrations.$inferSelect,
-  data: { name?: unknown; phone?: unknown; email?: unknown; message?: unknown; interest?: unknown; extra?: Record<string, unknown> },
+  data: { name?: unknown; phone?: unknown; email?: unknown; message?: unknown; interest?: unknown; company?: unknown; document?: unknown; city?: unknown; extra?: Record<string, unknown> },
 ) {
   const kind = integ.kind as IntegrationKind;
-  const name = clean(data.name, 120) ?? clean(data.phone, 40) ?? clean(data.email, 120);
+  const person = clean(data.name, 120);
+  const company = clean(data.company, 160);
+  const name = person ?? clean(data.phone, 40) ?? clean(data.email, 120);
   const phone = clean(data.phone, 40);
   const email = clean(data.email, 200)?.toLowerCase() ?? null;
   if (!name || (!phone && !email)) {
@@ -228,13 +231,19 @@ export async function ingestLead(
       const [u] = await tx.select({ id: s.users.id }).from(s.users).where(and(eq(s.users.id, ownerId), eq(s.users.tenantId, integ.tenantId), eq(s.users.active, true))).limit(1);
       if (!u) ownerId = null;
     }
-    const [contact] = await tx.insert(s.contacts).values({ tenantId: integ.tenantId, name, phone, email, ownerId, sourceSystem: `integracao_${kind}` }).returning({ id: s.contacts.id });
-    const extra = data.extra && Object.keys(data.extra).length ? `\n${Object.entries(data.extra).map(([k, v]) => `${k}: ${String(v).slice(0, 200)}`).join('\n')}` : '';
+    // formulário de empresa (B2B): a conta é a empresa; quem preencheu fica nas anotações
+    const doc = digits(clean(data.document, 30));
+    const [contact] = await tx.insert(s.contacts).values({
+      tenantId: integ.tenantId, name: company ?? name, phone, email, ownerId, sourceSystem: `integracao_${kind}`,
+      document: doc.length === 11 || doc.length === 14 ? doc : null, city: clean(data.city, 80),
+    }).returning({ id: s.contacts.id });
+    const lines = [company && person ? `Contato: ${person}` : null, ...Object.entries(data.extra ?? {}).map(([k, v]) => `${k}: ${String(v).slice(0, 200)}`)].filter(Boolean);
+    const extra = lines.length ? `\n${lines.join('\n')}` : '';
     const [lead] = await tx
       .insert(s.leads)
       .values({ tenantId: integ.tenantId, contactId: contact!.id, ownerId, sourceId: src!.id, channel: sourceName, interests: clean(data.interest, 60) ? [clean(data.interest, 60)!] : [], lastInteractionNote: note.slice(0, 300), notes: `${message ?? ''}${extra}`.trim() || null })
       .returning({ id: s.leads.id });
-    await logEvent(tx, integ.tenantId, kind, 'lead_criado', `${name}${phone ? ` · ${phone}` : ''}${email ? ` · ${email}` : ''}`, lead!.id);
-    return { status: 'lead_criado' as const, leadId: lead!.id };
+    await logEvent(tx, integ.tenantId, kind, 'lead_criado', `${company ? `${company} · ` : ''}${name}${phone ? ` · ${phone}` : ''}${email ? ` · ${email}` : ''}`, lead!.id);
+    return { status: 'lead_criado' as const, leadId: lead!.id, contactId: contact!.id, ownerId, sourceId: src!.id, channel: sourceName, title: company ?? name, notes: `${message ?? ''}${extra}`.trim() || null };
   });
 }

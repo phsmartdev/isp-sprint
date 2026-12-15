@@ -17,7 +17,8 @@ type Totals = { proposals: number; proposalsCents: number; itemsCents: number; a
 type Settings = { enabled: boolean; includeRecurring: boolean; dueDay: number; toAddress: string; ccAddress: string; texts: MeasurementTexts };
 type ReportItem = { id: string; referenceMonth: string; dueOn: string; status: 'rascunho' | 'enviado'; subject: string; generatedAt: string; automatic: boolean; sentAt: string | null; sentTo: string | null; sentCc: string | null; error: string | null; totals: Totals };
 type Home = { settings: Settings; official: { referenceMonth: string; dueOn: string; today: string } | null; defaultTo: string; reports: ReportItem[] };
-type Data = { referenceMonth: string; texts: MeasurementTexts; proposals: MeasurementProposal[]; partial: boolean };
+type Recurring = { key: string; description: string; itemNumber: string | null; unit: string | null; franchiseMilli: number; qtyMilli: number; unitCents: number; totalCents: number; reason: string | null };
+type Data = { referenceMonth: string; texts: MeasurementTexts; proposals: MeasurementProposal[]; partial: boolean; recurring?: Recurring[] };
 type Preview = { subject: string; data: Data; html: string; totals: Totals };
 type Full = ReportItem & { data: Data; html: string; to: string; cc: string; tables: MeasurementTables; edited: boolean };
 
@@ -193,6 +194,7 @@ function ReportModal({ id, contactId, onClose }: { id: string; contactId: string
                   <li key={p.opportunityId}><label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={p.included} disabled={save.isPending} onChange={() => toggle(p)} /><span className="num text-muted">{fmtDate(p.sentOn)}</span><span className="font-semibold text-ink">OP-{p.code}</span><span className="text-ink">{p.title}</span><span className="num ml-auto">{fmtBRL(p.valueCents)}</span>{!p.attachment && <Chip tone="red">sem PDF</Chip>}</label></li>
                 ))}</ul>
               </fieldset>
+              {(r.data.recurring?.length ?? 0) > 0 && <MonthlyAudit reportId={id} rows={r.data.recurring!} save={(recurringAdjust) => api(`/measurement-reports/${id}`, { method: 'PUT', body: { subject, texts, excluded: excludedNow, recurringAdjust } })} onSaved={refresh} />}
               <details className="border border-line p-3"><summary className="cursor-pointer text-sm font-semibold text-ink">Textos do e-mail</summary><div className="mt-3"><TextsFields t={texts} set={setTexts} /></div></details>
               {tables && (
                 <div className="space-y-4 border border-line p-3">
@@ -254,5 +256,66 @@ function GridEditor({ title, g, set }: { title: string; g: MeasurementGrid; set:
         {!g.total && <Button size="sm" onClick={() => set({ ...g, total: Array(cols).fill('') })}>Linha de total</Button>}
       </div>
     </div>
+  );
+}
+
+/**
+ * Fechamento flexível dos mensais (contratos híbridos): a franquia vem do contrato; aqui se confere e se ajusta a
+ * quantidade do mês (para mais ou para menos), com motivo. Ampliação lançada em oportunidade já entra pelas propostas.
+ */
+function MonthlyAudit({ reportId, rows, save, onSaved }: { reportId: string; rows: Recurring[]; save: (a: Record<string, { qtyMilli: number; reason: string }>) => Promise<unknown>; onSaved: () => void }) {
+  const toast = useToast();
+  const init = () => Object.fromEntries(rows.map((x) => [x.key, { qty: String(x.qtyMilli / 1000).replace('.', ','), reason: x.reason ?? '' }]));
+  const [v, setV] = useState<Record<string, { qty: string; reason: string }>>(init);
+  useEffect(() => { setV(init()); }, [reportId, rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  const milli = (t: string) => { const n = Number(t.replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) && n >= 0 ? Math.round(n * 1000) : null; };
+  const changed = rows.filter((x) => milli(v[x.key]?.qty ?? '') !== x.franchiseMilli);
+  const invalid = rows.some((x) => milli(v[x.key]?.qty ?? '') === null) || changed.some((x) => (v[x.key]?.reason.trim().length ?? 0) < 3);
+  const dirty = rows.some((x) => milli(v[x.key]?.qty ?? '') !== x.qtyMilli || (v[x.key]?.reason ?? '') !== (x.reason ?? ''));
+  const m = useMutation({
+    mutationFn: () => save(Object.fromEntries(changed.map((x) => [x.key, { qtyMilli: milli(v[x.key]!.qty)!, reason: v[x.key]!.reason.trim() }]))),
+    onSuccess: () => { onSaved(); toast({ tone: 'success', message: changed.length ? `${changed.length} mensal(is) ajustado(s) no fechamento` : 'Mensais de volta à franquia do contrato' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  const total = rows.reduce((a, x) => { const q = milli(v[x.key]?.qty ?? ''); return a + (q === null ? 0 : Math.round((q * x.unitCents) / 1000)); }, 0);
+  const base = rows.reduce((a, x) => a + Math.round((x.franchiseMilli * x.unitCents) / 1000), 0);
+  return (
+    <fieldset className="border border-line p-3" aria-label="Mensais do mês">
+      <legend className="px-1 text-sm font-semibold text-ink">Mensais do mês: conferência antes de fechar</legend>
+      <p className="mb-2 text-xs text-muted">A quantidade vem da franquia do contrato. Se no mês o cliente usou mais ou menos, ajuste aqui e diga o motivo (ex.: ponto desativado em 12/11). Ampliação já lançada em oportunidade entra pelas propostas; não some de novo aqui.</p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[720px] text-sm">
+          <thead><tr className="border-b border-line text-left text-xs text-muted"><th className="py-1.5 pr-2">Item</th><th className="py-1.5 pr-2 text-right">Franquia</th><th className="py-1.5 pr-2">Quantidade no mês</th><th className="py-1.5 pr-2">Motivo do ajuste</th><th className="py-1.5 text-right">Valor</th></tr></thead>
+          <tbody>
+            {rows.map((x) => {
+              const cur = v[x.key] ?? { qty: '', reason: '' };
+              const q = milli(cur.qty);
+              const diff = q !== null && q !== x.franchiseMilli;
+              return (
+                <tr key={x.key} className={clsx('border-b border-line/60 align-top', diff && 'bg-warning-soft/40')}>
+                  <td className="py-1.5 pr-2"><span className="text-xs text-muted">{x.itemNumber ? `Item ${x.itemNumber} · ` : ''}</span><span className="text-ink">{x.description}</span></td>
+                  <td className="num whitespace-nowrap py-1.5 pr-2 text-right text-muted">{(x.franchiseMilli / 1000).toLocaleString('pt-BR')} {x.unit ?? ''}</td>
+                  <td className="py-1.5 pr-2">
+                    <span className="flex items-center gap-1">
+                      <Input aria-label={`Quantidade no mês de ${x.description}`} className="h-9 w-24" inputMode="decimal" value={cur.qty} onChange={(e) => setV({ ...v, [x.key]: { ...cur, qty: e.target.value } })} />
+                      {diff && <span className={clsx('num text-xs font-semibold', q! > x.franchiseMilli ? 'text-success' : 'text-[#9A4B07]')}>{q! > x.franchiseMilli ? '+' : '−'}{(Math.abs(q! - x.franchiseMilli) / 1000).toLocaleString('pt-BR')}</span>}
+                    </span>
+                  </td>
+                  <td className="py-1.5 pr-2">{diff ? <Input aria-label={`Motivo do ajuste de ${x.description}`} className="h-9" value={cur.reason} onChange={(e) => setV({ ...v, [x.key]: { ...cur, reason: e.target.value } })} placeholder="Obrigatório" /> : <span className="text-xs text-muted">Igual à franquia</span>}</td>
+                  <td className="num whitespace-nowrap py-1.5 text-right text-ink">{q === null ? '—' : fmtBRL(Math.round((q * x.unitCents) / 1000))}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="num text-sm text-text">Mensais no mês: <b className="text-ink">{fmtBRL(total)}</b>{total !== base && <span className="text-muted"> (franquia: {fmtBRL(base)})</span>}</p>
+        <div className="flex gap-2">
+          {changed.length > 0 && <Button size="sm" variant="ghost" onClick={() => setV(Object.fromEntries(rows.map((x) => [x.key, { qty: String(x.franchiseMilli / 1000).replace('.', ','), reason: '' }])))}>Voltar à franquia</Button>}
+          <Button size="sm" variant="primary" disabled={!dirty || invalid} loading={m.isPending} onClick={() => m.mutate()}>Aplicar ao relatório</Button>
+        </div>
+      </div>
+    </fieldset>
   );
 }
