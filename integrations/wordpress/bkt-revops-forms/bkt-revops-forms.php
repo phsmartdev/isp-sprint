@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BKT RevOps Forms
  * Description: Envia os formulários de contato do site (Contact Form 7, Elementor Pro, WPForms e Gravity Forms) para o CRM BKT RevOps. O contato entra como lead ou já como oportunidade na etapa configurada no RevOps.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Author: BKT Soluções e Tecnologia
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -17,6 +17,8 @@ final class BKT_RevOps_Forms {
 	const LOG = 'bkt_revops_forms_log';
 	const QUEUE = 'bkt_revops_forms_queue';
 	const CRON = 'bkt_revops_forms_retry';
+	const SEEN = 'bkt_revops_forms_seen';
+	const SOURCES = ['cf7' => 'Contact Form 7', 'elementor' => 'Elementor', 'wpforms' => 'WPForms', 'gravity' => 'Gravity Forms'];
 
 	public static function init() {
 		add_action('init', [__CLASS__, 'remember_utm']);
@@ -67,7 +69,7 @@ final class BKT_RevOps_Forms {
 	/* ---------------------------------------------------------------- configuração */
 
 	public static function opts() {
-		return wp_parse_args(get_option(self::OPT, []), ['url' => '', 'forms' => '', 'enabled' => '1']);
+		return wp_parse_args(get_option(self::OPT, []), ['url' => '', 'mode' => 'marcados', 'selected' => [], 'enabled' => '1']);
 	}
 
 	public static function menu() {
@@ -86,7 +88,8 @@ final class BKT_RevOps_Forms {
 			}
 			return [
 				'url' => esc_url_raw($url),
-				'forms' => sanitize_text_field((string) ($in['forms'] ?? '')),
+				'mode' => ($in['mode'] ?? '') === 'todos' ? 'todos' : 'marcados',
+				'selected' => array_values(array_filter(array_map('sanitize_text_field', (array) ($in['selected'] ?? [])), function ($k) { return (bool) preg_match('/^(cf7|elementor|wpforms|gravity):[A-Za-z0-9_-]{1,64}$/', $k); })),
 				'enabled' => empty($in['enabled']) ? '0' : '1',
 			];
 		}]);
@@ -112,9 +115,27 @@ final class BKT_RevOps_Forms {
 					<tr><th scope="row"><label for="bkt-url">Endereço de recebimento do RevOps</label></th>
 						<td><input id="bkt-url" name="<?php echo self::OPT; ?>[url]" type="url" class="large-text" placeholder="<?php echo esc_attr($masked ?: 'https://revops.../api/v1/hooks/site/...'); ?>" autocomplete="off">
 						<p class="description"><?php echo $o['url'] ? 'Guardado: ' . esc_html($masked) . '. Deixe em branco para manter; cole outro para trocar.' : 'Cole o endereço copiado do RevOps.'; ?> O endereço é secreto: fica só no servidor do site, nunca na página.</p></td></tr>
-					<tr><th scope="row"><label for="bkt-forms">Formulários enviados</label></th>
-						<td><input id="bkt-forms" name="<?php echo self::OPT; ?>[forms]" type="text" class="regular-text" value="<?php echo esc_attr($o['forms']); ?>" placeholder="Todos">
-						<p class="description">Vazio = todos. Para limitar, informe os IDs separados por vírgula (ex.: 123, 456).</p></td></tr>
+					<tr><th scope="row">Quais formulários vão para o CRM</th>
+						<td>
+							<fieldset>
+								<label><input type="radio" name="<?php echo self::OPT; ?>[mode]" value="marcados" <?php checked($o['mode'], 'marcados'); ?>> Só os marcados abaixo</label><br>
+								<label><input type="radio" name="<?php echo self::OPT; ?>[mode]" value="todos" <?php checked($o['mode'], 'todos'); ?>> Todos os formulários do site</label>
+							</fieldset>
+							<?php $forms = self::detected(); ?>
+							<?php if (!$forms) : ?>
+								<p class="description">Nenhum formulário encontrado ainda. Formulários do Elementor aparecem aqui depois do primeiro envio (faça um teste pelo site).</p>
+							<?php else : ?>
+								<table class="widefat striped" style="max-width:760px;margin-top:10px"><thead><tr><th style="width:40px">Enviar</th><th>Formulário</th><th>Plugin</th><th>Onde está</th></tr></thead><tbody>
+								<?php foreach ($forms as $key => $f) : ?>
+									<tr><td><input type="checkbox" id="bkt-f-<?php echo esc_attr($key); ?>" name="<?php echo self::OPT; ?>[selected][]" value="<?php echo esc_attr($key); ?>" <?php checked(in_array($key, (array) $o['selected'], true)); ?>></td>
+										<td><label for="bkt-f-<?php echo esc_attr($key); ?>"><strong><?php echo esc_html($f['title']); ?></strong></label></td>
+										<td><?php echo esc_html(self::SOURCES[$f['source']] ?? $f['source']); ?></td>
+										<td><?php echo $f['page'] ? '<a href="' . esc_url($f['page']) . '" target="_blank" rel="noopener">' . esc_html(wp_parse_url($f['page'], PHP_URL_PATH) ?: '/') . '</a>' : '—'; ?></td></tr>
+								<?php endforeach; ?>
+								</tbody></table>
+								<p class="description">Marque os formulários de contato comercial. Os que ficarem desmarcados continuam funcionando normalmente no site (e-mail etc.), só não vão para o CRM.</p>
+							<?php endif; ?>
+						</td></tr>
 					<tr><th scope="row">Envio</th>
 						<td><label><input name="<?php echo self::OPT; ?>[enabled]" type="checkbox" value="1" <?php checked($o['enabled'], '1'); ?>> Ligado</label></td></tr>
 				</table>
@@ -135,6 +156,25 @@ final class BKT_RevOps_Forms {
 			</tbody></table>
 		</div>
 		<?php
+	}
+
+	/** Formulário que chegou a ser enviado no site (é assim que os do Elementor aparecem na lista). */
+	private static function seen($key, $source, $title) {
+		$seen = (array) get_option(self::SEEN, []);
+		$page = wp_get_referer();
+		$seen[$key] = ['source' => $source, 'title' => $title ?: (self::SOURCES[$source] ?? $source), 'page' => $page ? esc_url_raw($page) : ($seen[$key]['page'] ?? '')];
+		update_option(self::SEEN, array_slice($seen, -100, null, true), false);
+	}
+
+	/** Formulários do site: os cadastrados nos plugins e os já vistos em envios. */
+	public static function detected() {
+		$list = [];
+		if (class_exists('WPCF7_ContactForm')) foreach (WPCF7_ContactForm::find(['posts_per_page' => 200]) as $f) $list['cf7:' . $f->id()] = ['source' => 'cf7', 'title' => $f->title(), 'page' => ''];
+		if (function_exists('wpforms') && wpforms()->form) foreach ((array) wpforms()->form->get('', ['posts_per_page' => 200]) as $f) $list['wpforms:' . $f->ID] = ['source' => 'wpforms', 'title' => $f->post_title, 'page' => ''];
+		if (class_exists('GFAPI')) foreach ((array) GFAPI::get_forms() as $f) $list['gravity:' . $f['id']] = ['source' => 'gravity', 'title' => $f['title'], 'page' => ''];
+		foreach ((array) get_option(self::SEEN, []) as $k => $f) $list[$k] = isset($list[$k]) ? array_merge($list[$k], ['page' => $f['page'] ?: $list[$k]['page']]) : $f;
+		uasort($list, function ($a, $b) { return strcasecmp($a['title'], $b['title']); });
+		return $list;
 	}
 
 	public static function send_test() {
@@ -176,10 +216,9 @@ final class BKT_RevOps_Forms {
 	public static function dispatch($source, $form_id, $form_title, array $raw) {
 		$o = self::opts();
 		if ($o['enabled'] !== '1' || !$o['url']) return;
-		if ($o['forms'] !== '') {
-			$allowed = array_filter(array_map('trim', explode(',', $o['forms'])));
-			if ($allowed && !in_array((string) $form_id, $allowed, true)) return;
-		}
+		$key = $source . ':' . preg_replace('/[^A-Za-z0-9_-]/', '', (string) $form_id);
+		self::seen($key, $source, $form_title);
+		if ($o['mode'] !== 'todos' && !in_array($key, (array) $o['selected'], true)) return;
 		$payload = [];
 		foreach ($raw as $label => $value) {
 			if (strpos((string) $label, '_') === 0) continue; // campos internos dos plugins (_wpcf7, _wpnonce…)

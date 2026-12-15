@@ -1,7 +1,7 @@
 === BKT RevOps Forms ===
 Requires at least: 5.8
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.1.0
 
 Envia os formulários de contato do site para o CRM BKT RevOps.
 
@@ -10,7 +10,10 @@ Envia os formulários de contato do site para o CRM BKT RevOps.
    Escolha o responsável, o canal ("Site BKT") e em "Onde o contato entra" a etapa do funil.
    Ligue a integração, salve e copie o "Endereço de recebimento".
 2. No WordPress: Plugins → Adicionar novo → Enviar plugin → escolha bkt-revops-forms.zip → Ativar.
-3. Configurações → BKT RevOps Forms: cole o endereço, salve e clique em "Enviar contato de teste".
+3. Configurações → BKT RevOps Forms: cole o endereço e, em "Quais formulários vão para o CRM", marque os
+   formulários de contato comercial. Salve e clique em "Enviar contato de teste".
+   Formulários do Elementor entram na lista depois do primeiro envio pelo site: envie um teste em cada um,
+   volte à tela e marque.
 4. Confira no RevOps: a oportunidade "Teste do site — contato pelo site" na etapa escolhida. Pode descartá-la.
 
 == Formulários aceitos ==
