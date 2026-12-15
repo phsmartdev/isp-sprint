@@ -64,5 +64,15 @@ describe('Formulário do site → etapa do funil', () => {
     ok(await carlos.put('/admin/integrations/site', { enabled: true, config: { entryStage: null, defaultOwnerId: ownerId }, secrets: {} }));
     const r2 = await ctx.app.inject({ method: 'POST', url: path, headers: { 'content-type': 'application/json' }, payload: { nome: 'Só Lead Fictício', email: `lead.${st}@x.test` } });
     expect(r2.json().status).toBe('lead_criado');
+
+    // a mesma pessoa preenche de novo depois que a etapa foi configurada: o lead aberto vai para o funil
+    ok(await carlos.put('/admin/integrations/site', { enabled: true, config: { entryStage, defaultOwnerId: ownerId }, secrets: {} }));
+    const r3 = await ctx.app.inject({ method: 'POST', url: path, headers: { 'content-type': 'application/json' }, payload: { nome: 'Só Lead Fictício', email: `lead.${st}@x.test`, mensagem: 'Voltei: quero uma proposta' } });
+    expect(r3.json().status).toBe('oportunidade_criada');
+    const [o2] = (await ctx.db.execute<{ stage: string; lead_status: string; notes: string }>(sql`
+      select o.stage, l.status lead_status, a.notes from opportunities o join leads l on l.id = o.lead_id join contacts c on c.id = o.contact_id
+      join activities a on a.opportunity_id = o.id where c.email = ${`lead.${st}@x.test`}`)).rows;
+    expect(o2).toMatchObject({ stage: stage.key, lead_status: 'convertido' });
+    expect(o2!.notes).toContain('Voltei: quero uma proposta');
   });
 });

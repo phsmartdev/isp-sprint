@@ -6,7 +6,7 @@
  * e o motivo aparece nos eventos da integração: nenhum formulário se perde.
  */
 import type { FastifyRequest } from 'fastify';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { DB, DbOrTx } from '../db/client';
 import type { Config } from '../config';
 import * as s from '../db/schema';
@@ -37,10 +37,12 @@ export async function assertEntryStage(db: DbOrTx, tenantId: string, config: Rec
 
 type NewLead = { leadId: string; contactId: string; ownerId: string | null; sourceId: string; channel: string; title: string; notes: string | null };
 
+/** Site e Meta (Lead Ads): o lead recém-criado vira oportunidade na etapa configurada. */
 export async function promoteSiteLead(db: DB, config: Config, req: FastifyRequest, integ: typeof s.integrations.$inferSelect, lead: NewLead) {
+  const kind = integ.kind as 'site' | 'meta';
   const entry = parseEntryStage(integ.config.entryStage);
   if (!entry) return null;
-  const keep = (why: string) => logEvent(db, integ.tenantId, 'site', 'aviso', `${lead.title}: ficou como lead (${why}).`, lead.leadId).then(() => null);
+  const keep = (why: string) => logEvent(db, integ.tenantId, kind, 'aviso', `${lead.title}: ficou como lead (${why}).`, lead.leadId).then(() => null);
   if (!lead.ownerId) return keep('sem responsável configurado');
   const auth = await authForUser(db, integ.tenantId, lead.ownerId);
   if (!auth) return keep('responsável inativo');
@@ -53,19 +55,42 @@ export async function promoteSiteLead(db: DB, config: Config, req: FastifyReques
     const oppId = await db.transaction(async (tx) => {
       const opp = await createOpportunity(tx, auth, asOwner, {
         contactId: lead.contactId, leadId: lead.leadId, ownerId: lead.ownerId, sourceId: lead.sourceId, campaignId: null,
-        reasons: [], title: `${lead.title} — contato pelo site`, channel: lead.channel, pipelineId: pipe.id, stage: stage.key,
+        reasons: [], title: `${lead.title} — ${kind === 'meta' ? 'anúncio Facebook/Instagram' : 'contato pelo site'}`, channel: lead.channel, pipelineId: pipe.id, stage: stage.key,
       });
       await tx.update(s.leads).set({ status: 'convertido', convertedOpportunityId: opp.id, updatedAt: new Date() }).where(and(eq(s.leads.id, lead.leadId), eq(s.leads.tenantId, integ.tenantId)));
       await tx.insert(s.activities).values({
-        tenantId: integ.tenantId, type: 'ligacao', title: 'Retornar contato do site', priority: 'alta', dueAt: new Date(),
+        tenantId: integ.tenantId, type: 'ligacao', title: kind === 'meta' ? 'Retornar contato do anúncio' : 'Retornar contato do site', priority: 'alta', dueAt: new Date(),
         notes: lead.notes, ownerId: lead.ownerId!, opportunityId: opp.id, leadId: lead.leadId, contactId: lead.contactId,
       });
       return opp.id;
     });
-    await logEvent(db, integ.tenantId, 'site', 'oportunidade_criada', `${lead.title} → ${pipe.name} › ${stage.name}`, lead.leadId);
+    await logEvent(db, integ.tenantId, kind, 'oportunidade_criada', `${lead.title} → ${pipe.name} › ${stage.name}`, lead.leadId);
     await runAutomations(db, config, integ.tenantId, lead.ownerId, oppId, { type: 'criada' }).catch((e) => req.log.warn({ err: e }, 'automações do formulário do site'));
     return oppId;
   } catch (e) {
     return keep((e as Error).message.slice(0, 200));
   }
+}
+
+/**
+ * O mesmo contato preencheu de novo e já tinha lead aberto (ainda não convertido): com etapa configurada,
+ * esse lead também vai para o funil (senão a pessoa ficaria parada na fila de leads para sempre).
+ */
+export async function promoteOpenLead(db: DB, config: Config, req: FastifyRequest, integ: typeof s.integrations.$inferSelect, leadId: string, message: string | null) {
+  if (!parseEntryStage(integ.config.entryStage)) return null;
+  const [l] = await db.select({ id: s.leads.id, contactId: s.leads.contactId, ownerId: s.leads.ownerId, sourceId: s.leads.sourceId, channel: s.leads.channel, status: s.leads.status, converted: s.leads.convertedOpportunityId, notes: s.leads.notes, name: s.contacts.name })
+    .from(s.leads).innerJoin(s.contacts, eq(s.contacts.id, s.leads.contactId))
+    .where(and(eq(s.leads.id, leadId), eq(s.leads.tenantId, integ.tenantId), isNull(s.leads.convertedOpportunityId))).limit(1);
+  if (!l || l.status === 'convertido' || l.status === 'descartado') return null;
+  let sourceId = l.sourceId;
+  if (!sourceId) {
+    const [src] = await db.select({ id: s.leadSources.id }).from(s.leadSources).where(eq(s.leadSources.tenantId, integ.tenantId)).limit(1);
+    sourceId = src?.id ?? null;
+  }
+  if (!sourceId) return null;
+  const notes = [message, l.notes].filter(Boolean).join('\n\n') || null;
+  return promoteSiteLead(db, config, req, integ, {
+    leadId: l.id, contactId: l.contactId, ownerId: l.ownerId ?? integ.config.defaultOwnerId ?? null, sourceId,
+    channel: l.channel ?? (integ.config.sourceName || 'Site'), title: l.name, notes,
+  });
 }

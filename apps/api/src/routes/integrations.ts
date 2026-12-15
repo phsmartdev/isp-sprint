@@ -9,7 +9,7 @@ import type { DB } from '../db/client';
 import { decryptSecret } from '../services/email';
 import { audit } from '../services/audit';
 import { zapiStatus } from '../services/whatsapp';
-import { assertEntryStage, promoteSiteLead } from '../services/siteEntry';
+import { assertEntryStage, promoteOpenLead, promoteSiteLead } from '../services/siteEntry';
 import { INTEGRATION_KINDS, INTEGRATION_SPECS, ingestLead, integrationRow, logEvent, rotateToken, saveIntegration, type IntegrationKind } from '../services/integrations';
 
 const ADMIN = { module: 'configuracoes' as const, min: 'total' as const };
@@ -76,7 +76,7 @@ export const integrationRoutes = [
     params: KindParams,
     body: z.object({ enabled: z.boolean(), config: z.record(z.string(), z.string().max(500).nullable()).default({}), secrets: z.record(z.string(), z.string().max(2000)).default({}) }),
     handler: async ({ app, auth, params, body, req }) => {
-      if (params.kind === 'site') await assertEntryStage(app.db, auth.tenantId, { entryStage: body.config.entryStage?.trim() || null, defaultOwnerId: body.config.defaultOwnerId?.trim() || null });
+      if (params.kind === 'site' || params.kind === 'meta') await assertEntryStage(app.db, auth.tenantId, { entryStage: body.config.entryStage?.trim() || null, defaultOwnerId: body.config.defaultOwnerId?.trim() || null });
       await saveIntegration(app.db, auth.tenantId, params.kind, auth.userId, body);
       await audit(app.db, req, { action: 'integration.update', entityType: 'integration', entityId: params.kind, metadata: { enabled: body.enabled, secretsChanged: Object.keys(body.secrets) } });
       return { ok: true };
@@ -171,7 +171,9 @@ export const integrationRoutes = [
       const known = new Set(Object.values(F).flat());
       const extra = Object.fromEntries(Object.entries(flat).filter(([k, v]) => !known.has(k) && (typeof v === 'string' || typeof v === 'number') && String(v).trim() && !k.startsWith('_')).slice(0, 15));
       const out = await ingestLead(app.db, r, { name: pick(F.name), phone: pick(F.phone), email: pick(F.email), message: pick(F.message), interest: pick(F.interest), company: pick(F.company), document: pick(F.document), city: pick(F.city), extra });
-      const opportunityId = out.status === 'lead_criado' ? await promoteSiteLead(app.db, app.config, req, r, out) : null;
+      // lead novo ou lead já aberto do mesmo contato: com etapa configurada, os dois vão para o funil
+      const opportunityId = out.status === 'lead_criado' ? await promoteSiteLead(app.db, app.config, req, r, out)
+        : out.status === 'duplicado' ? await promoteOpenLead(app.db, app.config, req, r, out.leadId, (pick(F.message) as string | undefined) ?? null) : null;
       return reply.code(out.status === 'ignorado' ? 422 : 201).send({ ok: out.status !== 'ignorado', status: opportunityId ? 'oportunidade_criada' : out.status });
     },
   }),
@@ -210,7 +212,7 @@ export const integrationRoutes = [
     params: HookParams,
     body: z.record(z.string(), z.unknown()),
     rateLimit: () => ({ max: 300, timeWindow: '1 minute' }),
-    handler: async ({ app, params, body }) => {
+    handler: async ({ app, params, body, req }) => {
       const r = await byToken(app, 'meta', params.token);
       if (!r.enabled) return { ok: true };
       const token = secretOf(r, 'pageAccessToken');
@@ -228,8 +230,10 @@ export const integrationRoutes = [
           if (!res.ok || !j.field_data) { await logEvent(app.db, r.tenantId, 'meta', 'erro', `Lead ${id}: ${j.error?.message ?? `HTTP ${res.status}`}`); continue; }
           const f = Object.fromEntries(j.field_data.map((x) => [x.name, x.values?.[0] ?? '']));
           const name = f.full_name ?? [f.first_name, f.last_name].filter(Boolean).join(' ');
-          const extra = Object.fromEntries(Object.entries(f).filter(([k]) => !['full_name', 'first_name', 'last_name', 'phone_number', 'email'].includes(k)));
-          await ingestLead(app.db, r, { name, phone: f.phone_number, email: f.email, message: `Formulário ${ch.value?.form_id ?? ''}`.trim(), extra });
+          const used = ['full_name', 'first_name', 'last_name', 'phone_number', 'email', 'company_name', 'city', 'cnpj'];
+          const extra = Object.fromEntries(Object.entries(f).filter(([k]) => !used.includes(k)));
+          const out = await ingestLead(app.db, r, { name, phone: f.phone_number, email: f.email, company: f.company_name, city: f.city, document: f.cnpj, message: `Formulário de anúncio ${ch.value?.form_id ?? ''}`.trim(), extra });
+          if (out.status === 'lead_criado') await promoteSiteLead(app.db, app.config, req, r, out);
         } catch (err) {
           await logEvent(app.db, r.tenantId, 'meta', 'erro', `Lead ${id}: ${(err as Error).message}`);
         }

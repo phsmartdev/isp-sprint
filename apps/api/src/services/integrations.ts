@@ -125,8 +125,9 @@ export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; descript
       { key: 'pageId', label: 'ID da página' },
       { key: 'pageAccessToken', label: 'Token de acesso da página', secret: true, hint: 'Necessário para ler os dados de cada lead' },
       { key: 'verifyToken', label: 'Código de verificação do webhook', secret: true },
-      { key: 'defaultOwnerId', label: 'Responsável pelos leads', type: 'user' },
+      { key: 'defaultOwnerId', label: 'Responsável pelos contatos', type: 'user' },
       { key: 'sourceName', label: 'Canal de entrada', hint: 'Padrão: Instagram/Facebook' },
+      { key: 'entryStage', label: 'Onde o contato entra', type: 'stage', hint: 'Lead (fila) ou uma etapa do funil' },
     ],
   },
   site: {

@@ -1,7 +1,7 @@
 === BKT RevOps Forms ===
 Requires at least: 5.8
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.3.0
 
 Envia os formulários de contato do site para o CRM BKT RevOps.
 
@@ -22,12 +22,13 @@ Escolha para onde cada um vai no CRM: Nome, Empresa (nome da conta), CNPJ/CPF, E
 Mensagem, Interesse, Assunto, Anotações ou Não enviar. "Automático" reconhece pelo rótulo e mostra o resultado.
 
 == Formulários aceitos ==
-Contact Form 7, Elementor Pro (Formulário), WPForms e Gravity Forms. Não é preciso mudar os formulários:
+Formulários próprios do tema (ex.: Fale conosco do tema BKT), Contact Form 7, Elementor Pro (Formulário), WPForms e Gravity Forms. Não é preciso mudar os formulários:
 o plugin reconhece os campos pelo nome ou rótulo (Nome, E-mail, Telefone/WhatsApp, Empresa, CNPJ, Cidade,
 Mensagem, Serviço de interesse). Os demais campos, a página do formulário e as UTMs da visita vão junto,
 nas anotações do contato.
 
 == Segurança ==
 O endereço do RevOps é secreto e fica só no servidor do site (nunca aparece na página).
-Campos de senha ou cartão nunca são enviados. Se o RevOps estiver fora do ar, o envio é guardado e
+Campos de senha ou cartão e caixinhas de consentimento nunca são enviados. Envio com a armadilha anti-robô
+preenchida (campo "não preencha") é descartado. Se o RevOps estiver fora do ar, o envio é guardado e
 o site tenta de novo a cada hora (até 24 vezes). O registro dos últimos envios fica na tela do plugin.

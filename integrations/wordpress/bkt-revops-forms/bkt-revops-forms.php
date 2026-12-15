@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: BKT RevOps Forms
- * Description: Envia os formulários de contato do site (Contact Form 7, Elementor Pro, WPForms e Gravity Forms) para o CRM BKT RevOps. O contato entra como lead ou já como oportunidade na etapa configurada no RevOps.
- * Version: 1.2.0
+ * Description: Envia os formulários de contato do site (formulários do tema, Contact Form 7, Elementor Pro, WPForms e Gravity Forms) para o CRM BKT RevOps. O contato entra como lead ou já como oportunidade na etapa configurada no RevOps.
+ * Version: 1.3.0
  * Author: BKT Soluções e Tecnologia
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -20,7 +20,7 @@ final class BKT_RevOps_Forms {
 	const SEEN = 'bkt_revops_forms_seen';
 	/** Campos do CRM que o RevOps entende (o que vier diferente vai para as anotações do contato). */
 	const TARGETS = ['nome' => 'Nome de quem preencheu', 'empresa' => 'Empresa (nome da conta)', 'cnpj' => 'CNPJ / CPF', 'email' => 'E-mail', 'telefone' => 'Telefone / WhatsApp', 'cidade' => 'Cidade', 'mensagem' => 'Mensagem', 'interesse' => 'Interesse (serviço)', 'assunto' => 'Assunto', 'notas' => 'Anotações (como está)', 'ignorar' => 'Não enviar'];
-	const SOURCES = ['cf7' => 'Contact Form 7', 'elementor' => 'Elementor', 'wpforms' => 'WPForms', 'gravity' => 'Gravity Forms'];
+	const SOURCES = ['tema' => 'Formulário do tema', 'cf7' => 'Contact Form 7', 'elementor' => 'Elementor', 'wpforms' => 'WPForms', 'gravity' => 'Gravity Forms'];
 
 	public static function init() {
 		add_action('init', [__CLASS__, 'remember_utm']);
@@ -28,6 +28,8 @@ final class BKT_RevOps_Forms {
 		add_action('admin_init', [__CLASS__, 'register']);
 		add_action('admin_post_bkt_revops_test', [__CLASS__, 'send_test']);
 		add_action(self::CRON, [__CLASS__, 'retry']);
+		// formulários próprios do tema (sem plugin de formulário): lê o envio do visitante e manda ao final da página
+		add_action('init', [__CLASS__, 'capture_theme_post'], 1);
 		// Contact Form 7
 		add_action('wpcf7_before_send_mail', function ($form, &$abort = null, $submission = null) {
 			$sub = $submission ?: (class_exists('WPCF7_Submission') ? WPCF7_Submission::get_instance() : null);
@@ -68,6 +70,56 @@ final class BKT_RevOps_Forms {
 		}, 20, 2);
 	}
 
+	/* ---------------------------------------------------------------- formulário do tema */
+
+	/**
+	 * Envio de formulário que não é de plugin conhecido (ex.: "Fale conosco" do tema da BKT): POST do visitante
+	 * na própria página, em admin-ajax.php, admin-post.php ou numa rota REST do tema, com e-mail ou telefone.
+	 * Só vai ao CRM se o formulário for marcado na lista (aparece lá depois do primeiro envio).
+	 */
+	public static function capture_theme_post() {
+		if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || (defined('DOING_CRON') && DOING_CRON) || (defined('WP_CLI') && WP_CLI)) return;
+		$uri = (string) ($_SERVER['REQUEST_URI'] ?? '');
+		if (preg_match('#wp-login\.php|xmlrpc\.php|wp-cron\.php#', $uri)) return;
+		$ajax = function_exists('wp_doing_ajax') && wp_doing_ajax();
+		$adminPost = strpos($uri, 'admin-post.php') !== false;
+		$rest = strpos($uri, '/wp-json/') !== false || isset($_GET['rest_route']);
+		if (is_admin() && !$ajax && !$adminPost) return;
+		if (function_exists('current_user_can') && current_user_can('edit_posts')) return; // envios da equipe no painel
+		$data = wp_unslash($_POST);
+		if (!$data && $rest) {
+			$json = json_decode((string) file_get_contents('php://input'), true);
+			if (is_array($json)) $data = $json;
+		}
+		if (!is_array($data) || !$data) return;
+		// plugins que já têm captura própria (evita mandar duas vezes)
+		$action = (string) ($data['action'] ?? '');
+		if (isset($data['_wpcf7']) || isset($data['gform_submit']) || isset($data['wpforms']) || in_array($action, ['elementor_pro_forms_send_form', 'wpforms_submit'], true) || strpos($uri, 'contact-form-7') !== false || strpos($action, 'heartbeat') !== false) return;
+		// achata um nível (ex.: fields[nome]) e exige e-mail ou telefone de verdade
+		$flat = [];
+		foreach ($data as $k => $v) {
+			if (is_array($v)) { foreach ($v as $k2 => $v2) if (is_scalar($v2)) $flat[is_int($k2) ? $k : $k2] = (string) $v2; }
+			elseif (is_scalar($v)) $flat[$k] = (string) $v;
+		}
+		$hasContact = false;
+		foreach ($flat as $k => $v) {
+			if (is_email(trim($v)) || (preg_match('/fone|tel|whats|celular|phone/i', $k) && strlen(preg_replace('/\D/', '', $v)) >= 8)) $hasContact = true;
+			// armadilha anti-robô (campo escondido "não preencha") preenchida: é spam
+			if (preg_match('/honeypot|hp_|_hp|nao[-_ ]?preench|dont[-_ ]?fill|^website$|^url$|^fax$/i', (string) $k) && trim($v) !== '') return;
+		}
+		if (!$hasContact) return;
+		$id = $action !== '' ? 'ajax-' . $action : ($rest ? 'rest-' . trim(preg_replace('#^.*?/wp-json/#', '', strtok($uri, '?')), '/') : 'pagina-' . trim(strtok($uri, '?'), '/'));
+		$id = substr(trim(preg_replace('/[^A-Za-z0-9_-]+/', '-', $id), '-'), 0, 64) ?: 'pagina';
+		$title = $action !== '' ? 'Formulário do tema (' . $action . ')' : 'Formulário do tema (' . (trim(strtok($uri, '?'), '/') ?: 'início') . ')';
+		$skip = ['action', 'nonce', '_wpnonce', '_wp_http_referer', 'security', 'g-recaptcha-response', 'cf-turnstile-response', 'redirect', 'redirect_to'];
+		foreach ($skip as $k) unset($flat[$k]);
+		// manda depois de responder ao visitante (não atrasa o "Mensagem enviada!")
+		add_action('shutdown', function () use ($id, $title, $flat) {
+			if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
+			self::dispatch('tema', $id, $title, $flat);
+		});
+	}
+
 	/* ---------------------------------------------------------------- configuração */
 
 	public static function opts() {
@@ -91,7 +143,7 @@ final class BKT_RevOps_Forms {
 			return [
 				'url' => esc_url_raw($url),
 				'mode' => ($in['mode'] ?? '') === 'todos' ? 'todos' : 'marcados',
-				'selected' => array_values(array_filter(array_map('sanitize_text_field', (array) ($in['selected'] ?? [])), function ($k) { return (bool) preg_match('/^(cf7|elementor|wpforms|gravity):[A-Za-z0-9_-]{1,64}$/', $k); })),
+				'selected' => array_values(array_filter(array_map('sanitize_text_field', (array) ($in['selected'] ?? [])), function ($k) { return (bool) preg_match('/^(tema|cf7|elementor|wpforms|gravity):[A-Za-z0-9_-]{1,64}$/', $k); })),
 				'map' => self::clean_map($in['map'] ?? []),
 				'enabled' => empty($in['enabled']) ? '0' : '1',
 			];
@@ -167,7 +219,7 @@ final class BKT_RevOps_Forms {
 	private static function clean_map($in) {
 		$out = [];
 		foreach ((array) $in as $form => $fields) {
-			if (!preg_match('/^(cf7|elementor|wpforms|gravity):[A-Za-z0-9_-]{1,64}$/', (string) $form)) continue;
+			if (!preg_match('/^(tema|cf7|elementor|wpforms|gravity):[A-Za-z0-9_-]{1,64}$/', (string) $form)) continue;
 			foreach ((array) $fields as $h => $to) {
 				if (preg_match('/^[a-f0-9]{32}$/', (string) $h) && isset(self::TARGETS[$to])) $out[$form][$h] = $to;
 			}
@@ -248,7 +300,8 @@ final class BKT_RevOps_Forms {
 
 	public static function send_test() {
 		if (!current_user_can('manage_options') || !check_admin_referer('bkt_revops_test')) wp_die('Sem permissão.');
-		$ok = self::post(['nome' => 'Contato de teste do site', 'email' => 'teste.site@exemplo.com', 'telefone' => '(79) 00000-0000', 'empresa' => 'Teste do site', 'mensagem' => 'Teste da integração BKT RevOps Forms. Pode descartar.', 'formulario' => 'Teste (plugin)', 'pagina' => home_url('/')], 'Teste');
+		$n = wp_date('dmHis');
+		$ok = self::post(['nome' => 'Contato de teste do site ' . $n, 'email' => 'teste.site+' . $n . '@exemplo.com', 'telefone' => '(79) 9' . substr($n, -8), 'empresa' => 'Teste do site ' . $n, 'mensagem' => 'Teste da integração BKT RevOps Forms. Pode descartar.', 'formulario' => 'Teste (plugin)', 'pagina' => home_url('/')], 'Teste');
 		wp_safe_redirect(add_query_arg('bkt_test', $ok ? 'ok' : 'erro', admin_url('options-general.php?page=bkt-revops-forms')));
 		exit;
 	}
@@ -270,7 +323,7 @@ final class BKT_RevOps_Forms {
 		$k = sanitize_title(remove_accents((string) $label));
 		$map = [
 			'cnpj' => 'cnpj', 'cpf' => 'cnpj', 'assunto' => 'assunto', 'subject' => 'assunto',
-			'empresa' => 'empresa', 'razao' => 'empresa', 'company' => 'empresa', 'organizacao' => 'empresa', 'orgao' => 'empresa',
+			'empresa' => 'empresa', 'institui' => 'empresa', 'razao' => 'empresa', 'company' => 'empresa', 'organizacao' => 'empresa', 'orgao' => 'empresa',
 			'mail' => 'email',
 			'whats' => 'telefone', 'celular' => 'telefone', 'fone' => 'telefone', 'phone' => 'telefone', 'tel' => 'telefone',
 			'cidade' => 'cidade', 'municipio' => 'cidade', 'city' => 'cidade',
@@ -298,6 +351,7 @@ final class BKT_RevOps_Forms {
 			if (is_array($value)) $value = implode(', ', array_filter(array_map('strval', $value)));
 			$value = trim(wp_strip_all_tags((string) $value));
 			if ($value === '' || preg_match('/(senha|password|cartao|card)/i', (string) $field)) continue;
+			if (preg_match('/(consent|aceit|lgpd|privacidade|concord|termos)/i', remove_accents((string) $field))) continue; // caixinha de consentimento
 			$to = self::target($key, $field, $map);
 			if ($to === 'ignorar') continue;
 			// anotações: o campo vai com o próprio rótulo, para quem ler no CRM entender
