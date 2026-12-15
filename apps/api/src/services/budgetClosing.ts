@@ -10,7 +10,7 @@ import { payableSituation, type PaymentInput, isApproverSectorRole } from '@isp/
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { unprocessable } from '../http/errors';
-import { costCenterRole } from './budget';
+import { costCenterRole, effectiveCostCenter, effectiveCostCenters } from './budget';
 
 const nextMonth = (m: string) => { const i = Number(m.slice(0, 4)) * 12 + Number(m.slice(5)); return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`; };
 const lastDay = (m: string) => { const [y, mo] = m.split('-').map(Number) as [number, number]; return `${m}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0')}`; };
@@ -82,7 +82,7 @@ export type ClosingSnapshot = Awaited<ReturnType<typeof closingSnapshot>>;
 export type Recipient = { userId: string; name: string; email: string; role: 'responsavel' | 'gestor' | 'diretoria' | 'financeiro'; costCenterIds: string[] };
 /** Quem recebe o relatório e com qual escopo: Diretoria e Financeiro veem todos; gestor, os centros sob sua gestão; responsável, os seus. */
 export async function reportRecipients(db: DbOrTx, tenantId: string): Promise<Recipient[]> {
-  const ccs = await db.select().from(s.costCenters).where(and(eq(s.costCenters.tenantId, tenantId), eq(s.costCenters.active, true)));
+  const ccs = (await effectiveCostCenters(db, tenantId)).filter((c) => c.active);
   const users = await db.select({ id: s.users.id, name: s.users.name, email: s.users.email, sectors: s.users.sectors, sectorRole: s.users.sectorRole }).from(s.users).where(and(eq(s.users.tenantId, tenantId), eq(s.users.active, true)));
   const roles = await db.select({ userId: s.userRoles.userId, key: s.roles.key }).from(s.userRoles).innerJoin(s.roles, eq(s.roles.id, s.userRoles.roleId)).where(inArray(s.userRoles.userId, users.length ? users.map((u) => u.id) : ['00000000-0000-0000-0000-000000000000']));
   const all = ccs.map((c) => c.id);
@@ -138,7 +138,7 @@ export async function runBudgetPaymentAlerts(db: DbOrTx, tenantId: string, today
 
 /** Limite de alerta e de bloqueio do centro no ano (política ou limites do centro): avisa donos, gestor e diretoria responsável uma vez por nível. */
 export async function checkCostCenterLimit(db: DbOrTx, tenantId: string, ccId: string, year: number, actorId: string | null) {
-  const [cc] = await db.select().from(s.costCenters).where(eq(s.costCenters.id, ccId)).limit(1);
+  const cc = await effectiveCostCenter(db, tenantId, ccId);
   const [pol] = await db.select().from(s.budgetPolicies).where(eq(s.budgetPolicies.tenantId, tenantId)).limit(1);
   const alertPct = cc?.alertPct ?? pol?.alertPct ?? null, blockPct = cc?.blockPct ?? pol?.blockPct ?? null;
   if (!cc || (alertPct === null && blockPct === null)) return null;

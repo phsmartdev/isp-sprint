@@ -1,6 +1,6 @@
 /** Recursos e Orçamento: visibilidade por centro de custo, saldo disponível, consolidação do trimestre e histórico. */
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { accountPath, executionBand, executionPct, monthsOfQuarter, sortAccounts, type AccountNature, isApproverSectorRole } from '@isp/domain';
+import { accountPath, executionBand, executionPct, monthsOfQuarter, sortAccounts, withHierarchy, type AccountNature, isApproverSectorRole } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import type { AuthContext } from '../http/context';
@@ -115,17 +115,30 @@ export async function assertCostCenterPeople(db: DbOrTx, tenantId: string, owner
   for (const u of executorIds ?? []) if (!profiles(u).some((p) => EXECUTOR_PROFILES.includes(p))) throw unprocessable(`${nameOf(u)} não pode ser Responsável pela execução: precisa ter perfil Supervisão ou Gerência.`, [{ path: 'executorIds', message: 'Só supervisão ou gestão' }]);
 }
 
+/**
+ * Centros com as pessoas que valem em cada um (hierarquia: gestores da área e liderança do setor descem).
+ * Só para decidir acesso: nunca grave estas listas de volta (o cadastro guarda só o que é do próprio centro).
+ */
+export async function effectiveCostCenters(db: DbOrTx, tenantId: string) {
+  return withHierarchy(await db.select().from(s.costCenters).where(eq(s.costCenters.tenantId, tenantId)).orderBy(s.costCenters.code));
+}
+export async function effectiveCostCenter(db: DbOrTx, tenantId: string, id: string) {
+  return (await effectiveCostCenters(db, tenantId)).find((c) => c.id === id) ?? null;
+}
+
 export async function costCentersOf(db: DbOrTx, auth: AuthContext, includeInactive = false) {
   await ensureTeamCostCenters(db, auth.tenantId);
-  const all = await db.select().from(s.costCenters).where(eq(s.costCenters.tenantId, auth.tenantId)).orderBy(s.costCenters.code);
+  const all = await effectiveCostCenters(db, auth.tenantId);
   const list = includeInactive ? all : all.filter((c) => c.active);
   return list.filter((c) => seesCostCenter(auth, c));
 }
 /** Centro de custo que a pessoa pode operar (líder, indicado pelo líder ou Diretoria). */
 export async function loadCostCenter(db: DbOrTx, auth: AuthContext, id: string, need: CostCenterNeed = 'ver') {
-  const [c] = await db.select().from(s.costCenters).where(and(eq(s.costCenters.id, id), eq(s.costCenters.tenantId, auth.tenantId))).limit(1);
+  const c = await effectiveCostCenter(db, auth.tenantId, id);
   if (!c) throw notFound('Centro de custo não encontrado.');
   if (!allows(auth, c, 'ver')) throw forbidden('Você não é responsável por este centro de custo.');
+  // a área consolida os setores: planejamento e lançamentos são no setor
+  if (c.kind === 'area' && need !== 'ver') throw unprocessable('A área consolida os setores: planeje e lance no setor.');
   if (!allows(auth, c, need)) throw forbidden(need === 'planejar' ? 'Só o Dono do orçamento deste centro de custo planeja, pede ajustes e remaneja.' : 'Só o Dono do orçamento ou o Responsável pela execução deste centro de custo lançam aqui.');
   return c;
 }

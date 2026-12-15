@@ -5587,6 +5587,9 @@ export const costCenters = pgTable('cost_centers', {
   executorIds: uuid('executor_ids').array().notNull().default(sql`'{}'::uuid[]`),
   /** Centro de custo do time (cada time é um centro; nome e responsáveis acompanham o time). */
   teamId: uuid('team_id').references(() => teams.id),
+  /** Hierarquia (15/12/2026): área (consolida) › setor › centro do time. Gestores da área e liderança do setor descem. */
+  kind: text('kind').notNull().default('centro'),
+  parentId: uuid('parent_id').references((): AnyPgColumn => costCenters.id),
   /** gestor superior e diretoria responsável (visão consolidada e alçada) */
   managerId: uuid('manager_id').references(() => users.id),
   directorId: uuid('director_id').references(() => users.id),
@@ -5597,7 +5600,7 @@ export const costCenters = pgTable('cost_centers', {
   active: boolean('active').notNull().default(true),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
-}, (t) => ({ uq: uniqueIndex('cost_centers_uq').on(t.tenantId, t.code), teamUq: uniqueIndex('cost_centers_team_uq').on(t.teamId) }));
+}, (t) => ({ uq: uniqueIndex('cost_centers_uq').on(t.tenantId, t.code), teamUq: uniqueIndex('cost_centers_team_uq').on(t.teamId), parentIdx: index('cost_centers_parent_idx').on(t.parentId), kindCk: check('cost_centers_kind_ck', inList('kind', ['area', 'setor', 'centro'])) }));
 
 /** Planejamento trimestral de um centro de custo (validado pela Diretoria). */
 export const budgetPlans = pgTable('budget_plans', {

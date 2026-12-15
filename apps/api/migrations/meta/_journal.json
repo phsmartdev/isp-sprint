@@ -1583,6 +1583,13 @@
       "when": 1797271031018,
       "tag": "0225_conversao_itens_faturamento",
       "breakpoints": true
+    },
+    {
+      "idx": 226,
+      "version": "7",
+      "when": 1797338667457,
+      "tag": "0226_orcamento_hierarquia",
+      "breakpoints": true
     }
   ]
 }

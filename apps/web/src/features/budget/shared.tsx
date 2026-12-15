@@ -13,7 +13,7 @@ import { useAuth } from '../../auth/AuthProvider';
 import { PageHeader } from '../../components/layout/PageHeader';
 
 export type Account = { id: string; parentId: string | null; code: string; name: string; nature: 'despesa' | 'receita'; description: string | null; active: boolean; leaf: boolean; level: number; path: string };
-export type CostCenter = { id: string; code: string; name: string; leaderId: string | null; leaderName: string | null; ownerIds?: string[]; executorIds?: string[]; ownerNames?: string[]; executorNames?: string[]; myRole?: 'dono' | 'execucao' | null; memberIds: string[]; memberNames: string[]; active: boolean };
+export type CostCenter = { id: string; code: string; name: string; kind?: 'area' | 'setor' | 'centro'; parentId?: string | null; inheritedOwnerNames?: string[]; directorId?: string | null; teamId?: string | null; leaderId: string | null; leaderName: string | null; ownerIds?: string[]; executorIds?: string[]; ownerNames?: string[]; executorNames?: string[]; myRole?: 'dono' | 'execucao' | null; memberIds: string[]; memberNames: string[]; active: boolean };
 export type Supplier = { id: string; name: string; document: string | null; category: string | null; email: string | null; phone: string | null; notes: string | null; advantages?: string | null; active: boolean };
 export type Structure = { admin: boolean; accounts: Account[]; costCenters: CostCenter[]; /** cadastro de todos os centros (nível Total) */ allCostCenters?: (CostCenter & { visible: boolean })[] | null; suppliers: Supplier[]; users: { id: string; name: string; profiles?: string[] }[] };
 export type Totals = { approved: number; pending: number; draft: number; adjusted: number; adjustPending: number; realized: number; planned: number; available: number; pct: number | null; over: boolean; band: ExecutionBand | null };
@@ -58,11 +58,32 @@ export function QuarterPicker({ year, quarter, onChange }: { year: number; quart
   );
 }
 
+/** Rótulo com o caminho: "Comercial › Marketing" (área) ou "MKT · Marketing" (centro solto). */
+export function ccLabel(c: CostCenter, all: CostCenter[]) {
+  const parent = c.parentId ? all.find((x) => x.id === c.parentId) : null;
+  if (c.kind === 'area') return `Área ${c.name}`;
+  return parent ? `${parent.name} › ${c.name}` : `${c.code} · ${c.name}`;
+}
+const KIND_RANK = { area: 0, setor: 1, centro: 2 } as const;
+/** Ordem de árvore: área, setores dela, times de cada setor; depois os centros soltos. */
+export function ccTree<T extends CostCenter>(list: T[]): { c: T; depth: number }[] {
+  const out: { c: T; depth: number }[] = [];
+  const ids = new Set(list.map((c) => c.id));
+  const walk = (pid: string | null, depth: number) => {
+    for (const c of list.filter((x) => (pid ? x.parentId === pid : !x.parentId || !ids.has(x.parentId))).sort((a, b) => KIND_RANK[a.kind ?? 'centro'] - KIND_RANK[b.kind ?? 'centro'] || a.name.localeCompare(b.name, 'pt-BR'))) {
+      if (out.some((o) => o.c.id === c.id) || depth > 4) continue;
+      out.push({ c, depth });
+      walk(c.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
 export function CcSelect({ value, onChange, list, all = true, label = 'Centro de custo', className }: { value: string; onChange: (v: string) => void; list: CostCenter[]; all?: boolean; label?: string; className?: string }) {
   return (
     <Select aria-label={label} className={clsx('h-11 w-auto', className)} value={value} onChange={(e) => onChange(e.target.value)}>
       {all && <option value="">Todos os centros de custo</option>}
-      {list.filter((c) => c.active).map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+      {ccTree(list.filter((c) => c.active)).map(({ c, depth }) => <option key={c.id} value={c.id}>{'\u00A0\u00A0'.repeat(depth)}{ccLabel(c, list)}</option>)}
     </Select>
   );
 }
@@ -118,7 +139,7 @@ export function Stat({ label, value, sub, tone }: { label: string; value: ReactN
  */
 export function launchCenters(st: Structure | undefined, keep?: string | null) {
   if (!st) return [];
-  return st.costCenters.filter((c) => c.id === keep || (c.active && (st.admin || !!c.myRole)));
+  return st.costCenters.filter((c) => c.id === keep || (c.active && c.kind !== 'area' && (st.admin || !!c.myRole)));
 }
 
 /**
@@ -129,7 +150,7 @@ export function NoLaunchCenter({ st, what }: { st: Structure; what: string }) {
   const { me } = useAuth();
   const qc = useQueryClient();
   const toast = useToast();
-  const all = (st.allCostCenters ?? []).filter((c) => c.active);
+  const all = (st.allCostCenters ?? []).filter((c) => c.active && c.kind !== 'area');
   const [ccId, setCcId] = useState(all[0]?.id ?? '');
   const myId = me?.user.id ?? '';
   const canOwn = (me?.profiles ?? []).some((p) => ['gerencia', 'diretoria', 'administrador'].includes(p));
@@ -164,7 +185,7 @@ export function NoLaunchCenter({ st, what }: { st: Structure; what: string }) {
           <p className="mb-2 text-text">Você tem nível Total em Recursos e Orçamento: entre em um centro e já pode lançar.</p>
           <div className="flex flex-wrap items-end gap-2">
             <Select aria-label="Centro de custo para entrar" className="h-11 w-auto min-w-[220px]" value={ccId} onChange={(e) => setCcId(e.target.value)}>
-              {all.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+              {all.map((c) => <option key={c.id} value={c.id}>{ccLabel(c, st.allCostCenters ?? [])}</option>)}
             </Select>
             <Button variant="primary" loading={join.isPending} disabled={!ccId || !myId} onClick={() => join.mutate()}>{canOwn ? 'Entrar como Dono do orçamento' : 'Entrar como Responsável pela execução'}</Button>
           </div>

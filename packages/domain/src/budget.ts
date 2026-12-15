@@ -69,6 +69,56 @@ export const DEFAULT_COST_CENTERS = [
   { code: 'MKT', name: 'Marketing' }, { code: 'COM', name: 'Comercial' }, { code: 'CS', name: 'Sucesso do Cliente' }, { code: 'YEP', name: 'YepNet' }, { code: 'PRD', name: 'Produto' },
 ];
 
+// ------------------------------------------------------------------ hierarquia (15/12/2026)
+/**
+ * Orçamento hierárquico: Área (ex.: Comercial — Diretoria e Gestores) → Setores (Comercial, Marketing, Sucesso do
+ * Cliente, Produto, Yepnet — Diretoria, Gestores e Liderança Responsável) → centros dos times, quando o administrador
+ * vincula. A área consolida; planejamento e lançamentos acontecem no setor (ou no time).
+ */
+export const COST_CENTER_KINDS = ['area', 'setor', 'centro'] as const;
+export type CostCenterKind = (typeof COST_CENTER_KINDS)[number];
+export const COST_CENTER_KIND_LABELS: Record<CostCenterKind, string> = { area: 'Área', setor: 'Setor', centro: 'Centro de custo' };
+export const DEFAULT_BUDGET_AREA = { code: 'A-COM', name: 'Comercial' };
+/** setores da área Comercial, na ordem da política (os códigos são os mesmos da estrutura sugerida anterior) */
+export const DEFAULT_BUDGET_SECTORS = [
+  { code: 'COM', name: 'Comercial' }, { code: 'MKT', name: 'Marketing' }, { code: 'CS', name: 'Sucesso do Cliente' }, { code: 'PRD', name: 'Produto' }, { code: 'YEP', name: 'Yepnet' },
+];
+
+/** Pai permitido: área no topo; setor dentro de área; centro (time) solto ou dentro de setor. */
+export function hierarchyError(kind: CostCenterKind, parentKind: CostCenterKind | null): string | null {
+  if (kind === 'area') return parentKind ? 'A área fica no topo: não tem área acima dela.' : null;
+  if (kind === 'setor') return parentKind === 'area' ? null : 'Todo setor fica dentro de uma área.';
+  return !parentKind || parentKind === 'setor' ? null : 'O centro de um time fica dentro de um setor (ou solto).';
+}
+
+type HierarchyNode = { id: string; kind: string; parentId: string | null; ownerIds: string[]; executorIds: string[]; leaderId: string | null; managerId: string | null; directorId: string | null };
+/**
+ * Pessoas que valem em cada centro, herdando de cima: os Gestores da área são Donos do orçamento de todos os setores
+ * (e dos times dentro deles); a Liderança Responsável do setor (líder + lideranças) planeja e lança no setor e nos
+ * times dele. Diretoria responsável e gestor superior também descem. Centros soltos (sem área) não mudam.
+ */
+export function withHierarchy<T extends HierarchyNode>(all: T[]): T[] {
+  const byId = new Map(all.map((c) => [c.id, c]));
+  const chainOf = (c: T) => { const out: T[] = []; let p = c.parentId ? byId.get(c.parentId) : undefined; while (p && out.length < 5 && !out.includes(p)) { out.push(p); p = p.parentId ? byId.get(p.parentId) : undefined; } return out; };
+  const sectorLeads = (c: T) => [...(c.leaderId ? [c.leaderId] : []), ...c.executorIds];
+  return all.map((c) => {
+    const chain = chainOf(c);
+    if (!chain.length && c.kind !== 'setor') return c;
+    const owners = new Set(c.ownerIds);
+    for (const a of chain) a.ownerIds.forEach((o) => owners.add(o));
+    if (c.kind === 'setor') sectorLeads(c).forEach((o) => owners.add(o));
+    for (const a of chain) if (a.kind === 'setor') sectorLeads(a).forEach((o) => owners.add(o));
+    return { ...c, ownerIds: [...owners], managerId: c.managerId ?? chain.find((a) => a.managerId)?.managerId ?? null, directorId: c.directorId ?? chain.find((a) => a.directorId)?.directorId ?? null };
+  });
+}
+/** Centros abaixo (setores da área e times dos setores). */
+export function descendantsOf(id: string, all: { id: string; parentId: string | null }[]): string[] {
+  const out: string[] = [];
+  const walk = (pid: string, depth: number) => { if (depth > 5) return; for (const c of all) if (c.parentId === pid && !out.includes(c.id)) { out.push(c.id); walk(c.id, depth + 1); } };
+  walk(id, 0);
+  return out;
+}
+
 // ------------------------------------------------------------------ período
 export const quarterOfMonth = (month: string) => Math.ceil(Number(month.slice(5, 7)) / 3);
 export const monthsOfQuarter = (year: number, q: number) => [0, 1, 2].map((i) => `${year}-${String((q - 1) * 3 + i + 1).padStart(2, '0')}`);

@@ -27,7 +27,7 @@ describe('estrutura: plano de contas e centros de custo', () => {
   it('Diretoria cria a estrutura sugerida e contas novas; código segue a hierarquia; vendedor sem acesso', async () => {
     expect((await lucas.get('/budget/structure')).statusCode).toBe(403);
     expect((await ana.post('/budget/setup')).statusCode).toBe(403);
-    expect(ok(await carlos.post('/budget/setup')).json()).toMatchObject({ costCenters: 5 });
+    expect(ok(await carlos.post('/budget/setup')).json()).toMatchObject({ costCenters: 6 }); // área Comercial + 5 setores
     expect(ok(await carlos.post('/budget/setup')).json()).toMatchObject({ accounts: 0, costCenters: 0 }); // idempotente
     await joinCostCenters(ctx, carlos);
     const st = ok(await carlos.get('/budget/structure')).json();

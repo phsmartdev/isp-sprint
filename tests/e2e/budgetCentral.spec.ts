@@ -15,12 +15,12 @@ test('central do orçamento: planejar, enviar e ver no painel sem sair da tela',
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page, 'carlos@yepnet.test');
-  await page.goto('/orcamento');
+  await page.goto('/orcamento?t=central');
   const setup = page.getByRole('button', { name: 'Criar estrutura sugerida' });
   await expect(setup.or(page.getByRole('region', { name: 'Indicadores do orçamento' }))).toBeVisible();
   if (await setup.isVisible()) await setup.click();
   await joinCostCenters(page);
-  await page.reload();
+  await page.goto('/orcamento?t=central');
   await expect(page.getByRole('region', { name: 'Indicadores do orçamento' })).toBeVisible();
   await page.getByRole('button', { name: 'Novo lançamento' }).click();
   const dlg = page.getByRole('dialog', { name: 'Novo lançamento' });

@@ -14,7 +14,7 @@ import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { sendEmail } from '../services/email';
 import { publicLink } from '../services/alerts';
-import { decidesStages, isBudgetAdmin, logBudget } from '../services/budget';
+import { decidesStages, effectiveCostCenters, isBudgetAdmin, logBudget } from '../services/budget';
 import { closingSnapshot, notifyBudget, reportRecipients, type ClosingSnapshot, type ClosingTotals } from '../services/budgetClosing';
 import { budgetReportSubject, budgetReportText, renderBudgetReport } from '../services/budgetReport';
 import { visibleCostCenters } from './budgetCentral';
@@ -134,7 +134,7 @@ export const budgetClosingRoutes = [
           await notifyBudget(tx, auth.tenantId, dirs.map((d) => d.id), { event: 'fechamento_validacao', title: `Fechamento de ${params.month} aguardando a sua validação`, link: '/orcamento?t=fechamento', key: `fech:${c.id}:validar:${c.rowVersion}`, actorId: auth.userId });
         }
         if (body.to === 'fechado') {
-          const ccs = await tx.select().from(s.costCenters).where(and(eq(s.costCenters.tenantId, auth.tenantId), eq(s.costCenters.active, true)));
+          const ccs = (await effectiveCostCenters(tx, auth.tenantId)).filter((x) => x.active);
           const people = ccs.flatMap((x) => [...x.ownerIds, ...x.executorIds, x.leaderId, x.managerId, x.directorId]);
           await notifyBudget(tx, auth.tenantId, people, { event: 'fechamento_disponivel', title: `Fechamento orçamentário de ${params.month} disponível`, link: '/orcamento?t=fechamento', key: `fech:${c.id}:fechado:${c.rowVersion}`, actorId: auth.userId });
         }

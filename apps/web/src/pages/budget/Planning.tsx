@@ -1,4 +1,6 @@
 /** Planejamento orçamentário: trimestre por centro de custo, itens, aprovação da Diretoria, gastos, Budget Guardião, revisão mensal e estrutura. */
+import { HierarchyAdmin } from '../../features/budget/HierarchyAdmin';
+import { AnnualPlanner } from '../../features/budget/AnnualPlanner';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
@@ -14,7 +16,7 @@ import { BudgetLaunches } from './Launches';
 import { BudgetCentral } from './Central';
 import { ClosingPanel } from '../../features/budget/ClosingPanel';
 import { RevisionsPanel } from '../../features/budget/RevisionsPanel';
-import { AccountSelect, BandChip, BudgetShell, ExecBar, QuarterPicker, Stat, errMsg, neg, useStructure, type Account, type CostCenter, type Structure, type Totals } from '../../features/budget/shared';
+import { AccountSelect, BandChip, BudgetShell, ExecBar, QuarterPicker, Stat, ccLabel, ccTree, errMsg, neg, useStructure, type Account, type CostCenter, type Structure, type Totals } from '../../features/budget/shared';
 
 type Line = { id: string; accountId: string; what: string; how: string | null; month: string; amountCents: number; itemType: string; status: LineStatus; approvalStage?: 'gerencia' | 'diretoria' | null; decisionNote: string | null; supplierId: string | null; resourceId: string | null };
 type Adjustment = { id: string; accountId: string; month: string; deltaCents: number; justification: string; pct: number | null; status: 'registrado' | 'pendente' | 'aprovado' | 'recusado'; kind?: 'guardiao' | 'remanejamento'; transferId?: string | null; decisionNote: string | null; createdAt: string };
@@ -24,7 +26,7 @@ type Plan = { canExecute?: boolean; myRole?: 'dono' | 'execucao' | null; costCen
 type BudgetCan = { role: 'diretoria' | 'gerencia' | 'lideranca'; decideStages: ('gerencia' | 'diretoria')[]; guardian: boolean; decideGuardian: boolean; transfer: boolean };
 const stageOf = (l: Line) => l.approvalStage ?? 'diretoria';
 const STAGE_LABEL = { gerencia: 'Gerência', diretoria: 'Diretoria' } as const;
-type QuarterData = { label: string; months: string[]; items: (Totals & { costCenter: { id: string; code: string; name: string }; planStatus: PlanStatus; pendingAdjustments: number })[]; total: Totals; admin: boolean };
+type QuarterData = { label: string; months: string[]; items: (Totals & { costCenter: { id: string; code: string; name: string; kind?: 'area' | 'setor' | 'centro'; parentId?: string | null }; planStatus: PlanStatus; pendingAdjustments: number })[]; total: Totals; admin: boolean };
 
 const now = new Date();
 const curQ = Math.ceil((now.getMonth() + 1) / 3);
@@ -35,13 +37,13 @@ const LINE_TONE: Record<LineStatus, string> = { rascunho: 'bg-surface-2 text-mut
 const Tag = ({ className, children }: { className: string; children: React.ReactNode }) => <span className={clsx('inline-flex whitespace-nowrap px-2 py-0.5 text-xs font-semibold', className)}>{children}</span>;
 
 export function BudgetPlanningPage() {
-  const [f, setF] = useUrlState({ y: String(now.getFullYear()), q: String(curQ), cc: '', t: 'central' });
+  const [f, setF] = useUrlState({ y: String(now.getFullYear()), q: String(curQ), cc: '', t: 'ano' });
   const st = useStructure();
   const year = Number(f.y), quarter = Number(f.q);
   const qc = useQueryClient();
   const toast = useToast();
   const setup = useMutation({ mutationFn: () => api('/budget/setup', { method: 'POST' }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['budget'] }); toast({ tone: 'success', message: 'Estrutura criada' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
-  const tabs = [{ key: 'central', label: 'Central do orçamento' }, { key: 'revisoes', label: 'Revisões e projeção' }, { key: 'fechamento', label: 'Fechamento mensal' }, { key: 'lancamentos', label: 'Lançamentos do trimestre' }, { key: 'visao', label: 'Visão por centro' }, { key: 'centro', label: 'Centro de custo' }, ...(st.data?.admin ? [{ key: 'estrutura', label: 'Plano de contas e centros' }] : []), { key: 'historico', label: 'Histórico' }];
+  const tabs = [{ key: 'ano', label: 'Planejar o ano' }, { key: 'central', label: 'Central do orçamento' }, { key: 'revisoes', label: 'Revisões e projeção' }, { key: 'fechamento', label: 'Fechamento mensal' }, { key: 'lancamentos', label: 'Lançamentos do trimestre' }, { key: 'visao', label: 'Visão por centro' }, { key: 'centro', label: 'Centro de custo' }, ...(st.data?.admin ? [{ key: 'estrutura', label: 'Plano de contas e centros' }] : []), { key: 'historico', label: 'Histórico' }];
   return (
     <BudgetShell subtitle="Custos e investimentos do trimestre: lance, acompanhe e dê baixa em cada item." actions={<QuarterPicker year={year} quarter={quarter} onChange={(y, q) => setF({ y: String(y), q: String(q) })} />}>
       {st.isLoading ? <div className="card"><LoadingRows /></div> : st.isError ? <ErrorState error={st.error} onRetry={() => st.refetch()} /> : !st.data!.accounts.length || !(st.data!.allCostCenters ?? st.data!.costCenters).length ? (
@@ -53,12 +55,13 @@ export function BudgetPlanningPage() {
       ) : (
         <>
           <Tabs label="Planejamento" className="mb-5" value={f.t} onChange={(t) => setF({ t })} tabs={tabs} />
+          {f.t === 'ano' && <AnnualPlanner st={st.data!} year={year} />}
           {f.t === 'central' && <BudgetCentral st={st.data!} year={year} />}
           {f.t === 'fechamento' && <ClosingPanel year={year} />}
           {f.t === 'revisoes' && <RevisionsPanel year={year} />}
           {f.t === 'lancamentos' && <BudgetLaunches st={st.data!} year={year} quarter={quarter} />}
           {f.t === 'visao' && <Overview year={year} quarter={quarter} onOpen={(cc) => setF({ cc, t: 'centro' })} />}
-          {f.t === 'centro' && <CostCenterPlan st={st.data!} year={year} quarter={quarter} cc={f.cc || st.data!.costCenters.find((c) => c.active)?.id || ''} onCc={(cc) => setF({ cc })} />}
+          {f.t === 'centro' && <CostCenterPlan st={st.data!} year={year} quarter={quarter} cc={f.cc || st.data!.costCenters.find((c) => c.active && c.kind !== 'area')?.id || ''} onCc={(cc) => setF({ cc })} />}
           {f.t === 'estrutura' && st.data!.admin && <StructureAdmin st={st.data!} />}
           {f.t === 'historico' && <History />}
         </>
@@ -88,9 +91,9 @@ function Overview({ year, quarter, onOpen }: { year: number; quarter: number; on
             <th className="px-3 py-2.5 font-semibold">% execução</th><th className="px-3 py-2.5 text-right font-semibold">Disponível</th><th className="px-4 py-2.5 font-semibold">Faixa</th>
           </tr></thead>
           <tbody>
-            {d.items.map((i) => (
-              <tr key={i.costCenter.id} className="cursor-pointer border-b border-line last:border-0 hover:bg-surface-2" onClick={() => onOpen(i.costCenter.id)}>
-                <td className="px-4 py-3"><button type="button" className="text-left font-semibold text-ink hover:text-primary" onClick={(e) => { e.stopPropagation(); onOpen(i.costCenter.id); }}>{i.costCenter.code} · {i.costCenter.name}</button></td>
+            {ccTree(d.items.map((i) => ({ ...i.costCenter, item: i }) as unknown as CostCenter & { item: (typeof d.items)[number] })).map(({ c: { item: i }, depth }) => (
+              <tr key={i.costCenter.id} className={clsx('cursor-pointer border-b border-line last:border-0 hover:bg-surface-2', i.costCenter.kind === 'area' && 'bg-surface-2/60')} onClick={() => i.costCenter.kind !== 'area' && onOpen(i.costCenter.id)}>
+                <td className="px-4 py-3" style={{ paddingLeft: 16 + depth * 20 }}>{i.costCenter.kind === 'area' ? <span className="font-bold text-ink">Área {i.costCenter.name} <span className="text-xs font-normal text-muted">(soma dos setores)</span></span> : <button type="button" className="text-left font-semibold text-ink hover:text-primary" onClick={(e) => { e.stopPropagation(); onOpen(i.costCenter.id); }}>{`${i.costCenter.code} · ${i.costCenter.name}`}</button>}</td>
                 <td className="px-3 py-3"><Tag className={PLAN_TONE[i.planStatus]}>{PLAN_STATUS_LABELS[i.planStatus]}</Tag>{i.pending > 0 && <span className="ml-2 text-xs text-muted">{neg(i.pending)} em aprovação</span>}</td>
                 <td className="px-3 py-3 text-right tabular-nums">{neg(i.planned)}</td>
                 <td className="px-3 py-3 text-right tabular-nums">{neg(i.realized)}</td>
@@ -123,7 +126,8 @@ function CostCenterPlan({ st, year, quarter, cc, onCc }: { st: Structure; year: 
     mutationFn: (x: { url: string; body?: unknown; method?: string }) => api(x.url, { method: x.method ?? 'POST', body: x.body }),
     onSuccess: () => { refresh(); setSel([]); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
-  const ccs = st.costCenters.filter((c) => c.active);
+  // a área só soma os setores: o planejamento é por setor
+  const ccs = ccTree(st.costCenters.filter((c) => c.active && c.kind !== 'area')).map(({ c }) => c);
   const accName = useMemo(() => new Map(st.accounts.map((a) => [a.id, a])), [st.accounts]);
   if (!cc) return <div className="card"><EmptyState title="Nenhum centro de custo" /></div>;
   if (q.isLoading || !q.data) return <div className="card"><LoadingRows /></div>;
@@ -137,7 +141,7 @@ function CostCenterPlan({ st, year, quarter, cc, onCc }: { st: Structure; year: 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <Select aria-label="Centro de custo" className="h-11 w-auto" value={cc} onChange={(e) => onCc(e.target.value)}>{ccs.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</Select>
+        <Select aria-label="Centro de custo" className="h-11 w-auto" value={cc} onChange={(e) => onCc(e.target.value)}>{ccs.map((c) => <option key={c.id} value={c.id}>{ccLabel(c, st.costCenters)}</option>)}</Select>
         <Tag className={PLAN_TONE[d.plan.status]}>{PLAN_STATUS_LABELS[d.plan.status]}</Tag>
         <span className="text-sm text-muted">{d.costCenter.ownerIds?.length ? `Dono do orçamento: ${d.costCenter.ownerIds.map((u) => st.users.find((x) => x.id === u)?.name ?? '').join(', ')}` : `Líder: ${d.costCenter.leaderId ? st.users.find((u) => u.id === d.costCenter.leaderId)?.name ?? '' : 'não definido'}`}{d.costCenter.executorIds?.length ? ` · Execução: ${d.costCenter.executorIds.map((u) => st.users.find((x) => x.id === u)?.name ?? '').join(', ')}` : ''}{d.myRole ? ` · você: ${d.myRole === 'dono' ? 'Dono do orçamento' : 'Responsável pela execução'}` : ''}</span>
         <div className="ml-auto flex flex-wrap gap-2">
@@ -489,7 +493,8 @@ function StructureAdmin({ st }: { st: Structure }) {
     return `${parent.code}.${parent.level >= 2 ? String(n).padStart(2, '0') : n}`;
   };
   return (
-    <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
+    <div className="space-y-5">
+      <HierarchyAdmin st={st} onEditCenter={(c) => setCc({ ...c })} />
       <section className="card p-0" aria-label="Plano de contas">
         <header className="flex items-center justify-between border-b border-line px-4 py-3">
           <div><h2 className="text-md font-bold text-ink">Plano de contas</h2><p className="text-xs text-muted">Categoria › subcategoria. Planejamento e gastos só nas subcategorias. Despesa aparece negativa.</p></div>
@@ -507,20 +512,7 @@ function StructureAdmin({ st }: { st: Structure }) {
           ))}
         </ul>
       </section>
-      <section className="card p-0" aria-label="Centros de custo">
-        <header className="flex items-center justify-between border-b border-line px-4 py-3">
-          <div><h2 className="text-md font-bold text-ink">Centros de custo</h2><p className="text-xs text-muted">Dono do orçamento planeja; Responsável pela execução lança gastos, recursos e compras.</p></div>
-          <Button size="sm" variant="outline" icon={<Plus className="h-4 w-4" />} onClick={() => setCc({ isNew: true, code: '', name: '', leaderId: null, memberIds: [], active: true })}>Novo centro</Button>
-        </header>
-        <ul className="divide-y divide-line">
-          {(st.allCostCenters ?? st.costCenters).map((c) => (
-            <li key={c.id} className={clsx('flex items-center gap-3 px-4 py-2.5', !c.active && 'opacity-50')}>
-              <div className="min-w-0 flex-1"><p className="text-sm font-semibold text-ink">{c.code} · {c.name}{'visible' in c && !c.visible && <span className="ml-2 text-xs font-normal text-muted">(você não está neste centro: não vê os valores)</span>}</p><p className="text-xs text-muted">{c.ownerNames?.length ? `Dono do orçamento: ${c.ownerNames.join(', ')}` : `Líder: ${c.leaderName ?? 'não definido'}`}{c.executorNames?.length ? ` · Execução: ${c.executorNames.join(', ')}` : c.memberNames.length ? ` · também consomem: ${c.memberNames.join(', ')}` : ''}</p></div>
-              <Button size="sm" variant="ghost" onClick={() => setCc({ ...c })}>Editar</Button>
-            </li>
-          ))}
-        </ul>
-      </section>
+
       {acc && (
         <Modal open onClose={() => setAcc(null)} title={acc.parentId ? `Nova conta abaixo de ${st.accounts.find((a) => a.id === acc.parentId)?.code}` : 'Nova conta de 1º nível'} footer={<><Button variant="ghost" onClick={() => setAcc(null)}>Cancelar</Button><Button variant="primary" disabled={!acc.code || acc.name.trim().length < 2} loading={saveAcc.isPending} onClick={() => saveAcc.mutate()}>Criar conta</Button></>}>
           <div className="grid gap-3 sm:grid-cols-[1fr_2fr]">

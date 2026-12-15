@@ -38,10 +38,12 @@ test('Recursos e Orçamento: estrutura, líder planeja, Gerência aprova e envia
   await dir.getByRole('button', { name: 'Criar conta' }).click();
   await expect(plan).toContainText('Inteligência artificial');
   // líder do Marketing = Ana
-  await dir.getByRole('region', { name: 'Centros de custo' }).getByRole('listitem').filter({ hasText: 'MKT · Marketing' }).getByRole('button', { name: 'Editar' }).click();
-  await dir.getByLabel('Líder').selectOption({ label: 'Ana Souza' });
+  // hierarquia: área Comercial › setor Marketing, com Ana na liderança responsável
+  const hier = dir.getByRole('region', { name: 'Hierarquia do orçamento' });
+  await hier.getByRole('listitem').filter({ hasText: 'Setor · Marketing' }).getByRole('button', { name: 'Editar setor' }).click();
+  await dir.getByRole('dialog').getByRole('group', { name: 'Liderança responsável' }).getByLabel('Ana Souza').check();
   await dir.getByRole('button', { name: 'Salvar' }).click();
-  await expect(dir.getByRole('region', { name: 'Centros de custo' })).toContainText('Líder: Ana Souza');
+  await expect(hier.getByRole('listitem').filter({ hasText: 'Setor · Marketing' })).toContainText('Liderança responsável: Ana Souza');
 
   // líder planeja e envia
   const ana = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -69,7 +71,7 @@ test('Recursos e Orçamento: estrutura, líder planeja, Gerência aprova e envia
   await expect(dir.getByRole('region', { name: 'Itens planejados' })).toContainText('Com a Diretoria');
   // Diretoria dá a aprovação final
   await board.goto('/orcamento?t=centro');
-  await board.getByRole('combobox', { name: 'Centro de custo', exact: true }).selectOption({ label: 'MKT · Marketing' });
+  await board.getByRole('combobox', { name: 'Centro de custo', exact: true }).selectOption({ label: 'Comercial › Marketing' });
   await board.getByRole('button', { name: 'Aprovar o total do centro' }).click();
   await board.getByRole('dialog').getByRole('button', { name: 'Aprovar' }).click();
   await expect(board.getByRole('region', { name: 'Itens planejados' })).toContainText('Aprovado');
@@ -101,7 +103,7 @@ test('Recursos e Orçamento: estrutura, líder planeja, Gerência aprova e envia
   await expect(ana.getByRole('button', { name: 'Remanejar saldo' })).toHaveCount(0);
   // Guardião: a Gerência pede, a Diretoria aprova
   await dir.goto('/orcamento?t=centro');
-  await dir.getByRole('combobox', { name: 'Centro de custo', exact: true }).selectOption({ label: 'MKT · Marketing' });
+  await dir.getByRole('combobox', { name: 'Centro de custo', exact: true }).selectOption({ label: 'Comercial › Marketing' });
   await dir.getByRole('button', { name: 'Budget Guardião' }).click();
   dlg = dir.getByRole('dialog', { name: 'Budget Guardião' });
   await dlg.getByLabel('Conta (subcategoria)').selectOption({ label: '3.1.01 · Comunicação › Mídia paga' });

@@ -5,7 +5,7 @@
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
-  ACCOUNT_NATURES, DEFAULT_ACCOUNTS, DEFAULT_COST_CENTERS, EXECUTION_BAND_INFO, ITEM_TYPES, PAYMENT_METHODS, accountCodeError, guardianRoute, monthsOfQuarter,
+  ACCOUNT_NATURES, DEFAULT_ACCOUNTS, withHierarchy, descendantsOf, DEFAULT_BUDGET_AREA, DEFAULT_BUDGET_SECTORS, COST_CENTER_KINDS, hierarchyError, type CostCenterKind, EXECUTION_BAND_INFO, ITEM_TYPES, PAYMENT_METHODS, accountCodeError, guardianRoute, monthsOfQuarter,
   needsJustification, deviationPct, parentCode, planStatusOf, quarterLabel, quarterOfMonth, resourceMonths, sameItemConflict, spendCheck, type LineStatus, type PlanStatus,
 } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
@@ -63,6 +63,38 @@ const LineBody = z.object({
   itemType: z.enum(ITEM_TYPES).default('outro'), supplierId: uuid.nullable().optional(),
 });
 
+/**
+ * Hierarquia sugerida (15/12/2026): área Comercial com os setores Comercial, Marketing, Sucesso do Cliente, Produto e
+ * Yepnet. Centros que já existem com esses códigos viram setores da área (nada é apagado). Devolve quantos criou.
+ */
+async function ensureBudgetHierarchy(tx: DbOrTx, tenantId: string) {
+  const all = await tx.select().from(s.costCenters).where(eq(s.costCenters.tenantId, tenantId));
+  let created = 0;
+  let area = all.find((c) => c.kind === 'area' && c.code === DEFAULT_BUDGET_AREA.code) ?? all.find((c) => c.kind === 'area');
+  if (!area) { [area] = await tx.insert(s.costCenters).values({ tenantId, code: DEFAULT_BUDGET_AREA.code, name: DEFAULT_BUDGET_AREA.name, kind: 'area' }).returning(); created++; }
+  for (const d of DEFAULT_BUDGET_SECTORS) {
+    const cur = all.find((c) => c.code === d.code);
+    if (!cur) { await tx.insert(s.costCenters).values({ tenantId, code: d.code, name: d.name, kind: 'setor', parentId: area!.id }); created++; }
+    else if (cur.kind === 'centro' && !cur.parentId && !cur.teamId) await tx.update(s.costCenters).set({ kind: 'setor', parentId: area!.id, updatedAt: new Date() }).where(eq(s.costCenters.id, cur.id));
+  }
+  return created;
+}
+
+/** Confere o lugar do centro na hierarquia (tipo × tipo do pai, sem ciclo; área com setores não muda de tipo). */
+async function assertHierarchy(db: DbOrTx, tenantId: string, id: string | null, kind: CostCenterKind, parentId: string | null) {
+  const all = await db.select({ id: s.costCenters.id, kind: s.costCenters.kind, parentId: s.costCenters.parentId }).from(s.costCenters).where(eq(s.costCenters.tenantId, tenantId));
+  const parent = parentId ? all.find((c) => c.id === parentId) : null;
+  if (parentId && !parent) throw unprocessable('Centro acima não encontrado.', [{ path: 'parentId', message: 'Não encontrado' }]);
+  const err = hierarchyError(kind, (parent?.kind as CostCenterKind | undefined) ?? null);
+  if (err) throw unprocessable(err, [{ path: 'parentId', message: err }]);
+  if (id && parentId) { let p = parent; let n = 0; while (p && n++ < 6) { if (p.id === id) throw unprocessable('O centro não pode ficar dentro dele mesmo.'); p = p.parentId ? all.find((c) => c.id === p!.parentId) : undefined; } }
+  if (id) {
+    const kids = all.filter((c) => c.parentId === id);
+    if (kids.length && kind !== 'area' && kids.some((k) => k.kind === 'setor')) throw unprocessable('Esta área tem setores: mova os setores antes de mudar o tipo.');
+    if (kids.length && kind === 'centro') throw unprocessable('Este setor tem centros de times dentro: mova-os antes de mudar o tipo.');
+  }
+}
+
 export const budgetRoutes = [
   // ------------------------------------------------------------------ estrutura
   defineRoute({
@@ -77,12 +109,13 @@ export const budgetRoutes = [
       const users = users0.map((u) => ({ ...u, profiles: roleRows.filter((r) => r.userId === u.id).map((r) => r.key) }));
       const suppliers = await app.db.select().from(s.suppliers).where(eq(s.suppliers.tenantId, auth.tenantId)).orderBy(asc(s.suppliers.name));
       const name = new Map(users.map((u) => [u.id, u.name]));
+      const effAll = new Map(allCcs ? withHierarchy(allCcs).map((c) => [c.id, c]) : []);
       return {
         admin: isBudgetAdmin(auth),
         accounts,
         costCenters: ccs.map((c) => ({ ...c, leaderName: c.leaderId ? name.get(c.leaderId) ?? null : null, memberNames: c.memberIds.map((m) => name.get(m) ?? ''), ownerNames: c.ownerIds.map((m) => name.get(m) ?? ''), executorNames: c.executorIds.map((m) => name.get(m) ?? ''), myRole: isBudgetAdmin(auth) ? 'dono' : costCenterRole(c, auth.userId) })),
         // cadastro de todos os centros (só para o nível Total, na aba da estrutura); visible = vê os valores
-        allCostCenters: allCcs?.map((c) => ({ ...c, leaderName: c.leaderId ? name.get(c.leaderId) ?? null : null, memberNames: c.memberIds.map((m) => name.get(m) ?? ''), ownerNames: c.ownerIds.map((m) => name.get(m) ?? ''), executorNames: c.executorIds.map((m) => name.get(m) ?? ''), visible: ccs.some((x) => x.id === c.id) })) ?? null,
+        allCostCenters: allCcs?.map((c) => ({ ...c, inheritedOwnerNames: (effAll.get(c.id)?.ownerIds ?? []).filter((o) => !c.ownerIds.includes(o) && o !== c.leaderId && !(c.kind === 'setor' && c.executorIds.includes(o))).map((o) => name.get(o) ?? ''), leaderName: c.leaderId ? name.get(c.leaderId) ?? null : null, memberNames: c.memberIds.map((m) => name.get(m) ?? ''), ownerNames: c.ownerIds.map((m) => name.get(m) ?? ''), executorNames: c.executorIds.map((m) => name.get(m) ?? ''), visible: ccs.some((x) => x.id === c.id) })) ?? null,
         suppliers, users,
       };
     },
@@ -100,8 +133,7 @@ export const budgetRoutes = [
           const [n] = await tx.insert(s.budgetAccounts).values({ tenantId: auth.tenantId, code: d.code, name: d.name, nature: 'despesa', parentId: pc ? byCode.get(pc) ?? null : null, createdBy: auth.userId }).returning({ id: s.budgetAccounts.id });
           byCode.set(d.code, n!.id); accounts++;
         }
-        const have = new Set((await tx.select({ code: s.costCenters.code }).from(s.costCenters).where(eq(s.costCenters.tenantId, auth.tenantId))).map((c) => c.code));
-        for (const c of DEFAULT_COST_CENTERS) if (!have.has(c.code)) { await tx.insert(s.costCenters).values({ tenantId: auth.tenantId, code: c.code, name: c.name }); ccs++; }
+        ccs = await ensureBudgetHierarchy(tx, auth.tenantId);
         await logBudget(tx, auth, null, 'estrutura', null, 'criada', `Estrutura sugerida criada: ${accounts} conta(s) e ${ccs} centro(s) de custo.`);
         return { accounts, costCenters: ccs };
       });
@@ -143,11 +175,12 @@ export const budgetRoutes = [
   }),
   defineRoute({
     method: 'POST', url: '/budget/cost-centers', summary: 'Cria centro de custo com líder e quem mais pode consumir', tag: 'Orçamento', ...ADMIN,
-    body: z.object({ code: z.string().trim().min(2).max(12).transform((x) => x.toUpperCase()), name: z.string().trim().min(2).max(80), leaderId: uuid.nullable().default(null), memberIds: z.array(uuid).max(30).default([]), ownerIds: z.array(uuid).max(10).default([]), executorIds: z.array(uuid).max(20).default([]), managerId: uuid.nullable().optional(), directorId: uuid.nullable().optional() }),
+    body: z.object({ code: z.string().trim().min(2).max(12).transform((x) => x.toUpperCase()), name: z.string().trim().min(2).max(80), leaderId: uuid.nullable().default(null), memberIds: z.array(uuid).max(30).default([]), ownerIds: z.array(uuid).max(10).default([]), executorIds: z.array(uuid).max(20).default([]), managerId: uuid.nullable().optional(), directorId: uuid.nullable().optional(), kind: z.enum(COST_CENTER_KINDS).default('centro'), parentId: uuid.nullable().default(null) }),
     handler: async ({ app, auth, body, reply }) => {
       const [dup] = await app.db.select({ id: s.costCenters.id }).from(s.costCenters).where(and(eq(s.costCenters.tenantId, auth.tenantId), eq(s.costCenters.code, body.code))).limit(1);
       if (dup) throw unprocessable('Já existe um centro de custo com este código.', [{ path: 'code', message: 'Código em uso' }]);
       await assertCostCenterPeople(app.db, auth.tenantId, body.ownerIds, body.executorIds);
+      await assertHierarchy(app.db, auth.tenantId, null, body.kind, body.parentId);
       const [c] = await app.db.insert(s.costCenters).values({ tenantId: auth.tenantId, ...body }).returning();
       await logBudget(app.db, auth, c!.id, 'centro', c!.id, 'criado', `Centro de custo ${c!.code} ${c!.name} criado.`);
       reply.code(201);
@@ -156,9 +189,14 @@ export const budgetRoutes = [
   }),
   defineRoute({
     method: 'PATCH', url: '/budget/cost-centers/:id', summary: 'Altera nome, líder, donos, execução, gestor superior, diretoria responsável ou desativa o centro de custo', tag: 'Orçamento', ...ADMIN, params: IdParams,
-    body: z.object({ name: z.string().trim().min(2).max(80).optional(), leaderId: uuid.nullable().optional(), memberIds: z.array(uuid).max(30).optional(), ownerIds: z.array(uuid).max(10).optional(), executorIds: z.array(uuid).max(20).optional(), managerId: uuid.nullable().optional(), directorId: uuid.nullable().optional(), active: z.boolean().optional() }),
+    body: z.object({ name: z.string().trim().min(2).max(80).optional(), leaderId: uuid.nullable().optional(), memberIds: z.array(uuid).max(30).optional(), ownerIds: z.array(uuid).max(10).optional(), executorIds: z.array(uuid).max(20).optional(), managerId: uuid.nullable().optional(), directorId: uuid.nullable().optional(), active: z.boolean().optional(), kind: z.enum(COST_CENTER_KINDS).optional(), parentId: uuid.nullable().optional() }),
     handler: async ({ app, auth, params, body }) => {
       await assertCostCenterPeople(app.db, auth.tenantId, body.ownerIds, body.executorIds);
+      if (body.kind !== undefined || body.parentId !== undefined) {
+        const [cur] = await app.db.select().from(s.costCenters).where(and(eq(s.costCenters.id, params.id), eq(s.costCenters.tenantId, auth.tenantId))).limit(1);
+        if (!cur) throw notFound();
+        await assertHierarchy(app.db, auth.tenantId, cur.id, (body.kind ?? cur.kind) as CostCenterKind, body.parentId !== undefined ? body.parentId : cur.parentId);
+      }
       const [c] = await app.db.update(s.costCenters).set({ ...body, updatedAt: new Date() }).where(and(eq(s.costCenters.id, params.id), eq(s.costCenters.tenantId, auth.tenantId))).returning();
       if (!c) throw notFound();
       await logBudget(app.db, auth, c.id, 'centro', c.id, 'alterado', `Centro de custo ${c.code} alterado.`);
@@ -175,10 +213,12 @@ export const budgetRoutes = [
       const plans = ccs.length ? await app.db.select().from(s.budgetPlans).where(and(inArray(s.budgetPlans.costCenterId, ccs.map((c) => c.id)), eq(s.budgetPlans.year, query.year), eq(s.budgetPlans.quarter, query.quarter))) : [];
       const pendAdj = ccs.length ? await app.db.select({ cc: s.budgetAdjustments.costCenterId, n: sql<number>`count(*)::int` }).from(s.budgetAdjustments).where(and(inArray(s.budgetAdjustments.costCenterId, ccs.map((c) => c.id)), eq(s.budgetAdjustments.status, 'pendente'))).groupBy(s.budgetAdjustments.costCenterId) : [];
       const byCc = groupBy(rows, (r) => r.cc);
+      // a área mostra a soma dos setores (e dos times dentro deles) que a pessoa vê
+      const rowsOf = (c: (typeof ccs)[number]) => (c.kind === 'area' ? descendantsOf(c.id, ccs).flatMap((id) => byCc.get(id) ?? []) : byCc.get(c.id) ?? []);
       const items = ccs.map((c) => {
-        const t = totals(byCc.get(c.id) ?? []);
+        const t = totals(rowsOf(c));
         const p = plans.find((x) => x.costCenterId === c.id);
-        return { costCenter: { id: c.id, code: c.code, name: c.name, leaderId: c.leaderId }, planStatus: (p?.status ?? 'rascunho') as PlanStatus, ...t, pendingAdjustments: pendAdj.find((x) => x.cc === c.id)?.n ?? 0, byMonth: months.map((m) => ({ month: m, ...totals((byCc.get(c.id) ?? []).filter((r) => r.month === m)) })) };
+        return { costCenter: { id: c.id, code: c.code, name: c.name, leaderId: c.leaderId, kind: c.kind, parentId: c.parentId }, planStatus: (p?.status ?? 'rascunho') as PlanStatus, ...t, pendingAdjustments: pendAdj.find((x) => x.cc === c.id)?.n ?? 0, byMonth: months.map((m) => ({ month: m, ...totals(rowsOf(c).filter((r) => r.month === m)) })) };
       });
       return { year: query.year, quarter: query.quarter, label: quarterLabel(query.year, query.quarter), months, items, total: totals(rows), admin: isBudgetAdmin(auth), can: budgetCan(auth), bands: EXECUTION_BAND_INFO };
     },
