@@ -125,8 +125,9 @@ export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; descript
       { key: 'pageId', label: 'ID da página' },
       { key: 'pageAccessToken', label: 'Token de acesso da página', secret: true, hint: 'Necessário para ler os dados de cada lead' },
       { key: 'verifyToken', label: 'Código de verificação do webhook', secret: true },
-      { key: 'defaultOwnerId', label: 'Responsável pelos leads', type: 'user' },
+      { key: 'defaultOwnerId', label: 'Responsável pelos contatos', type: 'user' },
       { key: 'sourceName', label: 'Canal de entrada', hint: 'Padrão: Instagram/Facebook' },
+      { key: 'entryStage', label: 'Onde o contato entra', type: 'stage', hint: 'Lead (fila) ou uma etapa do funil' },
     ],
   },
   site: {
@@ -188,7 +189,7 @@ const digits = (v: string | null) => (v ? v.replace(/\D/g, '') : '');
 export async function ingestLead(
   db: DbOrTx,
   integ: typeof s.integrations.$inferSelect,
-  data: { name?: unknown; phone?: unknown; email?: unknown; message?: unknown; interest?: unknown; company?: unknown; document?: unknown; city?: unknown; extra?: Record<string, unknown> },
+  data: { name?: unknown; phone?: unknown; email?: unknown; message?: unknown; interest?: unknown; company?: unknown; document?: unknown; city?: unknown; sector?: unknown; extra?: Record<string, unknown> },
 ) {
   const kind = integ.kind as IntegrationKind;
   const person = clean(data.name, 120);
@@ -233,17 +234,22 @@ export async function ingestLead(
     }
     // formulário de empresa (B2B): a conta é a empresa; quem preencheu fica nas anotações
     const doc = digits(clean(data.document, 30));
+    // "Setor público" / "Setor privado" (ou só "público"/"privado"): natureza e segmento da conta
+    const sectorTxt = (clean(data.sector, 60) ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const nature = /public|govern|prefeit|orgao/.test(sectorTxt) ? 'publica' : /privad|empresa/.test(sectorTxt) ? 'privada' : null;
     const [contact] = await tx.insert(s.contacts).values({
       tenantId: integ.tenantId, name: company ?? name, phone, email, ownerId, sourceSystem: `integracao_${kind}`,
       document: doc.length === 11 || doc.length === 14 ? doc : null, city: clean(data.city, 80),
+      ...(nature ? { nature, segment: nature === 'publica' ? 'governamental' : 'empresarial' } : {}),
     }).returning({ id: s.contacts.id });
-    const lines = [company && person ? `Contato: ${person}` : null, ...Object.entries(data.extra ?? {}).map(([k, v]) => `${k}: ${String(v).slice(0, 200)}`)].filter(Boolean);
+    const lines = [company && person ? `Contato: ${person}` : null, clean(data.sector, 60) ? `Setor: ${clean(data.sector, 60)}` : null, clean(data.interest, 60) ? `Interesse: ${clean(data.interest, 60)}` : null, ...Object.entries(data.extra ?? {}).map(([k, v]) => `${k}: ${String(v).slice(0, 200)}`)].filter(Boolean);
     const extra = lines.length ? `\n${lines.join('\n')}` : '';
     const [lead] = await tx
       .insert(s.leads)
       .values({ tenantId: integ.tenantId, contactId: contact!.id, ownerId, sourceId: src!.id, channel: sourceName, interests: clean(data.interest, 60) ? [clean(data.interest, 60)!] : [], lastInteractionNote: note.slice(0, 300), notes: `${message ?? ''}${extra}`.trim() || null })
       .returning({ id: s.leads.id });
     await logEvent(tx, integ.tenantId, kind, 'lead_criado', `${company ? `${company} · ` : ''}${name}${phone ? ` · ${phone}` : ''}${email ? ` · ${email}` : ''}`, lead!.id);
-    return { status: 'lead_criado' as const, leadId: lead!.id, contactId: contact!.id, ownerId, sourceId: src!.id, channel: sourceName, title: company ?? name, notes: `${message ?? ''}${extra}`.trim() || null };
+    return { status: 'lead_criado' as const, leadId: lead!.id, contactId: contact!.id, ownerId, sourceId: src!.id, channel: sourceName, title: company ?? name, notes: `${message ?? ''}${extra}`.trim() || null,
+      person: company && person ? { name: person, email, phone } : null, interest: clean(data.interest, 80), sector: clean(data.sector, 60) };
   });
 }

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BKT RevOps Forms
  * Description: Envia os formulários de contato do site (formulários do tema, Contact Form 7, Elementor Pro, WPForms e Gravity Forms) para o CRM BKT RevOps. O contato entra como lead ou já como oportunidade na etapa configurada no RevOps.
- * Version: 1.3.0
+ * Version: 1.4.0
  * Author: BKT Soluções e Tecnologia
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -19,7 +19,7 @@ final class BKT_RevOps_Forms {
 	const CRON = 'bkt_revops_forms_retry';
 	const SEEN = 'bkt_revops_forms_seen';
 	/** Campos do CRM que o RevOps entende (o que vier diferente vai para as anotações do contato). */
-	const TARGETS = ['nome' => 'Nome de quem preencheu', 'empresa' => 'Empresa (nome da conta)', 'cnpj' => 'CNPJ / CPF', 'email' => 'E-mail', 'telefone' => 'Telefone / WhatsApp', 'cidade' => 'Cidade', 'mensagem' => 'Mensagem', 'interesse' => 'Interesse (serviço)', 'assunto' => 'Assunto', 'notas' => 'Anotações (como está)', 'ignorar' => 'Não enviar'];
+	const TARGETS = ['nome' => 'Nome de quem preencheu', 'empresa' => 'Empresa (nome da conta)', 'cnpj' => 'CNPJ / CPF', 'email' => 'E-mail', 'telefone' => 'Telefone / WhatsApp', 'cidade' => 'Cidade', 'setor' => 'Setor (público ou privado)', 'mensagem' => 'Mensagem', 'interesse' => 'Interesse (serviço)', 'assunto' => 'Assunto', 'notas' => 'Anotações (como está)', 'ignorar' => 'Não enviar'];
 	const SOURCES = ['tema' => 'Formulário do tema', 'cf7' => 'Contact Form 7', 'elementor' => 'Elementor', 'wpforms' => 'WPForms', 'gravity' => 'Gravity Forms'];
 
 	public static function init() {
@@ -322,7 +322,7 @@ final class BKT_RevOps_Forms {
 	private static function canonical($label) {
 		$k = sanitize_title(remove_accents((string) $label));
 		$map = [
-			'cnpj' => 'cnpj', 'cpf' => 'cnpj', 'assunto' => 'assunto', 'subject' => 'assunto',
+			'cnpj' => 'cnpj', 'cpf' => 'cnpj', 'assunto' => 'assunto', 'subject' => 'assunto', 'setor' => 'setor', 'natureza' => 'setor',
 			'empresa' => 'empresa', 'institui' => 'empresa', 'razao' => 'empresa', 'company' => 'empresa', 'organizacao' => 'empresa', 'orgao' => 'empresa',
 			'mail' => 'email',
 			'whats' => 'telefone', 'celular' => 'telefone', 'fone' => 'telefone', 'phone' => 'telefone', 'tel' => 'telefone',
@@ -362,7 +362,7 @@ final class BKT_RevOps_Forms {
 		if (empty($payload['nome']) && empty($payload['email']) && empty($payload['telefone'])) { self::log($label, 'Não enviado: o plugin não achou nome, e-mail nem telefone nos campos'); return; }
 		// sem campo reconhecido como mensagem: o texto mais longo de um campo desconhecido faz esse papel
 		if (empty($payload['mensagem']) && empty($map[$key])) {
-			$known = ['nome', 'email', 'telefone', 'empresa', 'cnpj', 'cidade', 'interesse'];
+			$known = ['nome', 'email', 'telefone', 'empresa', 'cnpj', 'cidade', 'interesse', 'setor'];
 			$best = null;
 			foreach ($payload as $k => $v) if (!in_array($k, $known, true) && strlen($v) >= 20 && ($best === null || strlen($v) > strlen($payload[$best]))) $best = $k;
 			if ($best !== null) { $payload['mensagem'] = $payload[$best]; unset($payload[$best]); }

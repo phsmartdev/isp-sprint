@@ -161,16 +161,17 @@ export const integrationRoutes = [
         email: ['email', 'e-mail', 'your-email', 'seu-email'],
         message: ['mensagem', 'message', 'your-message', 'sua-mensagem', 'comentario', 'comentarios'],
         interest: ['interesse', 'interest', 'servico', 'serviço', 'solucao', 'solução', 'produto'],
-        company: ['empresa', 'company', 'razao_social', 'razao-social', 'organizacao', 'orgao', 'your-company'],
+        company: ['empresa', 'company', 'razao_social', 'razao-social', 'organizacao', 'orgao', 'your-company', 'instituicao', 'instituição', 'instituicao_ou_empresa'],
         document: ['cnpj', 'cpf_cnpj', 'documento', 'document'],
         city: ['cidade', 'city', 'municipio', 'município'],
+        sector: ['setor', 'sector', 'natureza', 'tipo_de_cliente', 'tipo-de-cliente'],
       };
       const keyOf = (k: string) => k.toLowerCase().trim();
       const flat = Object.fromEntries(Object.entries(body).map(([k, v]) => [keyOf(k), Array.isArray(v) ? v.filter((x) => typeof x === 'string').join(', ') : v]));
       const pick = (keys: string[]) => keys.map((x) => flat[x]).find((v) => typeof v === 'string' && v.trim());
       const known = new Set(Object.values(F).flat());
       const extra = Object.fromEntries(Object.entries(flat).filter(([k, v]) => !known.has(k) && (typeof v === 'string' || typeof v === 'number') && String(v).trim() && !k.startsWith('_')).slice(0, 15));
-      const out = await ingestLead(app.db, r, { name: pick(F.name), phone: pick(F.phone), email: pick(F.email), message: pick(F.message), interest: pick(F.interest), company: pick(F.company), document: pick(F.document), city: pick(F.city), extra });
+      const out = await ingestLead(app.db, r, { name: pick(F.name), phone: pick(F.phone), email: pick(F.email), message: pick(F.message), interest: pick(F.interest), company: pick(F.company), document: pick(F.document), city: pick(F.city), sector: pick(F.sector), extra });
       // lead novo ou lead já aberto do mesmo contato: com etapa configurada, os dois vão para o funil
       const opportunityId = out.status === 'lead_criado' ? await promoteSiteLead(app.db, app.config, req, r, out)
         : out.status === 'duplicado' ? await promoteOpenLead(app.db, app.config, req, r, out.leadId, (pick(F.message) as string | undefined) ?? null) : null;

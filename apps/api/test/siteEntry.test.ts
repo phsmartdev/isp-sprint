@@ -34,7 +34,7 @@ describe('Formulário do site → etapa do funil', () => {
     // formato do Contact Form 7 (via plugin BKT RevOps Forms)
     const r = await ctx.app.inject({ method: 'POST', url: path, headers: { origin: 'https://www.bktele.test', 'content-type': 'application/json' }, payload: {
       'your-name': 'Maria Fictícia', 'your-email': `maria.${st}@empresa.test`, 'your-phone': '(79) 99999-0000', empresa: `Empresa Fictícia ${st}`,
-      cnpj: '11.222.333/0001-81', cidade: 'Aracaju', 'your-message': 'Quero link dedicado de 500 Mega', utm_source: 'google', pagina: 'https://www.bktele.test/contato', _wpcf7: '123',
+      cnpj: '11.222.333/0001-81', cidade: 'Aracaju', setor: 'Setor público', solucao: 'Cidades Inteligentes', consentimento: '1', 'your-message': 'Quero link dedicado de 500 Mega', utm_source: 'google', pagina: 'https://www.bktele.test/contato', _wpcf7: '123',
     } });
     expect(r.statusCode, r.body).toBe(201);
     expect(r.json().status).toBe('oportunidade_criada');
@@ -47,10 +47,17 @@ describe('Formulário do site → etapa do funil', () => {
     expect(o!.stage).toBe(stage.key);
     expect(o!.pipeline_id).toBe(pipe.id);
     expect(o!.owner_id).toBe(ownerId);
-    expect(o!.title).toBe(`Empresa Fictícia ${st} — contato pelo site`);
+    expect(o!.title).toBe(`Empresa Fictícia ${st} — Cidades Inteligentes`);
     expect(o!.document).toBe('11222333000181');
     expect(o!.city).toBe('Aracaju');
     expect(o!.lead_status).toBe('convertido');
+    const [extra] = (await ctx.db.execute<{ nature: string; segment: string; notes: string; next_action: string; person: string; role: string }>(sql`
+      select c.nature, c.segment, o.notes, o.next_action, p.name person, l.role from opportunities o join contacts c on c.id = o.contact_id
+      join stakeholder_links l on l.entity_id = o.id and l.entity_type = 'oportunidade' join account_stakeholders a on a.id = l.stakeholder_id join people p on p.id = a.person_id
+      where o.id = ${o!.id}`)).rows;
+    expect(extra).toMatchObject({ nature: 'publica', segment: 'governamental', next_action: 'Retornar contato do site', person: 'Maria Fictícia', role: 'contato_principal' });
+    expect(extra!.notes).toContain('Quero link dedicado de 500 Mega');
+    expect(extra!.notes).toContain('Interesse: Cidades Inteligentes');
     const [a] = (await ctx.db.execute<{ title: string; type: string; notes: string; priority: string }>(sql`select title, type, notes, priority from activities where opportunity_id = ${o!.id}`)).rows;
     expect(a).toMatchObject({ title: 'Retornar contato do site', type: 'ligacao', priority: 'alta' });
     expect(a!.notes).toContain('Quero link dedicado de 500 Mega');
