@@ -3,7 +3,7 @@
  * Também as páginas do modelo (versões, comparação, edição do rascunho) e da execução.
  */
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Archive, ChevronLeft, Copy, FileUp, GitCompare, PlugZap, RotateCcw, ShieldCheck } from 'lucide-react';
@@ -99,15 +99,39 @@ function Templates({ onUse }: { onUse: (id: string) => void }) {
   );
 }
 
+const rdOAuthMessages: Record<string, string> = {
+  ok: 'Autorização concluída. Teste a conexão para confirmar o acesso ao CRM.',
+  cancelada: 'Autorização cancelada no RD Station.',
+  estado: 'A autorização expirou ou foi iniciada em outra sessão. Conecte novamente.',
+  desligado: 'As credenciais do app RD Station precisam ser configuradas no servidor.',
+  falhou: 'O RD Station não concluiu a autorização. Confira as credenciais e a URL de callback do app.',
+};
+
 function Connectors() {
   const q = useConnectors();
   const qc = useQueryClient();
   const toast = useToast();
-  const [form, setForm] = useState<{ kind: 'rdstation_crm' | 'csv'; name: string; token: string } | null>(null);
+  const [query, setQuery] = useSearchParams();
+  const result = query.get('rdstation');
+  const [form, setForm] = useState<{ source: 'oauth' | 'token' | 'csv'; name: string; token: string } | null>(null);
   const [upload, setUpload] = useState<string | null>(null);
   const [tokenFor, setTokenFor] = useState<{ id: string; token: string } | null>(null);
   const inv = () => qc.invalidateQueries({ queryKey: ['import'] });
-  const create = useMutation({ mutationFn: () => api('/admin/import/connectors', { method: 'POST', body: { kind: form!.kind, name: form!.name, token: form!.kind === 'rdstation_crm' ? form!.token : undefined } }), onSuccess: () => { setForm(null); void inv(); toast({ tone: 'success', message: 'Conector criado. Teste a conexão.' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
+  const create = useMutation({
+    mutationFn: () => api('/admin/import/connectors', {
+      method: 'POST', body: {
+        kind: form!.source === 'csv' ? 'csv' : 'rdstation_crm', name: form!.name,
+        authMode: form!.source === 'csv' ? undefined : form!.source, token: form!.source === 'token' ? form!.token : undefined,
+      },
+    }),
+    onSuccess: () => { setForm(null); void inv(); toast({ tone: 'success', message: 'Conector criado.' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  const authorize = useMutation({
+    mutationFn: (id: string) => api<{ url: string }>(`/admin/import/connectors/${id}/rdstation/oauth/start`, { method: 'POST' }),
+    onSuccess: ({ url }) => window.location.assign(url),
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
   const test = useMutation({ mutationFn: (id: string) => api<{ ok: boolean; detail: string }>(`/admin/import/connectors/${id}/test`, { method: 'POST' }), onSuccess: (r) => { void inv(); toast({ tone: r.ok ? 'success' : 'error', message: r.detail }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const patch = useMutation({ mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) => api(`/admin/import/connectors/${id}`, { method: 'PATCH', body }), onSuccess: () => { setTokenFor(null); void inv(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   if (q.isLoading) return <LoadingRows rows={4} />;
@@ -115,29 +139,50 @@ function Connectors() {
   const can = q.data!.can.conectores;
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2"><p className="text-sm text-muted">Credenciais ficam cifradas no conector, nunca nos modelos, e não voltam para a tela.</p>{can && <Button className="ml-auto" variant="primary" icon={<PlugZap className="h-4 w-4" />} onClick={() => setForm({ kind: 'rdstation_crm', name: 'RD Station CRM', token: '' })}>Novo conector</Button>}</div>
+      <div className="flex flex-wrap items-center gap-2"><p className="text-sm text-muted">Credenciais ficam cifradas no conector, nunca nos modelos, e não voltam para a tela.</p>{can && <Button className="ml-auto" variant="primary" icon={<PlugZap className="h-4 w-4" />} onClick={() => setForm({ source: 'oauth', name: 'RD Station CRM v2', token: '' })}>Novo conector</Button>}</div>
+      {result && Object.hasOwn(rdOAuthMessages, result) && <Notice>
+        {rdOAuthMessages[result]}{' '}
+        <Button size="sm" variant="ghost" onClick={() => {
+          const next = new URLSearchParams(query);
+          next.delete('rdstation');
+          setQuery(next, { replace: true });
+        }}>Dispensar</Button>
+      </Notice>}
+      {can && !q.data!.rdOAuthConfigured && <Notice>Configure as credenciais do app no servidor para autorizar a API v2 do RD Station.</Notice>}
       {!can && <Notice>Gerenciar conectores é da Diretoria e da Administração.</Notice>}
-      {!q.data!.items.length ? <EmptyState title="Nenhum conector" description="Cadastre o RD Station CRM (com o token da conta) ou um conector de arquivos CSV." /> : (
+      {!q.data!.items.length ? <EmptyState title="Nenhum conector" description="Conecte o RD Station CRM ou importe arquivos CSV e Excel." /> : (
         <ul className="grid gap-3 lg:grid-cols-2">{q.data!.items.map((c) => (
           <li key={c.id} className={clsx('card space-y-2 p-4', c.archived && 'opacity-60')} aria-label={c.name}>
             <div className="flex items-center gap-2"><b className="text-ink">{c.name}</b><Chip tone="neutral">{IMPORT_SOURCE_LABELS[c.kind]}</Chip><Chip tone={c.status === 'ok' ? 'green' : c.status === 'falhou' ? 'red' : 'yellow'}>{c.status === 'ok' ? 'Conexão ok' : c.status === 'falhou' ? 'Falhou' : 'Não testado'}</Chip>{c.archived && <Chip>Arquivado</Chip>}</div>
             {c.lastTestResult && <p className="text-xs text-muted">{fmtDateTime(c.lastTestAt!)} · {c.lastTestResult}</p>}
-            {c.kind === 'rdstation_crm' && <p className="text-xs text-text">Token: {c.hasToken ? 'cadastrado (cifrado)' : 'falta'}. API v1 oficial, 120 requisições/min.</p>}
+            {c.kind === 'rdstation_crm' && <p className="text-xs text-text">{c.authMode === 'oauth'
+              ? `API v2 · ${c.oauthConnected ? 'Conta autorizada' : 'Aguardando autorização'}`
+              : `API v1 · ${c.hasToken ? 'Token cadastrado' : 'Token pendente'}`}</p>}
             {c.kind === 'csv' && <ul className="text-xs text-text">{c.files.map((f) => <li key={f.id}>{f.entity}: {f.name} · {f.rows} linhas · ID: {f.idColumn ?? 'número da linha'}</li>)}{!c.files.length && <li className="text-muted">Nenhum arquivo ainda.</li>}</ul>}
             {can && <div className="flex flex-wrap gap-2">
-              <Button size="sm" loading={test.isPending && test.variables === c.id} onClick={() => test.mutate(c.id)}>Testar conexão</Button>
-              {c.kind === 'rdstation_crm' && <Button size="sm" variant="ghost" onClick={() => setTokenFor({ id: c.id, token: '' })}>Trocar token</Button>}
+              <Button size="sm" loading={test.isPending && test.variables === c.id} disabled={c.authMode === 'oauth' && (c.archived || !c.oauthConnected || !q.data!.rdOAuthConfigured)} onClick={() => test.mutate(c.id)}>Testar conexão</Button>
+              {c.kind === 'rdstation_crm' && c.authMode === 'token' && <Button size="sm" variant="ghost" onClick={() => setTokenFor({ id: c.id, token: '' })}>Trocar token</Button>}
+              {c.authMode === 'oauth' && !c.archived && <Button size="sm" variant="primary" disabled={!q.data!.rdOAuthConfigured || authorize.isPending} loading={authorize.isPending && authorize.variables === c.id} onClick={() => authorize.mutate(c.id)}>{c.oauthConnected ? 'Reconectar RD Station' : 'Autorizar RD Station'}</Button>}
               {c.kind === 'csv' && <Button size="sm" variant="ghost" icon={<FileUp className="h-4 w-4" />} onClick={() => setUpload(c.id)}>Enviar arquivo (CSV ou Excel)</Button>}
               <Button size="sm" variant="ghost" onClick={() => patch.mutate({ id: c.id, body: { archived: !c.archived } })}>{c.archived ? 'Reativar' : 'Arquivar'}</Button>
             </div>}
           </li>
         ))}</ul>
       )}
-      <Modal open={!!form} onClose={() => setForm(null)} title="Novo conector" footer={<><Button onClick={() => setForm(null)}>Cancelar</Button><Button variant="primary" loading={create.isPending} disabled={!form || form.name.trim().length < 2 || (form.kind === 'rdstation_crm' && form.token.trim().length < 10)} onClick={() => create.mutate()}>Criar</Button></>}>
+      <Modal open={!!form} onClose={() => setForm(null)} title="Novo conector" footer={<><Button onClick={() => setForm(null)}>Cancelar</Button><Button variant="primary" loading={create.isPending} disabled={!form || form.name.trim().length < 2 || (form.source === 'token' && form.token.trim().length < 10)} onClick={() => create.mutate()}>Criar</Button></>}>
         {form && <div className="space-y-3">
-          <FormField label="Origem" htmlFor="cn-k"><Select id="cn-k" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as 'csv', name: e.target.value === 'csv' ? 'Planilhas' : 'RD Station CRM' })}><option value="rdstation_crm">RD Station CRM (API)</option><option value="csv">Arquivos (CSV ou Excel)</option></Select></FormField>
+          <FormField label="Origem" htmlFor="cn-k">
+            <Select id="cn-k" value={form.source} onChange={(e) => {
+              const source = e.target.value as NonNullable<typeof form>['source'];
+              setForm({ source, name: { oauth: 'RD Station CRM v2', token: 'RD Station CRM', csv: 'Planilhas' }[source], token: '' });
+            }}>
+              <option value="oauth">RD Station CRM (API v2)</option>
+              <option value="token">RD Station CRM (API v1)</option>
+              <option value="csv">Arquivos (CSV ou Excel)</option>
+            </Select>
+          </FormField>
           <FormField label="Nome" htmlFor="cn-n"><Input id="cn-n" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></FormField>
-          {form.kind === 'rdstation_crm' && <FormField label="Token da API do RD Station CRM" htmlFor="cn-t" hint="No RD Station CRM: Perfil → Integrações → Token. Fica cifrado e não aparece de novo."><Input id="cn-t" type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} /></FormField>}
+          {form.source === 'token' && <FormField label="Token da API do RD Station CRM" htmlFor="cn-t" hint="No RD Station CRM, abra Perfil → Integrações → Token."><Input id="cn-t" type="password" autoComplete="off" value={form.token} onChange={(e) => setForm({ ...form, token: e.target.value })} /></FormField>}
         </div>}
       </Modal>
       <Modal open={!!tokenFor} onClose={() => setTokenFor(null)} title="Trocar token" footer={<><Button onClick={() => setTokenFor(null)}>Cancelar</Button><Button variant="primary" disabled={(tokenFor?.token.trim().length ?? 0) < 10} loading={patch.isPending} onClick={() => patch.mutate({ id: tokenFor!.id, body: { token: tokenFor!.token } })}>Salvar</Button></>}>

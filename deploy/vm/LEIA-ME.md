@@ -74,6 +74,20 @@ sudo bash /opt/revops/deploy/vm/instalar-revops.sh atualizar
 
 O comando baixa a versão nova do GitHub, aplica as migrations (nunca apagam dados), reconstrói o sistema e reinicia. A configuração é preservada.
 
+### Conectar o RD Station CRM v2
+
+Depois de instalar a versão com OAuth, abra `/opt/revops/.env` com `sudoedit` e inclua as credenciais do app. Para a VM da Jedx, use a URL cadastrada abaixo.
+
+```dotenv
+RD_STATION_CLIENT_ID=<client_id do app>
+RD_STATION_CLIENT_SECRET=<client_secret do app>
+RD_STATION_REDIRECT_URI=https://revops.jedx.com.br/api/v1/admin/import/rdstation/oauth/callback
+```
+
+Reinicie a API com `sudo systemctl restart revops-api`. Em **Configurações → Integrações e dados → Conectores**, crie um conector **RD Station CRM (API v2)**, selecione **Autorizar RD Station** e depois **Testar conexão**. Habilite no app do RD as permissões de leitura dos dados que serão importados. Após 14 dias sem renovação, autorize a conta novamente pelo conector.
+
+O Nginx gerado pelo instalador omite o callback do log de acesso para proteger o código OAuth. Se a VM usa um arquivo Nginx mantido à parte, aplique nele a regra de log do instalador.
+
 ## 5. Dia a dia
 
 | Para | Comando |

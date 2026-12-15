@@ -13,6 +13,7 @@ import { forbidden, notFound, unprocessable } from '../http/errors';
 import { audit } from '../services/audit';
 import { encryptSecret } from '../services/email';
 import { ConnectorError, CsvConnector, connectorFor } from '../services/importConnectors';
+import { finishRdOAuth, isRdOAuth, RD_CALLBACK_ROUTE, rdOAuthConfig, rdOAuthConnected, startRdOAuth } from '../services/rdStationOAuth';
 import { RD_DEAL_ID_COLS, RD_TASK_ID_COLS, isRdDealsExport, isRdTasksExport, rdExportPreset } from '../services/importPresets';
 import { enqueue, hashOf, importSchema, stepRun } from '../services/importEngine';
 import { importWorkerEnabled } from '../services/importWorker';
@@ -160,16 +161,25 @@ export const dataImportRoutes = [
       need(auth, 'painel');
       const rows = await app.db.select().from(s.importConnectors).where(eq(s.importConnectors.tenantId, auth.tenantId)).orderBy(asc(s.importConnectors.name));
       const files = await app.db.select({ id: s.importSourceFiles.id, connectorId: s.importSourceFiles.connectorId, entity: s.importSourceFiles.entity, name: s.importSourceFiles.name, idColumn: s.importSourceFiles.idColumn, rows: s.importSourceFiles.rows, createdAt: s.importSourceFiles.createdAt }).from(s.importSourceFiles).where(eq(s.importSourceFiles.tenantId, auth.tenantId));
-      return { can: capsOf(auth), items: rows.map((r) => ({ id: r.id, kind: r.kind, name: r.name, status: r.status, lastTestAt: r.lastTestAt, lastTestResult: r.lastTestResult, archived: !!r.archivedAt, hasToken: !!r.secrets.token, files: files.filter((f) => f.connectorId === r.id) })) };
+      return { can: capsOf(auth), rdOAuthConfigured: !!rdOAuthConfig(), items: rows.map((r) => ({
+        id: r.id, kind: r.kind, name: r.name, status: r.status, lastTestAt: r.lastTestAt, lastTestResult: r.lastTestResult,
+        archived: !!r.archivedAt, hasToken: !!r.secrets.token, authMode: isRdOAuth(r) ? 'oauth' : 'token',
+        oauthConnected: isRdOAuth(r) && rdOAuthConnected(r), files: files.filter((f) => f.connectorId === r.id),
+      })) };
     },
   }),
   defineRoute({
     method: 'POST', url: '/admin/import/connectors', summary: 'Cria conector (token cifrado)', ...M,
-    body: z.object({ kind: z.enum(IMPORT_SOURCES), name: z.string().trim().min(2).max(120), token: z.string().trim().min(10).max(500).optional() }),
+    body: z.object({ kind: z.enum(IMPORT_SOURCES), name: z.string().trim().min(2).max(120), token: z.string().trim().min(10).max(500).optional(), authMode: z.enum(['oauth', 'token']).optional() }),
     handler: async ({ app, auth, body, req, reply }) => {
       need(auth, 'conectores');
-      if (body.kind === 'rdstation_crm' && !body.token) throw unprocessable('Informe o token do RD Station CRM.');
-      const [r] = await app.db.insert(s.importConnectors).values({ tenantId: auth.tenantId, kind: body.kind, name: body.name, secrets: body.token ? { token: encryptSecret(body.token) } : {}, createdBy: auth.userId }).returning({ id: s.importConnectors.id });
+      const oauth = body.authMode === 'oauth';
+      if (oauth && (body.kind !== 'rdstation_crm' || body.token)) throw unprocessable('Selecione o RD Station CRM para conectar por OAuth.');
+      if (body.kind === 'rdstation_crm' && !oauth && !body.token) throw unprocessable('Informe o token do RD Station CRM.');
+      const [r] = await app.db.insert(s.importConnectors).values({
+        tenantId: auth.tenantId, kind: body.kind, name: body.name, config: oauth ? { authMode: 'oauth' } : {},
+        secrets: body.token ? { token: encryptSecret(body.token) } : {}, createdBy: auth.userId,
+      }).returning({ id: s.importConnectors.id });
       await audit(app.db, req, { action: 'import.connector.create', entityType: 'import_connector', entityId: r!.id, metadata: { kind: body.kind, name: body.name } });
       reply.code(201);
       return r;
@@ -180,12 +190,42 @@ export const dataImportRoutes = [
     body: z.object({ name: z.string().trim().min(2).max(120).optional(), token: z.string().trim().min(10).max(500).optional(), archived: z.boolean().optional() }),
     handler: async ({ app, auth, params, body, req }) => {
       need(auth, 'conectores');
-      const { row } = await connectorFor(app.db, auth.tenantId, params.id).catch((e) => { if (e instanceof ConnectorError && /token/.test(e.message)) return { row: null }; throw e; }) as { row: typeof s.importConnectors.$inferSelect | null };
-      const [cur] = row ? [row] : await app.db.select().from(s.importConnectors).where(and(eq(s.importConnectors.id, params.id), eq(s.importConnectors.tenantId, auth.tenantId)));
+      const scope = and(eq(s.importConnectors.id, params.id), eq(s.importConnectors.tenantId, auth.tenantId));
+      const [cur] = await app.db.select().from(s.importConnectors).where(scope);
       if (!cur) throw notFound();
-      await app.db.update(s.importConnectors).set({ ...(body.name ? { name: body.name } : {}), ...(body.token ? { secrets: { ...cur.secrets, token: encryptSecret(body.token) }, status: 'nao_testado' } : {}), ...(body.archived !== undefined ? { archivedAt: body.archived ? new Date() : null } : {}), updatedAt: new Date() }).where(eq(s.importConnectors.id, cur.id));
+      if (body.token && isRdOAuth(cur)) throw unprocessable('Reconecte este conector pela autorização do RD Station.');
+      await app.db.update(s.importConnectors).set({ ...(body.name ? { name: body.name } : {}), ...(body.token ? { secrets: { ...cur.secrets, token: encryptSecret(body.token) }, status: 'nao_testado' } : {}), ...(body.archived !== undefined ? { archivedAt: body.archived ? new Date() : null } : {}), updatedAt: new Date() }).where(scope);
       await audit(app.db, req, { action: 'import.connector.update', entityType: 'import_connector', entityId: cur.id, metadata: { name: body.name, tokenTrocado: !!body.token, archived: body.archived } });
       return { ok: true };
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/admin/import/connectors/:id/rdstation/oauth/start', summary: 'Inicia a autorização do RD Station CRM v2', ...M, params: IdParams,
+    rateLimit: () => ({ max: 10, timeWindow: '1 minute' }),
+    handler: async ({ app, auth, params, reply }) => {
+      need(auth, 'conectores');
+      const config = rdOAuthConfig();
+      if (!config) throw unprocessable('Configure o app RD Station no servidor.');
+      const url = await startRdOAuth(app.db, config, auth.tenantId, params.id, auth.sessionId);
+      if (!url) throw notFound('Conector OAuth do RD Station ativo não encontrado.');
+      reply.header('Cache-Control', 'no-store');
+      return { url };
+    },
+  }),
+  defineRoute({
+    method: 'GET', url: RD_CALLBACK_ROUTE, summary: 'Conclui a autorização do RD Station CRM v2', ...M,
+    query: z.object({ code: z.string().min(1).max(2048).optional(), state: z.string().max(100).optional(), error: z.string().max(200).optional() }),
+    rateLimit: () => ({ max: 30, timeWindow: '1 minute' }),
+    handler: async ({ app, auth, req, reply, query }) => {
+      need(auth, 'conectores');
+      reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
+      const back = (status: string) => reply.code(303).redirect(`/settings/importacao?aba=conectores&rdstation=${status}`);
+      const config = rdOAuthConfig();
+      if (!config) return back('desligado');
+      if (!query.state) return back('estado');
+      const result = await finishRdOAuth(app.db, config, auth.tenantId, auth.sessionId, query.state, query.error ? undefined : query.code);
+      if (result.status === 'ok') await audit(app.db, req, { action: 'import.connector.rdstation_connected', entityType: 'import_connector', entityId: result.id });
+      return back(result.status);
     },
   }),
   defineRoute({

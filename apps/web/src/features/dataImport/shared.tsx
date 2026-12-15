@@ -9,7 +9,7 @@ import { Chip, type Tone } from '../../components/ui/primitives';
 export type Caps = Record<'painel' | 'conectores' | 'modelos' | 'aprovar_versao' | 'simular' | 'executar' | 'grande_volume' | 'auditoria', boolean>;
 export type RefOpt = { id: string; label: string; sub?: string | null };
 export type SchemaResp = { schema: Record<TargetEntity, TargetField[]>; can: Caps; refs: Record<'usuario' | 'etapa' | 'origem' | 'filial', RefOpt[]> };
-export type ConnectorItem = { id: string; kind: 'rdstation_crm' | 'csv'; name: string; status: 'nao_testado' | 'ok' | 'falhou'; lastTestAt: string | null; lastTestResult: string | null; archived: boolean; hasToken: boolean; files: { id: string; entity: string; name: string; idColumn: string | null; rows: number; createdAt: string }[] };
+export type ConnectorItem = { id: string; kind: 'rdstation_crm' | 'csv'; name: string; status: 'nao_testado' | 'ok' | 'falhou'; lastTestAt: string | null; lastTestResult: string | null; archived: boolean; hasToken: boolean; authMode: 'oauth' | 'token'; oauthConnected: boolean; files: { id: string; entity: string; name: string; idColumn: string | null; rows: number; createdAt: string }[] };
 export type DiscoveredField = { path: string; type: string; samples: string[]; filled: number; total: number };
 export type RunSummary = { id: string; code: number; mode: 'simulacao' | 'importacao'; status: RunStatus; phase: 'extracao' | 'processamento' | 'fim'; counters: RunCounters; scope: ImportScope; template: string | null; version: string | null; temporaryChanges: boolean; startedBy: string | null; createdAt: string; finishedAt: string | null; warnings: string[]; error: string | null; simulationRunId: string | null; source: string };
 export type RunStatus = 'na_fila' | 'em_andamento' | 'pausada' | 'cancelada' | 'concluida' | 'concluida_com_pendencias' | 'falhou';
@@ -37,7 +37,7 @@ export function scopeText(s: ImportScope): string {
 }
 
 export const useImportSchema = () => useQuery({ queryKey: ['import', 'schema'], queryFn: () => api<SchemaResp>('/admin/import/schema'), staleTime: 60_000 });
-export const useConnectors = () => useQuery({ queryKey: ['import', 'connectors'], queryFn: () => api<{ items: ConnectorItem[]; can: Caps }>('/admin/import/connectors') });
+export const useConnectors = () => useQuery({ queryKey: ['import', 'connectors'], queryFn: () => api<{ items: ConnectorItem[]; can: Caps; rdOAuthConfigured: boolean }>('/admin/import/connectors') });
 
 /** Contadores reais da execução (nada estimado). */
 export function Counters({ c, compact }: { c: RunCounters; compact?: boolean }) {

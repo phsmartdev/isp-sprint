@@ -215,6 +215,10 @@ server {
   location /.well-known/acme-challenge/ { root /var/www/html; }
   location / { return 301 https://\$host\$request_uri; }
 }
+map \$uri \$revops_access_log {
+  default 1;
+  /api/v1/admin/import/rdstation/oauth/callback 0;
+}
 server {
   listen 443 ssl http2;
   server_name ${dominio:-_};
@@ -222,6 +226,7 @@ server {
   ssl_certificate_key $key;
   client_max_body_size 10m;
   root $APP_DIR/apps/web/dist;
+  access_log /var/log/nginx/access.log combined if=\$revops_access_log;
   add_header X-Content-Type-Options nosniff always;
 
   location ~ ^/(api|health|\.well-known)/ {

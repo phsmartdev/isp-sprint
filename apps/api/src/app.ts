@@ -14,6 +14,7 @@ import { clientIp, ipPolicyOf } from './services/ipAccess';
 import { ipAllowed } from '@isp/domain';
 import { registerRoutes, routeRegistry } from './http/route';
 import { buildOpenApi } from './http/openapi';
+import { RD_CALLBACK_ROUTE } from './services/rdStationOAuth';
 import { authRoutes } from './routes/auth';
 import { leadRoutes } from './routes/leads';
 import { opportunityRoutes } from './routes/opportunities';
@@ -153,6 +154,16 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
         ? false
         : {
             level: config.logLevel,
+            serializers: {
+              req(req) {
+                const path = req.url.split('?')[0];
+                const version = req.headers?.['accept-version'];
+                return {
+                  method: req.method, url: path === API_PREFIX + RD_CALLBACK_ROUTE ? path : req.url,
+                  version: Array.isArray(version) ? version[0] : version, host: req.host, remoteAddress: req.ip, remotePort: req.socket?.remotePort,
+                };
+              },
+            },
             // nunca logar cookies, tokens nem senhas
             redact: { paths: ['req.headers.cookie', 'req.headers.authorization', 'res.headers["set-cookie"]', '*.password', '*.passwordHash'], censor: '[redacted]' },
           },

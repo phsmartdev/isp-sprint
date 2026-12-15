@@ -13,6 +13,7 @@ import type { DB } from '../db/client';
 import * as s from '../db/schema';
 import { decryptSecret } from './email';
 import { parseCsv } from './customerImport';
+import { isRdOAuth, RdOAuthError, rdAccessToken } from './rdStationOAuth';
 
 export type FetchJob = { kind: 'list' | 'get' | 'file' | 'stages_partition' | 'users_partition'; entity: string; path?: string; params?: Record<string, string | number>; page?: number; reason?: string; ctx?: Record<string, string>; expand?: boolean; fileId?: string };
 export type FetchedRecord = { entity: string; sourceId: string; payload: Record<string, unknown>; reason: string };
@@ -64,6 +65,12 @@ let lastCall = 0;
 let MIN_INTERVAL = 500; // 120 por minuto
 export function setRdFetchForTests(f: typeof fetch | null) { rdFetch = f ?? ((...a) => fetch(...a)); MIN_INTERVAL = f ? 0 : 500; }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function waitForRdSlot() {
+  const now = Date.now();
+  const slot = Math.max(now, lastCall + MIN_INTERVAL);
+  lastCall = slot;
+  if (slot > now) await sleep(slot - now);
+}
 
 const LIST_KEY: Record<string, string> = { organizations: 'organizations', deals: 'deals', contacts: 'contacts', tasks: 'tasks', activities: 'activities', users: 'users', deal_stages: 'deal_stages', deal_pipelines: 'deal_pipelines', deal_sources: 'deal_sources', deal_lost_reasons: 'deal_lost_reasons' };
 
@@ -71,10 +78,8 @@ export class RdStationConnector implements Connector {
   kind = 'rdstation_crm' as const;
   constructor(private token: string) {}
 
-  private async call(path: string, params: Record<string, string | number> = {}): Promise<unknown> {
-    const wait = lastCall + MIN_INTERVAL - Date.now();
-    if (wait > 0) await sleep(wait);
-    lastCall = Date.now();
+  protected async call(path: string, params: Record<string, string | number> = {}): Promise<unknown> {
+    await waitForRdSlot();
     const url = new URL(RD_BASE + path);
     url.searchParams.set('token', this.token);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
@@ -135,7 +140,7 @@ export class RdStationConnector implements Connector {
   }
 
   /** Dependências de uma negociação: empresa, contatos, tarefas e anotações. */
-  private expandDeal(d: Record<string, unknown>, dealId: string): FetchJob[] {
+  protected expandDeal(d: Record<string, unknown>, dealId: string): FetchJob[] {
     const org = idOf(d.organization) ?? (d.organization_id != null ? String(d.organization_id) : null);
     const why = `dependência da negociação ${dealId}`;
     const jobs: FetchJob[] = [
@@ -177,6 +182,8 @@ export class RdStationConnector implements Connector {
     if (job.entity === 'contacts' && job.path === '/contacts' && !p.q) return { next: ['a', 'e', 'i', 'o', 'u', 'y'].map((q) => ({ ...base, params: { ...p, q } })), warning: 'Mais de 10 mil contatos: buscados por trecho do nome (nomes sem vogal podem ficar de fora).' };
     return { next: [], warning: `A API do RD Station lista só os 10 mil primeiros registros de ${job.path} ${JSON.stringify(p)}. Divida o escopo (responsável, funil, etapa) ou complemente com a exportação oficial.` };
   }
+
+  protected splitAtCap(job: FetchJob) { return RdStationConnector.splitAtCap(job); }
 
   async run(job: FetchJob): Promise<Fetched> {
     const warnings: string[] = [];
@@ -227,7 +234,7 @@ export class RdStationConnector implements Connector {
       // cursor da API (negociações), quando vier: segue por ele em vez do número da página
       const cursor = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).next_page : null;
       if (typeof cursor === 'string' && cursor && job.entity === 'deals') next.push({ ...job, page: page + 1, params: { ...(job.params ?? {}), next_page: cursor } });
-      else if (page * RD_PAGE >= RD_CAP) { const sp = RdStationConnector.splitAtCap(job); next.push(...sp.next); if (sp.warning) warnings.push(sp.warning); }
+      else if (page * RD_PAGE >= RD_CAP) { const sp = this.splitAtCap(job); next.push(...sp.next); if (sp.warning) warnings.push(sp.warning); }
       else next.push({ ...job, page: page + 1 });
     }
     return { records, next, warnings };
@@ -265,6 +272,161 @@ export class RdStationConnector implements Connector {
       if (items.length < RD_PAGE) break;
     }
     return all;
+  }
+}
+
+const RD_V2_BASE = 'https://api.rd.services/crm/v2';
+type RdRecord = Record<string, unknown>;
+const rdObject = (value: unknown): RdRecord | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as RdRecord : undefined;
+const rdId = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{24}$/i.test(value);
+
+// Mantém os campos nativos disponíveis para descobrir e mapear, com aliases para os modelos existentes.
+function rdV2Record(path: string, record: RdRecord) {
+  if (/^\/deals(?:\/[^/]+)?$/.test(path)) {
+    return {
+      ...record, _id: record.id, amount_total: record.total_price, amount_monthly: record.recurrence_price,
+      amount_unique: record.one_time_price, win: record.status === 'won' ? true : record.status === 'lost' ? false : null,
+      hold: record.status === 'paused', organization: rdV2Reference(record.organization_id),
+      user: rdV2Reference(record.owner_id), deal_stage: rdV2Reference(record.stage_id),
+      deal_pipeline: rdV2Reference(record.pipeline_id), deal_source: rdV2Reference(record.source_id),
+      deal_lost_reason: rdV2Reference(record.lost_reason_id),
+    };
+  }
+  return { ...record, _id: record.id };
+}
+const rdV2Reference = (id: unknown) => id ? { id, _id: id } : undefined;
+
+export class RdStationV2Connector extends RdStationConnector {
+  constructor(private readonly authorize: (rejectedToken?: string) => Promise<string>) { super(''); }
+
+  protected override async call(path: string, params: Record<string, string | number> = {}) {
+    const filters: string[] = [];
+    const { page = 1, limit = RD_PAGE, ...rest } = params;
+    const fields: Record<string, string> = {
+      organization: 'organization_id', user_id: 'owner_id', deal_stage_id: 'stage_id', deal_pipeline_id: 'pipeline_id', deal_id: 'deal_id',
+    };
+    for (const [key, value] of Object.entries(rest)) {
+      if (key === 'q' || key === 'name') filters.push(`name:~${JSON.stringify(String(value))}`);
+      else if (key === 'createdAfter') filters.push(`created_at:>=${JSON.stringify(value)}`);
+      else if (key === 'createdBefore') filters.push(`created_at:<${JSON.stringify(value)}`);
+      else if (fields[key] && rdId(value)) filters.push(`${fields[key]}:${value}`);
+      else throw new ConnectorError('Filtro incompatível com a API v2 do RD Station.');
+    }
+    // Somente caminhos construídos pelo conector. Não seguimos links externos com o token.
+    if (!/^\/(users|organizations|contacts|deals|tasks|sources|lost_reasons|pipelines)(\/[a-f0-9]{24}(\/(notes|stages))?)?$/i.test(path))
+      throw new ConnectorError('Caminho incompatível com a API v2 do RD Station.');
+    const url = new URL(RD_V2_BASE + path);
+    const listing = /^\/[a-z_]+$|\/(notes|stages)$/.test(path);
+    if (listing) {
+      url.searchParams.set('page[number]', String(page));
+      url.searchParams.set('page[size]', String(limit));
+    }
+    if (filters.length) url.searchParams.set('filter', filters.join(' '));
+    const getToken = async (rejected?: string) => {
+      try { return await this.authorize(rejected); }
+      catch (e) {
+        if (e instanceof RdOAuthError && e.retryAfterMs) throw new RetryableError(e.message, e.retryAfterMs);
+        if (e instanceof RdOAuthError) throw new ConnectorError(`Token OAuth do RD Station indisponível. ${e.message}`);
+        throw e;
+      }
+    };
+    const request = async (token: string) => {
+      await waitForRdSlot();
+      return rdFetch(url.toString(), {
+        headers: { accept: 'application/json', authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(15_000),
+      }).catch(() => { throw new RetryableError('Sem resposta do RD Station.', 5_000); });
+    };
+    const token = await getToken();
+    let response = await request(token);
+    if (response.status === 401) response = await request(await getToken(token));
+    if (response.status === 401) throw new ConnectorError('Token OAuth do RD Station recusado. Reconecte a conta.');
+    if (response.status === 403) throw new ConnectorError(`O app RD Station não tem permissão de leitura para ${path}.`);
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get('retry-after'));
+      throw new RetryableError('Limite de requisições do RD Station (429).', (seconds > 0 ? seconds : 30) * 1_000);
+    }
+    if (response.status >= 500) throw new RetryableError(`RD Station respondeu ${response.status}`, 10_000);
+    if (!response.ok) throw new ConnectorError(`RD Station respondeu ${response.status} em ${path}`);
+    const json = rdObject(await response.json().catch(() => null));
+    if (listing && Array.isArray(json?.data)) {
+      const items = (json.data as unknown[]).map(rdObject);
+      if (items.some((item) => !item)) throw new ConnectorError(`Resposta inválida do RD Station em ${path}.`);
+      return { data: items.map((item) => rdV2Record(path, item!)), has_more: !!rdObject(json.links)?.next || (Number(page) * Number(limit) === RD_CAP && items.length === Number(limit)) };
+    }
+    const item = rdObject(json?.data);
+    if (!listing && item) return rdV2Record(path, item);
+    throw new ConnectorError(`Resposta inválida do RD Station em ${path}.`);
+  }
+
+  override initialJobs(scope: ImportScope): FetchJob[] {
+    if (scope.mode !== 'base_completa') return super.initialJobs(scope);
+    return [
+      { kind: 'list', entity: 'organizations', path: '/organizations', page: 1 },
+      { kind: 'list', entity: 'deals', path: '/deals', page: 1, expand: true },
+      ...(scope.avulsos ? [{ kind: 'list' as const, entity: 'contacts', path: '/contacts', page: 1 }] : []),
+    ];
+  }
+
+  protected override splitAtCap(job: FetchJob): { next: FetchJob[]; warning?: string } {
+    if (!['deals', 'organizations', 'contacts'].includes(job.entity) || job.path !== `/${job.entity}`) {
+      return { next: [], warning: `Limite de 10 mil registros da API v2 em ${job.path}. Confira a origem para completar a carga.` };
+    }
+    const params = job.params ?? {};
+    const start = params.createdAfter ? Date.parse(String(params.createdAfter)) : Date.UTC(2000, 0, 1);
+    const end = params.createdBefore ? Date.parse(String(params.createdBefore)) : Date.now() + 86_400_000;
+    if (end - start <= 60_000) return { next: [], warning: `Limite de 10 mil registros de ${job.entity} em um minuto. Confira a origem para completar a carga.` };
+    const boundaries = [start, start + Math.floor((end - start) / 2), end].map((n) => new Date(n).toISOString());
+    return { next: [0, 1].map((i) => ({ ...job, page: 1, params: { ...params, createdAfter: boundaries[i]!, createdBefore: boundaries[i + 1]! } })) };
+  }
+
+  protected override expandDeal(deal: RdRecord, dealId: string): FetchJob[] {
+    const org = idOf(deal.organization);
+    const reason = `dependência da negociação ${dealId}`;
+    const ctx = { deal_id: dealId, ...(org ? { organization_id: org } : {}) };
+    const jobs: FetchJob[] = [
+      { kind: 'list', entity: 'tasks', path: '/tasks', params: { deal_id: dealId }, reason, ctx },
+      { kind: 'list', entity: 'activities', path: `/deals/${dealId}/notes`, reason, ctx },
+    ];
+    if (org) jobs.push({ kind: 'get', entity: 'organizations', path: `/organizations/${org}`, reason });
+    if (Array.isArray(deal.contact_ids)) for (const id of deal.contact_ids) {
+      if (rdId(id)) jobs.push({ kind: 'get', entity: 'contacts', path: `/contacts/${id}`, reason, ctx });
+    }
+    return jobs;
+  }
+
+  override async sample(entity: string, n: number) {
+    if (entity !== 'activities') return arrayOf(await this.call(`/${entity}`, { limit: Math.min(n, RD_PAGE) }), 'data').slice(0, n);
+    const deals = arrayOf(await this.call('/deals', { limit: 5 }), 'data');
+    for (const deal of deals) {
+      const job = this.expandDeal(deal, idOf(deal)!).find((x) => x.entity === 'activities')!;
+      const notes = arrayOf(await this.call(job.path!, { limit: n }), 'data');
+      if (notes.length) return notes.map((note) => ({ ...note, _ctx: job.ctx }));
+    }
+    return [];
+  }
+
+  override async references(kind: 'usuario' | 'etapa' | 'origem' | 'motivo') {
+    const list = async (path: string) => {
+      const records: RdRecord[] = [];
+      for (let page = 1; page <= RD_CAP / RD_PAGE; page++) {
+        const response = await this.call(path, { page });
+        records.push(...arrayOf(response, 'data'));
+        if (!rdObject(response)?.has_more) return records;
+      }
+      throw new ConnectorError(`Limite de 10 mil referências da API v2 em ${path}.`);
+    };
+    const option = (record: RdRecord, sub?: string) => ({ id: idOf(record)!, label: String(record.name ?? record.email ?? idOf(record)), sub });
+    if (kind !== 'etapa') {
+      const path = { usuario: '/users', origem: '/sources', motivo: '/lost_reasons' }[kind];
+      return (await list(path)).map((record) => option(record, kind === 'usuario' ? String(record.email ?? '') : undefined));
+    }
+    const stages: RefOption[] = [];
+    for (const pipeline of await list('/pipelines')) {
+      const records = await list(`/pipelines/${idOf(pipeline)}/stages`);
+      stages.push(...records.map((record) => option(record, String(pipeline.name ?? ''))));
+    }
+    return stages;
   }
 }
 
@@ -334,6 +496,7 @@ export async function connectorFor(db: DB, tenantId: string, connectorId: string
   const [row] = await db.select().from(s.importConnectors).where(and(eq(s.importConnectors.id, connectorId), eq(s.importConnectors.tenantId, tenantId))).limit(1);
   if (!row) throw new ConnectorError('Conector não encontrado.');
   if (row.kind === 'rdstation_crm') {
+    if (isRdOAuth(row)) return { row, connector: new RdStationV2Connector((rejected) => rdAccessToken(db, tenantId, row.id, rejected)) };
     const token = row.secrets.token ? decryptSecret(row.secrets.token) : null;
     if (!token) throw new ConnectorError('Cadastre o token do RD Station no conector.');
     return { row, connector: new RdStationConnector(token) };
