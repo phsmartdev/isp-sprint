@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Vitrine do visual RevOps</title>
+<!--CSS-->
+</head>
+<body>
+<div class="flex min-h-screen">
+  <!-- Menu lateral: gradiente grafite, item ativo azul BKT com filete azul claro -->
+  <aside class="hidden w-[260px] shrink-0 bg-gradient-to-b from-navy to-navy-2 text-white lg:block">
+    <div class="flex h-[84px] items-center gap-3 px-7">
+      <span class="flex h-9 w-9 items-center justify-center bg-lime font-display text-sm font-bold text-navy">Z</span>
+      <span class="border-l border-white/25 pl-3 font-display text-sm font-semibold text-white/70">Sistema</span>
+    </div>
+    <nav aria-label="Navegação principal" class="px-3">
+      <a class="flex items-center gap-3 rounded-sm px-4 py-2.5 text-sm text-white/80 hover:bg-white/5" href="#">Início</a>
+      <a class="flex items-center gap-3 rounded-sm border-l-2 border-lime bg-navy-active px-4 py-2.5 text-sm font-semibold text-lime" href="#" aria-current="page">Clientes</a>
+      <a class="flex items-center gap-3 rounded-sm px-4 py-2.5 text-sm text-white/80 hover:bg-white/5" href="#">Contratos</a>
+      <a class="flex items-center gap-3 rounded-sm px-4 py-2.5 text-sm text-white/80 hover:bg-white/5" href="#">Relatórios</a>
+    </nav>
+  </aside>
+
+  <main id="conteudo" class="rv-main min-w-0 flex-1 px-4 py-6 sm:px-8">
+    <!-- PageHeader -->
+    <header class="mb-5 flex flex-wrap items-center gap-x-6 gap-y-3">
+      <div class="flex min-w-[min(100%,20rem)] flex-1 items-start gap-3 sm:gap-4">
+        <span class="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-navy font-bold text-lime sm:h-12 sm:w-12" aria-hidden>▦</span>
+        <div class="min-w-0">
+          <h1 class="break-words font-display text-[1.35rem] font-bold leading-tight tracking-wide text-ink sm:text-[1.65rem]">Vitrine do visual</h1>
+          <p class="mt-0.5 text-sm text-muted sm:text-md">Componentes do RevOps com as classes exatas. Copie a classe, não o valor da cor.</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 sm:ml-auto">
+        <button type="button" id="tema" class="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-sm border border-line bg-surface px-4 text-base font-semibold text-ink transition-colors hover:border-line-strong hover:bg-surface-2">Alternar tema</button>
+        <button type="button" class="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-sm border border-transparent bg-primary px-4 text-base font-semibold text-white shadow-sm transition-colors hover:bg-primary-hover">+ Novo cliente</button>
+      </div>
+    </header>
+
+    <!-- Abas -->
+    <div role="tablist" aria-label="Seções" class="scroll-thin mb-5 flex gap-6 overflow-x-auto border-b border-line">
+      <button role="tab" aria-selected="true" class="-mb-px whitespace-nowrap border-b-2 border-primary px-1 pb-3 pt-1 text-md font-semibold text-primary">Visão geral</button>
+      <button role="tab" aria-selected="false" class="-mb-px whitespace-nowrap border-b-2 border-transparent px-1 pb-3 pt-1 text-md font-medium text-muted hover:text-ink">Contratos <span class="num">(12)</span></button>
+      <button role="tab" aria-selected="false" class="-mb-px whitespace-nowrap border-b-2 border-transparent px-1 pb-3 pt-1 text-md font-medium text-muted hover:text-ink">Histórico</button>
+    </div>
+
+    <!-- KPIs -->
+    <div class="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div class="card flex items-center gap-3.5 p-4">
+        <span class="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-circle bg-primary-soft font-bold text-primary">R$</span>
+        <div class="min-w-0 flex-1"><p class="num whitespace-nowrap text-xl font-extrabold leading-tight text-ink">R$ 1,24 mi</p><p class="text-sm leading-snug text-muted">Receita contratada</p>
+        <p class="mt-0.5 flex flex-wrap items-center gap-x-1"><span class="num text-xs font-semibold text-success">▲ 8,2%</span><span class="text-2xs text-faint">vs. mês anterior</span></p></div>
+      </div>
+      <div class="card flex items-center gap-3.5 p-4">
+        <span class="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-circle bg-success-soft font-bold text-success">✓</span>
+        <div class="min-w-0 flex-1"><p class="num text-xl font-extrabold leading-tight text-ink">38</p><p class="text-sm leading-snug text-muted">Contratos ativos</p>
+        <p class="mt-0.5 flex flex-wrap items-center gap-x-1"><span class="num text-xs font-semibold text-success">▲ 3</span><span class="text-2xs text-faint">vs. mês anterior</span></p></div>
+      </div>
+      <div class="card flex items-center gap-3.5 p-4">
+        <span class="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-circle bg-warning-soft font-bold text-warning">!</span>
+        <div class="min-w-0 flex-1"><p class="num text-xl font-extrabold leading-tight text-ink">5</p><p class="text-sm leading-snug text-muted">Vencem em 30 dias</p>
+        <p class="mt-0.5 text-2xs text-faint">sem comparação</p></div>
+      </div>
+      <div class="card flex items-center gap-3.5 p-4">
+        <span class="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-circle bg-danger-soft font-bold text-danger">×</span>
+        <div class="min-w-0 flex-1"><p class="num text-xl font-extrabold leading-tight text-ink">2</p><p class="text-sm leading-snug text-muted">Em atraso</p>
+        <p class="mt-0.5 flex flex-wrap items-center gap-x-1"><span class="num text-xs font-semibold text-danger">▲ 1</span><span class="text-2xs text-faint">vs. mês anterior</span></p></div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 gap-5 ws3:grid-cols-3">
+      <!-- Section + tabela -->
+      <section class="card flex flex-col ws3:col-span-2">
+        <div class="flex items-center justify-between gap-3 px-5 pb-2 pt-4"><h2 class="text-md font-bold text-ink">Clientes</h2><a class="link text-sm font-semibold" href="#">Ver todos</a></div>
+        <div class="flex-1 overflow-x-auto px-5 pb-4">
+          <table class="w-full min-w-[560px] text-left text-sm">
+            <thead><tr class="border-b border-line bg-surface-2 text-xs uppercase tracking-wide text-muted"><th class="px-3 py-2 font-semibold">Cliente</th><th class="px-3 py-2 font-semibold">Situação</th><th class="px-3 py-2 text-right font-semibold">Valor mensal</th><th class="px-3 py-2 font-semibold">Vencimento</th></tr></thead>
+            <tbody class="divide-y divide-line">
+              <tr class="hover:bg-surface-2"><td class="px-3 py-2.5 font-semibold text-ink">Prefeitura de Aracaju</td><td class="px-3 py-2.5"><span class="inline-flex items-center gap-1 whitespace-nowrap rounded-sm bg-success-soft px-2.5 py-1 text-xs font-semibold text-[#15803D]">Ativo</span></td><td class="num px-3 py-2.5 text-right">R$ 42.300,00</td><td class="num px-3 py-2.5">30/06/2027</td></tr>
+              <tr class="hover:bg-surface-2"><td class="px-3 py-2.5 font-semibold text-ink">Hospital São José</td><td class="px-3 py-2.5"><span class="inline-flex items-center gap-1 whitespace-nowrap rounded-sm bg-warning-soft px-2.5 py-1 text-xs font-semibold text-[#C2610C]">Renovação</span></td><td class="num px-3 py-2.5 text-right">R$ 8.950,00</td><td class="num px-3 py-2.5">15/01/2027</td></tr>
+              <tr class="hover:bg-surface-2"><td class="px-3 py-2.5 font-semibold text-ink">Condomínio Jardins</td><td class="px-3 py-2.5"><span class="inline-flex items-center gap-1 whitespace-nowrap rounded-sm bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger">Em atraso</span></td><td class="num px-3 py-2.5 text-right">R$ 1.200,00</td><td class="num px-3 py-2.5">10/12/2026</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Formulário -->
+      <section class="card flex flex-col">
+        <div class="px-5 pb-2 pt-4"><h2 class="text-md font-bold text-ink">Formulário</h2></div>
+        <form class="flex-1 space-y-4 px-5 pb-4" onsubmit="return false">
+          <div><label for="f1" class="mb-1.5 block text-sm font-semibold text-ink">Nome do cliente <span class="text-danger">*</span></label><input id="f1" name="name" class="field-input" placeholder="Ex.: Prefeitura de Aracaju" /></div>
+          <div><label for="f2" class="mb-1.5 block text-sm font-semibold text-ink">Segmento</label><select id="f2" name="segment" class="field-input"><option>Público</option><option>Privado</option></select></div>
+          <div><label for="f3" class="mb-1.5 block text-sm font-semibold text-ink">CNPJ</label><input id="f3" name="cnpj" class="field-input" aria-invalid="true" value="12.345" /><p class="mt-1 text-xs text-danger">CNPJ incompleto.</p></div>
+          <div class="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
+            <button type="button" class="inline-flex h-10 items-center rounded-sm border border-transparent px-4 font-semibold text-ink hover:bg-surface-2">Cancelar</button>
+            <button type="submit" class="inline-flex h-10 items-center rounded-sm border border-transparent bg-primary px-4 font-semibold text-white shadow-sm hover:bg-primary-hover">Salvar</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <!-- Botões, chips e avisos -->
+    <section class="card mt-5 flex flex-col">
+      <div class="px-5 pb-2 pt-4"><h2 class="text-md font-bold text-ink">Botões, chips e avisos</h2></div>
+      <div class="space-y-4 px-5 pb-5">
+        <div class="flex flex-wrap gap-2">
+          <button class="inline-flex h-10 items-center rounded-sm border border-transparent bg-primary px-4 font-semibold text-white shadow-sm hover:bg-primary-hover">primary</button>
+          <button class="inline-flex h-10 items-center rounded-sm border border-primary/60 bg-surface px-4 font-semibold text-primary hover:bg-primary-soft">outline</button>
+          <button class="inline-flex h-10 items-center rounded-sm border border-line bg-surface px-4 font-semibold text-ink hover:border-line-strong hover:bg-surface-2">secondary</button>
+          <button class="inline-flex h-10 items-center rounded-sm border border-transparent bg-transparent px-4 font-semibold text-ink hover:bg-surface-2">ghost</button>
+          <button class="inline-flex h-10 items-center rounded-sm border border-transparent bg-danger px-4 font-semibold text-white hover:opacity-90">danger</button>
+          <button disabled class="inline-flex h-10 cursor-not-allowed items-center rounded-sm border border-transparent bg-primary px-4 font-semibold text-white opacity-60">desabilitado</button>
+          <button class="inline-flex h-8 items-center rounded-sm border border-line bg-surface px-3 text-sm font-semibold text-ink">pequeno (sm)</button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <span class="inline-flex items-center rounded-sm bg-surface-2 px-2.5 py-1 text-xs font-semibold text-muted">neutral</span>
+          <span class="inline-flex items-center rounded-sm bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">blue</span>
+          <span class="inline-flex items-center rounded-sm bg-sky-soft px-2.5 py-1 text-xs font-semibold text-[#1F7DB8]">sky</span>
+          <span class="inline-flex items-center rounded-sm bg-success-soft px-2.5 py-1 text-xs font-semibold text-[#15803D]">green</span>
+          <span class="inline-flex items-center rounded-sm bg-warning-soft px-2.5 py-1 text-xs font-semibold text-[#C2610C]">orange</span>
+          <span class="inline-flex items-center rounded-sm bg-purple-soft px-2.5 py-1 text-xs font-semibold text-purple">purple</span>
+          <span class="inline-flex items-center rounded-sm bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger">red</span>
+          <span class="inline-flex items-center rounded-sm bg-[#FFF6D6] px-2.5 py-1 text-xs font-semibold text-[#9A6B00]">yellow</span>
+        </div>
+        <div class="flex items-start gap-2 rounded-md border border-primary/20 bg-primary-soft px-3 py-2 text-sm text-[#1E40AF]"><span aria-hidden>ⓘ</span><div>Aviso informativo: explica uma regra da tela.</div></div>
+        <div class="flex items-start gap-2 rounded-md border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-[#9A4B07]"><span aria-hidden>⚠</span><div>Aviso de atenção: algo precisa de ação.</div></div>
+        <div role="alert" class="flex items-start gap-3 rounded-md border border-danger/30 bg-danger-soft p-4 text-danger"><span aria-hidden>⚠</span><div class="flex-1"><p class="font-semibold">Não foi possível carregar.</p><p class="mt-1 text-xs opacity-80">Código da requisição: 7f3a-91c2</p></div></div>
+        <div class="flex flex-col items-center justify-center gap-2 border border-dashed border-line px-6 py-10 text-center"><p class="text-md font-bold text-ink">Nenhum cliente ainda</p><p class="max-w-md text-muted">Cadastre o primeiro cliente para começar.</p><button class="mt-2 inline-flex h-10 items-center rounded-sm bg-primary px-4 font-semibold text-white">Cadastrar o primeiro cliente</button></div>
+        <div class="space-y-3" role="status" aria-label="Carregando"><div class="skeleton h-4 w-full"></div><div class="skeleton h-4 w-4/5"></div><div class="skeleton h-4 w-full"></div></div>
+      </div>
+    </section>
+
+    <!-- Modal (aberto em linha para referência) -->
+    <div class="mt-5 bg-ink/40 p-6">
+      <div role="dialog" aria-label="Exemplo de modal" class="mx-auto flex w-full max-w-xl flex-col rounded-lg bg-surface shadow-overlay">
+        <div class="flex items-center justify-between border-b border-line px-5 py-3.5"><h2 class="text-lg font-bold text-ink">Modal</h2><button class="rounded-sm p-1 text-muted hover:bg-surface-2 hover:text-ink" aria-label="Fechar">✕</button></div>
+        <div class="px-5 py-4 text-text">Conteúdo do modal. Rodapé com ações à direita; Esc e clique fora fecham.</div>
+        <div class="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3"><button class="inline-flex h-10 items-center rounded-sm border border-line bg-surface px-4 font-semibold text-ink">Cancelar</button><button class="inline-flex h-10 items-center rounded-sm bg-primary px-4 font-semibold text-white">Confirmar</button></div>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+  document.getElementById('tema').addEventListener('click', function () {
+    var r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
+  });
+</script>
+</body>
+</html>
