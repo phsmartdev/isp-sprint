@@ -279,7 +279,7 @@ export function App() {
         <Route path="quadro/sucesso_cliente" element={<Gate module="atividades" feature="crm.quadro_sucesso"><WorkBoardPage /></Gate>} />
         <Route path="quadro/produto" element={<Gate module="atividades" feature="produto.quadro_tarefas"><WorkBoardPage /></Gate>} />
         <Route path="quadro/gestao" element={<Gate module="atividades"><ManagementViewPage /></Gate>} />
-        <Route path="marketing/trafego" element={<Gate module="campanhas" feature="marketing.studio"><MarketingStudioPage /></Gate>} />
+        <Route path="marketing/trafego" element={<Gate module="campanhas" feature="marketing.studio"><Gate module="campanhas" feature="marketing.trafego"><MarketingStudioPage /></Gate></Gate>} />
         <Route path="marketing/studio" element={<Gate module="campanhas" feature="marketing.studio"><MarketingStudioPage /></Gate>} />
         <Route path="marketing/digital" element={<Gate module="campanhas" feature="marketing.digital"><DigitalMarketingPage /></Gate>} />
         <Route path="marketing/calendario" element={<Gate module="campanhas" feature="marketing.quadro"><EditorialCalendarPage /></Gate>} />
