@@ -38,7 +38,7 @@ function scoped(snap: ClosingSnapshot, ccIds: string[]): ClosingSnapshot {
   if (centers.length === snap.centers.length) return snap;
   const sums = Object.fromEntries(Object.keys(snap.total).filter((k) => k !== 'deviationPct').map((k) => [k, centers.reduce((t, c) => t + (Number((c as unknown as Record<string, number>)[k]) || 0), 0)])) as Omit<ClosingTotals, 'deviationPct'>;
   const total: ClosingTotals = { ...sums, deviationPct: sums.approved ? Math.round(((sums.realized - sums.approved) / sums.approved) * 1000) / 10 : null };
-  return { ...snap, centers, total, performance: { wins: 0, resultCents: 0, efficiency: null } };
+  return { ...snap, centers, total, unplanned: (snap.unplanned ?? []).filter((u) => centers.some((c) => c.code === u.centerCode)), performance: { wins: 0, resultCents: 0, efficiency: null } };
 }
 
 async function buildReports(db: DbOrTx, config: Config, tenantId: string, closing: typeof s.budgetClosings.$inferSelect, actorId: string | null, requireApproval: boolean) {
