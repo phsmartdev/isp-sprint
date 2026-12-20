@@ -67,6 +67,7 @@ export const FEATURES = [
   { key: 'marketing.leads', module: 'marketing', label: 'Leads' },
   { key: 'marketing.abm', module: 'marketing', label: 'ABM', needs: ['leads', 'campanhas'] },
   { key: 'marketing.campanhas', module: 'marketing', label: 'Campanhas' },
+  { key: 'marketing.digital', module: 'marketing', label: 'Inteligência Digital' },
   { key: 'marketing.quadro', module: 'marketing', label: 'Quadro de tarefas do Marketing (Sprint, fura-fila, etiquetas, orçamento e brindes)' },
   { key: 'produto.quadro_tarefas', module: 'produto', label: 'Quadro de Tarefas do Produto', needs: ['atividades'] },
   { key: 'produto.catalogo', module: 'produto', label: 'Página de catálogo', needs: ['oportunidades', 'contratos'] },
@@ -107,6 +108,7 @@ export const ROUTE_FEATURE_RULES: { prefix: string; exact?: boolean; methods?: s
   // Marketing
   { prefix: '/leads', feature: 'marketing.leads' },
   { prefix: '/campaigns', feature: 'marketing.campanhas' },
+  { prefix: '/marketing/digital', feature: 'marketing.digital' },
   { prefix: '/marketing/quadro', feature: 'marketing.quadro' },
   // Quadros de Tarefas dos departamentos (a rota de cada quadro confere a funcionalidade dele)
   { prefix: '/quadros', feature: null },
