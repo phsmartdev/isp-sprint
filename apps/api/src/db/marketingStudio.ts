@@ -1,12 +1,13 @@
 import { pgTable, uuid, text, integer, timestamp, jsonb, date, index, uniqueIndex } from 'drizzle-orm/pg-core';
-import { tenants, users, mktCards } from './schema';
+import { tenants, users, mktCards, budgetExpenses } from './schema';
 export const studioEntries=pgTable('mkt_studio_entries',{
  id:uuid('id').primaryKey().defaultRandom(),tenantId:uuid('tenant_id').notNull().references(()=>tenants.id),
- approvalStage:text('approval_stage').notNull().default('operacao'),traffic:jsonb('traffic').$type<{platform:string;objective:string;plannedCents:number;startOn:string;endOn:string;utmCampaign:string}>(),
+ approvalStage:text('approval_stage').notNull().default('operacao'),traffic:jsonb('traffic').$type<{platform:string;objective:string;plannedCents:number;startOn:string;endOn:string;utmCampaign:string;budgetLineId:string|null}>(),
  kind:text('kind').notNull(),audience:text('audience').notNull(),state:text('state').notNull().default('rascunho'),
  title:text('title').notNull(),description:text('description').notNull().default(''),channel:text('channel').notNull(),
  link:text('link'),scheduledOn:date('scheduled_on',{mode:'string'}),publishedOn:date('published_on',{mode:'string'}),
  taskId:uuid('task_id').references(()=>mktCards.id),ownerId:uuid('owner_id').notNull().references(()=>users.id),
+ supervisorId:uuid('supervisor_id').references(()=>users.id),managerId:uuid('manager_id').references(()=>users.id),
  revision:integer('revision').notNull().default(1),position:integer('position').notNull().default(0),
  fileName:text('file_name'),fileMime:text('file_mime'),fileData:text('file_data'),
  reviewedBy:uuid('reviewed_by').references(()=>users.id),reviewNote:text('review_note'),
@@ -35,6 +36,6 @@ export const studioDecisions=pgTable('mkt_studio_decisions',{
 },t=>({idx:index('mkt_studio_decisions_entry_idx').on(t.tenantId,t.entryId,t.revision,t.createdAt)}));
 export const trafficDaily=pgTable('mkt_traffic_daily',{
  id:uuid('id').primaryKey().defaultRandom(),tenantId:uuid('tenant_id').notNull().references(()=>tenants.id),entryId:uuid('entry_id').notNull().references(()=>studioEntries.id),
- day:date('day',{mode:'string'}).notNull(),spendCents:integer('spend_cents').notNull(),impressions:integer('impressions').notNull(),clicks:integer('clicks').notNull(),results:integer('results'),source:text('source').notNull(),
+ expenseId:uuid('expense_id').references(()=>budgetExpenses.id),day:date('day',{mode:'string'}).notNull(),spendCents:integer('spend_cents').notNull(),impressions:integer('impressions').notNull(),clicks:integer('clicks').notNull(),results:integer('results'),source:text('source').notNull(),
  actorId:uuid('actor_id').notNull().references(()=>users.id),updatedAt:timestamp('updated_at',{withTimezone:true}).notNull().defaultNow(),
-},t=>({uq:uniqueIndex('mkt_traffic_daily_uq').on(t.tenantId,t.entryId,t.day)}));
+},t=>({uq:uniqueIndex('mkt_traffic_daily_uq').on(t.tenantId,t.entryId,t.day),expenseUq:uniqueIndex('mkt_traffic_expense_uq').on(t.tenantId,t.expenseId)}));
