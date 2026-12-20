@@ -1,6 +1,6 @@
 import { describe,it,expect } from 'vitest';
 import PizZip from 'pizzip';
-import { approvedLink,buildRelease,entryInput,metricInput,nextState,validFile } from '../src/services/marketingStudio';
+import { approvedLink,buildRelease,entryInput,metricInput,nextState,validFile,approvalStageFor,trafficInput } from '../src/services/marketingStudio';
 describe('Marketing Studio',()=>{
  it('does not permit redirect to arbitrary hosts or active URLs',()=>{
   expect(approvedLink('https://www.instagram.com/somosbkt/')).toBe(true);
@@ -12,7 +12,13 @@ describe('Marketing Studio',()=>{
   expect(nextState('rascunho','liberar',true,true,true)).toBeNull();
   expect(nextState('revisao','aprovar',false,true,true)).toBeNull();
   expect(nextState('revisao','aprovar',true,false,false)).toBeNull();
-  expect(nextState('revisao','aprovar',true,false,true)).toBe('aprovado');
+  expect(nextState('revisao','aprovar',true,false,true)).toBeNull();
+  expect(approvalStageFor('operacao',['operacao'],false,true)).toBe('supervisor');
+  expect(approvalStageFor('supervisor',['operacao'],false,true)).toBeNull();
+  expect(approvalStageFor('supervisor',['supervisor'],true,true)).toBeNull();
+  expect(approvalStageFor('supervisor',['supervisor'],false,true)).toBe('gestor');
+  expect(approvalStageFor('gestor',['supervisor'],false,true)).toBeNull();
+  expect(approvalStageFor('gestor',['gerencia'],false,true)).toBe('concluida');
   expect(nextState('aprovado','liberar',true,false,true)).toBe('liberado');
   expect(nextState('liberado','registrar',true,false,true)).toBe('publicado');
   expect(nextState('liberado','revogar',true,false,false)).toBe('revogado');
@@ -23,6 +29,12 @@ describe('Marketing Studio',()=>{
   expect(metricInput.safeParse({...base,metric:'alcance'}).success).toBe(false);
   expect(metricInput.safeParse({...base,endOn:'2026-11-01'}).success).toBe(false);
   expect(metricInput.safeParse({...base,source:'err'}).success).toBe(false);
+ });
+ it('validates paid traffic planning and real daily spend',()=>{
+  const base={kind:'trafego',audience:'interno',title:'Campanha ABM',traffic:{platform:'meta_ads',objective:'abm',plannedCents:100000,startOn:'2026-12-01',endOn:'2026-12-10',utmCampaign:'abm'}};
+  expect(entryInput.safeParse(base).success).toBe(true);
+  expect(entryInput.safeParse({...base,traffic:{...base.traffic,endOn:'2026-11-01'}}).success).toBe(false);
+  expect(trafficInput.safeParse({day:'2026-12-01',spendCents:-1,impressions:100,clicks:10,results:null,source:'Meta Ads'}).success).toBe(false);
  });
  it('rejects spoofed files',()=>{
   expect(validFile({name:'test.pdf',mime:'application/pdf',data:Buffer.from('<html>').toString('base64')})).toBe(false);
