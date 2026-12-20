@@ -107,6 +107,27 @@ describe('MyMind', () => {
     expect((await lucas.get('/mymind/events?module=Tarefas')).json().items.map((i: { id: string }) => i.id)).toEqual([eventId]);
   });
 
+  it('busca global recupera esclarecimentos e registros resolvidos de ciclos anteriores, sem cruzar donos', async () => {
+    const matches = (await lucas.get('/mymind/search?q=fornecedor')).json().items;
+    expect(matches).toContainEqual(expect.objectContaining({ id: eventId, matchUpdate: expect.stringMatching(/fornecedor/i) }));
+    const older = (await lucas.get('/mymind/search?q=Ganho%20antigo')).json().items;
+    expect(older).toContainEqual(expect.objectContaining({ title: 'Ganho antigo', status: 'resolvido' }));
+    expect((await ana.get('/mymind/search?q=fornecedor')).json().items).toHaveLength(0);
+    expect((await carlos.get('/mymind/search?q=fornecedor')).statusCode).toBe(404);
+  });
+
+  it('revisão privada prioriza itens relevantes e não revela acontecimentos a outro dono', async () => {
+    const response = await lucas.get('/mymind/review?period=month');
+    expect(response.statusCode).toBe(200);
+    const review = response.json();
+    expect(review.counts.critical).toBeGreaterThanOrEqual(1);
+    expect(review.priorities).toContainEqual(expect.objectContaining({ id: eventId, criticality: 'alta' }));
+    const other = (await ana.get('/mymind/review?period=day')).json();
+    expect(other.priorities).toHaveLength(0);
+    expect(other.counts.critical).toBe(0);
+    expect((await carlos.get('/mymind/review')).statusCode).toBe(404);
+  });
+
   it('auditoria privada registra as ações do dono', async () => {
     const r = (await ctx.db.execute(sql`select count(*)::int n from mymind_audit where action = 'event.create'`)) as unknown as { rows: { n: number }[] };
     expect(r.rows[0]!.n).toBe(3);
