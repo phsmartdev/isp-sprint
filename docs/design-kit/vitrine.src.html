@@ -1,150 +1,20 @@
-<!doctype html>
-<html lang="pt-BR" data-theme="light">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Vitrine do visual RevOps</title>
-<!--CSS-->
-</head>
-<body>
-<div class="flex min-h-screen">
-  <!-- Menu lateral: gradiente grafite, item ativo azul BKT com filete azul claro -->
-  <aside class="hidden w-[260px] shrink-0 bg-gradient-to-b from-navy to-navy-2 text-white lg:block">
-    <div class="flex h-[84px] items-center gap-3 px-7">
-      <span class="flex h-9 w-9 items-center justify-center bg-lime font-display text-sm font-bold text-navy">Z</span>
-      <span class="border-l border-white/25 pl-3 font-display text-sm font-semibold text-white/70">Sistema</span>
-    </div>
-    <nav aria-label="Navegação principal" class="px-3">
-      <a class="flex items-center gap-3 rounded-sm px-4 py-2.5 text-sm text-white/80 hover:bg-white/5" href="#">Início</a>
-      <a class="flex items-center gap-3 rounded-sm border-l-2 border-lime bg-navy-active px-4 py-2.5 text-sm font-semibold text-lime" href="#" aria-current="page">Clientes</a>
-      <a class="flex items-center gap-3 rounded-sm px-4 py-2.5 text-sm text-white/80 hover:bg-white/5" href="#">Contratos</a>
-      <a class="flex items-center gap-3 rounded-sm px-4 py-2.5 text-sm text-white/80 hover:bg-white/5" href="#">Relatórios</a>
-    </nav>
-  </aside>
-
-  <main id="conteudo" class="rv-main min-w-0 flex-1 px-4 py-6 sm:px-8">
-    <!-- PageHeader -->
-    <header class="mb-5 flex flex-wrap items-center gap-x-6 gap-y-3">
-      <div class="flex min-w-[min(100%,20rem)] flex-1 items-start gap-3 sm:gap-4">
-        <span class="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-navy font-bold text-lime sm:h-12 sm:w-12" aria-hidden>▦</span>
-        <div class="min-w-0">
-          <h1 class="break-words font-display text-[1.35rem] font-bold leading-tight tracking-wide text-ink sm:text-[1.65rem]">Vitrine do visual</h1>
-          <p class="mt-0.5 text-sm text-muted sm:text-md">Componentes do RevOps com as classes exatas. Copie a classe, não o valor da cor.</p>
-        </div>
-      </div>
-      <div class="flex flex-wrap items-center gap-3 sm:ml-auto">
-        <button type="button" id="tema" class="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-sm border border-line bg-surface px-4 text-base font-semibold text-ink transition-colors hover:border-line-strong hover:bg-surface-2">Alternar tema</button>
-        <button type="button" class="inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-sm border border-transparent bg-primary px-4 text-base font-semibold text-white shadow-sm transition-colors hover:bg-primary-hover">+ Novo cliente</button>
-      </div>
-    </header>
-
-    <!-- Abas -->
-    <div role="tablist" aria-label="Seções" class="scroll-thin mb-5 flex gap-6 overflow-x-auto border-b border-line">
-      <button role="tab" aria-selected="true" class="-mb-px whitespace-nowrap border-b-2 border-primary px-1 pb-3 pt-1 text-md font-semibold text-primary">Visão geral</button>
-      <button role="tab" aria-selected="false" class="-mb-px whitespace-nowrap border-b-2 border-transparent px-1 pb-3 pt-1 text-md font-medium text-muted hover:text-ink">Contratos <span class="num">(12)</span></button>
-      <button role="tab" aria-selected="false" class="-mb-px whitespace-nowrap border-b-2 border-transparent px-1 pb-3 pt-1 text-md font-medium text-muted hover:text-ink">Histórico</button>
-    </div>
-
-    <!-- KPIs -->
-    <div class="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <div class="card flex items-center gap-3.5 p-4">
-        <span class="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-circle bg-primary-soft font-bold text-primary">R$</span>
-        <div class="min-w-0 flex-1"><p class="num whitespace-nowrap text-xl font-extrabold leading-tight text-ink">R$ 1,24 mi</p><p class="text-sm leading-snug text-muted">Receita contratada</p>
-        <p class="mt-0.5 flex flex-wrap items-center gap-x-1"><span class="num text-xs font-semibold text-success">▲ 8,2%</span><span class="text-2xs text-faint">vs. mês anterior</span></p></div>
-      </div>
-      <div class="card flex items-center gap-3.5 p-4">
-        <span class="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-circle bg-success-soft font-bold text-success">✓</span>
-        <div class="min-w-0 flex-1"><p class="num text-xl font-extrabold leading-tight text-ink">38</p><p class="text-sm leading-snug text-muted">Contratos ativos</p>
-        <p class="mt-0.5 flex flex-wrap items-center gap-x-1"><span class="num text-xs font-semibold text-success">▲ 3</span><span class="text-2xs text-faint">vs. mês anterior</span></p></div>
-      </div>
-      <div class="card flex items-center gap-3.5 p-4">
-        <span class="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-circle bg-warning-soft font-bold text-warning">!</span>
-        <div class="min-w-0 flex-1"><p class="num text-xl font-extrabold leading-tight text-ink">5</p><p class="text-sm leading-snug text-muted">Vencem em 30 dias</p>
-        <p class="mt-0.5 text-2xs text-faint">sem comparação</p></div>
-      </div>
-      <div class="card flex items-center gap-3.5 p-4">
-        <span class="flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-circle bg-danger-soft font-bold text-danger">×</span>
-        <div class="min-w-0 flex-1"><p class="num text-xl font-extrabold leading-tight text-ink">2</p><p class="text-sm leading-snug text-muted">Em atraso</p>
-        <p class="mt-0.5 flex flex-wrap items-center gap-x-1"><span class="num text-xs font-semibold text-danger">▲ 1</span><span class="text-2xs text-faint">vs. mês anterior</span></p></div>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-1 gap-5 ws3:grid-cols-3">
-      <!-- Section + tabela -->
-      <section class="card flex flex-col ws3:col-span-2">
-        <div class="flex items-center justify-between gap-3 px-5 pb-2 pt-4"><h2 class="text-md font-bold text-ink">Clientes</h2><a class="link text-sm font-semibold" href="#">Ver todos</a></div>
-        <div class="flex-1 overflow-x-auto px-5 pb-4">
-          <table class="w-full min-w-[560px] text-left text-sm">
-            <thead><tr class="border-b border-line bg-surface-2 text-xs uppercase tracking-wide text-muted"><th class="px-3 py-2 font-semibold">Cliente</th><th class="px-3 py-2 font-semibold">Situação</th><th class="px-3 py-2 text-right font-semibold">Valor mensal</th><th class="px-3 py-2 font-semibold">Vencimento</th></tr></thead>
-            <tbody class="divide-y divide-line">
-              <tr class="hover:bg-surface-2"><td class="px-3 py-2.5 font-semibold text-ink">Prefeitura de Aracaju</td><td class="px-3 py-2.5"><span class="inline-flex items-center gap-1 whitespace-nowrap rounded-sm bg-success-soft px-2.5 py-1 text-xs font-semibold text-[#15803D]">Ativo</span></td><td class="num px-3 py-2.5 text-right">R$ 42.300,00</td><td class="num px-3 py-2.5">30/06/2027</td></tr>
-              <tr class="hover:bg-surface-2"><td class="px-3 py-2.5 font-semibold text-ink">Hospital São José</td><td class="px-3 py-2.5"><span class="inline-flex items-center gap-1 whitespace-nowrap rounded-sm bg-warning-soft px-2.5 py-1 text-xs font-semibold text-[#C2610C]">Renovação</span></td><td class="num px-3 py-2.5 text-right">R$ 8.950,00</td><td class="num px-3 py-2.5">15/01/2027</td></tr>
-              <tr class="hover:bg-surface-2"><td class="px-3 py-2.5 font-semibold text-ink">Condomínio Jardins</td><td class="px-3 py-2.5"><span class="inline-flex items-center gap-1 whitespace-nowrap rounded-sm bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger">Em atraso</span></td><td class="num px-3 py-2.5 text-right">R$ 1.200,00</td><td class="num px-3 py-2.5">10/12/2026</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <!-- Formulário -->
-      <section class="card flex flex-col">
-        <div class="px-5 pb-2 pt-4"><h2 class="text-md font-bold text-ink">Formulário</h2></div>
-        <form class="flex-1 space-y-4 px-5 pb-4" onsubmit="return false">
-          <div><label for="f1" class="mb-1.5 block text-sm font-semibold text-ink">Nome do cliente <span class="text-danger">*</span></label><input id="f1" name="name" class="field-input" placeholder="Ex.: Prefeitura de Aracaju" /></div>
-          <div><label for="f2" class="mb-1.5 block text-sm font-semibold text-ink">Segmento</label><select id="f2" name="segment" class="field-input"><option>Público</option><option>Privado</option></select></div>
-          <div><label for="f3" class="mb-1.5 block text-sm font-semibold text-ink">CNPJ</label><input id="f3" name="cnpj" class="field-input" aria-invalid="true" value="12.345" /><p class="mt-1 text-xs text-danger">CNPJ incompleto.</p></div>
-          <div class="flex flex-wrap justify-end gap-2 border-t border-line pt-3">
-            <button type="button" class="inline-flex h-10 items-center rounded-sm border border-transparent px-4 font-semibold text-ink hover:bg-surface-2">Cancelar</button>
-            <button type="submit" class="inline-flex h-10 items-center rounded-sm border border-transparent bg-primary px-4 font-semibold text-white shadow-sm hover:bg-primary-hover">Salvar</button>
-          </div>
-        </form>
-      </section>
-    </div>
-
-    <!-- Botões, chips e avisos -->
-    <section class="card mt-5 flex flex-col">
-      <div class="px-5 pb-2 pt-4"><h2 class="text-md font-bold text-ink">Botões, chips e avisos</h2></div>
-      <div class="space-y-4 px-5 pb-5">
-        <div class="flex flex-wrap gap-2">
-          <button class="inline-flex h-10 items-center rounded-sm border border-transparent bg-primary px-4 font-semibold text-white shadow-sm hover:bg-primary-hover">primary</button>
-          <button class="inline-flex h-10 items-center rounded-sm border border-primary/60 bg-surface px-4 font-semibold text-primary hover:bg-primary-soft">outline</button>
-          <button class="inline-flex h-10 items-center rounded-sm border border-line bg-surface px-4 font-semibold text-ink hover:border-line-strong hover:bg-surface-2">secondary</button>
-          <button class="inline-flex h-10 items-center rounded-sm border border-transparent bg-transparent px-4 font-semibold text-ink hover:bg-surface-2">ghost</button>
-          <button class="inline-flex h-10 items-center rounded-sm border border-transparent bg-danger px-4 font-semibold text-white hover:opacity-90">danger</button>
-          <button disabled class="inline-flex h-10 cursor-not-allowed items-center rounded-sm border border-transparent bg-primary px-4 font-semibold text-white opacity-60">desabilitado</button>
-          <button class="inline-flex h-8 items-center rounded-sm border border-line bg-surface px-3 text-sm font-semibold text-ink">pequeno (sm)</button>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <span class="inline-flex items-center rounded-sm bg-surface-2 px-2.5 py-1 text-xs font-semibold text-muted">neutral</span>
-          <span class="inline-flex items-center rounded-sm bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">blue</span>
-          <span class="inline-flex items-center rounded-sm bg-sky-soft px-2.5 py-1 text-xs font-semibold text-[#1F7DB8]">sky</span>
-          <span class="inline-flex items-center rounded-sm bg-success-soft px-2.5 py-1 text-xs font-semibold text-[#15803D]">green</span>
-          <span class="inline-flex items-center rounded-sm bg-warning-soft px-2.5 py-1 text-xs font-semibold text-[#C2610C]">orange</span>
-          <span class="inline-flex items-center rounded-sm bg-purple-soft px-2.5 py-1 text-xs font-semibold text-purple">purple</span>
-          <span class="inline-flex items-center rounded-sm bg-danger-soft px-2.5 py-1 text-xs font-semibold text-danger">red</span>
-          <span class="inline-flex items-center rounded-sm bg-[#FFF6D6] px-2.5 py-1 text-xs font-semibold text-[#9A6B00]">yellow</span>
-        </div>
-        <div class="flex items-start gap-2 rounded-md border border-primary/20 bg-primary-soft px-3 py-2 text-sm text-[#1E40AF]"><span aria-hidden>ⓘ</span><div>Aviso informativo: explica uma regra da tela.</div></div>
-        <div class="flex items-start gap-2 rounded-md border border-warning/30 bg-warning-soft px-3 py-2 text-sm text-[#9A4B07]"><span aria-hidden>⚠</span><div>Aviso de atenção: algo precisa de ação.</div></div>
-        <div role="alert" class="flex items-start gap-3 rounded-md border border-danger/30 bg-danger-soft p-4 text-danger"><span aria-hidden>⚠</span><div class="flex-1"><p class="font-semibold">Não foi possível carregar.</p><p class="mt-1 text-xs opacity-80">Código da requisição: 7f3a-91c2</p></div></div>
-        <div class="flex flex-col items-center justify-center gap-2 border border-dashed border-line px-6 py-10 text-center"><p class="text-md font-bold text-ink">Nenhum cliente ainda</p><p class="max-w-md text-muted">Cadastre o primeiro cliente para começar.</p><button class="mt-2 inline-flex h-10 items-center rounded-sm bg-primary px-4 font-semibold text-white">Cadastrar o primeiro cliente</button></div>
-        <div class="space-y-3" role="status" aria-label="Carregando"><div class="skeleton h-4 w-full"></div><div class="skeleton h-4 w-4/5"></div><div class="skeleton h-4 w-full"></div></div>
-      </div>
-    </section>
-
-    <!-- Modal (aberto em linha para referência) -->
-    <div class="mt-5 bg-ink/40 p-6">
-      <div role="dialog" aria-label="Exemplo de modal" class="mx-auto flex w-full max-w-xl flex-col rounded-lg bg-surface shadow-overlay">
-        <div class="flex items-center justify-between border-b border-line px-5 py-3.5"><h2 class="text-lg font-bold text-ink">Modal</h2><button class="rounded-sm p-1 text-muted hover:bg-surface-2 hover:text-ink" aria-label="Fechar">✕</button></div>
-        <div class="px-5 py-4 text-text">Conteúdo do modal. Rodapé com ações à direita; Esc e clique fora fecham.</div>
-        <div class="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3"><button class="inline-flex h-10 items-center rounded-sm border border-line bg-surface px-4 font-semibold text-ink">Cancelar</button><button class="inline-flex h-10 items-center rounded-sm bg-primary px-4 font-semibold text-white">Confirmar</button></div>
-      </div>
-    </div>
-  </main>
-</div>
-<script>
-  document.getElementById('tema').addEventListener('click', function () {
-    var r = document.documentElement; r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
-  });
-</script>
-</body>
-</html>
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BKT Design System — Vitrine 2.0</title><!--CSS--></head>
+<body style="margin:0"><div data-bkt-ui data-theme="light" id="bkt-demo">
+<div class="rv-shell"><aside class="rv-side" aria-label="Navegação principal"><div class="rv-brand">BKT · Design System</div><button class="rv-nav" aria-current="page" data-page="dashboard">Início</button><button class="rv-nav" data-page="list">Clientes</button><button class="rv-nav" data-page="record">Ficha</button><button class="rv-nav" data-page="kanban">Quadro de tarefas</button><button class="rv-nav" data-page="forms">Formulários e estados</button><button class="rv-nav" data-page="settings">Configurações</button></aside>
+<div class="rv-body"><header class="rv-top"><button class="rv-btn rv-mobile-only" data-rv-open="menu" aria-label="Abrir menu">Menu</button><span class="rv-muted">Referência de interface</span><button class="rv-btn" data-rv-theme aria-pressed="false">Claro / Escuro</button></header><main class="rv-main" id="conteudo" tabindex="-1">
+<section id="page-dashboard"><div class="rv-heading"><div><h1>Início</h1><p>Resumo do desempenho e próximas ações.</p></div><button class="rv-btn" data-variant="primary" data-page="list">Ver carteira</button></div>
+<div class="rv-kpis">
+<div class="rv-card rv-kpi"><span class="rv-kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x='3' y='3' width='18' height='18'/><path d='M8 9h8M8 15h8'/></svg></span><div><div class="rv-value rv-num">124</div><div class="rv-muted">Contas ativas</div><small>sem comparação</small></div></div><div class="rv-card rv-kpi"><span class="rv-kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d='M12 2v20M17 6H9a3 3 0 0 0 0 6h6a3 3 0 0 1 0 6H6'/></svg></span><div><div class="rv-value rv-num">R$ 1,24 mi</div><div class="rv-muted">Carteira gerenciada</div><small>sem comparação</small></div></div><div class="rv-card rv-kpi"><span class="rv-kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d='M3 12h4l3-7 4 14 3-7h4'/></svg></span><div><div class="rv-value rv-num">84%</div><div class="rv-muted">Health Score</div><small>sem comparação</small></div></div><div class="rv-card rv-kpi"><span class="rv-kpi-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d='M5 5h14v14H5zM8 12l3 3 5-6'/></svg></span><div><div class="rv-value rv-num">12</div><div class="rv-muted">Ações pendentes</div><small>sem comparação</small></div></div>
+</div><div class="rv-grid"><div class="rv-card"><h2>Receitas e despesas</h2><div aria-hidden="true"><div class="rv-chart-row"><span>Jan</span><div class="rv-bar" style="--bar:65%"></div><span>R$ 65 mil</span></div><div class="rv-chart-row"><span></span><div class="rv-bar" data-kind="out" style="--bar:40%"></div><span>R$ 40 mil</span></div><div class="rv-chart-row"><span>Fev</span><div class="rv-bar" style="--bar:80%"></div><span>R$ 80 mil</span></div><div class="rv-chart-row"><span></span><div class="rv-bar" data-kind="out" style="--bar:45%"></div><span>R$ 45 mil</span></div><div class="rv-chart-row"><span>Mar</span><div class="rv-bar" style="--bar:90%"></div><span>R$ 90 mil</span></div><div class="rv-chart-row"><span></span><div class="rv-bar" data-kind="out" style="--bar:52%"></div><span>R$ 52 mil</span></div></div><details><summary>Ver tabela do gráfico</summary><div class="rv-table-wrap"><table class="rv-table"><thead><tr><th>Mês</th><th>Entradas</th><th>Saídas</th></tr></thead><tbody><tr><td>Janeiro</td><td>R$ 65 mil</td><td>R$ 40 mil</td></tr><tr><td>Fevereiro</td><td>R$ 80 mil</td><td>R$ 45 mil</td></tr><tr><td>Março</td><td>R$ 90 mil</td><td>R$ 52 mil</td></tr></tbody></table></div></details></div><div class="rv-card"><h2>Próximas ações</h2><p><span class="rv-chip" data-tone="warning">Hoje</span> Revisar a conta Alfa</p><p><span class="rv-chip" data-tone="danger">Atrasado</span> Retornar cliente Beta</p><p><span class="rv-chip" data-tone="success">Concluído</span> Atualizar carteira</p><button class="rv-btn" data-page="kanban">Abrir quadro</button></div></div></section>
+<section id="page-list" hidden><div class="rv-heading"><div><h1>Clientes</h1><p>Consulte, filtre e organize os registros.</p></div><button class="rv-btn" data-variant="primary" data-rv-open="modal">Novo cliente</button></div><div class="rv-card"><div class="rv-row rv-between"><h2>Carteira de clientes</h2><label><span>Buscar cliente</span><input class="rv-input" id="filter" placeholder="Nome"></label><label>Status<select class="rv-input" id="status"><option value="">Todos</option><option>Ativo</option><option>Em atenção</option></select></label></div><div class="rv-table-wrap"><table class="rv-table" id="clients"><thead><tr><th scope="col"><button id="sort" class="rv-btn" data-size="sm">Nome ↑</button></th><th scope="col">Status</th><th scope="col" class="rv-num">Valor mensal</th><th scope="col">Ação</th></tr></thead><tbody></tbody></table></div><p id="empty" class="rv-empty" hidden>Nenhum cliente corresponde aos filtros. <button class="rv-btn" id="clear">Limpar filtros</button></p><div class="rv-row rv-between"><span id="count" class="rv-muted" role="status"></span><div class="rv-row"><button class="rv-btn" data-size="sm" id="prev">Anterior</button><button class="rv-btn" data-size="sm" id="next">Próxima</button></div></div></div></section>
+<section id="page-record" hidden><div class="rv-heading"><div><h1>Conta Alfa</h1><p>Ficha do cliente · dados fictícios</p></div><button class="rv-btn" data-rv-open="drawer">Ver detalhes</button></div><div class="rv-tabs" role="tablist" aria-label="Ficha de conta"><button role="tab" id="tab-summary" aria-controls="summary" aria-selected="true" tabindex="0">Resumo</button><button role="tab" id="tab-history" aria-controls="history" aria-selected="false" tabindex="-1">Histórico</button></div><div id="summary" role="tabpanel" aria-labelledby="tab-summary" class="rv-grid rv-workspace"><div class="rv-card"><h2>Dados da conta</h2><p>Status <span class="rv-chip" data-tone="success">Ativo</span></p><p>Responsável: Ana</p></div><div class="rv-card"><h2>Acompanhamento</h2><p>Próximo contato: 21/12/2026.</p><button class="rv-btn" data-rv-open="modal">Registrar contato</button></div><div class="rv-card"><h2>Apoio</h2><details><summary>Observações internas</summary><p>Informações demonstrativas.</p></details></div></div><div role="tabpanel" id="history" aria-labelledby="tab-history" hidden class="rv-card"><h2>Histórico</h2><p>20/12/2026 · Registro atualizado.</p></div></section>
+<section id="page-kanban" hidden><div class="rv-heading"><div><h1>Quadro de tarefas</h1><p>Organize atividades por etapa.</p></div></div><div class="rv-kanban" id="kanban"><div class="rv-lane" data-lane="0"><h2>A fazer</h2><div class="rv-task"><b>Revisar documentação</b><p class="rv-muted">Responsável: Ana</p><label>Mover para<select class="rv-input" data-move><option value="0">A fazer</option><option value="1">Em andamento</option><option value="2">Concluído</option></select></label></div></div><div class="rv-lane" data-lane="1"><h2>Em andamento</h2></div><div class="rv-lane" data-lane="2"><h2>Concluído</h2></div></div></section>
+<section id="page-forms" hidden><div class="rv-heading"><div><h1>Formulários e estados</h1><p>Componentes com validação e retorno.</p></div></div><div class="rv-grid"><div class="rv-card"><h2>Cadastro</h2><form id="demo-form" novalidate><div class="rv-field"><label for="email">E-mail *</label><input id="email" class="rv-input" type="email" required aria-describedby="email-error" placeholder="nome@empresa.com"><span id="email-error" class="rv-error" role="alert"></span></div><button class="rv-btn" data-variant="primary">Salvar</button> <span id="save-status" role="status" class="rv-muted"></span></form><p class="rv-row"><button class="rv-btn" data-variant="outline" data-rv-open="drawer">Gaveta</button><button class="rv-btn" data-variant="danger" data-rv-open="confirm">Excluir</button><button class="rv-btn" disabled>Desabilitado</button></p></div><div class="rv-card"><h2>Estados da consulta</h2><div class="rv-row"><button class="rv-btn" data-state="loading">Carregando</button><button class="rv-btn" data-state="empty">Vazio</button><button class="rv-btn" data-state="error">Erro</button></div><div id="state-loading" role="status" aria-label="Carregando" hidden><div class="rv-skeleton"></div><div class="rv-skeleton"></div></div><div id="state-empty" class="rv-empty">Nenhum registro disponível. <button class="rv-btn" data-rv-open="modal">Cadastrar</button></div><div id="state-error" class="rv-notice" role="alert" data-tone="danger" hidden>Não foi possível carregar. <button class="rv-btn" data-state="loading">Tentar novamente</button></div></div></div></section>
+<section id="page-settings" hidden><div class="rv-heading"><div><h1>Configurações</h1><p>Preferências de interface.</p></div></div><div class="rv-grid"><div class="rv-card"><h2>Aparência</h2><p>Alterne o tema de toda a vitrine.</p><button class="rv-btn" data-rv-theme>Alternar tema</button></div><div class="rv-card"><h2>Notificações</h2><label><input type="checkbox" checked> Receber avisos operacionais</label></div></div><section class="rv-card" style="max-width:440px;margin-inline:auto"><h2>Acesso ao sistema · modelo de login</h2><div class="rv-field"><label for="login-mail">E-mail</label><input class="rv-input" id="login-mail" type="email" disabled></div><div class="rv-field"><label for="login-pass">Senha</label><input class="rv-input" id="login-pass" type="password" disabled></div><button class="rv-btn" data-variant="primary" disabled>Entrar (somente visual)</button></section></section>
+</main></div></div>
+<dialog id="menu" class="rv-dialog rv-drawer" aria-labelledby="menu-title"><div class="rv-dialog-head"><h2 id="menu-title">Menu</h2><button class="rv-btn" data-rv-close>Fechar</button></div><div class="rv-dialog-body"><p><button class="rv-btn" data-page="dashboard" data-rv-close>Início</button></p><p><button class="rv-btn" data-page="list" data-rv-close>Clientes</button></p><p><button class="rv-btn" data-page="record" data-rv-close>Ficha</button></p><p><button class="rv-btn" data-page="kanban" data-rv-close>Quadro</button></p><p><button class="rv-btn" data-page="forms" data-rv-close>Formulários</button></p><p><button class="rv-btn" data-page="settings" data-rv-close>Configurações</button></p></div></dialog>
+<dialog id="modal" class="rv-dialog" aria-labelledby="modal-title"><div class="rv-dialog-head"><h2 id="modal-title">Novo registro</h2><button class="rv-btn" data-rv-close aria-label="Fechar diálogo">Fechar</button></div><form id="new-client"><div class="rv-dialog-body"><div class="rv-field"><label for="new-name">Nome *</label><input id="new-name" class="rv-input" required></div></div><div class="rv-dialog-foot"><button type="button" class="rv-btn" data-rv-close>Cancelar</button><button class="rv-btn" data-variant="primary">Salvar</button></div></form></dialog>
+<dialog id="drawer" class="rv-dialog rv-drawer" aria-labelledby="drawer-title"><div class="rv-dialog-head"><h2 id="drawer-title">Detalhes do registro</h2><button class="rv-btn" data-rv-close>Fechar</button></div><div class="rv-dialog-body"><p>Gaveta lateral: mantém o contexto e retorna o foco ao fechar.</p></div></dialog>
+<dialog id="confirm" class="rv-dialog" aria-labelledby="confirm-title"><div class="rv-dialog-head"><h2 id="confirm-title">Confirmar exclusão</h2></div><form id="confirm-form"><div class="rv-dialog-body"><p>Exemplo de ação irreversível. Nenhum dado real será removido.</p><div class="rv-field"><label for="reason">Motivo *</label><textarea class="rv-input" required id="reason" minlength="5"></textarea></div></div><div class="rv-dialog-foot"><button type="button" class="rv-btn" data-rv-close>Cancelar</button><button class="rv-btn" data-variant="danger">Confirmar</button></div></form></dialog>
+<div class="rv-toast" id="toast" role="status" hidden></div>
+</div><!--JS--></body></html>

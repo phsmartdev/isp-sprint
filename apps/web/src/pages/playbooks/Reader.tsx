@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowLeft, ArrowRight, BookOpenCheck, Check, ChevronLeft, FilePenLine, Flag, History, Lightbulb, PauseCircle, PlayCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpenCheck, Copy, Download, Code2, Check, ChevronLeft, FilePenLine, Flag, History, Lightbulb, PauseCircle, PlayCircle } from 'lucide-react';
 import { REVIEW_PERIOD_LABELS, VERSION_STATUS_LABELS, VISIBILITY_LABELS, type Block, type ReviewPeriod, type ReviewState, type Visibility, type VersionStatus } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtDate, fmtDateTime } from '../../lib/format';
@@ -51,6 +51,11 @@ export function PlaybookReaderPage() {
   };
   const ack = useMutation({ mutationFn: () => api(`/playbooks/${id}/ack`, { method: 'POST' }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['playbooks'] }); toast({ tone: 'success', message: 'Ciência registrada nesta versão' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const newDraft = useMutation({ mutationFn: () => api<{ versionId: string }>(`/playbooks/${id}/drafts`, { method: 'POST', body: {} }), onSuccess: () => nav(`/playbooks/${id}/editar`), onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
+  const contexts = Array.isArray(d?.version?.meta?.contexts) ? d!.version!.meta.contexts as string[] : [];
+  const guide = contexts.includes('sistema:guia_design');
+  const design = guide || contexts.includes('sistema:manual:design');
+  const copyDesign = useMutation({mutationFn:()=>api<{version:string;text:string}>(`/playbooks/${id}/design-kit?format=instructions`),onSuccess:async r=>{try{await navigator.clipboard.writeText(r.text);toast({tone:'success',message:'Instruções BKT copiadas (v'+r.version+').'});}catch{toast({tone:'error',message:'Não foi possível copiar. Baixe o kit para acessar as instruções.'});}},onError:e=>toast({tone:'error',message:errMsg(e)})});
+  const reviseDesign = useMutation({mutationFn:()=>api<{versionId:string}>(`/playbooks/${id}/drafts`,{method:'POST',body:{relevant:true,useDesignGuide:true}}),onSuccess:()=>nav(`/playbooks/${id}/editar`),onError:e=>toast({tone:'error',message:errMsg(e)})});
   const blocks = d?.content.blocks ?? [];
   const goSection = (sid: string) => { document.getElementById(`s-${sid}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); save({ section: sid }); };
   const shown = useMemo(() => (journey !== null && d?.sections[journey] ? blocks.slice(d.sections[journey]!.start, d.sections[journey]!.end) : blocks), [journey, d, blocks]);
@@ -90,6 +95,7 @@ export function PlaybookReaderPage() {
           </div>
         </div>
         <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-3 lg:grid-cols-5">{meta.map(([k, v]) => <div key={k}><dt className="text-xs text-muted">{k}</dt><dd className="font-semibold text-ink">{v ?? '—'}</dd></div>)}</dl>
+        {design && live && d.can.read && p.status !== 'suspenso' && <section className="mt-5 border border-line bg-surface p-4" aria-label="BKT Design System"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-md font-bold text-ink">BKT Design System</h2><p className="text-sm text-muted">Kit 2.0.0 · interface e interações · sem dependência do back-end</p></div><div className="flex flex-wrap gap-2"><Button size="sm" icon={<Copy className="h-4 w-4"/>} loading={copyDesign.isPending} onClick={()=>copyDesign.mutate()}>Copiar instruções para IA</Button><a className="inline-flex h-8 items-center gap-2 border border-line bg-surface px-3 text-sm font-semibold text-ink hover:bg-surface-2" href={`/api/v1/playbooks/${id}/design-kit?format=vitrine`}><Code2 className="h-4 w-4"/>Baixar vitrine HTML</a><a className="inline-flex h-8 items-center gap-2 bg-primary px-3 text-sm font-semibold text-on-primary hover:bg-primary-hover" href={`/api/v1/playbooks/${id}/design-kit?format=zip`}><Download className="h-4 w-4"/>Baixar Design System</a></div></div>{guide && d.can.edit && !d.openVersion && !blocks.some(b=>b.type==='heading'&&b.text==='BKT Design System 2.0.0') && <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3"><p className="flex-1 text-sm text-muted">O guia publicado é anterior ao kit. Prepare a revisão sem substituir a versão vigente.</p><Button size="sm" loading={reviseDesign.isPending} onClick={()=>reviseDesign.mutate()}>Preparar revisão 2.0</Button></div>}</section>}
         {d.version?.live && p.requiresAck && (
           <div className={clsx('mt-5 flex flex-wrap items-center gap-3 border px-4 py-3', d.me.acked ? 'border-[#15803D]/40 bg-[#F0FDF4]' : 'border-[#B45309]/40 bg-[#FFF7E6]')}>
             {d.me.acked ? <p className="flex items-center gap-2 text-sm font-semibold text-[#14532D]"><Check className="h-4 w-4" />Ciência confirmada na versão {d.version.number} em {fmtDateTime(d.me.ackedAt!)}</p>

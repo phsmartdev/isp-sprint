@@ -11,11 +11,11 @@ type Variant = 'primary' | 'outline' | 'secondary' | 'ghost' | 'danger';
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: 'sm' | 'md' | 'lg'; loading?: boolean; icon?: ReactNode };
 
 const variants: Record<Variant, string> = {
-  primary: 'bg-primary text-white hover:bg-primary-hover border border-transparent shadow-sm',
-  outline: 'bg-surface text-primary border border-primary/60 hover:bg-primary-soft',
+  primary: 'bg-primary text-on-primary hover:bg-primary-hover border border-transparent shadow-sm',
+  outline: 'bg-surface text-primary-text border border-primary/60 hover:bg-primary-soft',
   secondary: 'bg-surface text-ink border border-line hover:border-line-strong hover:bg-surface-2',
   ghost: 'bg-transparent text-ink border border-transparent hover:bg-surface-2',
-  danger: 'bg-danger text-white border border-transparent hover:opacity-90',
+  danger: 'bg-danger text-on-danger border border-transparent hover:opacity-90',
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -54,7 +54,7 @@ export function FormField({ label, labelAction, error, hint, children, required,
     <div className={clsx('flex flex-col gap-1', className)}>
       {labelAction ? <div className="flex items-center gap-1.5">{fieldLabel}{labelAction}</div> : fieldLabel}
       {children}
-      {error ? <p id={`${htmlFor}-error`} role="alert" className="text-sm text-danger">{error}</p> : hint ? <p id={`${htmlFor}-hint`} className="text-xs text-muted">{hint}</p> : null}
+      {error ? <p id={`${htmlFor}-error`} role="alert" className="text-sm text-danger-text">{error}</p> : hint ? <p id={`${htmlFor}-hint`} className="text-xs text-muted">{hint}</p> : null}
     </div>
   );
 }
@@ -84,7 +84,7 @@ export function ChipGroup<T extends string>({ legend, options, value, onChange, 
         {options.map((o) => {
           const checked = value.includes(o);
           return (
-            <label key={o} htmlFor={`${id}-${o}`} className={clsx('cursor-pointer rounded-full border px-3 py-1 text-sm font-medium transition-colors', checked ? 'border-primary bg-primary-soft text-primary' : 'border-line bg-surface text-text hover:border-line-strong')}>
+            <label key={o} htmlFor={`${id}-${o}`} className={clsx('cursor-pointer rounded-full border px-3 py-1 text-sm font-medium transition-colors', checked ? 'border-primary bg-primary-soft text-primary-text' : 'border-line bg-surface text-text hover:border-line-strong')}>
               <input id={`${id}-${o}`} type="checkbox" className="sr-only" checked={checked} onChange={() => onChange(checked ? value.filter((x) => x !== o) : [...value, o])} />
               {labels[o]}
             </label>
@@ -99,20 +99,20 @@ export function ChipGroup<T extends string>({ legend, options, value, onChange, 
 export type Tone = 'neutral' | 'blue' | 'sky' | 'green' | 'orange' | 'purple' | 'red' | 'yellow';
 const tones: Record<Tone, string> = {
   neutral: 'bg-surface-2 text-muted',
-  blue: 'bg-primary-soft text-primary',
-  sky: 'bg-sky-soft text-[#1F7DB8]',
-  green: 'bg-success-soft text-[#15803D]',
-  orange: 'bg-warning-soft text-[#C2610C]',
-  purple: 'bg-purple-soft text-purple',
-  red: 'bg-danger-soft text-danger',
-  yellow: 'bg-[#FFF6D6] text-[#9A6B00]',
+  blue: 'bg-primary-soft text-primary-text',
+  sky: 'bg-sky-soft text-sky-text',
+  green: 'bg-success-soft text-success-text',
+  orange: 'bg-warning-soft text-warning-text',
+  purple: 'bg-purple-soft text-purple-text',
+  red: 'bg-danger-soft text-danger-text',
+  yellow: 'bg-yellow-soft text-yellow-text',
 };
 export function Chip({ tone = 'neutral', children, className, title }: { tone?: Tone; children: ReactNode; className?: string; title?: string }) {
   return <span title={title} className={clsx('inline-flex max-w-full items-center gap-1 whitespace-nowrap rounded-sm px-2.5 py-1 text-xs font-semibold max-sm:whitespace-normal max-sm:break-words', tones[tone], className)}>{children}</span>;
 }
 
 // ------------------------------------------------------------------ Avatar
-const AV_COLORS = ['bg-primary-soft text-primary', 'bg-success-soft text-[#15803D]', 'bg-purple-soft text-purple', 'bg-warning-soft text-[#C2610C]', 'bg-danger-soft text-danger', 'bg-sky-soft text-[#1F7DB8]'];
+const AV_COLORS = ['bg-primary-soft text-primary-text', 'bg-success-soft text-success-text', 'bg-purple-soft text-purple-text', 'bg-warning-soft text-warning-text', 'bg-danger-soft text-danger-text', 'bg-sky-soft text-sky-text'];
 export const initials = (name?: string | null) => (name ?? '?').split(/\s+/).filter((p) => p.length > 2 || /^[A-ZÁ-Ú]/.test(p)).map((p) => p[0]).slice(0, 2).join('').toUpperCase() || '?';
 
 /** Foto do usuário (se enviada) ou iniciais coloridas. */
@@ -133,8 +133,8 @@ export function Avatar({ name, userId, hasPhoto, size = 36, className, tone }: {
 // ------------------------------------------------------------------ KPI
 type KpiTone = 'blue' | 'purple' | 'green' | 'orange' | 'yellow';
 const kpiTone: Record<KpiTone, string> = {
-  blue: 'bg-primary-soft text-primary',
-  purple: 'bg-purple-soft text-purple',
+  blue: 'bg-primary-soft text-primary-text',
+  purple: 'bg-purple-soft text-purple-text',
   green: 'bg-success-soft text-success',
   orange: 'bg-warning-soft text-[#F59E0B]',
   yellow: 'bg-[#FFF3CC] text-[#E5A100]',
@@ -216,7 +216,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   const rid = (error as { problem?: { requestId?: string } })?.problem?.requestId;
   const diag = (error as { problem?: { diagnostic?: string } })?.problem?.diagnostic;
   return (
-    <div role="alert" className="m-4 flex items-start gap-3 rounded-md border border-danger/30 bg-danger-soft p-4 text-danger">
+    <div role="alert" className="m-4 flex items-start gap-3 rounded-md border border-danger/30 bg-danger-soft p-4 text-danger-text">
       <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
       <div className="flex-1">
         <p className="font-semibold">{msg}</p>
@@ -229,7 +229,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
 }
 export function Notice({ tone = 'info', children }: { tone?: 'info' | 'warning'; children: ReactNode }) {
   return (
-    <div className={clsx('flex items-start gap-2 rounded-md border px-3 py-2 text-sm', tone === 'warning' ? 'border-warning/30 bg-warning-soft text-[#9A4B07]' : 'border-primary/20 bg-primary-soft text-[#1E40AF]')}>
+    <div className={clsx('flex items-start gap-2 rounded-md border px-3 py-2 text-sm', tone === 'warning' ? 'border-warning/30 bg-warning-soft text-warning-text' : 'border-primary/20 bg-primary-soft text-primary-text')}>
       {tone === 'warning' ? <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /> : <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />}
       <div>{children}</div>
     </div>
