@@ -82,6 +82,7 @@ export const budgetResourceRoutes = [
   defineRoute({
     method: 'DELETE', url: '/budget/suppliers/:id', summary: 'Exclui o fornecedor sem nenhuma movimentação (com movimentação, só inativar)', tag: 'Orçamento', ...M, params: IdParams,
     handler: async ({ app, auth, params, req, reply }) => {
+      if (!canManageBudgetStructure(auth)) throw forbidden('Somente gestão autorizada exclui cadastro de fornecedor.');
       const [f] = await app.db.select().from(s.suppliers).where(and(eq(s.suppliers.id, params.id), eq(s.suppliers.tenantId, auth.tenantId))).limit(1);
       if (!f) throw notFound('Fornecedor não encontrado.');
       const usage = await supplierUsage(app.db, auth.tenantId, f.id);

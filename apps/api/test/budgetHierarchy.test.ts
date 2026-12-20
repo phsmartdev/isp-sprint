@@ -98,3 +98,12 @@ describe('grade em lote e escopo', () => {
     expect(central.rows.some((r: {what:string})=>r.what==='Teste atomicidade')).toBe(false);
   });
 });
+
+it('edição em lote usa controle de versão e evita sobrescrever rascunho', async () => {
+  const central = ok(await ana.get(`/budget/central?year=${year}&costCenterId=${mkt.id}`)).json();
+  const row = central.rows.find((r:{what:string})=>r.what==='Planejamento importado');
+  expect(row).toBeTruthy();
+  const body={costCenterId:mkt.id,items:[{id:row.id,rowVersion:row.rowVersion,unitCents:15555}]};
+  expect(ok(await ana.post('/budget/central/update-drafts',body)).json()).toEqual({updated:1});
+  expect((await ana.post('/budget/central/update-drafts',body)).statusCode).toBe(409);
+});

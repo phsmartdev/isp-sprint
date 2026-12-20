@@ -185,6 +185,30 @@ async function evidencePolicy(db: DbOrTx, tenantId: string) {
 const requiredKinds = (rules: EvidenceRules, expenseType: string) => rules[expenseType as keyof EvidenceRules] ?? [];
 export const budgetCentralRoutes = [
   defineRoute({
+    method: 'POST', url: '/budget/central/update-drafts', summary: 'Atualiza os valores unitários de rascunhos em lote com controle de versão', ...M,
+    body: z.object({ costCenterId: uuid, items: z.array(z.object({ id: uuid, rowVersion: z.number().int().positive(), unitCents: cents })).min(1).max(120) }).refine((x) => new Set(x.items.map((i) => i.id)).size === x.items.length, 'Lançamento repetido no lote.'),
+    handler: async ({ app, auth, body }) => app.db.transaction(async (tx) => {
+      await loadCostCenter(tx, auth, body.costCenterId, 'planejar');
+      const plans = new Set<string>();
+      let updated = 0;
+      for (const item of [...body.items].sort((a,b) => a.id.localeCompare(b.id))) {
+        const { l, access } = await loadLine(tx, auth, item.id, true);
+        if (!access.plan || l.costCenterId !== body.costCenterId) throw forbidden('Lançamento fora do centro de custo selecionado.');
+        if (!EDITABLE_STATES.includes(l.approvalState as ApprovalState)) throw unprocessable('O lote só pode alterar lançamentos editáveis. Use revisão para valores aprovados.');
+        if (l.rowVersion !== item.rowVersion) throw conflict(l.rowVersion);
+        await assertOpenPeriod(tx, auth.tenantId, l.month);
+        const amountCents = totalCents(l.qtyMilli, item.unitCents);
+        if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw unprocessable('Valor total inválido.');
+        if (l.unitCents === item.unitCents && l.amountCents === amountCents) continue;
+        await tx.update(s.budgetLines).set({ unitCents: item.unitCents, amountCents, status: 'rascunho', approvalState: l.approvalState === 'rejeitado' ? 'planejado' : l.approvalState, rowVersion: l.rowVersion + 1, updatedAt: new Date() }).where(eq(s.budgetLines.id, l.id));
+        await logLine(tx, auth, l, 'alterado', 'Valor planejado alterado pela grade.', { changes: diff(l as unknown as Record<string, unknown>, { unitCents: item.unitCents, amountCents }) });
+        plans.add(l.planId); updated++;
+      }
+      for (const id of plans) await syncPlan(tx, id);
+      return { updated };
+    }),
+  }),
+  defineRoute({
     method: 'GET', url: '/budget/evidence-policy', summary: 'Documentos obrigatórios por natureza de despesa', ...M,
     handler: async ({ app, auth }) => ({ rules: await evidencePolicy(app.db, auth.tenantId), canEdit: canManageBudgetStructure(auth) && (auth.profiles.includes('diretoria') || auth.profiles.includes('administrador')) }),
   }),
@@ -327,7 +351,7 @@ export const budgetCentralRoutes = [
         period: { from, to }, kpis, series, centers, policy: { alertPct: policy.alertPct, blockPct: policy.blockPct, reserveMode: policy.reserveMode },
         rows: rows.map((r) => ({
           id: r.l.id, code: r.l.code, what: r.l.what, costCenterId: r.l.costCenterId, accountId: r.l.accountId, month: r.l.month, ownerId: r.l.ownerId, owner: r.l.ownerId ? nameOf.get(r.l.ownerId) ?? null : null,
-          qty: milliToQty(r.l.qtyMilli), unit: r.l.unit, unitCents: r.l.unitCents, approvalState: r.l.approvalState, approvalStage: r.l.approvalStage, executionState: r.l.executionState, financial: r.financial,
+          qty: milliToQty(r.l.qtyMilli), unit: r.l.unit, unitCents: r.l.unitCents, rowVersion: r.l.rowVersion, approvalState: r.l.approvalState, approvalStage: r.l.approvalStage, executionState: r.l.executionState, financial: r.financial,
           priority: r.l.priority, expenseType: r.l.expenseType, hasJustification: !!r.l.justification?.trim(), recurrenceGroupId: r.l.recurrenceGroupId, projectId: r.l.projectId, campaignId: r.l.campaignId, supplierId: r.l.supplierId, openQuestions: r.openQuestions, limitCents: r.l.limitCents, targetUnitCents: r.l.targetUnitCents,
           ...r.f, documentKinds: (docsByLine.get(r.l.id) ?? []).map((doc) => doc.kind), requiredDocuments: requiredKinds(evidence, r.l.expenseType), canDecide: decidableNow(auth, r.l) && canDecide(auth, r.l), proposal: r.l.approvalState === 'planejado',
         })),
