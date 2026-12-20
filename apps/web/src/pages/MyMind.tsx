@@ -34,7 +34,7 @@ function weekOf(day: string) {
   return { key: f(mon), label: `Semana de ${fmtDate(f(mon))} a ${fmtDate(f(sun))}` };
 }
 
-type Filters = { q: string; category: string; sphere: string; status: string; module: string; watching: boolean; special: '' | 'carried' | 'overdue' };
+type Filters = { q: string; category: string; sphere: string; status: string; module: string; watching: boolean; special: '' | 'carried' | 'overdue' | 'pending' };
 const EMPTY: Filters = { q: '', category: '', sphere: '', status: '', module: '', watching: false, special: '' };
 
 export function MyMindPage() {
@@ -48,7 +48,7 @@ function MyMindTimeline() {
   const [sp, setSp] = useSearchParams();
   const [cycle, setCycle] = useState<string | null>(null);
   const [f, setF] = useState<Filters>(EMPTY);
-  const [view, setView] = useState<'visual' | 'timeline' | 'lista'>('visual');
+  const [view, setView] = useState<'visual' | 'timeline' | 'lista'>('timeline');
   const [capture, setCapture] = useState(false);
   const openId = sp.get('mmOpen');
   const setOpen = (id: string | null) => { const n = new URLSearchParams(sp); if (id) n.set('mmOpen', id); else n.delete('mmOpen'); setSp(n, { replace: true }); };
@@ -60,7 +60,7 @@ function MyMindTimeline() {
   if (f.watching) qs.set('watching', '1');
   const tl = useQuery({ queryKey: ['mymind', 'events', qs.toString()], queryFn: () => api<MmTimeline>(`/mymind/events?${qs}`), placeholderData: (p) => p });
   const cur = cycle ?? tl.data?.cycle ?? '';
-  const items = useMemo(() => (tl.data?.items ?? []).filter((i) => (f.special === 'carried' ? i.carried : f.special === 'overdue' ? i.overdue : true)), [tl.data, f.special]);
+  const items = useMemo(() => (tl.data?.items ?? []).filter((i) => (f.special === 'carried' ? i.carried : f.special === 'overdue' ? i.overdue : f.special === 'pending' ? ['aberto', 'acompanhando'].includes(i.status) : true)), [tl.data, f.special]);
   const carried = items.filter((i) => i.carried);
   const ofMonth = items.filter((i) => !i.carried);
   const weeks = useMemo(() => {
@@ -87,6 +87,8 @@ function MyMindTimeline() {
       <PageHeader icon={<Brain className="h-6 w-6" />} title="MyMind" subtitle="Sua memória privada de gestão · só você vê, ninguém é notificado"
         actions={<Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setCapture(true)}>Registrar</Button>} />
 
+      <MemoryReview onOpen={setOpen} />
+      <section className="border-t border-line pt-4" aria-label="Histórico mensal"><h2 className="mb-3 text-lg font-bold text-ink">Memória mensal</h2>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="ghost" aria-label="Mês anterior" icon={<ChevronLeft className="h-4 w-4" />} onClick={() => setCycle(mymindShiftCycle(cur, -1))} disabled={!cur} />
         <h2 className="min-w-[170px] text-center text-lg font-bold text-ink">{cur ? cycleLabel(cur).replace(/^./, (c) => c.toUpperCase()) : '…'}</h2>
@@ -100,21 +102,21 @@ function MyMindTimeline() {
         )}
       </div>
 
-      <div className="flex gap-2 overflow-x-auto pb-1">
+      <details className="my-3"><summary className="cursor-pointer text-sm font-semibold text-muted">Indicadores e filtros do ciclo</summary><div className="mt-2 flex gap-2 overflow-x-auto pb-1">
         {kpi('no mês', k?.total, false, () => setF(EMPTY))}
         {kpi('problemas', k?.problemas, f.category === 'problema', () => toggle({ category: 'problema' }, f.category === 'problema'), 'text-danger')}
         {kpi('ganhos', k?.ganhos, f.category === 'ganho', () => toggle({ category: 'ganho' }, f.category === 'ganho'), 'text-[#15803D]')}
         {kpi('riscos', k?.riscos, f.category === 'risco', () => toggle({ category: 'risco' }, f.category === 'risco'), 'text-[#C2610C]')}
         {kpi('decisões', k?.decisoes, f.category === 'decisao', () => toggle({ category: 'decisao' }, f.category === 'decisao'))}
-        {kpi('em aberto', k?.emAberto, f.status === 'aberto', () => toggle({ status: 'aberto' }, f.status === 'aberto'))}
+        {kpi('pendentes', k?.emAberto, f.special === 'pending', () => toggle({ special: 'pending' }, f.special === 'pending'))}
         {kpi('resolvidos', k?.resolvidos, f.status === 'resolvido', () => toggle({ status: 'resolvido' }, f.status === 'resolvido'))}
         {kpi('de meses anteriores', k?.vindosDeAntes, f.special === 'carried', () => toggle({ special: 'carried' }, f.special === 'carried'))}
         {kpi('acompanhando', k?.acompanhando, f.watching, () => toggle({ watching: true }, f.watching))}
         {kpi('atrasados', k?.atrasados, f.special === 'overdue', () => toggle({ special: 'overdue' }, f.special === 'overdue'), 'text-danger')}
-      </div>
+      </div></details>
 
       <div className="flex flex-wrap items-end gap-2">
-        <Input className="w-56" placeholder="Buscar título, resumo, tag…" aria-label="Buscar" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
+        <Input className="w-56" placeholder="Buscar neste ciclo…" aria-label="Buscar no ciclo" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
         <Select aria-label="Categoria" className="w-auto" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}><option value="">Todas as categorias</option>{MYMIND_CATEGORIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
         <Select aria-label="Esfera" className="w-auto" value={f.sphere} onChange={(e) => setF({ ...f, sphere: e.target.value })}><option value="">Todas as esferas</option>{MYMIND_SPHERES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
         <Select aria-label="Status" className="w-auto" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">Todos os status</option>{MYMIND_STATUS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select>
@@ -171,10 +173,63 @@ function MyMindTimeline() {
         </div>
       )}
 
+      </section>
       <CaptureDrawer open={capture} onClose={() => setCapture(false)} />
       {openId && <EventDrawer id={openId} onClose={() => setOpen(null)} onOpen={setOpen} />}
     </div>
   );
+}
+
+type MemoryHit = { id: string; title: string; category: string; status: string; occurredOn: string; summary: string | null; matchUpdate?: string | null };
+type ReviewItem = MemoryHit & { criticality: string; dueOn: string | null; watching: boolean; stale?: boolean };
+type Review = {
+  today: string; start: string; counts: { critical: number; commitments: number; overdue: number; gains: number; decisions: number; problems: number; learnings: number };
+  priorities: ReviewItem[]; recent: ReviewItem[]; recurring: { id: string; title: string; n: number }[];
+  updates: { id: string; title: string; kind: string; occurredOn: string; body: string | null }[];
+};
+
+/** Central pessoal: sinais verificáveis, revisão temporal e busca global privada. Não envia dados à IA. */
+function MemoryReview({ onOpen }: { onOpen: (id: string) => void }) {
+  const [period, setPeriod] = useState<'day' | 'week' | 'month'>('week');
+  const [draft, setDraft] = useState('');
+  const [search, setSearch] = useState('');
+  const review = useQuery({ queryKey: ['mymind', 'review', period], queryFn: () => api<Review>(`/mymind/review?period=${period}`), staleTime: 30_000 });
+  const memory = useQuery({ queryKey: ['mymind', 'memory', search], queryFn: () => api<{ items: MemoryHit[] }>(`/mymind/search?q=${encodeURIComponent(search)}`), enabled: search.length >= 2, staleTime: 30_000 });
+  const r = review.data;
+  const row = (item: MemoryHit, note?: string) => <button key={item.id} type="button" onClick={() => onOpen(item.id)} className="block w-full border-b border-line px-3 py-2.5 text-left last:border-b-0 hover:bg-surface-2">
+    <div className="flex flex-wrap items-center gap-2"><Chip tone={CAT_TONE[item.category]}>{mymindLabel(MYMIND_CATEGORIES, item.category)}</Chip><span className="font-semibold text-sm text-ink">{item.title}</span><span className="ml-auto text-xs text-muted">{fmtDate(item.occurredOn)}</span></div>
+    {(note || item.matchUpdate || item.summary) && <p className="mt-1 line-clamp-2 text-xs text-muted">{note || item.matchUpdate || item.summary}</p>}
+  </button>;
+  return <section className="space-y-4" aria-label="Central pessoal de gestão">
+    <form className="card flex flex-wrap items-end gap-2 p-4" onSubmit={(e) => { e.preventDefault(); setSearch(draft.trim()); }}>
+      <FormField label="Consultar minha memória" htmlFor="mm-memory" className="min-w-[180px] flex-1"><Input id="mm-memory" maxLength={200} placeholder="Buscar tema, decisão, esclarecimento, pessoa…" value={draft} onChange={(e) => setDraft(e.target.value)} /></FormField>
+      <Button type="submit" variant="primary" disabled={draft.trim().length < 2}>Buscar em todo o histórico</Button>
+      {search && <Button type="button" variant="ghost" onClick={() => { setSearch(''); setDraft(''); }}>Limpar</Button>}
+    </form>
+    {search.length >= 2 && <section className="card p-3" aria-label="Resultados em toda a memória">
+      <h3 className="mb-2 text-sm font-semibold text-ink">Resultados para “{search}”</h3>
+      {memory.isLoading ? <LoadingRows rows={3} /> : memory.isError ? <ErrorState error={memory.error} onRetry={() => memory.refetch()} /> : !memory.data?.items.length ? <p className="text-sm text-muted">Nenhum acontecimento encontrado em todo o histórico.</p> : memory.data.items.map((i) => row(i))}
+      {memory.data?.items.length === 30 && <p className="mt-2 text-xs text-muted">Mostrando os 30 resultados mais recentes. Refine a busca para encontrar outros.</p>}
+    </section>}
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold text-ink">Minha gestão</h2><div className="flex gap-1" aria-label="Período da revisão">
+      {(['day', 'week', 'month'] as const).map((p) => <button key={p} type="button" aria-pressed={period === p} onClick={() => setPeriod(p)} className={clsx('border border-line px-3 py-1.5 text-xs font-semibold', period === p && 'bg-primary-soft text-primary border-primary')}>{{ day: 'Hoje', week: '7 dias', month: 'Mês' }[p]}</button>)}
+    </div></div>
+    {review.isLoading ? <LoadingRows rows={4} /> : review.isError ? <ErrorState error={review.error} onRetry={() => review.refetch()} /> : r && <>
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+        {([{ label: 'Prioridades críticas / altas', n: r.counts.critical, tone: 'text-danger' }, { label: 'Compromissos pendentes', n: r.counts.commitments, tone: 'text-primary' }, { label: 'Prazos vencidos', n: r.counts.overdue, tone: 'text-danger' }, { label: 'Ganhos no período', n: r.counts.gains, tone: 'text-[#15803D]' }]).map((m) => <div key={m.label} className="border border-line bg-surface p-3"><span className={clsx('block text-2xl font-bold', m.tone)}>{m.n}</span><span className="text-xs text-muted">{m.label}</span></div>)}
+      </div>
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+        <section className="card overflow-hidden"><div className="border-b border-line p-3"><h3 className="text-sm font-bold text-ink">O que merece minha atenção</h3><p className="text-xs text-muted">Pendências atuais, em ordem de urgência, criticidade e tempo sem atualização.</p></div>
+        {r.priorities.length ? r.priorities.map((i) => row(i, [i.dueOn && i.dueOn < r.today ? 'Prazo vencido' : i.dueOn ? 'Prazo ' + fmtDate(i.dueOn) : null, ['alta','critica'].includes(i.criticality) ? 'Criticidade ' + mymindLabel(MYMIND_CRITICALITY, i.criticality).toLowerCase() : null, i.watching ? 'Acompanhando' : null, i.stale ? 'Sem atualização há 7 dias ou mais' : null, i.category === 'compromisso' ? 'Compromisso pendente' : null].filter(Boolean).join(' · '))) : <p className="p-4 text-sm text-muted">Nenhuma prioridade encontrada pelos critérios atuais.</p>}</section>
+        <section className="card overflow-hidden"><div className="border-b border-line p-3"><h3 className="text-sm font-bold text-ink">Revisão do período</h3><p className="text-xs text-muted">{fmtDate(r.start)} — {fmtDate(r.today)}</p></div>
+          <div className="grid grid-cols-3 gap-2 border-b border-line p-3 text-center">{[{ n:r.counts.problems,l:'Problemas' },{ n:r.counts.decisions,l:'Registros de decisão' },{ n:r.counts.learnings,l:'Aprendizados' }].map(x=><div key={x.l}><strong className="block text-lg text-ink">{x.n}</strong><span className="text-xs text-muted">{x.l}</span></div>)}</div>
+          {r.updates.length ? r.updates.map((u, idx) => <button key={u.id + ':' + idx} type="button" className="block w-full border-b border-line p-3 text-left hover:bg-surface-2" onClick={() => onOpen(u.id)}><span className="text-xs font-semibold text-primary">{mymindLabel(MYMIND_UPDATE_KINDS,u.kind)} · {fmtDate(u.occurredOn)}</span><p className="text-sm font-semibold">{u.title}</p>{u.body && <p className="line-clamp-2 text-xs text-muted">{u.body}</p>}</button>) : <p className="p-3 text-xs text-muted">Sem ações, decisões, resoluções ou aprendizados registrados no período.</p>}
+          <h4 className="border-t border-line p-3 text-xs font-semibold text-muted">Acontecimentos recentes</h4>{r.recent.length ? r.recent.map((i) => row(i)) : <p className="p-3 text-xs text-muted">Nenhum novo acontecimento no período.</p>}
+        </section>
+      </div>
+      {r.recurring.length > 0 && <section className="card p-3"><h3 className="mb-2 text-sm font-bold text-ink">Recorrências vinculadas</h3>{r.recurring.map((i) => <button type="button" key={i.id} onClick={() => onOpen(i.id)} className="block w-full border-t border-line py-2 text-left text-sm hover:text-primary">{i.title} <span className="text-xs text-muted">· {i.n} vínculo(s) de repetição</span></button>)}</section>}
+    </>}
+  </section>;
 }
 
 /**
@@ -299,7 +354,7 @@ function EventRow({ i, onOpen, dot }: { i: MmItem; onOpen: () => void; dot?: boo
 function EventDrawer({ id, onClose, onOpen }: { id: string; onClose: () => void; onOpen: (id: string) => void }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['mymind-event', id], queryFn: () => api<MmEvent>(`/mymind/events/${id}`) });
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['mymind-event', id] }); qc.invalidateQueries({ queryKey: ['mymind', 'events'] }); };
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['mymind-event', id] }); qc.invalidateQueries({ queryKey: ['mymind'] }); };
   const [err, setErr] = useState<string | null>(null);
   const onErr = (e: unknown) => setErr(e instanceof ApiError ? e.message : 'Não foi possível salvar.');
   const patch = useMutation({ mutationFn: (b: Record<string, unknown>) => api(`/mymind/events/${id}`, { method: 'PATCH', body: b }), onSuccess: refresh, onError: onErr });
@@ -330,7 +385,7 @@ function EventDrawer({ id, onClose, onOpen }: { id: string; onClose: () => void;
           <div className="flex flex-wrap items-end gap-2">
             <FormField label="Status" htmlFor="mm-st"><Select id="mm-st" value={e.status} onChange={(x) => patch.mutate({ status: x.target.value })}>{MYMIND_STATUS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></FormField>
             <Button size="sm" variant={e.watching ? 'outline' : 'secondary'} icon={<Star className="h-4 w-4" />} onClick={() => patch.mutate({ watching: !e.watching })}>{e.watching ? 'Acompanhando' : 'Acompanhar'}</Button>
-            <Button size="sm" variant="ghost" onClick={() => setEdit({ title: e.title, summary: e.summary ?? '', note: e.note ?? '', category: e.category, sphere: e.sphere, criticality: e.criticality, dueOn: e.dueOn ?? '', tags: e.tags.join(', ') })}>Editar</Button>
+            <Button size="sm" variant="ghost" onClick={() => setEdit({ title: e.title, summary: e.summary ?? '', note: e.note ?? '', category: e.category, sphere: e.sphere, criticality: e.criticality, dueOn: e.dueOn ?? '', tags: e.tags.join(', '), originArea: e.originArea ?? '', impactedAreas: e.impactedAreas.join(', ') })}>Editar</Button>
           </div>
           {edit ? (
             <div className="grid gap-3 rounded-md border border-line p-3 sm:grid-cols-2">
@@ -343,7 +398,7 @@ function EventDrawer({ id, onClose, onOpen }: { id: string; onClose: () => void;
               <FormField label="Minha percepção (privada)" htmlFor="ed-n" className="sm:col-span-2"><Textarea id="ed-n" rows={2} value={edit.note} onChange={(x) => setEdit({ ...edit, note: x.target.value })} /></FormField>
               <FormField label="Tags" htmlFor="ed-tg" className="sm:col-span-2"><Input id="ed-tg" value={edit.tags} onChange={(x) => setEdit({ ...edit, tags: x.target.value })} /></FormField>
               <div className="flex gap-2 sm:col-span-2">
-                <Button variant="primary" loading={patch.isPending} onClick={() => patch.mutate({ ...edit, dueOn: edit.dueOn || null, summary: edit.summary || null, note: edit.note || null, tags: edit.tags!.split(',').map((t) => t.trim()).filter(Boolean) }, { onSuccess: () => setEdit(null) })}>Salvar</Button>
+                <Button variant="primary" loading={patch.isPending} onClick={() => patch.mutate({ ...edit, dueOn: edit.dueOn || null, summary: edit.summary || null, note: edit.note || null, originArea: edit.originArea || null, impactedAreas: edit.impactedAreas!.split(',').map((t) => t.trim()).filter(Boolean), tags: edit.tags!.split(',').map((t) => t.trim()).filter(Boolean) }, { onSuccess: () => setEdit(null) })}>Salvar</Button>
                 <Button onClick={() => setEdit(null)}>Cancelar</Button>
               </div>
             </div>
@@ -351,6 +406,7 @@ function EventDrawer({ id, onClose, onOpen }: { id: string; onClose: () => void;
             <>
               {e.summary && <p className="whitespace-pre-wrap text-sm text-ink">{e.summary}</p>}
               {e.note && <div className="rounded-md bg-purple-soft/50 p-3 text-sm"><span className="text-xs font-bold text-purple">Minha percepção</span><p className="whitespace-pre-wrap">{e.note}</p></div>}
+              {(e.originArea || e.impactedAreas.length > 0) && <div className="text-sm text-muted">{e.originArea && <p>Origem: {e.originArea}</p>}{e.impactedAreas.length > 0 && <p>Áreas impactadas: {e.impactedAreas.join(', ')}</p>}</div>}
               {e.tags.length > 0 && <div className="flex flex-wrap gap-1">{e.tags.map((t) => <Chip key={t}>#{t}</Chip>)}</div>}
             </>
           )}
