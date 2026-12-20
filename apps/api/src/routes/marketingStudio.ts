@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, neq, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { atLeast } from '@isp/domain';
+import { atLeast, featureOn } from '@isp/domain';
 import { assertModuleOpen, defineRoute, IdParams } from '../http/route';
 import { conflict, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -24,6 +24,7 @@ const fields={id:e.id,approvalStage:e.approvalStage,traffic:e.traffic,kind:e.kin
 async function getEntry(db:DbOrTx,a:AuthContext,id:string){
  const [row]=await db.select().from(e).where(and(eq(e.tenantId,a.tenantId),eq(e.id,id)));
  if(!row||(!leader(a)&&row.ownerId!==a.userId))throw notFound('Registro não encontrado.');
+ if(row.kind==='trafego'){assertModuleOpen(a,'campanhas','marketing.studio');assertModuleOpen(a,'campanhas','marketing.trafego');}
  return row;
 }
 async function validateTask(db:DbOrTx,a:AuthContext,id:string|null){
@@ -48,9 +49,9 @@ export const marketingStudioRoutes=[
  defineRoute({method:'GET',url:'/marketing/studio/tasks',summary:'Tarefas existentes para vincular à pauta',...M,handler:async({app,auth})=>{
   assertModuleOpen(auth,'campanhas','marketing.quadro');return app.db.select({id:s.mktCards.id,title:s.mktCards.title,code:s.mktCards.code}).from(s.mktCards).where(and(eq(s.mktCards.tenantId,auth.tenantId),isNull(s.mktCards.archivedAt),leader(auth)?undefined:or(eq(s.mktCards.ownerId,auth.userId),eq(s.mktCards.createdBy,auth.userId),sql`${auth.userId} = any(${s.mktCards.observerIds})`))).orderBy(desc(s.mktCards.updatedAt)).limit(200);
  }}),
- defineRoute({method:'GET',url:'/marketing/studio/entries',summary:'Pautas, materiais e links da marca',...M,handler:async({app,auth})=>app.db.select(fields).from(e).where(and(eq(e.tenantId,auth.tenantId),leader(auth)?undefined:eq(e.ownerId,auth.userId))).orderBy(desc(e.updatedAt)).limit(500)}),
+ defineRoute({method:'GET',url:'/marketing/studio/entries',summary:'Pautas, materiais e links da marca',...M,handler:async({app,auth})=>app.db.select(fields).from(e).where(and(eq(e.tenantId,auth.tenantId),leader(auth)?undefined:eq(e.ownerId,auth.userId),featureOn('marketing.trafego',auth.modules,auth.disabledFeatures,auth.access)?undefined:neq(e.kind,'trafego'))).orderBy(desc(e.updatedAt)).limit(500)}),
  defineRoute({method:'POST',url:'/marketing/studio/entries',summary:'Criar revisão inicial de conteúdo',...M,body:entryInput,bodyLimit:3*1024*1024,handler:async({app,auth,req,body})=>{
-  human(auth);if(body.kind==='trafego'&&!auth.actions.ver_financeiro)throw forbidden('Seu perfil não pode lançar orçamento de mídia.');return app.db.transaction(async tx=>{
+  human(auth);if(body.kind==='trafego')assertModuleOpen(auth,'campanhas','marketing.trafego');if(body.kind==='trafego'&&!auth.actions.ver_financeiro)throw forbidden('Seu perfil não pode lançar orçamento de mídia.');return app.db.transaction(async tx=>{
    await validateTask(tx,auth,body.taskId);const [row]=await tx.insert(e).values({...entryValues(body),tenantId:auth.tenantId,ownerId:auth.userId}).returning();
    if(!row)throw conflict('Falha ao criar revisão.');await version(tx,auth,row);await audit(tx,req,{action:'marketing.studio.criar',entityType:'marketing_studio',entityId:row.id});return {id:row.id,revision:row.revision};
   });
@@ -103,6 +104,7 @@ export const marketingStudioRoutes=[
   await getEntry(app.db,auth,params.id);return app.db.select({revision:d.revision,stage:d.stage,action:d.action,actorId:d.actorId,actorName:d.actorName,note:d.note,fromState:d.fromState,toState:d.toState,createdAt:d.createdAt}).from(d).where(and(eq(d.tenantId,auth.tenantId),eq(d.entryId,params.id))).orderBy(desc(d.createdAt)).limit(300);
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/traffic/summary',summary:'Visão consolidada das campanhas de mídia paga',...M,handler:async({app,auth})=>{
+  assertModuleOpen(auth,'campanhas','marketing.studio');
   const rows=await app.db.select({id:e.id,state:e.state,traffic:e.traffic}).from(e).where(and(eq(e.tenantId,auth.tenantId),eq(e.kind,'trafego'),leader(auth)?undefined:eq(e.ownerId,auth.userId))).limit(1000);
   const totals=await app.db.select({spendCents:sql<string>`coalesce(sum(${spend.spendCents}),0)::text`,impressions:sql<string>`coalesce(sum(${spend.impressions}),0)::text`,clicks:sql<string>`coalesce(sum(${spend.clicks}),0)::text`}).from(spend).innerJoin(e,and(eq(e.id,spend.entryId),eq(e.tenantId,auth.tenantId))).where(and(eq(spend.tenantId,auth.tenantId),eq(e.kind,'trafego'),eq(e.state,'liberado'),leader(auth)?undefined:eq(e.ownerId,auth.userId)));
   return {campaigns:rows.length,active:rows.filter(row=>row.state==='liberado').length,plannedCents:rows.filter(row=>row.state==='liberado').reduce((n,row)=>n+(row.traffic?.plannedCents??0),0),spendCents:Number(totals[0]?.spendCents??0),impressions:Number(totals[0]?.impressions??0),clicks:Number(totals[0]?.clicks??0)};
