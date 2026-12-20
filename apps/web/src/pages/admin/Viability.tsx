@@ -113,7 +113,7 @@ function EconEngine() {
     onError: (err) => toast({ tone: 'error', message: errMsg(err) }),
   });
   if (!e || !q.data) return <section className="card p-5"><LoadingRows /></section>;
-  const set = (v: Partial<EconForm>) => { setE({ ...e, ...v }); setDirty(true); };
+  const set = (v: Partial<EconForm>) => { setE((prev) => prev ? { ...prev, ...v } : prev); setDirty(true); };
   const missing = GROUPS.flatMap((g) => g.fields).filter((f) => !f.optional && e[f.key] == null).map((f) => f.label);
   const bandValues = PAYBACK_TERMS.flatMap((term) => Object.values(e.paybackByTerm[term]));
   const invalidPayback = bandValues.some((n) => n == null || !Number.isInteger(n) || n < 1 || n > 120);
