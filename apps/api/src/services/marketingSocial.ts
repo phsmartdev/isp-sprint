@@ -1,0 +1,44 @@
+import { and, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import type { DbOrTx } from '../db/client';
+import { socialConnections } from '../db/marketingSocial';
+import { decryptSecret } from './email';
+import { metricInput } from './marketingStudio';
+import { unprocessable } from '../http/errors';
+export const socialChannels=['instagram','linkedin','tiktok','spotify'] as const;
+type SocialChannel=typeof socialChannels[number];
+const domains:Record<SocialChannel,string[]>={instagram:['instagram.com','www.instagram.com'],linkedin:['linkedin.com','www.linkedin.com'],tiktok:['tiktok.com','www.tiktok.com'],spotify:['open.spotify.com']};
+export const socialConfig=z.object({channel:z.enum(socialChannels),profileId:z.string().trim().min(1).max(100),profileUrl:z.string().url().max(250),apiVersion:z.string().trim().max(16).default(''),token:z.string().trim().min(10).max(4096)}).superRefine((data,ctx)=>{
+ const bad=(path:string,message:string)=>ctx.addIssue({code:'custom',path:[path],message});
+ try{const u=new URL(data.profileUrl);if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash||!domains[data.channel].includes(u.hostname))bad('profileUrl','Informe a URL oficial do perfil, sem parâmetros.');}catch{bad('profileUrl','URL inválida.');}
+ if(!/^[A-Za-z0-9_-]+$/.test(data.profileId))bad('profileId','ID inválido.');
+ if(['instagram','linkedin'].includes(data.channel)&&!/^\d{1,24}$/.test(data.profileId))bad('profileId','Informe o ID numérico da conta.');
+ if(data.channel==='instagram'&&!/^v\d{1,2}\.\d$/.test(data.apiVersion))bad('apiVersion','Informe uma versão Graph API autorizada, ex. v27.0.');
+ if(data.channel==='linkedin'&&!/^20\d{2}(0[1-9]|1[0-2])$/.test(data.apiVersion))bad('apiVersion','Informe a versão ativa no padrão AAAAMM.');
+});
+const count=z.number().int().nonnegative().max(2147483647);
+type Metric=z.infer<typeof metricInput>;
+export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChannel):Promise<Metric[]>{
+ const [c]=await db.select().from(socialConnections).where(and(eq(socialConnections.tenantId,tenantId),eq(socialConnections.channel,channel))).limit(1);
+ if(!c)throw unprocessable('Configure a conexão oficial deste canal com um token de leitura.');
+ const token=decryptSecret(c.encryptedToken);if(!token)throw unprocessable('Token indisponível. Reconfigure a conexão.');
+ const checked=socialConfig.safeParse({...c,token});if(!checked.success)throw unprocessable('Revise os parâmetros da conexão.');
+ const headers:Record<string,string>={Authorization:'Bearer '+token,Accept:'application/json'};const date=new Date().toISOString().slice(0,10);
+ let url:URL;let pairs:[Metric['metric'],number|undefined][]=[];
+ try{
+  switch(channel){
+   case 'instagram':url=new URL('https://graph.facebook.com/'+c.apiVersion+'/'+c.profileId);url.search=new URLSearchParams({fields:'id,followers_count,media_count'}).toString();break;
+   case 'linkedin':url=new URL('https://api.linkedin.com/rest/networkSizes/urn:li:organization:'+c.profileId);url.searchParams.set('edgeType','COMPANY_FOLLOWED_BY_MEMBER');headers['Linkedin-Version']=c.apiVersion;headers['X-Restli-Protocol-Version']='2.0.0';break;
+   case 'tiktok':url=new URL('https://open.tiktokapis.com/v2/user/info/');url.searchParams.set('fields','open_id,follower_count,likes_count,video_count');break;
+   case 'spotify':url=new URL('https://api.spotify.com/v1/shows/'+c.profileId);url.searchParams.set('market','BR');break;
+  }
+  const response=await fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw Error('provider');
+  const data:unknown=await response.json();
+  if(channel==='instagram'){const x=z.object({id:z.string(),followers_count:count.optional(),media_count:count.optional()}).parse(data);if(x.id!==c.profileId)throw Error('identity');pairs=[['seguidores',x.followers_count],['publicacoes',x.media_count]];}
+  if(channel==='linkedin'){const x=z.object({firstDegreeSize:count}).parse(data);pairs=[['seguidores',x.firstDegreeSize]];}
+  if(channel==='tiktok'){const x=z.object({error:z.object({code:z.literal('ok')}),data:z.object({user:z.object({open_id:z.string(),follower_count:count.optional(),likes_count:count.optional(),video_count:count.optional()})})}).parse(data).data.user;if(x.open_id!==c.profileId)throw Error('identity');pairs=[['seguidores',x.follower_count],['curtidas',x.likes_count],['publicacoes',x.video_count]];}
+  if(channel==='spotify'){const x=z.object({id:z.string(),total_episodes:count}).parse(data);if(x.id!==c.profileId)throw Error('identity');pairs=[['episodios',x.total_episodes]];}
+ }catch{throw unprocessable('O canal não respondeu com dados autorizados. Confira token, versão, escopos e ID da conta.');}
+ return pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({channel,profile:c.profileId,scope:'proprio',startOn:date,endOn:date,metric,value,source:c.profileUrl})]);
+}
