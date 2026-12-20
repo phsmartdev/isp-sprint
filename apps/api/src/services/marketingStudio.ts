@@ -10,15 +10,18 @@ export function approvedLink(value:string){
 }
 const link=z.string().max(1500).refine(approvedLink,'Use um link HTTPS em um domínio autorizado.');
 export const entryInput=z.object({
- kind:z.enum(['editorial','material','bio']),audience:z.enum(['interno','colaborador','externo']),
+ kind:z.enum(['editorial','material','bio','trafego']),audience:z.enum(['interno','colaborador','externo']),
  title:z.string().trim().min(2).max(160),description:z.string().trim().max(3000).default(''),
  channel:z.enum(channels).default('institucional'),link:link.nullable().default(null),
  scheduledOn:z.string().date().nullable().default(null),taskId:z.string().uuid().nullable().default(null),
  position:z.number().int().min(0).max(9999).default(0),
+ traffic:z.object({platform:z.enum(['meta_ads','google_ads','linkedin_ads','tiktok_ads','outro']),objective:z.enum(['reconhecimento','trafego_site','engajamento','abm','outro']),plannedCents:z.number().int().min(0).max(1000000000),startOn:z.string().date(),endOn:z.string().date(),utmCampaign:z.string().trim().max(120).default('')}).nullable().default(null),
  file:z.object({name:z.string().max(100),mime:z.enum(['image/png','image/jpeg','image/webp','application/pdf']),data:z.string().max(2_800_000)}).nullable().default(null)
 }).superRefine((v,ctx)=>{
  if(v.kind==='bio'&&(v.audience!=='externo'||!v.link||v.file))ctx.addIssue({code:'custom',message:'Link na Bio exige destino externo autorizado e não recebe anexos.',path:['link']});
  if(v.kind==='material'&&(v.audience==='interno'||(!v.file&&!v.link)))ctx.addIssue({code:'custom',message:'Material precisa de audiência e arquivo ou link oficial.',path:['audience']});
+ if(v.kind==='trafego'&&(!v.traffic||v.traffic.startOn>v.traffic.endOn||v.audience!=='interno'))ctx.addIssue({code:'custom',message:'Informe plataforma, objetivo, período e orçamento da campanha interna.',path:['traffic']});
+ if(v.kind!=='trafego'&&v.traffic)ctx.addIssue({code:'custom',message:'Configuração de mídia exclusiva de tráfego pago.',path:['traffic']});
  if(v.kind==='editorial'&&v.audience!=='interno')ctx.addIssue({code:'custom',message:'A pauta editorial é interna.',path:['audience']});
  if(v.file&&v.kind!=='material')ctx.addIssue({code:'custom',message:'Arquivos são exclusivos da central de materiais.',path:['file']});
  if(v.file&&!validFile(v.file))ctx.addIssue({code:'custom',message:'Arquivo não corresponde ao tipo permitido ou excede 2 MB.',path:['file']});
@@ -42,7 +45,7 @@ export const metricInput=z.object({
 
 });
 export const transitions:Record<string,Record<string,string>>={
- rascunho:{enviar:'revisao'},ajustes:{enviar:'revisao'},revisao:{aprovar:'aprovado',devolver:'ajustes'},aprovado:{liberar:'liberado',devolver:'ajustes'},liberado:{registrar:'publicado',revogar:'revogado'},publicado:{revogar:'revogado'},revogado:{reabrir:'rascunho'}
+ rascunho:{enviar:'revisao'},ajustes:{},revisao:{devolver:'ajustes'},aprovado:{liberar:'liberado',devolver:'ajustes'},liberado:{registrar:'publicado',revogar:'revogado'},publicado:{revogar:'revogado'},revogado:{reabrir:'rascunho'}
 };
 export function nextState(state:string,action:string,isLeader:boolean,sameOwner:boolean,confirmed:boolean){
  if(action!=='enviar'&&!isLeader)return null;
@@ -75,3 +78,14 @@ export function buildRelease(rows:ReleaseEntry[],audience:'externo'|'colaborador
  zip.file('index.html','<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'self\'; base-uri \'none\'; form-action \'none\'"><meta name="referrer" content="no-referrer"><title>'+title+'</title><link rel="stylesheet" href="style.css"></head><body><main class="'+(surface==='bio'?'bio':'')+'"><header><b>BKT</b><h1>'+title+'</h1><p>'+(surface==='bio'?'Conheça nossos canais oficiais.':'Materiais oficiais disponibilizados para esta audiência.')+'</p></header>'+((surface==='material'&&audience==='externo'&&index>0)?'<p><a href="kit-bkt.zip" download>Baixar kit da marca</a></p>':'')+'<section>'+(cards.join('')||'<p>Nenhum material publicado.</p>')+'</section><footer>BKT · Comunicação oficial</footer></main></body></html>');
  return zip.generate({type:'nodebuffer',compression:'DEFLATE'});
 }
+
+/** Three explicit stages; an identity cannot approve more than one stage in a revision. */
+export type ApprovalStage='operacao'|'supervisor'|'gestor'|'concluida';
+export function approvalStageFor(stage:string,profiles:readonly string[],alreadyApproved:boolean,confirmed:boolean):ApprovalStage|null {
+ if(alreadyApproved||!confirmed)return null;
+ if(stage==='operacao'&&profiles.includes('operacao'))return 'supervisor';
+ if(stage==='supervisor'&&profiles.includes('supervisor'))return 'gestor';
+ if(stage==='gestor'&&(profiles.includes('gerencia')||profiles.includes('gestor')))return 'concluida';
+ return null;
+}
+export const trafficInput=z.object({day:z.string().date(),spendCents:z.number().int().min(0).max(1000000000),impressions:z.number().int().min(0).max(2147483647),clicks:z.number().int().min(0).max(2147483647),results:z.number().int().min(0).max(2147483647).nullable(),source:z.string().trim().min(2).max(200)});
