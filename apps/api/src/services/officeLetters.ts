@@ -133,12 +133,14 @@ export async function renderOffice(input: OfficeRenderInput) {
   // Os documentos existentes preservam o posicionamento absoluto.
   const flow = input.blocks.length > 0 && input.blocks.every((b) => 'flow' in b && b.flow === true);
   let flowPage = 0;
-  let flowY = H - Math.max(topMm, input.blocks[0]?.y ?? topMm) * MM;
-  for (const b of input.blocks) {
+  let flowY = H - Math.min(297 - bottomMm - 10, Math.max(topMm, input.blocks[0]?.y ?? topMm)) * MM;
+  const sideMm = Math.max(10, Math.min(85, input.letterhead?.sideMm ?? 20));
+  const orderedBlocks = flow ? [...input.blocks.filter((b) => b.kind !== 'assinatura'), ...input.blocks.filter((b) => b.kind === 'assinatura')] : input.blocks;
+  for (const b of orderedBlocks) {
     const size = Math.max(6, Math.min(28, b.size));
     const lineH = size * Math.max(1, b.lineGap);
-    const left = (flow ? Math.min(190, Math.max(10, b.x)) : b.x) * MM;
-    const width = (flow ? Math.min(Math.max(10, b.w), 200 - left / MM) : Math.max(10, b.w)) * MM;
+    const left = (flow ? Math.min(210 - sideMm - 10, Math.max(sideMm, b.x)) : b.x) * MM;
+    const width = (flow ? Math.min(Math.max(10, b.w), 210 - sideMm - left / MM) : Math.max(10, b.w)) * MM;
     let pg = flow ? flowPage : 0;
     let y = flow ? flowY : H - b.y * MM;
     // Evita separar a identificação da assinatura do restante do bloco.
