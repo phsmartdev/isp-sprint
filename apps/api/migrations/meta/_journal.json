@@ -1632,6 +1632,13 @@
       "when": 1797770002003,
       "tag": "0232_marketing_social",
       "breakpoints": true
+    },
+    {
+      "idx": 233,
+      "version": "7",
+      "when": 1797770002004,
+      "tag": "0233_marketing_aprovacao_trafego",
+      "breakpoints": true
     }
   ]
 }
