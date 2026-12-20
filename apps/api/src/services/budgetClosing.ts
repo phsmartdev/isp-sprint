@@ -10,7 +10,7 @@ import { payableSituation, type PaymentInput, isApproverSectorRole } from '@isp/
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { unprocessable } from '../http/errors';
-import { costCenterRole, effectiveCostCenter, effectiveCostCenters } from './budget';
+import { costCenterRole, effectiveCostCenter, effectiveCostCenters, seesCostCenter } from './budget';
 
 const nextMonth = (m: string) => { const i = Number(m.slice(0, 4)) * 12 + Number(m.slice(5)); return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`; };
 const lastDay = (m: string) => { const [y, mo] = m.split('-').map(Number) as [number, number]; return `${m}-${String(new Date(Date.UTC(y, mo, 0)).getUTCDate()).padStart(2, '0')}`; };
@@ -90,10 +90,11 @@ export async function reportRecipients(db: DbOrTx, tenantId: string): Promise<Re
   for (const u of users) {
     const prof = roles.filter((r) => r.userId === u.id).map((r) => r.key);
     if (prof.includes('diretoria')) { out.push({ userId: u.id, name: u.name, email: u.email, role: 'diretoria', costCenterIds: all }); continue; }
-    if (u.sectors.includes('financeiro') && u.sectorRole !== 'observador') { out.push({ userId: u.id, name: u.name, email: u.email, role: 'financeiro', costCenterIds: all }); continue; }
-    const managed = ccs.filter((c) => c.managerId === u.id || c.directorId === u.id).map((c) => c.id);
-    if (managed.length) { out.push({ userId: u.id, name: u.name, email: u.email, role: 'gestor', costCenterIds: [...new Set([...managed, ...ccs.filter((c) => costCenterRole(c, u.id)).map((c) => c.id)])] }); continue; }
-    const own = ccs.filter((c) => costCenterRole(c, u.id)).map((c) => c.id);
+    const ownScope = ccs.filter((c) => seesCostCenter({ userId: u.id, profiles: prof }, c));
+    if (u.sectors.includes('financeiro') && u.sectorRole !== 'observador' && ownScope.length) { out.push({ userId: u.id, name: u.name, email: u.email, role: 'financeiro', costCenterIds: ownScope.map((c) => c.id) }); continue; }
+    const managed = ownScope.filter((c) => c.managerId === u.id || c.directorId === u.id).map((c) => c.id);
+    if (managed.length) { out.push({ userId: u.id, name: u.name, email: u.email, role: 'gestor', costCenterIds: [...new Set([...managed, ...ownScope.filter((c) => costCenterRole(c, u.id)).map((c) => c.id)])] }); continue; }
+    const own = ownScope.map((c) => c.id);
     if (own.length) out.push({ userId: u.id, name: u.name, email: u.email, role: 'responsavel', costCenterIds: own });
   }
   return out;
@@ -107,11 +108,12 @@ export async function notifyBudget(db: DbOrTx, tenantId: string, userIds: (strin
   return rows.length;
 }
 /** Quem decide numa etapa (Gerência ou Diretoria), com cargo Diretoria, Gestão ou Liderança no setor. */
-export async function deciders(db: DbOrTx, tenantId: string, stage: 'gerencia' | 'diretoria') {
+export async function deciders(db: DbOrTx, tenantId: string, stage: 'gerencia' | 'diretoria', costCenterIds?: string[]) {
   const rows = await db.select({ id: s.users.id, key: s.roles.key, sectorRole: s.users.sectorRole }).from(s.users).innerJoin(s.userRoles, eq(s.userRoles.userId, s.users.id)).innerJoin(s.roles, eq(s.roles.id, s.userRoles.roleId))
     .where(and(eq(s.users.tenantId, tenantId), eq(s.users.active, true), inArray(s.roles.key, stage === 'gerencia' ? ['gerencia', 'diretoria'] : ['diretoria'])));
-  // Diretoria recebe sempre (salvo observador); Gerência, só com cargo Liderança
-  return [...new Set(rows.filter((r) => (r.key === 'diretoria' ? r.sectorRole !== 'observador' : isApproverSectorRole(r.sectorRole))).map((r) => r.id))];
+  // Gerência recebe apenas decisões dos centros que pode consultar.
+  const ccs = costCenterIds?.length ? (await effectiveCostCenters(db, tenantId)).filter((c) => costCenterIds.includes(c.id)) : [];
+  return [...new Set(rows.filter((r) => r.key === 'diretoria' ? r.sectorRole !== 'observador' : isApproverSectorRole(r.sectorRole) && (!costCenterIds || ccs.length === costCenterIds.length && ccs.every((c) => seesCostCenter({ userId: r.id, profiles: ['gerencia'] }, c)))).map((r) => r.id))];
 }
 export async function financeUsers(db: DbOrTx, tenantId: string) {
   const rows = await db.select({ id: s.users.id, sectors: s.users.sectors, sectorRole: s.users.sectorRole }).from(s.users).where(and(eq(s.users.tenantId, tenantId), eq(s.users.active, true)));
