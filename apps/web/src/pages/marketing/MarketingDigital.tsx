@@ -13,9 +13,10 @@ type DigitalData = {traffic:Traffic;wordpress:Wordpress};
 const labels:Record<string,string>={ready:'Dados recebidos',waiting:'Aguardando coleta',error:'Coleta indisponível',not_configured:'Não conectado',loading:'Consultando'};
 const number=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('pt-BR');
 export function DigitalMarketingPage() {
-  const {me}=useAuth();
+  const {me,feature}=useAuth();
   const [tab,setTab]=useState<'overview'|'channels'|'content'>('overview');
   const query=useQuery({queryKey:['marketing','digital',me?.user.id],queryFn:()=>api<DigitalData>('/marketing/digital'),staleTime:5*60_000,retry:false});
+  const sources=useQuery({queryKey:['marketing','channel-status',me?.user.id],queryFn:()=>api<{channel:string;status:string;last:string|null}[]>('/marketing/studio/channel-status'),enabled:tab==='channels'&&feature('marketing.studio'),retry:false,staleTime:60000});
   const fallback={status:query.isError?'error' as const:'loading' as const};
   const traffic:Traffic=query.data?.traffic??fallback, wordpress:Wordpress=query.data?.wordpress??fallback;
   return <div>
@@ -28,7 +29,7 @@ export function DigitalMarketingPage() {
     </div><div className="grid gap-4 xl:grid-cols-2"><TrafficPanel traffic={traffic}/><WordpressPanel wordpress={wordpress} compact/></div></div>}
     {tab==='channels'&&<section className="card p-4"><h2 className="mb-4 text-lg font-bold text-ink">Fontes de dados</h2><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b border-line text-muted"><tr><th className="p-3">Canal</th><th className="p-3">Situação</th><th className="p-3">Última consulta</th></tr></thead><tbody className="divide-y divide-line">
       {([{name:'WordPress',data:wordpress},{name:'Google Analytics 4',data:traffic}]).map(({name,data})=><tr key={name}><td className="p-3 font-semibold text-ink"><Globe size={16} className="mr-2 inline"/>{name}</td><td className="p-3">{labels[data.status]}</td><td className="p-3">{'updatedAt' in data&&data.updatedAt?new Date(data.updatedAt).toLocaleString('pt-BR',{timeZone:'America/Maceio'}):'—'}</td></tr>)}
-      {['Search Console','Instagram','LinkedIn','YouTube','TikTok','Spotify','Newsletter'].map(name=><tr key={name}><td className="p-3 text-ink">{name}</td><td className="p-3 text-muted">Integração ainda não disponível neste painel</td><td className="p-3">—</td></tr>)}
+      {Object.entries({search_console:'Search Console',instagram:'Instagram',linkedin:'LinkedIn',youtube:'YouTube',tiktok:'TikTok',spotify:'Spotify',newsletter:'Newsletter'}).map(([channel,name])=>{const source=sources.data?.find(x=>x.channel===channel);return <tr key={channel}><td className="p-3 text-ink">{name}</td><td className="p-3 text-muted">{source?(source.status==='stale'?'Dados desatualizados':labels[source.status]??'Indisponível'):sources.isLoading?'Consultando':'Status indisponível'}</td><td className="p-3">{source?.last?new Date(source.last).toLocaleString('pt-BR',{timeZone:'America/Maceio'}):'—'}</td></tr>})}
     </tbody></table></div><p className="mt-4 text-xs text-muted">As consultas usam cache de até 15 minutos. Métricas ausentes não são tratadas como zero.</p></section>}
     {tab==='content'&&<WordpressPanel wordpress={wordpress}/>}
   </div>;
