@@ -17,7 +17,7 @@ const sqlHash=(data:string)=>createHash('sha256').update(Buffer.from(data,'base6
 import { scanStudioFile } from '../services/marketingStudioSecurity';
 import { publicationTarget } from '../services/marketingPublicationProtocol';
 import { changePublication, enablePublication, publicationConfig, publicationStatus } from '../services/marketingPublicationWorker';
-import { entryInput, metricInput, nextState, approvalStageFor, trafficInput } from '../services/marketingStudio';
+import { entryInput, metricInput, nextState, approvalStageFor, trafficInput, validFile } from '../services/marketingStudio';
 import { socialConnections } from '../db/marketingSocial';
 import { collectSocial, resolveSocialConnection, socialChannels, socialConfig } from '../services/marketingSocial';
 import { encryptSecret } from '../services/email';
@@ -31,7 +31,7 @@ const M={tag:'Marketing Studio',module:'campanhas' as const};
 const leader=(a:AuthContext)=>atLeast(level(a,'campanhas'),'equipe');
 const publisher=(a:AuthContext)=>atLeast(level(a,'campanhas'),'total');
 const human=(a:AuthContext)=>{if(a.sessionId.startsWith('api:')||a.sessionId.startsWith('mcp:'))throw forbidden('Esta ação exige sessão humana.');};
-const fields={id:e.id,classification:e.classification,supervisorId:e.supervisorId,managerId:e.managerId,approvalStage:e.approvalStage,traffic:e.traffic,kind:e.kind,audience:e.audience,state:e.state,title:e.title,description:e.description,channel:e.channel,link:e.link,scheduledOn:e.scheduledOn,publishedOn:e.publishedOn,taskId:e.taskId,ownerId:e.ownerId,revision:e.revision,position:e.position,fileName:e.fileName,fileMime:e.fileMime,reviewedBy:e.reviewedBy,reviewNote:e.reviewNote,updatedAt:e.updatedAt};
+const fields={id:e.id,classification:e.classification,bioDetails:e.bioDetails,supervisorId:e.supervisorId,managerId:e.managerId,approvalStage:e.approvalStage,traffic:e.traffic,kind:e.kind,audience:e.audience,state:e.state,title:e.title,description:e.description,channel:e.channel,link:e.link,scheduledOn:e.scheduledOn,publishedOn:e.publishedOn,taskId:e.taskId,ownerId:e.ownerId,revision:e.revision,position:e.position,fileName:e.fileName,fileMime:e.fileMime,reviewedBy:e.reviewedBy,reviewNote:e.reviewNote,updatedAt:e.updatedAt};
 async function getEntry(db:DbOrTx,a:AuthContext,id:string,lock=false){
  const query=db.select().from(e).where(and(ownerScope(a,'campanhas',e),eq(e.id,id)));
  const [row]=await (lock?query.for('update'):query);
@@ -50,7 +50,7 @@ function entryValues(body:z.infer<typeof entryInput>){
  return {...rest,fileName:file?.name??null,fileMime:file?.mime??null,fileData:file?.data??null};
 }
 async function version(db:DbOrTx,a:AuthContext,row:typeof e.$inferSelect){
- await db.insert(v).values({tenantId:a.tenantId,entryId:row.id,revision:row.revision,snapshot:{classification:row.classification,kind:row.kind,audience:row.audience,title:row.title,description:row.description,channel:row.channel,link:row.link,scheduledOn:row.scheduledOn,taskId:row.taskId,position:row.position,traffic:row.traffic,fileName:row.fileName,fileMime:row.fileMime,fileHash:row.fileData?sqlHash(row.fileData):null,ownerId:row.ownerId,supervisorId:row.supervisorId,managerId:row.managerId},actorId:a.userId});
+ await db.insert(v).values({tenantId:a.tenantId,entryId:row.id,revision:row.revision,snapshot:{classification:row.classification,bioDetails:row.bioDetails,kind:row.kind,audience:row.audience,title:row.title,description:row.description,channel:row.channel,link:row.link,scheduledOn:row.scheduledOn,taskId:row.taskId,position:row.position,traffic:row.traffic,fileName:row.fileName,fileMime:row.fileMime,fileHash:row.fileData?sqlHash(row.fileData):null,ownerId:row.ownerId,supervisorId:row.supervisorId,managerId:row.managerId},actorId:a.userId});
 }
 async function approvalCandidates(db:DbOrTx,a:AuthContext,ownerId:string){
  await assertAssignableUser(db,a,'campanhas',ownerId);
@@ -117,7 +117,7 @@ export const marketingStudioRoutes=[
    if(row.kind==='trafego'&&!auth.actions.ver_financeiro)throw forbidden('Seu perfil não pode lançar orçamento de mídia.');
    if(!['rascunho','ajustes'].includes(row.state)||row.kind!==body.content.kind)throw studioConflict('Reabra ou devolva para ajustes antes de editar.');
    if(row.revision!==body.revision)throw conflict(row.revision);
-   if(row.fileData&&!body.content.file&&body.content.kind==='material')throw unprocessable('Reanexe o arquivo para preservar a revisão com verificação.');
+   if(row.fileData&&!body.content.file&&['material','bio'].includes(body.content.kind))throw unprocessable('Reanexe o arquivo para preservar a revisão com verificação.');
    await validateTask(tx,auth,body.content.taskId);const ownerId=body.content.ownerId??row.ownerId;await validateApprovers(tx,auth,ownerId,body.content.supervisorId,body.content.managerId);await validateBudget(tx,auth,body.content.traffic);
    const [updated]=await tx.update(e).set({...entryValues(body.content),ownerId,revision:row.revision+1,state:'rascunho',approvalStage:'operacao',reviewedBy:null,reviewNote:null,publishedOn:null,updatedAt:new Date()}).where(and(eq(e.tenantId,auth.tenantId),eq(e.id,row.id),eq(e.revision,row.revision),eq(e.state,row.state))).returning();
    if(!updated)throw studioConflict('O registro mudou. Atualize a página.');
@@ -206,6 +206,11 @@ export const marketingStudioRoutes=[
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/entries/:id/versions',summary:'Histórico de versões',...M,params:IdParams,handler:async({app,auth,params})=>{
   await getEntry(app.db,auth,params.id);return app.db.select({revision:v.revision,createdAt:v.createdAt,actorId:v.actorId}).from(v).where(and(eq(v.tenantId,auth.tenantId),eq(v.entryId,params.id))).orderBy(desc(v.revision)).limit(100);
+ }}),
+ defineRoute({method:'GET',url:'/marketing/studio/entries/:id/image',summary:'Prévia interna de imagem da Bio',...M,params:IdParams,handler:async({app,auth,params,reply})=>{
+  const row=await getEntry(app.db,auth,params.id);
+  if(row.kind!=='bio'||!row.fileName||!row.fileMime||!row.fileData||!row.fileMime.startsWith('image/')||!validFile({name:row.fileName,mime:row.fileMime,data:row.fileData}))throw notFound('Imagem não encontrada.');
+  await scanStudioFile(row.fileData);return reply.header('Cache-Control','no-store').header('X-Content-Type-Options','nosniff').type(row.fileMime).send(Buffer.from(row.fileData,'base64'));
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/entries/:id/file',summary:'Baixar material interno da revisão corrente',...M,params:IdParams,handler:async({app,auth,params,reply})=>{
   const row=await getEntry(app.db,auth,params.id);if(!row.fileData||!row.fileName)throw notFound('Arquivo não encontrado.');await scanStudioFile(row.fileData);

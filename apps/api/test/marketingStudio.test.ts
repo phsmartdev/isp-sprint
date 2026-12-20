@@ -60,6 +60,19 @@ describe('Marketing Studio',()=>{
   expect(name).toBeDefined();expect(zip.file(name!)!.asText()).toContain(item.link);
   expect(zip.file('index.html')!.asText()).toContain(name);
  });
+ it('accepts Bio highlight images only and releases approved assets without replacing the destination',()=>{
+  const base={kind:'bio',audience:'externo',title:'Destaque',link:'https://www.grupobkt.com.br/',bioDetails:{block:'destaque',buttonLabel:'Conheça a BKT'}};
+  const file={name:'cidade.jpg',mime:'image/jpeg',data:Buffer.from([255,216,255,224,0,0]).toString('base64')};
+  expect(entryInput.safeParse({...base,file}).success).toBe(true);
+  expect(entryInput.safeParse({...base,file:{...file,name:'x.pdf',mime:'application/pdf',data:Buffer.from('%PDF-1.7').toString('base64')}}).success).toBe(false);
+  expect(entryInput.safeParse({...base,file,bioDetails:{block:'links',buttonLabel:'Acessar'}}).success).toBe(false);
+  expect(entryInput.safeParse({...base,file:{...file,data:Buffer.from('<svg>').toString('base64')}}).success).toBe(false);
+  const row={...base,state:'liberado',description:'Destaque',channel:'institucional',position:0,revision:1,fileName:file.name,fileMime:file.mime,fileData:file.data};
+  const zip=new PizZip(buildRelease([row,{...row,state:'rascunho',title:'Privado'},{...row,audience:'colaborador',title:'Sigilo'}],'externo','bio'));
+  const html=zip.file('index.html')!.asText();expect(html).toContain('assets/1.jpg');expect(html).toContain('Conheça a BKT');expect(html).not.toContain('Privado');expect(html).not.toContain('Sigilo');expect(zip.file('assets/2.jpg')).toBeNull();
+  const dest=Object.keys(zip.files).find(x=>x.startsWith('go/')&&x.endsWith('.html'))!;
+  expect(zip.file(dest)!.asText()).toContain(base.link);
+ });
  it('exports only released records from the exact audience and escapes content',()=>{
   const base={kind:'material',audience:'externo',state:'liberado',title:'<script>unsafe</script>',description:'Aprovado',channel:'institucional',link:'https://grupobkt.com.br',position:0,revision:1,fileName:null,fileMime:null,fileData:null};
   const zip=new PizZip(buildRelease([base,{...base,audience:'colaborador',title:'SIGILO'},{...base,state:'rascunho',title:'RASCUNHO'},{...base,state:'revogado',title:'REVOGADO'}],'externo','material'));

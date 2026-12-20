@@ -1681,6 +1681,13 @@
       "when": 1797770002010,
       "tag": "0239_marketing_cmo_classification",
       "breakpoints": true
+    },
+    {
+      "idx": 240,
+      "version": "7",
+      "when": 1797770002011,
+      "tag": "0240_marketing_bio_blocks",
+      "breakpoints": true
     }
   ]
 }

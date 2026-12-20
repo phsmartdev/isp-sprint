@@ -4,6 +4,7 @@ import { tenants, users, mktCards, budgetExpenses } from './schema';
 export const studioEntries=pgTable('mkt_studio_entries',{
  id:uuid('id').primaryKey().defaultRandom(),tenantId:uuid('tenant_id').notNull().references(()=>tenants.id),
  approvalStage:text('approval_stage').notNull().default('operacao'),traffic:jsonb('traffic').$type<{platform:string;objective:string;plannedCents:number;startOn:string;endOn:string;utmCampaign:string;budgetLineId:string|null}>(),
+ bioDetails:jsonb('bio_details').$type<{block:string;buttonLabel:string}>(),
  classification:jsonb('classification').$type<MarketingClassification>(),
  kind:text('kind').notNull(),audience:text('audience').notNull(),state:text('state').notNull().default('rascunho'),
  title:text('title').notNull(),description:text('description').notNull().default(''),channel:text('channel').notNull(),
