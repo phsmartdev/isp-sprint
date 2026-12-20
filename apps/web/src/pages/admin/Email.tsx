@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Mail, Send } from 'lucide-react';
+import { SMTP_CHANNELS, SMTP_CHANNEL_LABELS, type SmtpChannel } from '@isp/shared';
 import { api, ApiError, qs } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
 import { useAuth } from '../../auth/AuthProvider';
@@ -12,16 +13,16 @@ import { SystemEmailTemplates } from '../../features/settings/SystemEmailTemplat
 
 type Smtp = { configured: false } | { configured: true; host: string; port: number; secure: boolean; username: string | null; fromName: string; fromEmail: string; replyTo: string | null; enabled: boolean; hasPassword: boolean; lastTestAt: string | null; lastTestOk: boolean | null; lastTestError: string | null; updatedAt: string };
 type Notif = { activityDigest: boolean; leadAssigned: boolean; dealWon: boolean; userAccess: boolean; smtpConfigured: boolean; cronConfigured: boolean };
-type EmailRow = { id: string; kind: string; to: string; subject: string; status: string; error: string | null; createdAt: string; createdByName: string | null };
+type EmailRow = { id: string; kind: string; smtpChannel: SmtpChannel | null; to: string; subject: string; status: string; error: string | null; createdAt: string; createdByName: string | null };
 
 const KIND_LABELS: Record<string, string> = { proposta: 'Proposta', followup: 'Follow-up', convite_usuario: 'Acesso de usuário', nova_senha: 'Nova senha', alerta_atividades: 'Resumo de atividades', alerta_lead_atribuido: 'Lead atribuído', alerta_venda_fechada: 'Venda fechada', automacao: 'Automação', teste: 'Teste' };
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.problem.detail ?? e.message : (e as Error).message);
 
-function SmtpForm() {
+function SmtpForm({ channel }: { channel: SmtpChannel }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { me } = useAuth();
-  const q = useQuery({ queryKey: ['admin', 'smtp'], queryFn: () => api<Smtp>('/admin/smtp') });
+  const q = useQuery({ queryKey: ['admin', 'smtp', channel], queryFn: () => api<Smtp>(`/admin/smtp${qs({ channel })}`) });
   const [f, setF] = useState({ host: '', port: '587', secure: false, username: '', password: '', fromName: '', fromEmail: '', replyTo: '', enabled: true });
   const [changePwd, setChangePwd] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -33,12 +34,12 @@ function SmtpForm() {
   }, [q.data]);
   const set = (v: Partial<typeof f>) => setF((x) => ({ ...x, ...v }));
   const save = useMutation({
-    mutationFn: () => api('/admin/smtp', { method: 'PUT', body: { host: f.host, port: Number(f.port), secure: f.secure, username: f.username || null, ...(changePwd ? { password: f.password } : {}), fromName: f.fromName, fromEmail: f.fromEmail, replyTo: f.replyTo || null, enabled: f.enabled } }),
+    mutationFn: () => api('/admin/smtp', { method: 'PUT', body: { channel, host: f.host, port: Number(f.port), secure: f.secure, username: f.username || null, ...(changePwd ? { password: f.password } : {}), fromName: f.fromName, fromEmail: f.fromEmail, replyTo: f.replyTo || null, enabled: f.enabled } }),
     onSuccess: () => { setErrors({}); qc.invalidateQueries({ queryKey: ['admin'] }); toast({ tone: 'success', message: 'Configuração de e-mail salva' }); },
     onError: (e) => { if (e instanceof ApiError) setErrors(e.fieldErrors()); toast({ tone: 'error', message: errMsg(e) }); },
   });
   const test = useMutation({
-    mutationFn: () => api<{ ok: boolean; error?: string }>('/admin/smtp/test', { method: 'POST', body: { to: testTo } }),
+    mutationFn: () => api<{ ok: boolean; error?: string }>('/admin/smtp/test', { method: 'POST', body: { channel, to: testTo } }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['admin'] }); toast(r.ok ? { tone: 'success', message: `E-mail de teste enviado para ${testTo}` } : { tone: 'error', message: `Falhou: ${r.error}` }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
@@ -49,8 +50,8 @@ function SmtpForm() {
     <section className="card p-5">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="flex items-center gap-2 text-lg font-bold text-ink"><Mail className="h-5 w-5 text-primary" />Servidor de e-mail (SMTP)</h2>
-          <p className="max-w-3xl text-sm text-muted">Usado para enviar propostas e follow-ups ao cliente, alertas ao time e acesso de novos usuários. A senha fica cifrada no servidor e nunca volta para esta tela.</p>
+          <h2 className="flex items-center gap-2 text-lg font-bold text-ink"><Mail className="h-5 w-5 text-primary" />SMTP · {SMTP_CHANNEL_LABELS[channel]}</h2>
+          <p className="max-w-3xl text-sm text-muted">Configuração independente desta área. A senha fica cifrada no servidor e nunca volta para esta tela.</p>
         </div>
         {d.configured ? <Chip tone={d.enabled ? (d.lastTestOk === false ? 'red' : 'green') : 'neutral'}>{!d.enabled ? 'Desligado' : d.lastTestOk === false ? 'Último teste falhou' : d.lastTestOk ? 'Funcionando' : 'Não testado'}</Chip> : <Chip tone="neutral">Não configurado</Chip>}
       </div>
@@ -70,7 +71,7 @@ function SmtpForm() {
       <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-line pt-4">
         <div className="flex flex-wrap items-end gap-2">
           <FormField label="Enviar teste para" htmlFor="sm-test"><Input id="sm-test" type="email" className="w-64" value={testTo} onChange={(e) => setTestTo(e.target.value)} /></FormField>
-          <Button icon={<Send className="h-4 w-4" />} loading={test.isPending} disabled={!d.configured || !testTo} onClick={() => test.mutate()}>Testar</Button>
+          <Button icon={<Send className="h-4 w-4" />} loading={test.isPending} disabled={!d.configured || !d.enabled || !testTo} onClick={() => test.mutate()}>Testar</Button>
           {d.configured && d.lastTestAt && <span className="pb-2 text-xs text-muted">Último teste {fmtDateTime(d.lastTestAt)}{d.lastTestError ? `: ${d.lastTestError}` : ''}</span>}
         </div>
         <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar configuração</Button>
@@ -101,7 +102,7 @@ function Notifications() {
     <section className="card p-5">
       <h2 className="text-lg font-bold text-ink">Alertas automáticos</h2>
       <p className="mb-3 text-sm text-muted">Os textos de cada e-mail se editam em “Modelos de e-mail do sistema”, logo abaixo. O sino do topo continua mostrando as atividades do dia.</p>
-      {!n.smtpConfigured && <div className="mb-3"><Notice tone="warning">Configure o SMTP acima: sem ele nenhum alerta é enviado.</Notice></div>}
+      {!n.smtpConfigured && <div className="mb-3"><Notice tone="warning">Configure e ative o SMTP de Sistema para enviar os alertas automáticos.</Notice></div>}
       {!n.cronConfigured && <div className="mb-3"><Notice>O resumo diário e as automações de “parada há X dias” precisam do agendamento ligado no servidor (variável CRON_SECRET).</Notice></div>}
       <ul className="divide-y divide-line rounded-md border border-line">
         {items.map((i) => (
@@ -125,11 +126,12 @@ function EmailLog() {
         <>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="bg-surface-2 text-xs text-muted"><tr>{['Quando', 'Tipo', 'Para', 'Assunto', 'Enviado por', 'Situação'].map((h) => <th key={h} className="px-5 py-2 font-medium">{h}</th>)}</tr></thead>
+              <thead className="bg-surface-2 text-xs text-muted"><tr>{['Quando', 'SMTP', 'Tipo', 'Para', 'Assunto', 'Enviado por', 'Situação'].map((h) => <th key={h} className="px-5 py-2 font-medium">{h}</th>)}</tr></thead>
               <tbody>
                 {q.data!.items.map((r) => (
                   <tr key={r.id} className="border-t border-line">
                     <td className="num whitespace-nowrap px-5 py-2 text-text">{fmtDateTime(r.createdAt)}</td>
+                    <td className="px-5 py-2 text-text">{r.smtpChannel ? SMTP_CHANNEL_LABELS[r.smtpChannel] : 'Anterior à separação'}</td>
                     <td className="px-5 py-2 text-text">{KIND_LABELS[r.kind] ?? r.kind}</td>
                     <td className="break-all px-5 py-2 text-text">{r.to}</td>
                     <td className="px-5 py-2 text-ink">{r.subject}</td>
@@ -148,13 +150,18 @@ function EmailLog() {
 }
 
 export function AdminEmail() {
+  const [channel, setChannel] = useState<SmtpChannel>('sistema');
   return (
     <div className="space-y-4">
       <section className="card flex flex-wrap items-center justify-between gap-3 p-4" aria-label="Modelos de e-mail dos contratos">
         <div><h3 className="font-bold text-ink">Modelos de e-mail dos contratos</h3><p className="text-sm text-muted">Cabeçalho e rodapé em imagem, assunto com as variáveis do contrato e só o corpo para digitar.</p></div>
         <Link to="/settings/contratos-comunicacao?aba=templates" className="text-sm font-semibold text-primary hover:underline">Abrir modelos de e-mail</Link>
       </section>
-      <SmtpForm />
+      <section className="card flex flex-wrap items-center justify-between gap-3 p-4">
+        <div><h2 className="font-bold text-ink">Servidores de e-mail</h2><p className="text-sm text-muted">Selecione a área para configurar seu SMTP. Os envios são direcionados automaticamente.</p></div>
+        <label className="flex items-center gap-2 text-sm">Área <select aria-label="Área do servidor SMTP" className="rounded-md border border-line bg-surface px-3 py-2 text-ink" value={channel} onChange={(e) => setChannel(e.target.value as SmtpChannel)}>{SMTP_CHANNELS.map((c) => <option key={c} value={c}>{SMTP_CHANNEL_LABELS[c]}</option>)}</select></label>
+      </section>
+      <SmtpForm key={channel} channel={channel} />
       <Notifications />
       <SystemEmailTemplates />
       <EmailLog />

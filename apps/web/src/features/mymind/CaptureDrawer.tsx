@@ -46,7 +46,7 @@ export function CaptureDrawer({ open, onClose }: { open: boolean; onClose: () =>
   });
   const [target, setTarget] = useState<string | null>(null); // null = novo acontecimento
   const [withSource, setWithSource] = useState(true);
-  const [f, setF] = useState({ title: '', category: 'observacao', sphere: 'nao_identificada', criticality: 'media', occurredOn: today(), summary: '', note: '', tags: '', watching: false, dueOn: '', kind: 'esclarecimento' });
+  const [f, setF] = useState({ title: '', category: 'observacao', sphere: 'nao_identificada', criticality: 'media', occurredOn: today(), summary: '', note: '', tags: '', originArea: '', impactedAreas: '', watching: false, dueOn: '', kind: 'esclarecimento' });
   const [file, setFile] = useState<File | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -54,7 +54,7 @@ export function CaptureDrawer({ open, onClose }: { open: boolean; onClose: () =>
   const search = useQuery({
     queryKey: ['mymind-search', q], queryFn: () => api<{ items: Suggestion[] }>(`/mymind/search?q=${encodeURIComponent(q)}`), enabled: open && q.trim().length >= 2,
   });
-  useEffect(() => { if (open) { setTarget(null); setErr(null); setDone(null); setFile(null); setQ(''); setWithSource(true); setF((x) => ({ ...x, title: '', summary: '', note: '', tags: '', dueOn: '', occurredOn: today(), watching: false })); } }, [open]);
+  useEffect(() => { if (open) { setTarget(null); setErr(null); setDone(null); setFile(null); setQ(''); setWithSource(true); setF({ title: '', category: 'observacao', sphere: 'nao_identificada', criticality: 'media', summary: '', note: '', tags: '', originArea: '', impactedAreas: '', dueOn: '', occurredOn: today(), watching: false, kind: 'esclarecimento' }); } }, [open]);
   const suggestions = pre.data?.suggestions ?? [];
   const targetTitle = useMemo(() => [...suggestions, ...(search.data?.items ?? [])].find((s) => s.id === target)?.title, [target, suggestions, search.data]);
 
@@ -67,7 +67,7 @@ export function CaptureDrawer({ open, onClose }: { open: boolean; onClose: () =>
         method: 'POST',
         body: {
           title: f.title, category: f.category, sphere: f.sphere, criticality: f.criticality, occurredOn: f.occurredOn, summary: f.summary || null, note: f.note || null,
-          tags: f.tags.split(',').map((t) => t.trim()).filter(Boolean), watching: f.watching, dueOn: f.dueOn || null, source, evidence,
+          tags: f.tags.split(',').map((t) => t.trim()).filter(Boolean), originArea: f.originArea.trim() || null, impactedAreas: f.impactedAreas.split(',').map((t) => t.trim()).filter(Boolean), watching: f.watching, dueOn: f.dueOn || null, source, evidence,
         },
       });
       return e.id;
@@ -75,12 +75,12 @@ export function CaptureDrawer({ open, onClose }: { open: boolean; onClose: () =>
     onSuccess: (id) => { qc.invalidateQueries({ queryKey: ['mymind'] }); qc.invalidateQueries({ queryKey: ['mymind-event', id] }); setDone(id); },
     onError: (e) => setErr(e instanceof ApiError ? e.message : 'Não foi possível salvar.'),
   });
-  const valid = target ? !!(f.summary.trim() || file || withSource) : f.title.trim().length >= 3;
+  const valid = target ? !!(f.summary.trim() || file || (withSource && !onMyMind)) : f.title.trim().length >= 3;
 
   return (
     <Drawer open={open} onClose={onClose} title="MyMind · registrar" width="lg"
       footer={done ? <><Button onClick={onClose}>Fechar</Button><Link to={`/mymind?mmOpen=${done}`} onClick={onClose}><Button variant="primary">Abrir na timeline</Button></Link></>
-        : <><Button onClick={onClose}>Cancelar</Button><Button variant="primary" icon={<Brain className="h-4 w-4" />} loading={save.isPending} disabled={!valid} onClick={() => { setErr(null); save.mutate(); }}>{target ? 'Adicionar ao acontecimento' : 'Adicionar à timeline'}</Button></>}>
+        : <><Link to="/mymind" onClick={(e) => { if ((f.title.trim() || f.summary.trim() || f.note.trim() || file) && !confirm('Abrir MyMind sem salvar este registro?')) { e.preventDefault(); return; } onClose(); }} className="mr-auto self-center text-sm font-semibold text-primary hover:underline">Abrir MyMind</Link><Button onClick={onClose}>Cancelar</Button><Button variant="primary" icon={<Brain className="h-4 w-4" />} loading={save.isPending} disabled={!valid} onClick={() => { setErr(null); save.mutate(); }}>{target ? 'Adicionar ao acontecimento' : 'Adicionar à timeline'}</Button></>}>
       {done ? <Notice>Registrado na sua timeline privada. Ninguém foi notificado.</Notice> : (
         <div className="flex flex-col gap-4">
           <p className="text-xs text-muted">Privado: só você vê. Nada daqui notifica pessoas ou áreas, nem aparece em buscas de outros usuários.</p>
@@ -117,14 +117,18 @@ export function CaptureDrawer({ open, onClose }: { open: boolean; onClose: () =>
             <div className="grid gap-3 sm:grid-cols-2">
               <FormField label="Título" htmlFor="mm-title" required className="sm:col-span-2"><Input id="mm-title" value={f.title} maxLength={200} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder={pre.data?.context.title ?? ''} /></FormField>
               <FormField label="Categoria" htmlFor="mm-cat"><Select id="mm-cat" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{MYMIND_CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></FormField>
+              <FormField label="Resumo" htmlFor="mm-sum" className="sm:col-span-2"><Textarea id="mm-sum" rows={3} value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} /></FormField>
+              <details key={screen.url} className="sm:col-span-2 border border-line p-3"><summary className="cursor-pointer font-semibold text-sm text-ink">Mais detalhes e acompanhamento</summary><div className="mt-3 grid gap-3 sm:grid-cols-2">
               <FormField label="Esfera" htmlFor="mm-sph"><Select id="mm-sph" value={f.sphere} onChange={(e) => setF({ ...f, sphere: e.target.value })}>{MYMIND_SPHERES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></FormField>
               <FormField label="Criticidade" htmlFor="mm-crit"><Select id="mm-crit" value={f.criticality} onChange={(e) => setF({ ...f, criticality: e.target.value })}>{MYMIND_CRITICALITY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></FormField>
               <FormField label="Quando aconteceu" htmlFor="mm-occ"><Input id="mm-occ" type="date" value={f.occurredOn} onChange={(e) => setF({ ...f, occurredOn: e.target.value })} /></FormField>
-              <FormField label="Resumo" htmlFor="mm-sum" className="sm:col-span-2"><Textarea id="mm-sum" rows={3} value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} /></FormField>
               <FormField label="Minha percepção (privada)" htmlFor="mm-note" className="sm:col-span-2"><Textarea id="mm-note" rows={2} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></FormField>
+              <FormField label="Área de origem" htmlFor="mm-area"><Input id="mm-area" maxLength={120} placeholder="Ex.: Pré-vendas" value={f.originArea} onChange={(e) => setF({ ...f, originArea: e.target.value })} /></FormField>
+              <FormField label="Áreas impactadas (vírgula)" htmlFor="mm-impacted"><Input id="mm-impacted" value={f.impactedAreas} onChange={(e) => setF({ ...f, impactedAreas: e.target.value })} /></FormField>
               <FormField label="Tags (separe por vírgula)" htmlFor="mm-tags"><Input id="mm-tags" value={f.tags} onChange={(e) => setF({ ...f, tags: e.target.value })} /></FormField>
               <FormField label="Prazo de acompanhamento" htmlFor="mm-due"><Input id="mm-due" type="date" value={f.dueOn} onChange={(e) => setF({ ...f, dueOn: e.target.value })} /></FormField>
               <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={f.watching} onChange={(e) => setF({ ...f, watching: e.target.checked })} /> Acompanhar (fica em destaque até resolver)</label>
+              </div></details>
             </div>
           )}
           <label className="flex cursor-pointer items-center gap-2 text-sm text-primary"><Paperclip className="h-4 w-4" />{file ? `${file.name} (${Math.round(file.size / 1024)} KB)` : 'Anexar evidência (até 4 MB)'}

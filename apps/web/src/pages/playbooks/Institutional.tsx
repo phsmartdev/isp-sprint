@@ -293,8 +293,8 @@ function ShareControl({ btn }: { btn: string }) {
   const toast = useToast();
   const st = useQuery({ queryKey: ['institucional', 'compartilhamento'], enabled: open, queryFn: () => api<{ link: { createdAt: string; accessCount: number; lastAccessAt: string | null } | null }>('/institucional/compartilhamento') });
   const gen = useMutation({
-    mutationFn: () => api<{ token: string }>('/institucional/compartilhamento', { method: 'POST', body: {} }),
-    onSuccess: (r) => { setUrl(`${window.location.origin}/a/${r.token}`); setCopied(false); void qc.invalidateQueries({ queryKey: ['institucional', 'compartilhamento'] }); },
+    mutationFn: () => api<{ token: string; url?: string }>('/institucional/compartilhamento', { method: 'POST', body: {} }),
+    onSuccess: (r) => { setUrl(new URL(r.url ?? `/a/${r.token}`, window.location.origin).href); setCopied(false); void qc.invalidateQueries({ queryKey: ['institucional', 'compartilhamento'] }); },
     onError: (e) => toast({ tone: 'error', message: (e as Error).message }),
   });
   const off = useMutation({

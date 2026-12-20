@@ -8,13 +8,14 @@
  * Só registros do sistema; o escopo é o que a pessoa pode ver (centros de custo e concessões visíveis).
  */
 import { and, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
-import { monthlyBrlCents } from '@isp/domain';
+import { monthlyBrlCents, complianceKpis } from '@isp/domain';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { accountsOf, costCentersOf, quarterNumbers, totals, type Row } from './budget';
 import { closingSnapshot } from './budgetClosing';
 import { complianceData } from '../routes/giftCompliance';
+import { isComplete } from './giftCompliance';
 
 export type GovScope = 'tudo' | 'orcamento' | 'brindes' | 'patrocinios';
 const GIFT_KINDS = ['brinde', 'kit', 'material'];
@@ -72,12 +73,16 @@ export async function budgetGovernance(db: DbOrTx, auth: AuthContext, q: { year:
 
   // ------------------------------------------------------------------ brindes
   const giftLines = lines.filter((l) => l.giftItemId);
-  const items = await db.select({ stock: s.giftItems.stock, unit: s.giftItems.unitCostCents, min: s.giftItems.minStock, active: s.giftItems.active }).from(s.giftItems).where(eq(s.giftItems.tenantId, auth.tenantId));
-  const deliveries = await db.select({ total: s.giftDeliveries.totalCents, contactId: s.giftDeliveries.contactId }).from(s.giftDeliveries).where(and(eq(s.giftDeliveries.tenantId, auth.tenantId), gte(s.giftDeliveries.occurredOn, from), lte(s.giftDeliveries.occurredOn, to), isNull(s.giftDeliveries.cancelledAt)));
+  const globalInventory = auth.profiles.includes('diretoria') && !q.costCenterId;
+  const items = globalInventory ? await db.select({ stock: s.giftItems.stock, unit: s.giftItems.unitCostCents, min: s.giftItems.minStock, active: s.giftItems.active }).from(s.giftItems).where(eq(s.giftItems.tenantId, auth.tenantId)) : [];
+  const deliveries = globalInventory ? await db.select({ total: s.giftDeliveries.totalCents, contactId: s.giftDeliveries.contactId }).from(s.giftDeliveries).where(and(eq(s.giftDeliveries.tenantId, auth.tenantId), gte(s.giftDeliveries.occurredOn, from), lte(s.giftDeliveries.occurredOn, to), isNull(s.giftDeliveries.cancelledAt))) : [];
 
   // ------------------------------------------------------------------ concessões (Compliance): só as visíveis para a pessoa
   const comp = await complianceData(db, auth, { from, to });
-  const crow = comp.rows.filter((r) => !q.costCenterId || r.costCenterId === q.costCenterId);
+  const crow = comp.rows.filter((r) => r.costCenterId && ids.includes(r.costCenterId));
+  const visibleRequests = new Set(crow.map((r) => r.id));
+  const pendencies = comp.pendencies.filter((p) => visibleRequests.has(p.requestId));
+  const scopedKpis = complianceKpis(crow.filter((r) => r.state === 'executado').map((r) => ({ totalCents: r.executedCents ?? 0, accountIds: r.accounts.map((a) => a.contactId), exception: r.exception, complete: isComplete(r, r.decided, r.docKinds) })), pendencies.length);
   const group = (kinds: string[]) => {
     const rs = crow.filter((r) => kinds.includes(r.kind));
     const ex = rs.filter((r) => r.state === 'executado');
@@ -92,7 +97,7 @@ export async function budgetGovernance(db: DbOrTx, auth: AuthContext, q: { year:
       top: Object.values(ex.flatMap((r) => r.accounts.map((a) => ({ id: a.contactId, name: a.name, cents: a.shareCents }))).reduce<Record<string, { id: string; name: string; cents: number; n: number }>>((m, a) => { const c = m[a.id] ?? { id: a.id, name: a.name, cents: 0, n: 0 }; c.cents += a.cents; c.n++; m[a.id] = c; return m; }, {})).sort((a, b) => b.cents - a.cents).slice(0, 5),
     };
   };
-  const pendByRow = new Set(comp.pendencies.map((p) => p.requestId));
+  const pendByRow = new Set(pendencies.map((p) => p.requestId));
 
   // ------------------------------------------------------------------ recursos e fornecedores
   const res = ids.length ? await db.select().from(s.resourceContracts).where(and(inArray(s.resourceContracts.costCenterId, ids), eq(s.resourceContracts.status, 'ativo'))) : [];
@@ -128,7 +133,7 @@ export async function budgetGovernance(db: DbOrTx, auth: AuthContext, q: { year:
   const gPending = guardian.filter((g) => g.status === 'pendente');
   if (gPending.length) attention.push({ level: 'media', area: 'Budget Guardião', text: `${gPending.length} pedido(s) de ajuste aguardando a Diretoria.` });
   if (flow.excess) attention.push({ level: 'media', area: 'Budget Guardião', text: `Excedentes autorizados no período: ${(flow.excess / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}.` });
-  if (comp.pendencies.length) attention.push({ level: 'alta', area: 'Compliance', text: `${comp.pendencies.length} pendência(s) de controle nas concessões (${[...new Set(comp.pendencies.map((p) => p.text.split(' (')[0]))].slice(0, 3).join('; ')}).` });
+  if (pendencies.length) attention.push({ level: 'alta', area: 'Compliance', text: `${pendencies.length} pendência(s) de controle nas concessões (${[...new Set(pendencies.map((p) => p.text.split(' (')[0]))].slice(0, 3).join('; ')}).` });
   const exc = crow.filter((r) => r.state === 'executado' && r.exception).length;
   if (exc) attention.push({ level: 'media', area: 'Compliance', text: `${exc} concessão(ões) executada(s) por aprovação excepcional.` });
   const noVault = res.filter((r) => r.kind === 'software' && !r.vaultRegistered).length;
@@ -149,7 +154,7 @@ export async function budgetGovernance(db: DbOrTx, auth: AuthContext, q: { year:
       concessions: group(GIFT_KINDS),
     },
     sponsorships: group(SPONSOR_KINDS),
-    compliance: { ...comp.kpis, pendencies: comp.pendencies.length, withPendency: crow.filter((r) => pendByRow.has(r.id)).length },
+    compliance: { ...scopedKpis, pendencies: pendencies.length, withPendency: crow.filter((r) => pendByRow.has(r.id)).length },
     resources: { recurring: res.length, monthlyCents: res.reduce((x, r) => x + monthlyBrlCents({ amountCents: r.amountCents, currency: r.currency as 'BRL', fxRate: r.fxRate, period: r.period as 'mensal' }), 0), withoutVault: noVault, assets: assets.filter((a) => a.status !== 'baixado').length, assetsCents: assets.filter((a) => a.status !== 'baixado').reduce((x, a) => x + a.value, 0) },
     suppliers, activity, attention,
   };

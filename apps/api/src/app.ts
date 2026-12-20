@@ -5,6 +5,7 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import { randomUUID } from 'node:crypto';
+import { externalRoute, externalRouteTemplate, portalSecretMatches } from './http/externalPortal';
 import { sql } from 'drizzle-orm';
 import type { Config } from './config';
 import type { DB } from './db/client';
@@ -148,13 +149,14 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
   const { config, db } = opts;
   const app = Fastify({
     trustProxy: config.trustProxy,
+    disableRequestLogging: true, // links pessoais contêm segredos no caminho; não registrar URLs automaticamente
     logger:
       opts.logger === false
         ? false
         : {
             level: config.logLevel,
             // nunca logar cookies, tokens nem senhas
-            redact: { paths: ['req.headers.cookie', 'req.headers.authorization', 'res.headers["set-cookie"]', '*.password', '*.passwordHash'], censor: '[redacted]' },
+            redact: { paths: ['req.headers.cookie', 'req.headers.authorization', 'req.headers["x-revops-external-gateway"]', 'res.headers["set-cookie"]', '*.password', '*.passwordHash'], censor: '[redacted]' },
           },
     genReqId: (req) => {
       const h = req.headers['x-request-id'];
@@ -204,6 +206,18 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
   app.addHook('onRequest', async (req, reply) => {
     reply.header('x-request-id', req.id);
     reply.header('cache-control', 'no-store');
+    if (config.externalPublicUrl) {
+      const external = externalRouteTemplate(req.method, req.routeOptions.url ?? '');
+      const fromPortal = req.headers.origin === config.externalPublicUrl || req.headers.referer?.startsWith(config.externalPublicUrl + '/') || req.headers.host === new URL(config.externalPublicUrl).host;
+      const gateway = req.headers['x-revops-external-gateway'];
+      // O portal não tem acesso ao login, MCP, OpenAPI, health ou qualquer API interna.
+      if ((gateway !== undefined || fromPortal) && (!external || !portalSecretMatches(config, gateway))) {
+        return sendProblem(reply, req, { status: 404, title: 'Não encontrado', detail: 'Rota inexistente.' });
+      }
+      if (external && (!externalRoute(req.method, req.url) || !portalSecretMatches(config, gateway))) {
+        return sendProblem(reply, req, { status: 404, title: 'Não encontrado', detail: 'Rota inexistente.' });
+      }
+    }
     if (!req.url.startsWith('/api/')) return;
     // OAuth e MCP das IAs: sem cookie (Bearer ou cliente público com PKCE); não passam pela proteção CSRF do navegador
     if (req.url.startsWith('/api/oauth/') || req.url === '/api/mcp' || req.url.startsWith('/api/mcp?')) return;
@@ -230,6 +244,8 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
   app.addHook('preHandler', async (req, reply) => {
     if (!req.url.startsWith('/api/')) return;
     if (req.url.startsWith('/api/oauth/') || req.url === '/api/mcp' || req.url.startsWith('/api/mcp?')) return;
+    // Links externos nunca carregam uma sessão interna, mesmo se um cookie for apresentado.
+    if (externalRouteTemplate(req.method, req.routeOptions.url ?? '')) return;
     req.auth = await resolveSession(app, req);
     // token de webservice: sem login/logout nem troca de senha (não há sessão nem senha conhecida)
     if (req.auth?.sessionId.startsWith('api:') && /^\/api\/v1\/(auth\/|me\/password)/.test(req.url)) {

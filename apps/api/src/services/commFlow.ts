@@ -6,6 +6,7 @@
  * - O envio usa o template publicado (versão gravada no passo), com o botão "Confirmar recebimento".
  * Idempotente: pode rodar várias vezes por dia.
  */
+import { brandMailHtml, type EmailAudience } from './emailBrand';
 import { randomBytes } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNotNull, lte, sql } from 'drizzle-orm';
 import {
@@ -92,21 +93,16 @@ export function bodyToHtml(text: string) {
   return blocks.map((b) => {
     const lines = b.split('\n');
     const inline = (l: string) => esc(l).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    if (lines.every((l) => /^\s*-\s+/.test(l))) return `<ul style="margin:0 0 12px;padding-left:20px;color:#334155;font-size:14px;line-height:1.6">${lines.map((l) => `<li>${inline(l.replace(/^\s*-\s+/, ''))}</li>`).join('')}</ul>`;
-    return `<p style="margin:0 0 12px;color:#334155;font-size:14px;line-height:1.6">${lines.map(inline).join('<br>')}</p>`;
+    if (lines.every((l) => /^\s*-\s+/.test(l))) return `<ul style="margin:0 0 12px;padding-left:20px;color:#3A424A;font-size:14px;line-height:1.6">${lines.map((l) => `<li>${inline(l.replace(/^\s*-\s+/, ''))}</li>`).join('')}</ul>`;
+    return `<p style="margin:0 0 12px;color:#3A424A;font-size:14px;line-height:1.6">${lines.map(inline).join('<br>')}</p>`;
   }).join('');
 }
 /** Pixel de abertura (imagem 1×1 invisível): cada carregamento registra uma abertura do e-mail. */
 export const openPixel = (url: string | null | undefined) => (url ? `<img src="${esc(url)}" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px;opacity:0" />` : '');
-const replyLink = (url: string) => `<p style="margin:20px 0 0;font-size:13px;color:#334155;font-family:Arial,Helvetica,sans-serif"><a href="${esc(url)}" style="color:#2F5986;font-weight:bold">Responder a esta mensagem</a></p>`;
+const replyLink = (url: string) => `<p style="margin:20px 0 0;font-size:13px;color:#3A424A;font-family:Arial,Helvetica,sans-serif"><a href="${esc(url)}" style="color:#2F5986;font-weight:bold">Responder a esta mensagem</a></p>`;
 
-export function commEmailHtml(o: { company: string; subject: string; bodyHtml: string; pixel?: string | null; reply?: string | null }) {
-  return `<!doctype html><html><body style="margin:0;background:#F1F5F9;font-family:Arial,Helvetica,sans-serif">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F1F5F9;padding:24px 0"><tr><td align="center">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border:1px solid #E2E8F0">
-<tr><td style="background:#1F3A5F;padding:16px 24px;color:#ffffff;font-size:16px;font-weight:bold">${esc(o.company || 'Gestão de Contratos')}</td></tr>
-<tr><td style="padding:24px"><h1 style="margin:0 0 16px;font-size:18px;color:#0F172A">${esc(o.subject)}</h1>${o.bodyHtml}${o.reply ? replyLink(o.reply) : ''}
-</td></tr><tr><td style="padding:12px 24px;border-top:1px solid #E2E8F0;color:#94A3B8;font-size:11px">Mensagem enviada pela Gestão de Contratos.</td></tr></table></td></tr></table>${openPixel(o.pixel)}</body></html>`;
+export function commEmailHtml(o: { company: string; subject: string; bodyHtml: string; pixel?: string | null; reply?: string | null; audience?: EmailAudience; inline?: boolean }) {
+  return brandMailHtml({ audience: o.audience ?? 'externo', module: 'Gestão de Contratos', subject: o.subject, bodyHtml: o.bodyHtml + (o.reply ? replyLink(o.reply) : ''), pixel: o.pixel, inline: o.inline });
 }
 
 export type CommImage = { mime: string; data: Buffer; width?: number | null; height?: number | null };
@@ -146,7 +142,7 @@ const stripTags = (h: string) => h.replace(/<style[\s\S]*?<\/style>/gi, '').repl
  * A abertura é rastreada por pixel; quem está fora do sistema recebe também o link "Responder".
  * No HTML, {{link_resposta}} marca onde vai o link de resposta (sem ele, entra no final).
  */
-export function buildEmail(o: { company: string; subject: string; body: string; format?: string; layout?: boolean; vars: Record<string, string | null | undefined>; pixel?: string | null; reply?: string | null; images?: CommImages; frameHeight?: number; inline?: boolean }): { html: string; text: string; attachments?: { filename: string; content: Buffer; contentType: string; cid: string }[] } {
+export function buildEmail(o: { company: string; subject: string; body: string; format?: string; layout?: boolean; vars: Record<string, string | null | undefined>; pixel?: string | null; reply?: string | null; images?: CommImages; frameHeight?: number; inline?: boolean; audience?: EmailAudience }): { html: string; text: string; attachments?: { filename: string; content: Buffer; contentType: string; cid: string }[] } {
   if (o.format === 'modelo') {
     const text = renderComm(o.body, o.vars);
     const m = modelEmailHtml({ company: o.company, bodyHtml: bodyToHtml(text), frameHeight: o.frameHeight ?? 320, images: o.images ?? {}, inline: o.inline, pixel: o.pixel, reply: o.reply });
@@ -154,7 +150,7 @@ export function buildEmail(o: { company: string; subject: string; body: string; 
   }
   if (o.format !== 'html') {
     const text = renderComm(o.body, o.vars);
-    return { html: commEmailHtml({ company: o.company, subject: o.subject, bodyHtml: bodyToHtml(text), pixel: o.pixel, reply: o.reply }), text };
+    return { html: commEmailHtml({ company: o.company, subject: o.subject, bodyHtml: bodyToHtml(text), pixel: o.pixel, reply: o.reply, inline: o.inline, audience: o.audience }), text };
   }
   const MARK = '%%LINK_RESPOSTA%%';
   const src = sanitizeEmailHtml(o.body).replace(/\{\{\s*(link_resposta|botao_confirmacao)\s*\}\}/g, MARK);
@@ -162,7 +158,7 @@ export function buildEmail(o: { company: string; subject: string; body: string; 
   const rl = o.reply ? replyLink(o.reply) : '';
   body = body.includes(MARK) ? body.split(MARK).join(rl) : body + rl;
   const text = stripTags(body);
-  if (o.layout !== false) return { html: commEmailHtml({ company: o.company, subject: o.subject, bodyHtml: body, pixel: o.pixel }), text };
+  if (o.layout !== false) return { html: commEmailHtml({ company: o.company, subject: o.subject, bodyHtml: body, pixel: o.pixel, inline: o.inline, audience: o.audience }), text };
   const px = openPixel(o.pixel);
   const doc = /<html[\s>]/i.test(body) ? (/<\/body>/i.test(body) ? body.replace(/<\/body>/i, `${px}</body>`) : body + px) : `<!doctype html><html><body>${body}${px}</body></html>`;
   return { html: doc, text };
@@ -362,7 +358,7 @@ export async function decideStep(db: DbOrTx, config: Config, auth: AuthContext, 
       let status: 'enviado' | 'falhou' | 'nao_configurado' | 'sem_contato' = 'sem_contato';
       let error: string | null = null;
       if (to && channel === 'email') {
-        const mail = buildEmail({ company, subject: m.subject, body: m.body, format: m.format, layout: m.layout, vars: v, pixel, reply, images, frameHeight: p.raw?.frameHeight });
+        const mail = buildEmail({ company, subject: m.subject, body: m.body, format: m.format, layout: m.layout, vars: v, pixel, reply, images, frameHeight: p.raw?.frameHeight, audience: r.userId ? 'interno' : 'externo' });
         const res = await sendAlert(db, { tenantId: auth.tenantId, kind: 'contrato_esteira', to, subject: m.subject, text: reply ? `${mail.text}\n\nResponder: ${reply}` : mail.text, html: mail.html, attachments: mail.attachments, contractId: c!.id, createdBy: auth.userId });
         status = res && 'ok' in res && res.ok ? 'enviado' : res && 'notConfigured' in res && res.notConfigured ? 'nao_configurado' : 'falhou';
         error = res && !res.ok ? res.error ?? null : null;

@@ -30,6 +30,11 @@ export default {
         sky: { DEFAULT: c('sky'), soft: c('sky-soft') },
         yellow: c('yellow'),
         focus: c('focus'),
+        'on-primary': c('on-primary'), 'on-danger': c('on-danger'),
+        'primary-text': c('primary-text'), 'danger-text': c('danger-text'),
+        'success-text': c('success-text'), 'warning-text': c('warning-text'),
+        'sky-text': c('sky-text'), 'purple-text': c('purple-text'),
+        'yellow-text': c('yellow-text'), 'yellow-soft': c('yellow-soft'),
       },
       // marca BKT: cantos retos em tudo; só fotos/indicadores redondos usam rounded-circle
       borderRadius: { none: '0', sm: '0', DEFAULT: '0', md: '0', lg: '0', xl: '0', '2xl': '0', '3xl': '0', full: '0', circle: '9999px' },

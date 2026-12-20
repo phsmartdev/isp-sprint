@@ -88,7 +88,7 @@ function NewLinkDialog({ journeyId, onClose }: { journeyId: string; onClose: () 
   const [made, setMade] = useState<{ url: string; code: string | null; expiresAt: string } | null>(null);
   const m = useMutation({
     mutationFn: () => api<{ url: string; code: string | null; expiresAt: string }>(`/cs/journeys/${journeyId}/links`, { method: 'POST', body: f }),
-    onSuccess: (r) => { setMade({ ...r, url: `${window.location.origin}${r.url}` }); void qc.invalidateQueries({ queryKey: ['cs-trail', journeyId] }); },
+    onSuccess: (r) => { setMade({ ...r, url: new URL(r.url, window.location.origin).href }); void qc.invalidateQueries({ queryKey: ['cs-trail', journeyId] }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   const copy = (t: string, what: string) => void navigator.clipboard.writeText(t).then(() => toast({ tone: 'success', message: `${what} copiado` }));

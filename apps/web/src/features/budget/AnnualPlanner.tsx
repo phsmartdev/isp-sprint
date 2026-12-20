@@ -4,6 +4,7 @@
  * 3) envia o ano para aprovação (liderança → Gestão → Diretoria). A grade mostra o ano mês a mês por categoria.
  */
 import { Fragment, useMemo, useState } from 'react';
+import { BatchPlanner, DraftGrid } from './BatchPlanner';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { CalendarRange, CircleAlert, Package, Plus, Repeat, Send, Zap } from 'lucide-react';
@@ -14,7 +15,7 @@ import { Button, EmptyState, FormField, Input, LoadingRows, Select, Textarea } f
 import { Modal, useToast } from '../../components/ui/overlay';
 import { AccountSelect, ccLabel, ccTree, errMsg, type CostCenter, type Structure } from './shared';
 
-type Row = { id: string; code: string | null; what: string; costCenterId: string; accountId: string; month: string; planned: number; approvalState: ApprovalState; expenseType: string; hasJustification?: boolean; recurrenceGroupId?: string | null };
+type Row = { qty?: string; rowVersion?: number; unitCents?: number | null; id: string; code: string | null; what: string; costCenterId: string; accountId: string; month: string; planned: number; approvalState: ApprovalState; expenseType: string; hasJustification?: boolean; recurrenceGroupId?: string | null };
 type Center = { id: string; code: string; name: string; kind?: string; parentId?: string | null; canPlan: boolean };
 type Central = { rows: Row[]; centers: Center[] };
 type Kind = 'mensal' | 'pontual' | 'investimento';
@@ -41,8 +42,10 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
     return ccTree(asCc).map(({ c }) => c);
   }, [q.data]);
   const [ccId, setCcId] = useState('');
+  const [grid, setGrid] = useState(false);
+  const [editingGrid, setEditingGrid] = useState(false);
   const cc = centers.find((c) => c.id === ccId) ?? centers[0];
-  const [adding, setAdding] = useState<{ accountId: string } | null>(null);
+  const [adding, setAdding] = useState<{ accountId: string; month?: string } | null>(null);
   const all = (st.allCostCenters ?? st.costCenters) as CostCenter[];
   const send = useMutation({
     mutationFn: () => api<{ sent: number; totalCents: number; stage: string; missing: unknown[] }>('/budget/central/submit-year', { method: 'POST', body: { costCenterId: cc!.id, year } }),
@@ -83,10 +86,12 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
           <section className="card space-y-4" aria-label={`Planejamento ${year}`}>
             <div className="flex flex-wrap items-end justify-between gap-3">
               <FormField label="1. Setor" htmlFor="ap-cc" className="w-full max-w-md">
-                <Select id="ap-cc" value={cc?.id ?? ''} onChange={(e) => setCcId(e.target.value)}>{centers.map((c) => <option key={c.id} value={c.id}>{ccLabel(c, all)}</option>)}</Select>
+                <Select id="ap-cc" value={cc?.id ?? ''} onChange={(e) => { setGrid(false); setEditingGrid(false); setCcId(e.target.value); }}>{centers.map((c) => <option key={c.id} value={c.id}>{ccLabel(c, all)}</option>)}</Select>
               </FormField>
               <div className="flex flex-wrap gap-2">
-                <Button variant="primary" size="lg" icon={<Plus className="h-5 w-5" />} onClick={() => setAdding({ accountId: '' })}>2. Lançar custo ou investimento</Button>
+                <Button variant="primary" size="lg" icon={<Plus className="h-5 w-5" />} onClick={() => setAdding({ accountId: '' })}>Lançar custo ou investimento</Button>
+                <Button variant="outline" onClick={() => {setEditingGrid(false);setGrid(true);}}>Planejar em grade / Excel</Button>
+                <Button variant="outline" disabled={!draft.some((r)=>r.unitCents!=null&&r.rowVersion!=null)} onClick={()=>{setGrid(false);setEditingGrid(true);}}>Editar rascunhos em lote</Button>
                 <Button variant="outline" size="lg" icon={<Send className="h-5 w-5" />} disabled={!draft.length || draft.length === noJust.length} loading={send.isPending} onClick={() => send.mutate()}>3. Enviar o ano ({draft.length - noJust.length})</Button>
               </div>
             </div>
@@ -98,6 +103,8 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
             {noJust.length > 0 && <p className="flex items-start gap-2 text-sm text-[#9A4B07]"><CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />{noJust.length} lançamento(s) sem justificativa não vão no envio. Abra o item na Central do orçamento e escreva o porquê.</p>}
           </section>
 
+          {editingGrid && cc && <DraftGrid key={`${cc.id}:${year}`} ccId={cc.id} rows={draft.filter((r)=>r.unitCents!=null&&r.rowVersion!=null).map((r)=>({id:r.id,what:r.what,month:r.month,qty:r.qty??'1',unitCents:r.unitCents!,rowVersion:r.rowVersion!}))} onClose={()=>setEditingGrid(false)} />}
+          {grid && cc && <BatchPlanner key={`${cc.id}:${year}`} st={st} year={year} ccId={cc.id} onClose={() => setGrid(false)} />}
           <section className="card overflow-x-auto p-0" aria-label={`Ano ${year} mês a mês`}>
             <header className="flex items-center gap-2 border-b border-line px-4 py-3"><CalendarRange className="h-4 w-4 text-primary" aria-hidden /><h2 className="text-md font-bold text-ink">{cc?.name}: {year} mês a mês</h2></header>
             {!rows.length ? <p className="px-4 py-8 text-center text-sm text-muted">Nada planejado ainda. Clique em <b>Lançar custo ou investimento</b>.</p> : (
@@ -112,7 +119,7 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
                         {leafs.map((a) => (
                           <tr key={a.id} className="border-t border-line/60">
                             <td className="px-4 py-1.5 pl-7"><button type="button" className="text-left text-ink hover:text-primary" title="Lançar nesta conta" onClick={() => setAdding({ accountId: a.id })}>{a.name}</button></td>
-                            {months.map((m) => { const v = cell(a.id, m); return <td key={m} className={clsx('num px-2 py-1.5 text-right', v ? 'text-ink' : 'text-faint')}>{v ? compact(v) : '·'}</td>; })}
+                            {months.map((m) => { const v = cell(a.id, m); return <td key={m} className={clsx('num px-2 py-1.5 text-right', v ? 'text-ink' : 'text-faint')}><button type="button" className="w-full py-1 text-right hover:text-primary hover:underline" title={`Planejar ${a.name} em ${mShort(m)}`} onClick={() => setAdding({ accountId: a.id, month: m })}>{v ? compact(v) : '＋'}</button></td>; })}
                             <td className="num px-4 py-1.5 text-right font-semibold text-ink">{fmtBRL(months.reduce((t, m) => t + cell(a.id, m), 0))}</td>
                           </tr>
                         ))}
@@ -146,16 +153,16 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
           )}
         </>
       )}
-      {adding && cc && <AddModal st={st} year={year} cc={cc} label={ccLabel(cc, all)} initialAccount={adding.accountId} onClose={() => setAdding(null)} />}
+      {adding && cc && <AddModal st={st} year={year} cc={cc} label={ccLabel(cc, all)} initialAccount={adding.accountId} initialMonth={adding.month} onClose={() => setAdding(null)} />}
     </div>
   );
 }
 
-function AddModal({ st, year, cc, label, initialAccount, onClose }: { st: Structure; year: number; cc: CostCenter; label: string; initialAccount: string; onClose: () => void }) {
+function AddModal({ st, year, cc, label, initialAccount, initialMonth, onClose }: { st: Structure; year: number; cc: CostCenter; label: string; initialAccount: string; initialMonth?: string; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const now = new Date();
-  const first = now.getFullYear() === year ? now.getMonth() : now.getFullYear() > year ? 11 : 0;
+  const first = initialMonth ? Number(initialMonth.slice(5)) - 1 : now.getFullYear() === year ? now.getMonth() : now.getFullYear() > year ? 11 : 0;
   const months = MONTHS(year);
   const [kind, setKind] = useState<Kind | null>(null);
   const [v, setV] = useState({ what: '', accountId: initialAccount, value: '', justification: '', supplierId: '' });

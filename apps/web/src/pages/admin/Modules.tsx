@@ -1,3 +1,4 @@
+import { HOME_LABELS, type HomeModel, type AccessLevel } from '@isp/domain';
 /**
  * Configuração → Módulos e liberação (Etapa 1): liga/desliga os sete módulos de negócio na empresa, define quem recebe
  * (todos os perfis com acesso ou só equipes e pessoas liberadas), desliga funcionalidades, registra liberações e
@@ -198,11 +199,17 @@ function ActionsMatrix() {
 function AccessPreview() {
   const users = useLookups().data?.users ?? [];
   const [id, setId] = useState('');
-  const q = useQuery({ queryKey: ['admin', 'access-preview', id], enabled: !!id, queryFn: () => api<{ profiles: string[]; modules: Record<BusinessModule, { enabled: boolean; reason: string }>; access: Record<Module, string>; profileAccess: Record<Module, string>; actions: Record<string, boolean> }>(`/admin/access-preview/${id}`) });
+  const q = useQuery({ queryKey: ['admin', 'access-preview', id], enabled: !!id, queryFn: () => api<{ profiles: string[]; modules: Record<BusinessModule, { enabled: boolean; reason: string }>; access: Record<Module, string>; profileAccess: Record<Module, string>; actions: Record<string, boolean>; home: { primary: HomeModel; available: HomeModel[]; scopes: Record<'comercial' | 'abm' | 'sprint' | 'sucesso_cliente' | 'geral', AccessLevel>; finance: boolean } }>(`/admin/access-preview/${id}`) });
   return (
     <section className="card space-y-3 p-4" aria-label="Prévia de acesso">
       <h2 className="text-lg font-bold text-ink">Prévia de acesso</h2>
       <FormField label="Usuário" htmlFor="ap-u"><Select id="ap-u" value={id} onChange={(e) => setId(e.target.value)}><option value="">Escolha um usuário</option>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>
+      {q.data?.home && <div className="rounded-md border border-line bg-surface-2 p-3 text-sm space-y-2">
+        <div><b>Home principal:</b> {q.data.home.available.length ? HOME_LABELS[q.data.home.primary] : 'Sem acesso ao Início'}</div>
+        <div><b>Homes disponíveis:</b> {q.data.home.available.map(x => HOME_LABELS[x]).join(' · ') || 'Nenhuma'}</div>
+        <div><b>Abrangência:</b> {q.data.home.available.map(x => `${HOME_LABELS[x]}: ${x === 'marketing' ? `ABM: ${LEVEL_LABELS[q.data!.home.scopes.abm]}, Sprint: ${LEVEL_LABELS[q.data!.home.scopes.sprint]}` : LEVEL_LABELS[q.data!.home.scopes[x]]}`).join(' · ')}</div>
+        <div><b>Valores financeiros:</b> {q.data.home.finance ? 'Liberados' : 'Ocultos'}</div>
+      </div>}
       {q.data && (
         <div className="grid gap-4 md:grid-cols-2">
           <ul className="space-y-1 text-sm">{(Object.keys(q.data.modules) as BusinessModule[]).map((m) => (

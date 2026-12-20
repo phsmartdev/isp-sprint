@@ -1,0 +1,21 @@
+import { timingSafeEqual } from 'node:crypto';
+import type { Config } from '../config';
+
+const TOKEN = '[A-Za-z0-9_-]{20,100}';
+const UUID = '[0-9a-fA-F-]{36}';
+const get = new RegExp('^/api/v1/public/(?:survey|kickoff|journey|notices|apresentacao|open|mail-open)/'+TOKEN+'$|^/api/v1/public/apresentacao/'+TOKEN+'/selos/'+UUID+'/imagem$|^/api/v1/public/files/[A-Za-z0-9_-]{20,160}\\.[A-Za-z0-9_-]{20,40}$');
+const post = new RegExp('^/api/v1/public/(?:survey/'+TOKEN+'|journey/'+TOKEN+'/unlock|notices/'+TOKEN+'/confirm)$');
+export function externalRoute(method: string, url: string) {
+  const [path] = url.split('?');
+  return method === 'GET' ? get.test(path!) : method === 'POST' ? post.test(path!) : false;
+}
+export function externalRouteTemplate(method: string, url: string) {
+  return method === 'GET' || method === 'HEAD' ? /^\/api\/v1\/public\/(?:survey|kickoff|journey|notices|apresentacao|open|mail-open|files)\/:token$|^\/api\/v1\/public\/apresentacao\/:token\/selos\/:id\/imagem$/.test(url) : method === 'POST' ? /^\/api\/v1\/public\/(?:survey\/:token|journey\/:token\/unlock|notices\/:token\/confirm)$/.test(url) : false;
+}
+export function portalSecretMatches(config: Config, value: unknown) {
+  const expected = config.externalGatewaySecret;
+  return typeof value === 'string' && !!expected && /^[a-f0-9]{64}$/.test(value) && value.length === expected.length && timingSafeEqual(Buffer.from(value), Buffer.from(expected));
+}
+export function customerLink(config: Config, path: string) {
+  return config.externalPublicUrl ? config.externalPublicUrl + path : path;
+}

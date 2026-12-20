@@ -102,7 +102,7 @@ describe('modelo', () => {
   });
 });
 
-import { enumMismatch, friendlySourceLabel, quickFieldMapping, TARGET_FIELDS } from './dataImport';
+import { enumMismatch, friendlySourceLabel, quickFieldMapping } from './dataImport';
 describe('mapeamento simples', () => {
   it('rótulos legíveis dos campos da origem', () => {
     expect(friendlySourceLabel('deal_custom_fields[custom_field.label=Modalidade].value')).toBe('Modalidade (campo personalizado)');

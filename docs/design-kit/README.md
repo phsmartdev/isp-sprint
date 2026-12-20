@@ -1,4 +1,4 @@
-# Kit de design do RevOps (para aplicar em outro sistema, ex.: Zenith)
+# BKT Design System — 2.0.0
 
 Este kit leva o **visual** do RevOps para outro front-end sem mexer no back-end dele.
 A versão didática (para gestores e para quem aprova) está no Playbook **"Guia de Design RevOps"**, na Central de Playbooks.
@@ -8,7 +8,7 @@ A versão didática (para gestores e para quem aprova) está no Playbook **"Guia
 | `tokens.css` | Todas as cores, sombras e raios, em variáveis CSS, com tema claro e escuro. **Funciona em qualquer stack.** |
 | `tailwind-preset.js` | Preset do Tailwind 3 que liga as classes (`bg-primary`, `text-muted`…) às variáveis. |
 | `base.css` | Fonte, foco, `.card`, `.field-input`, `.num`, regras de "nada estoura o card", impressão e tema escuro. |
-| `vitrine.html` | Página única, abre offline: todos os componentes com as classes exatas, claro/escuro, responsiva. |
+| `vitrine.html` | Catálogo offline navegável com seis telas, claro/escuro e dados fictícios. |
 | `vitrine.src.html` + `build-vitrine.mjs` | Fonte da vitrine e o script que a gera (`node docs/design-kit/build-vitrine.mjs`). |
 
 `tokens.css` e `tailwind-preset.js` são cópias fiéis de `apps/web/src/styles/tokens.css` e `apps/web/tailwind.config.js`.
@@ -33,7 +33,7 @@ Trocar o visual **não pode** mudar nada do que o front manda ou espera do back.
 **Como garantir na prática**
 
 1. Separe **dados** de **apresentação**: o componente que chama a API continua igual e só passa os dados para o componente visual novo.
-2. Migre **uma tela por vez**, num branch, com o tema novo atrás de uma chave (`<html data-skin="revops">` ou variável de ambiente), para poder voltar em minutos.
+2. Migre **uma tela por vez**, num branch, com o tema novo atrás de uma chave (`<html data-skin="revops">` ou variável de ambiente), para poder voltar por meio da versão anterior; a reversão precisa ser testada, não é garantida apenas pelo atributo.
 3. Para cada tela: rode os testes existentes, compare a aba Rede antes/depois (mesmas requisições e corpos) e faça o fluxo principal (criar, editar, salvar, erro).
 
 ---
@@ -67,9 +67,9 @@ export default { presets: [revops], content: ['./index.html', './src/**/*.{ts,ts
 
 No layout, a área de conteúdo leva a classe `rv-main` (ativa as regras de "nada estoura o card").
 
-**Sem Tailwind?** Use só `tokens.css` e escreva o CSS com as variáveis: `background: rgb(var(--surface)); color: rgb(var(--ink)); border: 1px solid rgb(var(--line));`. Para transparência: `rgb(var(--primary) / .1)`.
+**Sem Tailwind?** Importe `skin.css` + `portable.css` e envolva a tela em `<div data-bkt-ui data-theme="light">`. Use as classes `rv-*` mostradas na vitrine. `interactions.js` oferece diálogos e abas opt-in, sem rede. Utilize `tokens.css` apenas quando o novo sistema adotar os tokens globalmente.
 
-**Já usa Tailwind com outras cores?** O preset usa `extend`, então as cores padrão continuam existindo. Mas o preset zera todos os raios (`rounded-*` = 0): botões e cards da Zenith ficam retos de uma vez. Isso é intencional (marca BKT).
+**Atenção:** o preset altera globalmente a escala tipográfica e os raios. Em uma aplicação existente, prefira a skin portátil escopada ou um branch de migração com stylesheet separado. Apenas remover um atributo não reverte componentes cuja estrutura foi alterada.
 
 ---
 
@@ -86,7 +86,7 @@ Use sempre o **nome do token**, nunca o hexadecimal. Assim o tema escuro funcion
 | `ink` | #2D3339 | #ECEFF2 | títulos, valores, texto forte |
 | `text` | #3A424A | #D3D8DE | texto corrido |
 | `muted` | #5F6B76 | #A0A9B3 | texto secundário (contraste AA) |
-| `faint` | #7D8791 | #868F99 | legendas pequenas, placeholder |
+| `faint` | #65717D | #868F99 | legendas pequenas, placeholder |
 | `primary` / `-hover` / `-soft` | #2F5986 / #25486E / #E8EEF5 | #4D8DCD / #639ED9 / #213246 | botões, links, aba ativa |
 | `navy` / `navy-2` / `navy-active` | #2D3339 / #23282D / #2F5986 | #101317 / #0B0D10 / #2F5986 | menu lateral |
 | `lime` | #4FBBFF | #4FBBFF | destaque sobre fundo escuro (menu, ícone do cabeçalho) |
@@ -129,7 +129,7 @@ Gráficos de caixa: `--chart-in` (azul) e `--chart-out` (laranja): par seguro pa
 
 - **Cantos retos em tudo** (raio 0). Só avatar, foto e o ícone redondo do KPI usam `rounded-circle`.
 - Bordas finas `border-line`; cards com `shadow-card`; nada de sombras fortes fora de modal.
-- Espaçamento: página `px-4 py-6 sm:px-8`; entre cards `gap-4`/`gap-5`; dentro do card `px-5 pb-4 pt-4`.
+- Espaçamento: página `px-4 py-6 sm:px-6 2xl:px-8`; entre cards `gap-4`/`gap-5`; dentro do card `px-5 pb-4 pt-4`.
 - Breakpoints: `sm` 640, `lg` 1024 (menu lateral aparece), `ws2` 900 (2 painéis), `ws3` 1280 (3 painéis).
 - No celular nada empurra a página para os lados: tabela larga fica dentro de `overflow-x-auto` no card.
 
@@ -141,15 +141,15 @@ Os componentes React de referência estão em `apps/web/src/components/ui/primit
 
 **Botão** (base): `inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60`
 - tamanhos: `sm` = `h-8 px-3 text-sm`, `md` = `h-10 px-4 text-base`, `lg` = `h-12 px-6 text-md`
-- `primary`: `bg-primary text-white hover:bg-primary-hover border border-transparent shadow-sm`, **uma ação principal por área**
-- `outline`: `bg-surface text-primary border border-primary/60 hover:bg-primary-soft`
+- `primary`: `bg-primary text-on-primary hover:bg-primary-hover border border-transparent shadow-sm`, **uma ação principal por área**
+- `outline`: `bg-surface text-primary-text border border-primary/60 hover:bg-primary-soft`
 - `secondary` (padrão): `bg-surface text-ink border border-line hover:border-line-strong hover:bg-surface-2`
 - `ghost`: `bg-transparent text-ink border border-transparent hover:bg-surface-2`
-- `danger`: `bg-danger text-white border border-transparent hover:opacity-90`, só para excluir/cancelar algo
+- `danger`: `bg-danger text-on-danger border border-transparent hover:opacity-90`, só para excluir/cancelar algo
 - Carregando: desabilita, `aria-busy="true"` e ícone girando no lugar do ícone.
 
 **Chip / etiqueta**: `inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2.5 py-1 text-xs font-semibold` +
-`neutral` `bg-surface-2 text-muted` · `blue` `bg-primary-soft text-primary` · `sky` `bg-sky-soft text-[#1F7DB8]` · `green` `bg-success-soft text-[#15803D]` · `orange` `bg-warning-soft text-[#C2610C]` · `purple` `bg-purple-soft text-purple` · `red` `bg-danger-soft text-danger` · `yellow` `bg-[#FFF6D6] text-[#9A6B00]`
+`neutral` `bg-surface-2 text-muted` · `blue` `bg-primary-soft text-primary-text` · `sky` `bg-sky-soft text-sky-text` · `green` `bg-success-soft text-success-text` · `orange` `bg-warning-soft text-warning-text` · `purple` `bg-purple-soft text-purple-text` · `red` `bg-danger-soft text-danger-text` · `yellow` `bg-yellow-soft text-yellow-text`
 
 **Card / Seção**: `section.card.flex.flex-col` → cabeçalho `flex items-center justify-between gap-3 px-5 pb-2 pt-4` com `h2.text-md.font-bold.text-ink` e ação à direita → corpo `flex-1 px-5 pb-4`.
 
@@ -171,7 +171,7 @@ Os componentes React de referência estão em `apps/web/src/components/ui/primit
 - Erro: caixa `bg-danger-soft text-danger` com a mensagem da API, o código da requisição e "Tentar novamente".
 - Avisos: `Notice` azul (informação) ou laranja (atenção).
 
-**Menu lateral**: `bg-gradient-to-b from-navy to-navy-2 text-white`, logo no topo (84 px), item ativo `border-l-2 border-lime bg-navy-active font-semibold text-lime`, grupos que abrem e fecham. Some abaixo de `lg` e vira gaveta.
+**Menu lateral**: `bg-gradient-to-b from-navy to-navy-2 text-white`, logo no topo (84 px), largura desktop 228 px, gaveta mobile 260 px, barra superior 72 px, item ativo `border-l-2 border-lime bg-navy-active font-semibold text-lime`, grupos que abrem e fecham. Some abaixo de `lg` e vira gaveta.
 
 Ícones: **lucide-react** (traço 2 px), 16 px em botões e 20–28 px em cabeçalhos.
 
@@ -179,7 +179,7 @@ Os componentes React de referência estão em `apps/web/src/components/ui/primit
 
 ## 7. Acessibilidade e escrita (já fazem parte do visual)
 
-- Contraste AA nos dois temas: por isso os chips usam texto escurecido (`#15803D`, `#C2610C`…).
+- Contraste AA nos pares testados de texto e fundo. Use os tokens semânticos de texto e on-primary/on-danger; não use branco fixo sobre as cores de ação do tema escuro.
 - Foco visível em tudo (`:focus-visible` azul de 2 px); nunca `outline: none` sem substituto.
 - Botão só com ícone leva `aria-label`; campos têm `label` ligado ao `id`.
 - Respeita "reduzir movimento" (`prefers-reduced-motion`).
@@ -197,3 +197,11 @@ Os componentes React de referência estão em `apps/web/src/components/ui/primit
 - [ ] Claro e escuro conferidos
 - [ ] 390 px de largura sem rolagem lateral e sem texto saindo do card
 - [ ] Navegação só por teclado funciona (Tab, Esc, setas nas abas)
+
+## 9. Entrega v2 e caminho recomendado
+1. Leia `DESIGN_SYSTEM.md` e `AGENTS.md`, além do padrão em `patterns/SCREEN_PATTERNS.md`.
+2. Abra `vitrine.html` diretamente no navegador. Teste os fluxos; dados são fictícios e não persistem.
+3. Para aplicação nova, copie `skin.css`, `portable.css` e (opcional) `interactions.js`. Instale as fontes Work Sans e Orbitron nos pesos oficiais ou use as da infraestrutura do seu projeto; mantenha os avisos de licença das fontes. A vitrine contém fontes embutidas do RevOps.
+4. Para Tailwind 3, use o preset e as receitas. Não combine as duas abordagens indiscriminadamente. Tailwind 4 ou outras bibliotecas exigem adaptação.
+5. Use os pares de contraste em `tokens.json` (mínimo 4,5:1 para texto normal). O pacote não certifica automaticamente todas as telas.
+6. Aplique o kit sem importar módulos de negócio, autenticação, clientes, URLs ou dados do RevOps. Versão do kit independente da versão do playbook.

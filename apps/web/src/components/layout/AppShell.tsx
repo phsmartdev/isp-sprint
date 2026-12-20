@@ -7,6 +7,7 @@ import clsx from 'clsx';
 import {
   BarChart3, Bell, UsersRound, HandHelping, Eye, EyeOff, Briefcase, FileSignature, ChevronDown, CircleHelp, Home, Lightbulb, LogOut, Megaphone, Menu, Monitor, Moon, Package, Settings, Sun, UserRound, X, HeartHandshake, FolderKanban, Gauge, Mail, Wallet, Star, BookOpen, Presentation, Plug } from 'lucide-react';
 import { MyMindButton } from '../../features/mymind/MyMindButton';
+import { APP_VERSION } from '@isp/shared';
 import { CONTRACT_MENU_TABS, type ContractTab, type FeatureKey, type Module } from '@isp/domain';
 import { useApprovalCount } from '../../pages/Approvals';
 import { MentionsMenu, NotificationsMenu } from '../../features/MentionsMenu';
@@ -241,6 +242,9 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           <span className="min-w-0 flex-1">Tour RevOps</span>
         </Link>
       </div>
+      <Link to="/versoes" onClick={onNavigate} className="mx-5 mb-3 flex items-center justify-between gap-2 border-t border-white/15 pt-2 text-xs text-white/75 hover:text-white">
+        <span>Histórico de versões</span><span className="num font-semibold">v{APP_VERSION}</span>
+      </Link>
       <div className={clsx('relative mx-4 mb-4 overflow-hidden rounded-lg bg-gradient-to-br from-navy-2 to-primary', inSettings ? 'h-[110px] shrink-0 [@media(max-height:1000px)]:hidden' : 'h-[120px] shrink-0 [@media(max-height:900px)]:hidden')} aria-hidden>
         <BrandArt slot="card_sidebar" className="absolute inset-0 h-full w-full" fallback={<>
           <BrandSymbol variant="negativo" className="absolute -bottom-8 -right-8 h-[150px] w-[150px] opacity-[0.16]" />
@@ -311,6 +315,9 @@ function UserMenu() {
               ))}
             </div>
           </div>
+          <button role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-surface-2" onClick={() => { setOpen(false); nav('/versoes'); }}>
+            <BookOpen className="h-4 w-4" /> Histórico de versões <span className="num ml-auto text-xs text-muted">v{APP_VERSION}</span>
+          </button>
           <button role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-surface-2" onClick={() => void logout()}>
             <LogOut className="h-4 w-4" /> Sair
           </button>

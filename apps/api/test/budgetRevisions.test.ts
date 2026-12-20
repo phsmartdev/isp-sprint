@@ -1,5 +1,6 @@
 /** Fase 8: revisões e remanejamentos com versão (sem criar dinheiro), projeção e decisões simultâneas. */
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { login, makeApp, type Client } from './helpers';
 
 let ctx: Awaited<ReturnType<typeof makeApp>>;
@@ -53,6 +54,8 @@ it('remanejamento soma zero e não move dinheiro consumido; revisão preserva o 
   ok(await dir.post(`/budget/revisions/${r2.id}/decide`, { decision: 'recusar', note: 'Manter no centro de origem' }));
   // revisão para baixo
   const r3 = ok(await carlos.post('/budget/revisions', { kind: 'revisao', justification: 'Viagem cancelada em parte', changes: [{ lineId: l2, newApprovedCents: 6_000_00 }] }), 201).json();
+  expect((await ger.post(`/budget/revisions/${r3.id}/decide`, { decision: 'aprovar' })).statusCode).toBe(403); // Gerência sem vínculo não decide
+  await ctx.db.execute(sql`update cost_centers set director_id = ${ger.me.user.id} where id = ${a} and tenant_id = ${ger.me.tenant.id}`);
   ok(await ger.post(`/budget/revisions/${r3.id}/decide`, { decision: 'aprovar' }));
   const list = ok(await carlos.get(`/budget/revisions?year=${year}`)).json().items;
   expect(list.filter((r: { id: string }) => [r1.id, r2.id, r3.id].includes(r.id)).map((r: { status: string }) => r.status).sort()).toEqual(['aprovado', 'aprovado', 'recusado']);

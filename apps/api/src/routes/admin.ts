@@ -1,3 +1,4 @@
+import { HOME_MODELS } from '@isp/domain';
 import { ensureTeamCostCenters } from '../services/budget';
 import { openTeamWork, transferTeamWork, workTotal } from '../services/teamTransfer';
 import { assertSectors } from './contractSectors';
@@ -16,7 +17,6 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { notifyUserAccess } from '../services/alerts';
-import { smtpConfig } from '../services/email';
 import { decodeImage } from '../services/images';
 import { hashPassword, verifyPassword } from '../auth/password';
 import { clientIp, forgetIpPolicy, ipPolicyOf } from '../services/ipAccess';
@@ -167,7 +167,7 @@ export const adminRoutes = [
       ]);
       const sources = await app.db.select({ n: sql<number>`count(*)::int` }).from(s.leadSources).where(and(eq(s.leadSources.tenantId, t), eq(s.leadSources.active, true)));
       return {
-        counts: { users: u!.n, plans: p!.n, stages: st!.n, sources: sources[0]!.n, integrations: (await smtpConfig(app.db, t)) ? 1 : 0, pipelines: (await app.db.select({ n: sql<number>`count(*)::int` }).from(s.pipelines).where(and(eq(s.pipelines.tenantId, t), eq(s.pipelines.active, true))))[0]!.n },
+        counts: { users: u!.n, plans: p!.n, stages: st!.n, sources: sources[0]!.n, integrations: (await app.db.select({ n: sql<number>`count(*)::int` }).from(s.smtpSettings).where(eq(s.smtpSettings.tenantId, t)))[0]!.n, pipelines: (await app.db.select({ n: sql<number>`count(*)::int` }).from(s.pipelines).where(and(eq(s.pipelines.tenantId, t), eq(s.pipelines.active, true))))[0]!.n },
         system: {
           version: 'v1.2.0-fase1',
           online: true,
@@ -193,7 +193,7 @@ export const adminRoutes = [
       const users = await app.db
         .select({
           id: s.users.id, name: s.users.name, email: s.users.email, jobTitle: s.users.jobTitle, phone: s.users.phone, glpiUserId: s.users.glpiUserId, glpiUserName: s.users.glpiUserName, glpiGroupIds: s.users.glpiGroupIds, glpiGroupNames: s.users.glpiGroupNames, active: s.users.active, ipBypass: s.users.ipBypass, lastLoginAt: s.users.lastLoginAt,
-          goalSales: s.users.goalSales, goalProposals: s.users.goalProposals, goalLeads: s.users.goalLeads, sectors: s.users.sectors, sectorViewer: s.users.sectorViewer, sectorRole: s.users.sectorRole, isCsm: s.users.isCsm, playbookRoles: s.users.playbookRoles, createdAt: s.users.createdAt,
+          goalSales: s.users.goalSales, goalProposals: s.users.goalProposals, goalLeads: s.users.goalLeads, sectors: s.users.sectors, sectorViewer: s.users.sectorViewer, sectorRole: s.users.sectorRole, isCsm: s.users.isCsm, primaryHome: s.users.primaryHome, playbookRoles: s.users.playbookRoles, createdAt: s.users.createdAt,
           hasAvatar: sql<boolean>`exists(select 1 from user_avatars ua where ua.user_id = "users"."id")`,
           profile: sql<string | null>`(select r.key from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = "users"."id" order by case r.key when 'administrador' then 0 when 'gerencia' then 1 when 'supervisor' then 2 when 'analista' then 3 else 4 end limit 1)`,
         })
@@ -231,7 +231,7 @@ export const adminRoutes = [
         if (exists) throw unprocessable('E-mail já cadastrado.', [{ path: 'email', message: 'Já existe um usuário com este e-mail' }]);
         await assertSectors(tx, auth.tenantId, body.sectors);
         if (body.profile === 'supervisor' && !body.leadTeamIds.length) throw unprocessable(SUP_NEEDS_TEAM, [{ path: 'leadTeamIds', message: 'Escolha os times que ele supervisiona' }]);
-        const [u] = await tx.insert(s.users).values({ tenantId: auth.tenantId, name: body.name, email: body.email, jobTitle: body.jobTitle, phone: body.phone ?? null, ...glpiFields(body), isCsm: body.isCsm, sectorRole: body.sectorRole ?? (body.sectorViewer ? 'observador' : defaultSectorRole(body.profile)), sectorViewer: body.sectorRole ? body.sectorRole === 'observador' : body.sectorViewer, sectors: body.sectors, playbookRoles: body.playbookRoles, passwordHash: await hashPassword(temp) }).returning();
+        const [u] = await tx.insert(s.users).values({ tenantId: auth.tenantId, name: body.name, email: body.email, jobTitle: body.jobTitle, phone: body.phone ?? null, ...glpiFields(body), isCsm: body.isCsm, primaryHome: body.primaryHome, sectorRole: body.sectorRole ?? (body.sectorViewer ? 'observador' : defaultSectorRole(body.profile)), sectorViewer: body.sectorRole ? body.sectorRole === 'observador' : body.sectorViewer, sectors: body.sectors, playbookRoles: body.playbookRoles, passwordHash: await hashPassword(temp) }).returning();
         await tx.insert(s.userRoles).values({ userId: u!.id, roleId: roles[body.profile]! });
         await setTeams(tx, auth, u!.id, body.teamIds, body.leadTeamIds);
         await audit(tx, req, { action: 'user.create', entityType: 'user', entityId: u!.id, metadata: { name: body.name, profile: body.profile } });
@@ -266,7 +266,7 @@ export const adminRoutes = [
         await assertSectors(tx, auth.tenantId, body.sectors);
         await tx
           .update(s.users)
-          .set({ name: body.name, jobTitle: body.jobTitle, phone: body.phone, ...glpiFields(body), active: body.active, ipBypass: body.ipBypass, goalSales: body.goalSales, goalProposals: body.goalProposals, goalLeads: body.goalLeads, sectors: body.sectors, ...(body.sectorRole ? { sectorRole: body.sectorRole, sectorViewer: body.sectorRole === 'observador' } : body.sectorViewer !== undefined ? { sectorViewer: body.sectorViewer, sectorRole: body.sectorViewer ? 'observador' : 'operador' } : {}), isCsm: body.isCsm, playbookRoles: body.playbookRoles, updatedAt: new Date() })
+          .set({ name: body.name, jobTitle: body.jobTitle, phone: body.phone, ...glpiFields(body), active: body.active, ipBypass: body.ipBypass, goalSales: body.goalSales, goalProposals: body.goalProposals, goalLeads: body.goalLeads, sectors: body.sectors, ...(body.sectorRole ? { sectorRole: body.sectorRole, sectorViewer: body.sectorRole === 'observador' } : body.sectorViewer !== undefined ? { sectorViewer: body.sectorViewer, sectorRole: body.sectorViewer ? 'observador' : 'operador' } : {}), isCsm: body.isCsm, primaryHome: body.primaryHome, playbookRoles: body.playbookRoles, updatedAt: new Date() })
           .where(eq(s.users.id, u.id));
         if (body.active === false) await tx.update(s.sessions).set({ revokedAt: new Date() }).where(eq(s.sessions.userId, u.id));
         if (body.profile) {
@@ -279,7 +279,7 @@ export const adminRoutes = [
         const [role] = await tx.select({ key: s.roles.key }).from(s.userRoles).innerJoin(s.roles, eq(s.roles.id, s.userRoles.roleId)).where(eq(s.userRoles.userId, u.id)).limit(1);
         if ((body.profile ?? role?.key) === 'supervisor' && !leads.length) throw unprocessable(SUP_NEEDS_TEAM, [{ path: 'leadTeamIds', message: 'Escolha os times que ele supervisiona' }]);
         if (body.teamIds || body.leadTeamIds) await setTeams(tx, auth, u.id, body.teamIds ?? current.map((c) => c.teamId), leads);
-        await audit(tx, req, { action: 'user.update', entityType: 'user', entityId: u.id, metadata: { name: body.name ?? u.name, profile: body.profile, active: body.active, sectors: body.sectors, playbookRoles: body.playbookRoles, ipBypass: body.ipBypass, ...(body.email && body.email !== u.email.toLowerCase() ? { emailFrom: u.email, emailTo: body.email } : {}) } });
+        await audit(tx, req, { action: 'user.update', entityType: 'user', entityId: u.id, metadata: { name: body.name ?? u.name, profile: body.profile, active: body.active, sectors: body.sectors, playbookRoles: body.playbookRoles, ipBypass: body.ipBypass, primaryHome: body.primaryHome, ...(body.email && body.email !== u.email.toLowerCase() ? { emailFrom: u.email, emailTo: body.email } : {}) } });
       });
       return { ok: true };
     },
@@ -368,9 +368,10 @@ export const adminRoutes = [
     summary: 'Cria time',
     tag: 'Administração',
     ...ADMIN,
-    body: z.object({ name: z.string().trim().min(2).max(60) }),
-    handler: async ({ app, auth, body, reply }) => {
-      const [t] = await app.db.insert(s.teams).values({ tenantId: auth.tenantId, name: body.name }).returning();
+    body: z.object({ name: z.string().trim().min(2).max(60), homeModel: z.enum(HOME_MODELS).nullable().optional() }),
+    handler: async ({ app, auth, body, reply, req }) => {
+      const [t] = await app.db.insert(s.teams).values({ tenantId: auth.tenantId, name: body.name, homeModel: body.homeModel }).returning();
+      await audit(app.db, req, { action: 'team.create', entityType: 'team', entityId: t!.id, metadata: { name: t!.name, homeModel: t!.homeModel } });
       reply.code(201);
       return t;
     },
@@ -383,15 +384,16 @@ export const adminRoutes = [
     tag: 'Administração',
     ...ADMIN,
     params: IdParams,
-    body: z.object({ name: z.string().trim().min(2).max(60).optional(), active: z.boolean().optional() }),
-    handler: async ({ app, auth, params, body }) => {
+    body: z.object({ name: z.string().trim().min(2).max(60).optional(), active: z.boolean().optional(), homeModel: z.enum(HOME_MODELS).nullable().optional() }),
+    handler: async ({ app, auth, params, body, req }) => {
       if (body.name) {
         const [dup] = await app.db.select({ id: s.teams.id }).from(s.teams).where(and(eq(s.teams.tenantId, auth.tenantId), sql`lower(${s.teams.name}) = lower(${body.name})`, sql`${s.teams.id} <> ${params.id}`, isNull(s.teams.deletedAt))).limit(1);
         if (dup) throw unprocessable('Já existe um time com esse nome.', [{ path: 'name', message: 'Nome em uso' }]);
       }
-      const [t] = await app.db.update(s.teams).set({ ...(body.name ? { name: body.name } : {}), ...(body.active !== undefined ? { active: body.active } : {}) })
+      const [t] = await app.db.update(s.teams).set({ ...(body.name ? { name: body.name } : {}), ...(body.active !== undefined ? { active: body.active } : {}), ...(body.homeModel !== undefined ? { homeModel: body.homeModel } : {}) })
         .where(and(eq(s.teams.id, params.id), eq(s.teams.tenantId, auth.tenantId))).returning();
       if (!t) throw notFound('Time não encontrado.');
+      await audit(app.db, req, { action: 'team.update', entityType: 'team', entityId: t.id, metadata: { name: body.name, active: body.active, homeModel: body.homeModel } });
       return t;
     },
   }),

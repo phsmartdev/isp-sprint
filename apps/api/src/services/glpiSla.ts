@@ -11,18 +11,18 @@
  */
 import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import {
-  ALERT_STAGE_LABELS, DEFAULT_SLA_SETTINGS, GLPI_WA_DETAILS_MAX, dueText, glpiContentText, glpiWaDetails, glpiStatusLabel, isOpenStatus, localParts, slaDueAlerts, ticketDue, ticketSituation,
+  ALERT_STAGE_LABELS, DEFAULT_SLA_SETTINGS, GLPI_WA_DETAILS_MAX, dueText, glpiContentText, glpiWaDetails, glpiStatusLabel, localParts, slaOutboundChannels, ticketDue,
   type AlertStage, type SlaSettings,
 } from '@isp/domain';
 import type { Config } from '../config';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { glpiCall, glpiConfig, glpiDate, type GlpiCfg } from './glpi';
+import { brandMailHtml, emailLink, emailMetrics } from './emailBrand';
 import { sendAlert, smtpConfig } from './email';
 import { publicLink } from './alerts';
 import { zapiCfg } from './contractNotify';
 import { sendZapiText, waPhone } from './whatsapp';
-import { waTemplateOn } from './waTemplateOn';
 
 type Row = typeof s.glpiQueueTickets.$inferSelect;
 type Ref = { id?: number; name?: string | null; completename?: string | null } | number | null | undefined;
@@ -313,24 +313,17 @@ export function alertMessage(stage: AlertStage, r: Row, who: { forName: string; 
   const wa = `*${head}*\n${lines.join('\n')}${details}${links.glpi ? `\n\n${links.glpi}` : ''}`;
   const color = STAGE_COLOR[stage];
   const row = (k: string, v: string, strong = false) => `<tr><td style="padding:8px 12px;border-bottom:1px solid #E1E5EA;font-size:12px;color:#5F6B76;width:110px">${k}</td><td style="padding:8px 12px;border-bottom:1px solid #E1E5EA;font-size:14px;color:${strong ? color : '#2D3339'};font-weight:${strong ? 700 : 600}">${v}</td></tr>`;
-  const html = `<!doctype html><html lang="pt-BR"><body style="margin:0;background:#F2F4F6;font-family:'Work Sans','Segoe UI',Arial,sans-serif">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#FFFFFF;border-collapse:collapse">
-<tr><td style="background:#2D3339;padding:16px 24px;font-family:Orbitron,Arial,sans-serif;color:#FFFFFF;font-size:18px;font-weight:700">BKT <span style="font-size:12px;font-weight:600;color:rgba(255,255,255,.8);border-left:1px solid rgba(255,255,255,.35);padding-left:10px;margin-left:6px">RevOps · Dados Planejados</span></td></tr>
-<tr><td style="height:4px;background:${color};font-size:0;line-height:4px">&nbsp;</td></tr>
-<tr><td style="padding:20px 24px">
-<p style="margin:0 0 14px;font-size:15px;color:#2D3339">${esc(who.forName)}, <b style="color:${color}">${esc(head.toLowerCase())}</b>.</p>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #E1E5EA;border-left:4px solid ${color}">
+  const bodyHtml = `<p style="margin:0 0 18px">Olá, ${esc(who.forName)}. <b style="color:${color}">${esc(head.toLowerCase())}</b>.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #E1E5EA;border-left:4px solid ${color};margin-bottom:22px">
 ${row('Chamado', `#${r.glpiId} · ${esc(r.title)}`)}${row('Cliente', esc(r.entityName ?? '—'))}${row('Grupo', esc(r.groupNames.join(', ') || '—'))}${row('Responsável', who.isAssignee ? 'você' : esc(resp))}${row('O que falta', what)}${row('Prazo', `${esc(fmtWhen(due, tz))}${due ? ` (${esc(dueText(due, now))})` : ''}`, stage !== 'chegou')}
-</table>
-<p style="margin:18px 0 0">${links.glpi ? `<a href="${esc(links.glpi)}" style="display:inline-block;background:#2F5986;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:12px 18px;margin-right:8px">Abrir no GLPI</a>` : ''}<a href="${esc(links.revops)}" style="display:inline-block;border:1px solid #2F5986;color:#2F5986;text-decoration:none;font-weight:600;font-size:14px;padding:11px 18px">Ver no RevOps</a></p>
-</td></tr></table></td></tr></table></body></html>`;
+</table>`;
+  const html = brandMailHtml({ audience: 'interno', module: 'Dados Planejados', subject, title: head, bodyHtml,
+    cta: { label: links.glpi ? 'Abrir no GLPI' : 'Ver no RevOps', href: links.glpi ?? links.revops },
+    secondary: links.glpi ? { label: 'Ver no RevOps', href: links.revops } : undefined });
   return { subject, text, wa, html };
 }
 
 async function deliver(db: DbOrTx, tenantId: string, key: string, stage: string, ticketId: string | null, p: Person, ch: 'email' | 'whatsapp', msg: { subject: string; text: string; html: string; wa: string }, zapi: Awaited<ReturnType<typeof zapiCfg>>) {
-  // WhatsApp pelos modelos por nível (Configurações → Modelos de WhatsApp): o texto fixo daqui não sai
-  if (ch === 'whatsapp' && await waTemplateOn(db, tenantId, 'glpi_chamado')) return 0;
   // reserva antes de enviar: com duas rotinas ao mesmo tempo, só uma envia
   const [claim] = await db.insert(s.glpiSlaAlerts).values({ tenantId, ticketId, alertKey: key, stage, userId: p.id, channel: ch, ok: false }).onConflictDoNothing().returning({ id: s.glpiSlaAlerts.id });
   if (!claim) return 0;
@@ -360,7 +353,7 @@ export async function runSlaAlerts(db: DbOrTx, config: Config, tenantId: string,
   const set = settingsOf(st);
   const [tn] = await db.select({ tz: s.tenants.timezone }).from(s.tenants).where(eq(s.tenants.id, tenantId)).limit(1);
   const tz = tn?.tz ?? 'America/Sao_Paulo';
-  const { people, all, groups } = await glpiPeople(db, tenantId);
+  const { all, groups } = await glpiPeople(db, tenantId);
   const byId = new Map(all.map((p) => [p.id, p]));
   const cfg = await glpiConfig(db, tenantId).catch(() => null);
   const email = set.email && !!(await smtpConfig(db, tenantId))?.enabled;
@@ -369,68 +362,92 @@ export async function runSlaAlerts(db: DbOrTx, config: Config, tenantId: string,
   if (!channels.length) return { sent: 0, note: 'Nenhum canal pronto (SMTP ou Z-API).' };
   const rows = (await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, tenantId), or(isNull(s.glpiQueueTickets.status), lt(s.glpiQueueTickets.status, 5)))))
     .filter((r) => isMonitored(r, groups));
-  const members = (r: Row) => people.filter((p) => p.glpiGroupIds.some((g) => r.groupIds.includes(g)));
-  const leaders = (r: Row) => [...new Set(r.groupIds.flatMap((g) => st.groupLeaders[String(g)] ?? []))];
-  const managers = st.managerIds;
+  const managers = [...new Set(st.managerIds)].filter((id) => byId.has(id));
+  const leaders = (r: Row) => [...new Set(r.groupIds.flatMap((g) => st.groupLeaders[String(g)] ?? []))].filter((id) => byId.has(id));
+  const groupApprovers = (groupId: number) => {
+    const ids = (st.groupLeaders[String(groupId)] ?? []).filter((id) => byId.has(id));
+    return ids.length ? ids : managers;
+  };
+  const outbound = (event: 'digest' | 'critical' | 'mention') => slaOutboundChannels(set, event, now, tz).filter((ch) => channels.includes(ch));
+  const criticalChannels = outbound('critical');
+  const mentionChannels = outbound('mention');
+  const digestChannels = outbound('digest');
   let sent = 0;
   const revops = publicLink(config, '/dados-planejados');
   for (const r of rows) {
-    const fresh = r.firstSeenAt.getTime() - r.openedAt.getTime() < 3_600_000 && now.getTime() - r.openedAt.getTime() < 24 * 3_600_000;
     const due = ticketDue(r, set, tz);
-    for (const a of slaDueAlerts({ ...r, assignedUserIds: r.glpiUserIds }, now, set, tz, fresh)) {
-      const assignees = r.userIds.length ? r.userIds : members(r).map((p) => p.id);
-      const to = new Set<string>(
-        a.stage === 'sem_dono' ? (leaders(r).length ? leaders(r) : managers)
-          : a.stage === 'escalado' ? (managers.length ? managers : leaders(r))
-            : a.stage === 'venceu' ? [...assignees, ...leaders(r)]
-              : assignees,
-      );
-      for (const uid of to) {
-        const p = byId.get(uid);
-        if (!p) continue;
-        const msg = alertMessage(a.stage, r, { forName: p.name.split(' ')[0]!, isAssignee: r.userIds.includes(uid) }, due, now, tz, { glpi: glpiLink(cfg, r.glpiId), revops });
-        for (const ch of channels) sent += await deliver(db, tenantId, `${r.glpiId}:${a.key}`, a.stage, r.id, p, ch, msg, zapi);
-      }
+    if (!due) continue;
+    const sinceEscalation = now.getTime() - due.getTime() - set.escalateAfterHours * 3_600_000;
+    // Pendências antigas entram no resumo, sem rajada de escalonamentos na ativação.
+    if (sinceEscalation < 0 || sinceEscalation > 24 * 3_600_000) continue;
+    const to = managers.length ? managers : leaders(r);
+    for (const uid of to) {
+      const p = byId.get(uid)!;
+      const msg = alertMessage('escalado', r, { forName: p.name.split(' ')[0]!, isAssignee: r.userIds.includes(uid) }, due, now, tz, { glpi: glpiLink(cfg, r.glpiId), revops });
+      // Mantém chave histórica: atualizar a régua não reenvia o escalonamento já registrado.
+      for (const ch of criticalChannels) sent += await deliver(db, tenantId, `${r.glpiId}:escalado`, 'escalado', r.id, p, ch, msg, zapi);
     }
   }
-  // menções: avisa a pessoa citada (uma vez por menção) enquanto ela não respondeu; menções de até 3 dias
-  const cited = await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, tenantId), sql`jsonb_array_length(${s.glpiQueueTickets.mentions}) > 0`));
-  for (const r of cited) for (const m of r.mentions) {
+  if (!mentionChannels.length && !digestChannels.length) return { sent };
+  const watched = await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, tenantId), sql`(jsonb_array_length(${s.glpiQueueTickets.mentions}) > 0 or jsonb_array_length(${s.glpiQueueTickets.approvals}) > 0)`));
+  for (const r of watched) for (const m of r.mentions) {
     if (m.answeredAt || !m.at || now.getTime() - new Date(m.at).getTime() > 3 * 86_400_000) continue;
     const p = byId.get(m.userId);
     if (!p) continue;
     const msg = alertMessage('mencao', r, { forName: p.name.split(' ')[0]!, isAssignee: r.userIds.includes(p.id), mentionBy: m.by }, ticketDue(r, set, tz), now, tz, { glpi: glpiLink(cfg, r.glpiId), revops });
-    for (const ch of channels) sent += await deliver(db, tenantId, `${r.glpiId}:mencao:${m.userId}:${m.at}`, 'mencao', r.id, p, ch, msg, zapi);
+    for (const ch of mentionChannels) sent += await deliver(db, tenantId, `${r.glpiId}:mencao:${m.userId}:${m.at}`, 'mencao', r.id, p, ch, msg, zapi);
   }
-  sent += await sendDigests(db, tenantId, set, tz, now, rows, people, managers, byId, channels, zapi, cfg, revops);
+  if (!digestChannels.length) return { sent };
+  const today = localParts(now, tz).date;
+  type Entry = { r: Row; due: Date | null; flags: Set<string> };
+  const targets = new Map<string, Map<number, Entry>>();
+  const add = (uid: string, r: Row, due: Date | null, flags: string[]) => {
+    if (!byId.has(uid) || !flags.length) return;
+    let list = targets.get(uid);
+    if (!list) targets.set(uid, list = new Map());
+    let entry = list.get(r.glpiId);
+    if (!entry) list.set(r.glpiId, entry = { r, due, flags: new Set() });
+    for (const flag of flags) entry.flags.add(flag);
+  };
+  for (const r of rows) {
+    const due = ticketDue(r, set, tz);
+    const flags: string[] = [];
+    if (due && due <= now) flags.push('Atrasado');
+    else if (due && (localParts(due, tz).date === today || set.warnHours.some((h) => due.getTime() - now.getTime() <= h * 3_600_000))) flags.push('A vencer');
+    if (!r.glpiUserIds.length && now.getTime() - r.openedAt.getTime() >= set.unassignedMinutes * 60_000) flags.push('Sem responsável');
+    const groupLeaders = leaders(r);
+    const recipients = new Set([...r.userIds, ...groupLeaders, ...managers]);
+    for (const uid of recipients) add(uid, r, due, flags);
+  }
+  for (const r of watched) {
+    const due = ticketDue(r, set, tz);
+    for (const m of r.mentions) if (!m.answeredAt && m.at) add(m.userId, r, due, ['Menção sem resposta']);
+    for (const a of r.approvals) if (a.status === 2 && !a.decidedAt) {
+      const to = a.userId ? [a.userId] : a.groupId != null ? groupApprovers(a.groupId) : [];
+      for (const uid of to) add(uid, r, due, ['Aprovação pendente']);
+    }
+    // Gestão recebe as pendências do universo monitorado, não menções privadas em outros grupos.
+    if (isMonitored(r, groups)) for (const uid of managers) {
+      if (r.mentions.some((m) => !m.answeredAt && m.at)) add(uid, r, due, ['Menção sem resposta']);
+      if (r.approvals.some((a) => a.status === 2 && !a.decidedAt)) add(uid, r, due, ['Aprovação pendente']);
+    }
+  }
+  for (const [uid, entries] of targets) {
+    const person = byId.get(uid)!;
+    const list = [...entries.values()].sort((a, b) => Number(b.flags.has('Atrasado')) - Number(a.flags.has('Atrasado')) || (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
+    const stats = ['Atrasado', 'A vencer', 'Sem responsável', 'Menção sem resposta', 'Aprovação pendente'].map((label) => `${list.filter((e) => e.flags.has(label)).length} · ${label}`);
+    const line = (e: Entry) => `#${e.r.glpiId} ${e.r.title} — ${[...e.flags].join(' / ')}`;
+    const subject = `Dados Planejados — ${list.length} chamado(s) para acompanhar`;
+    const remaining = (limit: number) => list.length > limit ? `\n… e mais ${list.length - limit}. Confira no RevOps.` : '';
+    const text = `${person.name.split(' ')[0]}, suas prioridades:\n\n${stats.join('\n')}\n\n${list.slice(0, 40).map(line).join('\n')}${remaining(40)}\n\n${revops}`;
+    const labels = ['Atrasado', 'A vencer', 'Sem responsável', 'Menção sem resposta', 'Aprovação pendente'];
+    const metrics = emailMetrics(labels.map((label) => ({ label, value: list.filter((e) => e.flags.has(label)).length, tone: label === 'Atrasado' ? 'danger' : label === 'A vencer' ? 'warning' : 'neutral' })));
+    const bodyHtml = `<p style="margin:0 0 12px;font-weight:600">Olá, ${esc(person.name.split(' ')[0]!)}.</p><p style="margin:0 0 20px">Confira suas pendências para hoje.</p>${metrics}<ul style="padding-left:18px;margin:0 0 20px">${list.slice(0, 40).map((entry) => `<li style="margin:6px 0">${cfg ? emailLink(glpiLink(cfg, entry.r.glpiId)!, `#${entry.r.glpiId}`) : `#${entry.r.glpiId}`} ${esc(entry.r.title)} · <b>${esc([...entry.flags].join(' / '))}</b></li>`).join('')}</ul><p>${esc(remaining(40))}</p>`;
+    const html = brandMailHtml({ audience: 'interno', module: 'Dados Planejados', subject, title: 'Suas prioridades de hoje', bodyHtml, cta: { label: 'Acessar minhas pendências', href: revops }, footer: 'Comunicação interna · RevOps BKT. Resumo automático de Dados Planejados.' });
+    const wa = `*Dados Planejados · Prioridades do dia*\n${stats.join('\n')}\n\n${list.slice(0, 10).map(line).join('\n')}${remaining(10)}\n\n${revops}`;
+    for (const ch of digestChannels) sent += await deliver(db, tenantId, `resumo:${today}`, 'resumo', null, person, ch, { subject, text, html, wa }, zapi);
+  }
   return { sent };
-}
-
-async function sendDigests(db: DbOrTx, tenantId: string, set: SlaSettings, tz: string, now: Date, rows: Row[], people: Person[] & { glpiGroupIds: number[] }[], managers: string[], byId: Map<string, Person>, channels: ('email' | 'whatsapp')[], zapi: Awaited<ReturnType<typeof zapiCfg>>, cfg: GlpiCfg | null, revops: string) {
-  const lp = localParts(now, tz);
-  if (!set.businessDays.includes(lp.weekday) || lp.hour < set.digestHour) return 0;
-  const today = lp.date;
-  const pend = rows.map((r) => ({ r, due: ticketDue(r, set, tz), sit: ticketSituation({ ...r, assignedUserIds: r.glpiUserIds }, now, set, tz) }))
-    .filter((x) => x.sit === 'atrasado' || (x.due && localParts(x.due, tz).date === today));
-  const line = (x: (typeof pend)[number]) => `• #${x.r.glpiId} ${x.r.title} — ${x.r.glpiUserNames.join(', ') || 'sem responsável'} — ${dueText(x.due, now)}`;
-  let sent = 0;
-  const targets = new Map<string, (typeof pend)>();
-  for (const p of people as (Person & { glpiGroupIds: number[] })[]) {
-    const mine = pend.filter((x) => x.r.userIds.includes(p.id) || (!x.r.userIds.length && p.glpiGroupIds.some((g) => x.r.groupIds.includes(g))));
-    if (mine.length) targets.set(p.id, mine);
-  }
-  for (const m of managers) if (pend.length) targets.set(m, pend);
-  for (const [uid, list] of targets) {
-    const p = byId.get(uid);
-    if (!p) continue;
-    const late = list.filter((x) => x.sit === 'atrasado').length;
-    const subject = `Dados Planejados: ${late} atrasado(s) e ${list.length - late} vencendo hoje`;
-    const text = `${p.name.split(' ')[0]}, seus chamados de hoje:\n\n${list.slice(0, 40).map(line).join('\n')}\n\nVer no RevOps: ${revops}`;
-    const html = `<!doctype html><html lang="pt-BR"><body style="margin:0;background:#F2F4F6;font-family:'Work Sans','Segoe UI',Arial,sans-serif"><table role="presentation" width="100%"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="600" style="max-width:600px;width:100%;background:#FFFFFF;border-collapse:collapse"><tr><td style="background:#2D3339;padding:16px 24px;font-family:Orbitron,Arial,sans-serif;color:#FFFFFF;font-size:18px;font-weight:700">BKT <span style="font-size:12px;color:rgba(255,255,255,.8)">RevOps · Resumo do dia</span></td></tr><tr><td style="padding:20px 24px;font-size:14px;color:#2D3339"><p style="margin:0 0 12px">${esc(p.name.split(' ')[0]!)}, <b>${late} atrasado(s)</b> e <b>${list.length - late} vencendo hoje</b>:</p><ul style="margin:0;padding-left:18px">${list.slice(0, 40).map((x) => `<li style="margin:4px 0">${cfg ? `<a href="${esc(glpiLink(cfg, x.r.glpiId)!)}" style="color:#2F5986">#${x.r.glpiId}</a>` : `#${x.r.glpiId}`} ${esc(x.r.title)} · ${esc(x.r.glpiUserNames.join(', ') || 'sem responsável')} · <b style="color:${x.sit === 'atrasado' ? '#C62828' : '#8A5A00'}">${esc(dueText(x.due, now))}</b></li>`).join('')}</ul><p style="margin:16px 0 0"><a href="${esc(revops)}" style="display:inline-block;background:#2F5986;color:#FFFFFF;text-decoration:none;font-weight:600;padding:12px 18px">Abrir Dados Planejados</a></p></td></tr></table></td></tr></table></body></html>`;
-    const wa = `*Resumo do dia · Dados Planejados*\n${late} atrasado(s), ${list.length - late} vencendo hoje\n${list.slice(0, 10).map(line).join('\n')}${list.length > 10 ? `\n… e mais ${list.length - 10}` : ''}`;
-    for (const ch of channels) sent += await deliver(db, tenantId, `resumo:${today}`, 'resumo', null, p, ch, { subject, text, html, wa }, zapi);
-  }
-  return sent;
 }
 
 /**
@@ -450,6 +467,7 @@ export async function runGlpiSla(db: DbOrTx, config: Config, tenantId: string, o
   catch (e) {
     await db.update(s.glpiSlaSettings).set({ lastError: (e as Error).message.slice(0, 300) }).where(eq(s.glpiSlaSettings.tenantId, tenantId));
     sync = { error: (e as Error).message };
+    return { sync, alerts: { sent: 0, note: 'Leitura GLPI falhou; avisos suspensos para evitar dados desatualizados.' } };
   }
   const alerts = await runSlaAlerts(db, config, tenantId, now).catch((e) => ({ error: (e as Error).message }));
   return { sync, alerts };

@@ -4,8 +4,15 @@
  */
 export type EmlInput = { from: string; fromName?: string | null; to: string[]; cc?: string[]; subject: string; date: Date; messageId?: string | null; text: string };
 
+// TextEncoder e btoa funcionam em Node 22+ e no navegador; o domínio é compartilhado pela API e pelo front.
+const utf8Base64 = (v: string) => {
+  const bytes = new TextEncoder().encode(v);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(binary);
+};
 const needsEncoding = (v: string) => /[^\x20-\x7e]/.test(v);
-const word = (v: string) => (needsEncoding(v) ? `=?UTF-8?B?${Buffer.from(v, 'utf8').toString('base64')}?=` : v);
+const word = (v: string) => (needsEncoding(v) ? `=?UTF-8?B?${utf8Base64(v)}?=` : v);
 const clean = (v: string) => v.replace(/[\r\n]+/g, ' ').trim();
 const addr = (email: string, name?: string | null) => (name && clean(name) ? `${word(clean(name).replace(/"/g, "'"))} <${clean(email)}>` : clean(email));
 const wrap = (b64: string) => b64.replace(/.{1,76}/g, '$&\r\n').trimEnd();
@@ -22,7 +29,7 @@ export function buildEml(m: EmlInput): string {
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: base64',
   ];
-  return `${headers.join('\r\n')}\r\n\r\n${wrap(Buffer.from(m.text ?? '', 'utf8').toString('base64'))}\r\n`;
+  return `${headers.join('\r\n')}\r\n\r\n${wrap(utf8Base64(m.text ?? ''))}\r\n`;
 }
 
 /** Nome de arquivo seguro para o .eml a partir do assunto. */

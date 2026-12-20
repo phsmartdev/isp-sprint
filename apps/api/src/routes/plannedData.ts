@@ -29,6 +29,13 @@ const SettingsBody = z.object({
     businessStart: z.number().int().min(0).max(23), businessEnd: z.number().int().min(1).max(24), businessDays: z.array(z.number().int().min(0).max(6)).min(1).max(7),
     warnHours: z.array(z.number().min(0.25).max(168)).max(4), unassignedMinutes: z.number().int().min(5).max(10_080), repeatLateHours: z.number().min(0.5).max(72),
     escalateAfterHours: z.number().min(0).max(720), digestHour: z.number().int().min(0).max(23), email: z.boolean(), whatsapp: z.boolean(),
+    notifications: z.object({
+      days: z.array(z.number().int().min(0).max(6)).min(1).max(7),
+      start: z.number().int().min(0).max(23), end: z.number().int().min(1).max(24),
+      criticalOutsideHours: z.boolean(),
+      email: z.object({ digest: z.boolean(), critical: z.boolean(), mention: z.boolean() }),
+      whatsapp: z.object({ digest: z.boolean(), critical: z.boolean(), mention: z.boolean() }),
+    }).refine((p) => p.end > p.start, { message: 'Fim dos avisos deve ser posterior ao início.' }).optional(),
     // gamificação: prazo para responder menção e aprovação (vazio = o prazo para assumir)
     mentionReplyHours: z.number().min(0.25).max(720).nullable().optional(), approvalReplyHours: z.number().min(0.25).max(720).nullable().optional(),
   }),
@@ -206,8 +213,11 @@ export const plannedDataRoutes = [
         const ok = await app.db.select({ id: s.users.id }).from(s.users).where(and(eq(s.users.tenantId, auth.tenantId), inArray(s.users.id, ids)));
         if (ok.length !== ids.length) throw new AppError(422, 'Pessoa inválida', 'Escolha pessoas da empresa.');
       }
-      await slaSettingsRow(app.db, auth.tenantId);
-      await app.db.update(s.glpiSlaSettings).set({ enabled: body.enabled, rootEntityId: body.rootEntityId, managerIds: body.managerIds, groupLeaders: body.groupLeaders, settings: body.settings, ...(body.sectors ? { sectors: body.sectors } : {}), updatedBy: auth.userId, updatedAt: new Date() })
+      const st = await slaSettingsRow(app.db, auth.tenantId);
+      const policy = body.settings.notifications ?? settingsOf(st).notifications!;
+      if ((body.settings.email && policy.email.digest || body.settings.whatsapp && policy.whatsapp.digest) && (body.settings.digestHour < policy.start || body.settings.digestHour >= policy.end))
+        throw new AppError(422, 'Horário inválido', 'O resumo diário precisa estar dentro da janela dos avisos.');
+      await app.db.update(s.glpiSlaSettings).set({ enabled: body.enabled, rootEntityId: body.rootEntityId, managerIds: body.managerIds, groupLeaders: body.groupLeaders, settings: { ...settingsOf(st), ...body.settings }, ...(body.sectors ? { sectors: body.sectors } : {}), updatedBy: auth.userId, updatedAt: new Date() })
         .where(eq(s.glpiSlaSettings.tenantId, auth.tenantId));
       await audit(app.db, req, { action: 'dados_planejados.config', entityType: 'tenant', entityId: auth.tenantId, metadata: { enabled: body.enabled, sla: body.settings.slaSource, solveHours: body.settings.solveHours } });
       return { ok: true };

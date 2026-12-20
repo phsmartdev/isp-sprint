@@ -348,7 +348,7 @@ describe('relatório mensal de medição por empenho (ADR-092)', () => {
     const doc = ok(await carlos.post(`/contracts/${c.id}/documents`, { category: 'NOTA DE EMPENHO', docDate: `${year}-02-01`, summary: n, mime: 'application/pdf', data: pdf }), 201).json();
     const ne = ok(await carlos.get(`/contracts/${c.id}/commitment-control`)).json().commitments[0];
     ok(await carlos.put(`/contracts/${c.id}/commitment-control/commitments/${ne.id}/document`, { documentId: doc.id }));
-    ok(await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: true }));
+    ok(await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: true }));
     const s = ok(await carlos.post(`/contracts/${c.id}/commitment-control/monthly-report/send`, { competence: comp, to: ['financeiro@yepnet.test'] })).json();
     expect(s).toMatchObject({ status: 'enviado', attachments: 2, missingNes: [] });
     const m = sent.at(-1)!;
@@ -363,7 +363,7 @@ describe('relatório mensal de medição por empenho (ADR-092)', () => {
     expect(m2.html).toContain('segue com ajuste');
     expect(m2.html).not.toContain('<script');
     expect(m2.attachments!.map((a) => a.filename)).toContain('planilha-apoio.csv');
-    await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: false });
+    await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: false });
   });
 });
 

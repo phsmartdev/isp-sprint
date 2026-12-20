@@ -1,3 +1,4 @@
+import { homeContext } from '../services/homeContext';
 /**
  * Etapa 1 — Configuração → Módulos: liga/desliga os sete módulos de negócio por empresa, modo de liberação,
  * funcionalidades, liberações e bloqueios por equipe ou pessoa (com motivo e validade), ações sensíveis por perfil
@@ -306,7 +307,7 @@ export const moduleRoutes = [
       if (!a) throw notFound('Usuário não encontrado ou inativo.');
       return {
         profiles: a.profiles, modules: Object.fromEntries(BUSINESS_MODULES.map((m: BusinessModule) => [m, { enabled: a.modules[m], reason: a.moduleReasons[m] }])),
-        access: a.access, profileAccess: a.profileAccess, actions: a.actions, disabledFeatures: a.disabledFeatures,
+        access: a.access, profileAccess: a.profileAccess, actions: a.actions, disabledFeatures: a.disabledFeatures, home: await homeContext(app.db, a),
       };
     },
   }),

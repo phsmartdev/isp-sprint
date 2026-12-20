@@ -18,6 +18,8 @@ import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { canCreate, canEditPb, ensurePlaybookJobs, ensurePlaybookSetup, isDirector, isManager, publishVersion, readerAllows, viewerOf, type PlaybookMeta } from '../services/playbooks';
 import { manualStatus, syncManual } from '../services/systemManual';
+import { DESIGN_GUIDE_CONTEXT, designGuideContent } from '../services/designGuide';
+import { DESIGN_KIT_VERSION, designKitInstructions, designKitVitrine, designKitZip, isDesignKit } from '../services/designKit';
 import { leadsOrManages, todayIn, vacationOrg } from '../services/vacations';
 import { detectAttachment } from './sprint';
 import { gamificationSettingsOf } from '../services/gamification';
@@ -188,6 +190,28 @@ export const playbookCentralRoutes = [
     },
   }),
 
+  defineRoute({
+    method:'GET',url:'/playbooks/:id/design-kit',summary:'Kit visual versionado: instruções para IA, vitrine e pacote ZIP',...A,
+    params:IdParams,query:z.object({format:z.enum(['instructions','zip','vitrine']).default('zip')}),
+    handler:async ({app,auth,params,query,reply})=>{
+      const p=await loadPb(app.db,auth,params.id);
+      const viewer=await viewerOf(app.db,auth);
+      if(!p.currentVersionId || p.status==='suspenso' || !readerAllows(p,viewer))throw notFound('Kit de design não encontrado.');
+      const v=await loadVersion(app.db,auth,p.currentVersionId);
+      if(v.playbookId!==p.id || !isDesignKit(v.meta as Record<string,unknown>))throw notFound('Kit de design não encontrado.');
+      // Metadados editáveis não bastam: confirme a origem oficial no histórico do mesmo playbook.
+      const [origin]=await app.db.select({id:s.playbookVersions.id}).from(s.playbookVersions).where(and(eq(s.playbookVersions.tenantId,auth.tenantId),eq(s.playbookVersions.playbookId,p.id),sql`((${s.playbookVersions.meta}->'contexts' ? 'sistema:manual:design' and ${s.playbookVersions.meta}->>'manualSystem'='true') or (${s.playbookVersions.meta}->'contexts' ? 'sistema:guia_design' and ${s.playbookVersions.authorId} is null))`)).limit(1);
+      if(!origin)throw notFound('Kit de design não encontrado.');
+      reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
+      if(query.format==='instructions')return reply.send({version:DESIGN_KIT_VERSION,text:designKitInstructions()}); // conteúdo estático, sem valores financeiros reais
+      if(query.format==='vitrine'){
+        reply.header('Content-Disposition','attachment; filename="BKT-Design-System-'+DESIGN_KIT_VERSION+'-vitrine.html"').type('application/octet-stream');
+        return reply.send(Buffer.from(designKitVitrine(),'utf8'));
+      }
+      reply.header('Content-Disposition','attachment; filename="BKT-Design-System-'+DESIGN_KIT_VERSION+'.zip"').type('application/zip');
+      return reply.send(designKitZip());
+    },
+  }),
   // ------------------------------------------------------------------ leitura
   defineRoute({
     method: 'GET', url: '/playbooks/:id', summary: 'Página do playbook: versão vigente (ou a versão pedida, para quem edita ou aprova), índice, progresso, favorito, ciência', ...A,
@@ -480,7 +504,7 @@ export const playbookCentralRoutes = [
   }),
   defineRoute({
     method: 'POST', url: '/playbooks/:id/drafts', summary: 'Abre rascunho da próxima versão a partir da vigente ou de uma versão anterior (restaurar): não sobrescreve o histórico nem entra em vigor sem aprovação', ...A,
-    params: IdParams, body: z.object({ fromVersionId: uuid.nullable().optional(), relevant: z.boolean().default(false) }),
+    params: IdParams, body: z.object({ fromVersionId: uuid.nullable().optional(), relevant: z.boolean().default(false), useDesignGuide: z.boolean().default(false) }),
     handler: async ({ app, auth, params, body, reply }) => {
       const p = await loadPb(app.db, auth, params.id);
       if (!(await canEditPb(app.db, auth, p))) throw forbidden('Você não edita este playbook.');
@@ -496,7 +520,9 @@ export const playbookCentralRoutes = [
         const all = await tx.select({ number: s.playbookVersions.number }).from(s.playbookVersions).where(eq(s.playbookVersions.playbookId, p.id));
         let number = nextVersion(live?.number ?? null, body.relevant);
         while (all.some((x) => x.number === number)) number = nextVersion(number, false);
-        const [v] = await tx.insert(s.playbookVersions).values({ tenantId: auth.tenantId, playbookId: p.id, number, meta: src.meta, content: src.content, searchText: src.searchText, relevant: body.relevant, basedOnVersionId: src.id, authorId: auth.userId }).returning();
+        if(body.useDesignGuide && (!Array.isArray((src.meta as Record<string,unknown>).contexts) || !((src.meta as Record<string,unknown>).contexts as unknown[]).includes(DESIGN_GUIDE_CONTEXT) || src.id!==p.currentVersionId))throw unprocessable('Só o Guia de Design vigente pode receber a revisão do sistema.');
+        const draftContent=body.useDesignGuide?checkContent(designGuideContent()):src.content;
+        const [v] = await tx.insert(s.playbookVersions).values({ tenantId: auth.tenantId, playbookId: p.id, number, meta: src.meta, content: draftContent as typeof src.content, searchText: body.useDesignGuide?contentText(draftContent as PlaybookContent):src.searchText, relevant: body.relevant, basedOnVersionId: src.id, authorId: auth.userId }).returning();
         await ev(tx, auth, p.id, v!.id, body.fromVersionId ? 'restaurado' : 'rascunho', body.fromVersionId ? `Rascunho ${number} aberto a partir da versão ${src.number}.` : `Rascunho ${number} aberto.`);
         reply.code(201);
         return { versionId: v!.id, number };

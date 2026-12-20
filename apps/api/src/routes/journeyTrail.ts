@@ -6,6 +6,7 @@ import { randomInt } from 'node:crypto';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { JOURNEY_PHASES, JOURNEY_PHASE_LABELS, MAX_CODE_ATTEMPTS, afterWrongCode, linkRequestErrors, linkState, trailStops, type JourneyPhase } from '@isp/domain';
+import { customerLink } from '../http/externalPortal';
 import { defineRoute, IdParams } from '../http/route';
 import { AppError, notFound, unprocessable } from '../http/errors';
 import type { DbOrTx } from '../db/client';
@@ -90,7 +91,7 @@ export const journeyTrailRoutes = [
       await linkEvent(app.db, l!, 'criado', auth.userId, { days: body.days, requiresCode: !!code, showNotes: body.showNotes });
       await audit(app.db, req, { action: 'cs.journey_link.created', tenantId: auth.tenantId, actorId: auth.userId, entityType: 'cs_journey', entityId: j.id, metadata: { linkId: l!.id, label: body.label, days: body.days, requiresCode: !!code } });
       reply.code(201);
-      return { id: l!.id, url: `/j/${t.token}`, code, expiresAt };
+      return { id: l!.id, url: customerLink(app.config, `/j/${t.token}`), code, expiresAt };
     },
   }),
   defineRoute({

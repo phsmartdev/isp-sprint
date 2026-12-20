@@ -77,3 +77,33 @@ describe('planejamento do ano', () => {
     expect(of('A-COM').pending + of('A-COM').planned).toBe(of('MKT').pending + of('MKT').planned + of('COM').pending + of('COM').planned + of('CS').pending + of('CS').planned + of('PRD').pending + of('PRD').planned + of('YEP').pending + of('YEP').planned);
   });
 });
+
+describe('grade em lote e escopo', () => {
+  it('cria valores mensais distintos; repetição idempotente; um centro alheio é recusado', async () => {
+    const requestId = crypto.randomUUID();
+    const body = { costCenterId: mkt.id, year, requestId, rows: [{ accountId: acc, what: 'Planejamento importado', justification: 'Ação anual', expenseType: 'investimento', amounts: [10000, 25000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] }] };
+    const response = ok(await ana.post('/budget/central/plan-batch', body), 201).json();
+    expect(response).toEqual({ created: 2, totalCents: 35000 });
+    expect(ok(await ana.post('/budget/central/plan-batch', body), 201).json()).toEqual(response);
+    expect((await ana.post('/budget/central/plan-batch', { ...body, requestId: crypto.randomUUID(), costCenterId: cs.id })).statusCode).toBe(403);
+    const central = ok(await ana.get(`/budget/central?year=${year}&costCenterId=${mkt.id}`)).json();
+    expect(central.rows.filter((r: {what:string}) => r.what === 'Planejamento importado')).toHaveLength(2);
+    expect((await ana.get(`/budget/central?year=${year}&costCenterId=${cs.id}`)).statusCode).toBe(403);
+  });
+  it('lote com conta inválida não grava os itens anteriores', async () => {
+    const row = { accountId: acc, what: 'Teste atomicidade', justification: 'Teste de lote', expenseType: 'pontual', amounts: [10000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+    const r = await ana.post('/budget/central/plan-batch', { costCenterId: mkt.id, year, requestId: crypto.randomUUID(), rows: [row, { ...row, accountId: crypto.randomUUID() }] });
+    expect(r.statusCode).toBe(422);
+    const central = ok(await ana.get(`/budget/central?year=${year}&costCenterId=${mkt.id}`)).json();
+    expect(central.rows.some((r: {what:string})=>r.what==='Teste atomicidade')).toBe(false);
+  });
+});
+
+it('edição em lote usa controle de versão e evita sobrescrever rascunho', async () => {
+  const central = ok(await ana.get(`/budget/central?year=${year}&costCenterId=${mkt.id}`)).json();
+  const row = central.rows.find((r:{what:string})=>r.what==='Planejamento importado');
+  expect(row).toBeTruthy();
+  const body={costCenterId:mkt.id,items:[{id:row.id,rowVersion:row.rowVersion,unitCents:15555}]};
+  expect(ok(await ana.post('/budget/central/update-drafts',body)).json()).toEqual({updated:1});
+  expect((await ana.post('/budget/central/update-drafts',body)).statusCode).toBe(409);
+});

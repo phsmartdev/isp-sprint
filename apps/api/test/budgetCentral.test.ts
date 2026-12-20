@@ -173,3 +173,24 @@ describe('quem vê o orçamento (26/11/2026)', () => {
   });
 });
 
+
+describe('política de comprovação', () => {
+  it('só alçada autorizada publica e a exigência bloqueia encerramento sem documento', async () => {
+    const empty = { recorrente: [], pontual: [], investimento: [] };
+    const rules = { ...empty, pontual: ['entrega'] };
+    expect((await ana.put('/budget/evidence-policy', rules)).statusCode).toBe(403);
+    try {
+      ok(await dir.put('/budget/evidence-policy', rules));
+      expect(ok(await ana.get('/budget/evidence-policy')).json()).toMatchObject({ rules, canEdit: false });
+      const created=ok(await ana.post('/budget/central/lines', {costCenterId:cc,accountId:acc,what:'Comprovação obrigatória teste',unitCents:10000,month,justification:'Teste de documento',expenseType:'pontual'}),201).json().items[0].id;
+      ok(await ana.post(`/budget/lines/${created}/submit`, {}));
+      ok(await carlos.post('/budget/decisions',{items:[{lineId:created,decision:'aprovar'}]}));
+      ok(await dir.post('/budget/decisions',{items:[{lineId:created,decision:'aprovar'}]}));
+      const p=()=>ana.get(`/budget/lines/${created}`).then((r)=>ok(r).json());
+      const current=await p();
+      expect((await ana.post(`/budget/lines/${created}/execution`,{rowVersion:current.line.rowVersion,executionState:'encerrado'})).statusCode).toBe(422);
+      ok(await ana.post(`/budget/lines/${created}/documents`,{kind:'entrega',doc:{name:'entrega.pdf',data:PDF}}),201);
+      ok(await ana.post(`/budget/lines/${created}/execution`,{rowVersion:(await p()).line.rowVersion,executionState:'encerrado'}));
+    } finally { ok(await dir.put('/budget/evidence-policy',empty)); }
+  });
+});

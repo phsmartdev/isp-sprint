@@ -14,7 +14,7 @@
   --ink: 45 51 57;              /* #2D3339 grafite BKT: títulos e texto forte */
   --text: 58 66 74;             /* #3A424A texto corrido */
   --muted: 95 107 118;          /* #5F6B76 texto secundário (AA) */
-  --faint: 125 135 145;         /* legendas pequenas */
+  --faint: 101 113 125;         /* legendas pequenas */
 
   /* marca */
   --navy: 45 51 57;             /* #2D3339 grafite: menu */
@@ -40,6 +40,17 @@
   --yellow: 245 180 0;
   --focus: 56 133 211;          /* #3885D3 */
 
+  /* Pares de contraste: não use branco fixo em botões do tema escuro. */
+  --on-primary: 255 255 255;
+  --on-danger: 255 255 255;
+  --primary-text: 47 89 134;
+  --danger-text: 175 42 42;
+  --success-text: 21 112 53;
+  --warning-text: 137 62 6;
+  --sky-text: 29 98 145;
+  --purple-text: 80 96 108;
+  --yellow-text: 112 78 0;
+  --yellow-soft: 255 246 214;
   --radius-sm: 0;
   --radius-md: 0;
   --radius-lg: 0;
@@ -70,7 +81,7 @@
   --navy-active: 47 89 134;
   --lime: 79 187 255;
   --lime-ink: 125 190 245;
-  --primary: 77 141 205;        /* #4D8DCD azul BKT clareado: contraste AA com texto branco e sobre o fundo */
+  --primary: 77 141 205;        /* #4D8DCD azul BKT clareado: use on-primary sobre o preenchimento e primary-text para texto */
   --primary-hover: 99 158 217;
   --primary-soft: 33 50 70;     /* #213246 */
 
@@ -87,6 +98,16 @@
   --yellow: 245 190 40;
   --focus: 96 165 235;
 
+  --on-primary: 20 23 27;
+  --on-danger: 20 23 27;
+  --primary-text: 155 204 247;
+  --danger-text: 255 155 155;
+  --success-text: 100 222 146;
+  --warning-text: 255 179 104;
+  --sky-text: 148 207 255;
+  --purple-text: 184 197 209;
+  --yellow-text: 250 209 112;
+  --yellow-soft: 58 49 21;
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35), 0 2px 8px rgb(0 0 0 / 0.25);
   --shadow-overlay: 0 16px 40px rgb(0 0 0 / 0.55);
   --chart-in: 77 141 205;      /* #4D8DCD entradas de caixa */
