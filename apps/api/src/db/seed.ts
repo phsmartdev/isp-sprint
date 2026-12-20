@@ -13,7 +13,12 @@ import { createDb, type DB } from './client';
 import * as s from './schema';
 import { hashPassword } from '../auth/password';
 
-export const SEED_PASSWORD = 'Sprint@2026';
+/** A senha de demonstração é fornecida pelo operador ou pela suíte de testes, nunca pelo código distribuído. */
+export function demoSeedPassword(value = process.env.DEMO_SEED_PASSWORD): string {
+  const minimum = process.env.NODE_ENV === 'production' || process.env.VERCEL ? 16 : 10;
+  if (!value || value.length < minimum) throw new Error(`DEMO_SEED_PASSWORD deve ter pelo menos ${minimum} caracteres para carregar dados fictícios.`);
+  return value;
+}
 
 /** PDF mínimo válido com texto fictício (só para demonstração). */
 function fakeProposalPdf(client: string, plan: string, cents: number) {
@@ -66,6 +71,7 @@ export async function seedTenant(
     users: { name: string; email: string; profiles: ProfileKey[]; jobTitle: string; teams: string[]; leads?: string[]; goals?: [number, number, number] }[];
     volume: number;
     seed: number;
+    password: string;
   },
 ) {
   const r = rng(opts.seed);
@@ -103,7 +109,7 @@ export async function seedTenant(
     teamIds[name] = t!.id;
   }
 
-  const passwordHash = await hashPassword(SEED_PASSWORD);
+  const passwordHash = await hashPassword(opts.password);
   const users: { id: string; profiles: ProfileKey[] }[] = [];
   for (const u of opts.users) {
     const [user] = await db
@@ -441,13 +447,15 @@ import { eq } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 const eqId = (col: PgColumn, v: string) => eq(col, v);
 
-export async function seed(url: string) {
+export async function seed(url: string, password = demoSeedPassword()) {
+  password = demoSeedPassword(password);
   const { db, pool } = createDb(url);
   try {
     await seedTenant(db, {
       name: 'Yepnet (demonstração)',
       slug: 'yepnet',
       seed: 42,
+      password,
       volume: 48,
       users: [
         { name: 'Carlos Silva', email: 'carlos@yepnet.test', profiles: ['gerencia'], jobTitle: 'Comercial', teams: [], goals: [10, 12, 50] },
@@ -461,6 +469,7 @@ export async function seed(url: string) {
       name: 'Outro Provedor (fictício — teste de isolamento)',
       slug: 'outro',
       seed: 7,
+      password,
       volume: 4,
       users: [{ name: 'Vendedor Outro', email: 'vendedor@outro.test', profiles: ['operacao'], jobTitle: 'Vendedor', teams: ['Vendas'] }],
     });
@@ -474,7 +483,7 @@ if (isMain) {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL não definido');
   seed(url)
-    .then(() => console.log(`Seed fictícia criada. Senha de todos os usuários de demo: ${SEED_PASSWORD}`))
+    .then(() => console.log('Seed fictícia criada; autenticação usa a senha fornecida no ambiente.'))
     .catch((e) => {
       console.error(e);
       process.exit(1);

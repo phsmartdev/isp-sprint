@@ -102,7 +102,10 @@ configurar() {
   seed=$(pergunta "Escolha 1 ou 2" "2")
   adm=$(pergunta "E-mail do administrador para o primeiro acesso" "")
 
-  local cookie cron; cookie=$(envget COOKIE_SECRET); cron=$(envget CRON_SECRET)
+  local cookie cron enc; cookie=$(envget COOKIE_SECRET); cron=$(envget CRON_SECRET); enc=$(envget APP_ENCRYPTION_KEY)
+  # Instalações antigas mantêm a chave que já cifra os segredos do banco.
+  if [ -z "$enc" ]; then enc=${cookie:-$(gera)}; fi
+  cookie=${cookie:-$(gera)}
   umask 077
   cat > "$ENV_FILE" <<EOF
 # RevOps — gerado por instalar-revops.sh em $(date -Is). Só root lê. Não versionar.
@@ -114,7 +117,8 @@ API_HOST=127.0.0.1
 API_PORT=3333
 TRUST_PROXY=true
 COOKIE_SECURE=true
-COOKIE_SECRET=${cookie:-$(gera)}
+COOKIE_SECRET=${cookie}
+APP_ENCRYPTION_KEY=${enc}
 CRON_SECRET=${cron:-$(gera)}
 DATABASE_URL=${url}
 DB_POOL_MAX=10
@@ -123,6 +127,11 @@ SEED_DEMO=$( [ "$seed" = 1 ] && echo true || echo false )
 MYMIND_OWNERS=${owners}
 EOF
   chmod 600 "$ENV_FILE"
+  if [ "$seed" = 1 ]; then
+    local demo_pass; demo_pass=$(segredo "Senha para os usuários fictícios (mín. 16 caracteres)")
+    [ ${#demo_pass} -ge 16 ] || erro "Senha de demo curta."
+    printf 'DEMO_SEED_PASSWORD=%q\n' "$demo_pass" >> "$ENV_FILE"
+  fi
   if [ -n "$adm" ]; then
     local p1 p2
     p1=$(segredo "Senha para $adm (mín. 10 caracteres)"); p2=$(segredo "Repita a senha")
@@ -141,7 +150,7 @@ construir() {
   azul "Banco: migrations (nunca apaga dados)"
   ( set -a; . "$ENV_FILE"; set +a; cd apps/api && node dist/vercel-setup.js ) || erro "Falha ao preparar o banco (veja a mensagem acima)."
   # a senha inicial do admin só precisa ser aplicada uma vez
-  sed -i '/^ADMIN_RESET_\(EMAIL\|PASSWORD\)=/d' "$ENV_FILE"
+  sed -i -e '/^ADMIN_RESET_\(EMAIL\|PASSWORD\)=/d' -e '/^DEMO_SEED_PASSWORD=/d' "$ENV_FILE"
   pnpm --filter @isp/web build >/dev/null
   pnpm --filter @isp/web exec vite build --config vite.portal.config.ts >/dev/null
   chown -R revops:revops "$APP_DIR"; chown root:revops "$ENV_FILE"; chmod 640 "$ENV_FILE"

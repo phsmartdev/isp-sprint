@@ -4,5 +4,5 @@ export const TEST_DB = process.env.TEST_DATABASE_URL ?? 'postgres://isp:isp@loca
 
 /** Recria o banco de teste do zero (migrations + seed fictícia) antes da suíte. */
 export default async function setup() {
-  await resetDatabase(TEST_DB, { seed: true });
+  await resetDatabase(TEST_DB, { seed: true, demoPassword: 'Sprint@2026' });
 }

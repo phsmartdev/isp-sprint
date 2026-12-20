@@ -14,8 +14,15 @@ import { getActiveInstruction } from './instructions';
 
 // ------------------------------------------------------------------ cifra da senha SMTP
 
+const ephemeralEncryptionKey = randomBytes(32).toString('hex');
+
 function key() {
-  const raw = process.env.APP_ENCRYPTION_KEY ?? process.env.COOKIE_SECRET ?? 'dev-only-cookie-secret-change-me-0123456789';
+  const configured = process.env.APP_ENCRYPTION_KEY ?? process.env.COOKIE_SECRET;
+  const production = process.env.NODE_ENV === 'production' || !!process.env.VERCEL;
+  if ((configured !== undefined && configured.length < 32) || (production && !configured)) {
+    throw new Error('APP_ENCRYPTION_KEY ou COOKIE_SECRET forte é obrigatória para proteger credenciais.');
+  }
+  const raw = configured ?? ephemeralEncryptionKey;
   return createHash('sha256').update(`isp-sprint:smtp:${raw}`).digest();
 }
 

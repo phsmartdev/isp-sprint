@@ -1,5 +1,10 @@
 import { defineConfig } from 'vitest/config';
 import { BaseSequencer } from 'vitest/node';
+import { randomBytes } from 'node:crypto';
+
+// Uma chave descartável por execução, compartilhada pelos workers do banco de teste.
+process.env.APP_ENCRYPTION_KEY ??= randomBytes(32).toString('hex');
+process.env.COOKIE_SECRET ??= randomBytes(32).toString('hex');
 
 /**
  * Os arquivos zz-* (ex.: limpar a base) apagam dados da empresa de teste e precisam rodar por último. A ordem padrão do

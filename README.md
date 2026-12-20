@@ -13,13 +13,16 @@ CRM B2B com a ergonomia de um CRM profissional (sidebar, dashboard, leads, pipel
 
 ```bash
 cp .env.example .env
+# Edite .env: POSTGRES_PASSWORD, DATABASE_URL, TEST_DATABASE_URL e DEMO_SEED_PASSWORD;
+# use uma senha aleatória para o banco e outra para a demonstração. Defina também COOKIE_SECRET e APP_ENCRYPTION_KEY.
 docker compose up -d db          # cria isp_sprint e isp_sprint_test
 pnpm install
+# Para testes locais, exporte TEST_DATABASE_URL da configuração local antes de rodar pnpm test/e2e.
 pnpm db:reset                    # migrations + seed 100% fictícia
 pnpm dev                         # API em :3333, web em :5173
 ```
 
-Abra http://localhost:5173. Todos os usuários de demonstração usam a senha `Sprint@2026`:
+Abra http://localhost:5173. Os usuários fictícios usam a senha escolhida em `DEMO_SEED_PASSWORD` ao criar a base:
 
 Empresa fictícia **Yepnet (demonstração)**:
 
@@ -44,9 +47,9 @@ O repositório já vem pronto (`vercel.json` + função `api/server.mjs`): o sit
 3. Em **Environment Variables** cadastre:
    - `DATABASE_URL` — a URL do Postgres (com a senha).
    - `COOKIE_SECRET` — 64 caracteres aleatórios.
-   - `SEED_DEMO` = `true` — só se quiser a empresa fictícia Yepnet de demonstração (criada uma vez, em banco vazio).
+   - `SEED_DEMO` = `true` e `DEMO_SEED_PASSWORD` (mín. 16 caracteres, retire após inicializar) — só se quiser a empresa fictícia Yepnet de demonstração (criada uma vez, em banco vazio).
    - `CRON_SECRET` (opcional) — senha longa qualquer. Liga o agendamento diário (07:00, Bahia) do `vercel.json`: resumo de atividades por e-mail e automações “parada há X dias”. A Vercel envia `Authorization: Bearer CRON_SECRET` sozinha.
-   - `APP_ENCRYPTION_KEY` (opcional) — chave para cifrar a senha do SMTP. Sem ela usa o `COOKIE_SECRET`; se trocar a chave depois, salve a senha do SMTP de novo.
+   - `APP_ENCRYPTION_KEY` — chave aleatória independente (mín. 32 caracteres) para proteger credenciais de integrações no banco. Instalações existentes sem essa variável continuam usando seu `COOKIE_SECRET` atual para não perder acesso às credenciais. Não troque chaves sem preparar a rotação, recifragem ou recadastro.
 4. **Deploy.** O build aplica as migrations no banco (só em produção) e, com `SEED_DEMO=true`, cria os dados de demonstração.
 5. Em **Configurações → E-mail e alertas**, cadastre o SMTP e clique em **Testar**.
 

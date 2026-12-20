@@ -6,6 +6,14 @@ export type BuildIdentity = { commit: string | null; builtAt: string | null; mod
 
 export const RELEASE_HISTORY: readonly ReleaseNote[] = [
   {
+    version: '0.2.1', title: 'RevOps BKT — proteção de credenciais', recordedOn: '2026-12-20',
+    changes: [
+      { category: 'seguranca', module: 'Sistema', title: 'Sem senhas de demonstração no aplicativo', detail: 'A senha inicial é informada pelo operador; apenas hashes ficam no banco. Não é exibida no login nem nos logs.' },
+      { category: 'seguranca', module: 'Integrações', title: 'Chaves fora do código', detail: 'Segredos das integrações continuam cifrados no banco; as chaves ficam fora dele. A chave vigente das instalações existentes é preservada.' },
+      { category: 'seguranca', module: 'Desenvolvimento', title: 'Verificação de credenciais', detail: 'CI verifica novos commits e arquivos de credenciais rastreados, com saída redigida.' },
+    ],
+  },
+  {
     version: '0.2.0', title: 'RevOps BKT — operação, governança e segurança', recordedOn: '2026-12-20',
     changes: [
       { category: 'novidade', module: 'Comunicação', title: 'SMTP por área', detail: 'Configuração independente para Comercial, Marketing, Sucesso e Sistema. Os novos canais precisam ser configurados antes de enviar.' },

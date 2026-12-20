@@ -6,7 +6,7 @@
  */
 import pg from 'pg';
 import { runMigrations } from './db/migrate';
-import { seed, SEED_PASSWORD } from './db/seed';
+import { seed } from './db/seed';
 import { poolConfig } from './db/client';
 import { recoverAccess, RECOVER_MESSAGES } from './db/recover';
 import { createDb } from './db/client';
@@ -139,7 +139,7 @@ async function seedDemo(url: string) {
   }
   console.log('[setup] criando dados fictícios de demonstração…');
   await seed(url);
-  console.log(`[setup] pronto. Usuários de demonstração com senha ${SEED_PASSWORD}.`);
+  console.log('[setup] pronto. Usuários fictícios criados com a senha fornecida no ambiente.');
 }
 
 main().catch((e) => {
