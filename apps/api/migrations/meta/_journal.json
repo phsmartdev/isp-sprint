@@ -1618,6 +1618,13 @@
       "when": 1797770002001,
       "tag": "0230_smtp_por_area",
       "breakpoints": true
+    },
+    {
+      "idx": 231,
+      "version": "7",
+      "when": 1797770002002,
+      "tag": "0231_marketing_studio",
+      "breakpoints": true
     }
   ]
 }
