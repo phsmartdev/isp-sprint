@@ -61,7 +61,7 @@ export const marketingStudioRoutes=[
    if(!['rascunho','ajustes'].includes(row.state)||row.kind!==body.content.kind)throw conflict('Reabra ou devolva para ajustes antes de editar.');
    if(row.revision!==body.revision)throw conflict('Revisão desatualizada.');
    await validateTask(tx,auth,body.content.taskId);
-   const [updated]=await tx.update(e).set({...entryValues(body.content),revision:row.revision+1,state:'rascunho',reviewedBy:null,reviewNote:null,updatedAt:new Date()}).where(and(eq(e.tenantId,auth.tenantId),eq(e.id,row.id),eq(e.revision,row.revision),eq(e.state,row.state))).returning();
+   const [updated]=await tx.update(e).set({...entryValues(body.content),revision:row.revision+1,state:'rascunho',reviewedBy:null,reviewNote:null,publishedOn:null,updatedAt:new Date()}).where(and(eq(e.tenantId,auth.tenantId),eq(e.id,row.id),eq(e.revision,row.revision),eq(e.state,row.state))).returning();
    if(!updated)throw conflict('O registro mudou. Atualize a página.');
    await version(tx,auth,updated);await audit(tx,req,{action:'marketing.studio.editar',entityType:'marketing_studio',entityId:row.id,metadata:{revision:updated.revision}});return {id:row.id,revision:updated.revision};
   });
