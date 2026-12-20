@@ -17,3 +17,13 @@ O editor Bio permite links ordenados e prévia responsiva; não tem embeds de re
 
 ## Gestão de tráfego pago
 Campanha com plataforma (Meta Ads, Google Ads, LinkedIn Ads, TikTok Ads ou outro), objetivo (reconhecimento, tráfego, engajamento, ABM), janela, orçamento de mídia em centavos e UTM, opcionalmente vinculada ao quadro e orçamento da tarefa. Após três aprovações e liberação, registra consumo diário real, impressões, cliques, resultados e fonte. Indicadores CTR, CPC e CPM derivam dos lançamentos; não são inventados. Não compra mídia nem debita o orçamento financeiro; o consumo financeiro oficial permanece no módulo Orçamento. Ações financeiras exigem permissão ver_financeiro.
+
+
+## Bloqueios de produção — hardening
+- Aprovação: selecionar três usuários distintos, perfis Operação, Supervisor e Gerência, vinculados ao escopo real da equipe; notificações internas deduplicadas por etapa/revisão. Sem aprovação atribuída, não liberar. Revisões antigas precisam ser editadas e reenviadas.
+- Tráfego: uma linha aprovada do mês por campanha; despesas registradas e comprovadas no Orçamento antes de associar, sem débito paralelo. Correções justificadas. Campanhas de múltiplos meses devem ser separadas. Despesa cancelada deixa de integrar o total financeiro; revisar a campanha.
+- Instalar ClamAV e manter assinaturas atualizadas no serviço API e no host externo. Sem scanner, uploads/downloads são rejeitados. Limite 2 MiB/arquivo. O conteúdo do histórico usa hash em vez de copiar o anexo.
+- Definir MARKETING_PUBLICATION_TENANT_ID e MARKETING_PUBLICATION_KEY_FILE (arquivo privado Ed25519 protegido, exclusivo do serviço API), sem segredo no repositório. Copiar exclusivamente a chave pública para /etc/bkt-marketing/public.pem no host isolado. Assinatura, hashes, destino, prazo e replay são verificados antes da troca atômica. Pacotes anteriores não funcionam.
+- Instalar expire-marketing.py no host e executar a cada minuto via cron/systemd; a publicação tem validade máxima de 24 h. Sem renovação, o portal deixa de servir o conteúdo. O operador deve substituir imediatamente o pacote no host ao revogar um material; ainda não existe transporte automático nem garantia de revogação instantânea. Não ativar produção antes de configurar esse transporte e monitoramento.
+- Usar nginx-marketing-staff.example.conf para colaboradores, nunca o bloco público. Credenciais independentes da sessão RevOps; preferir SSO/MFA externo. Origin separado, TLS, ausência de proxy interno; validar 401 sem login. Não publicar no host RevOps.
+- Antes do merge: validar fluxo três identidades em duas equipes, despesa cancelada/duplicada, concorrência, upload malicioso, pacote adulterado, pacote expirado, autenticação e revogação em staging, CI e migração.
