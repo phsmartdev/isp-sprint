@@ -4,6 +4,7 @@ import { approvedLink,buildRelease,entryInput,metricInput,nextState,validFile } 
 describe('Marketing Studio',()=>{
  it('does not permit redirect to arbitrary hosts or active URLs',()=>{
   expect(approvedLink('https://www.instagram.com/somosbkt/')).toBe(true);
+  expect(approvedLink('https://www.youtube.com/redirect?q=https://evil.test')).toBe(false);
   for(const url of ['http://grupobkt.com.br','https://grupobkt.com.br.evil.test','javascript:alert(1)','https://user@grupobkt.com.br','https://revops.bktele.com.br/'])expect(approvedLink(url)).toBe(false);
  });
  it('requires confirmed leadership approval and publication in order',()=>{
@@ -27,6 +28,13 @@ describe('Marketing Studio',()=>{
   expect(validFile({name:'test.pdf',mime:'application/pdf',data:Buffer.from('<html>').toString('base64')})).toBe(false);
   expect(validFile({name:'../file.pdf',mime:'application/pdf',data:Buffer.from('%PDF-1.7').toString('base64')})).toBe(false);
   expect(entryInput.safeParse({kind:'bio',audience:'colaborador',title:'Link',link:'https://grupobkt.com.br'}).success).toBe(false);
+ });
+ it('creates static Bio redirects only for approved live links',()=>{
+  const item={kind:'bio',audience:'externo',state:'liberado',title:'Instagram',description:'',channel:'instagram',link:'https://www.instagram.com/somosbkt/',position:0,revision:1,fileName:null,fileMime:null,fileData:null};
+  const zip=new PizZip(buildRelease([item],'externo','bio'));
+  const name=Object.keys(zip.files).find(x=>/^go\/[a-f0-9]{16}\.html$/.test(x));
+  expect(name).toBeDefined();expect(zip.file(name!)!.asText()).toContain(item.link);
+  expect(zip.file('index.html')!.asText()).toContain(name);
  });
  it('exports only released records from the exact audience and escapes content',()=>{
   const base={kind:'material',audience:'externo',state:'liberado',title:'<script>unsafe</script>',description:'Aprovado',channel:'institucional',link:'https://grupobkt.com.br',position:0,revision:1,fileName:null,fileMime:null,fileData:null};
