@@ -1,3 +1,4 @@
+import { APP_VERSION, UNKNOWN_BUILD, type BuildIdentity } from '@isp/shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { latestActivityScripts } from './activityScripts';
 import { defineRoute } from '../http/route';
@@ -6,7 +7,15 @@ import { ensureSalesBranches } from '../services/opportunities';
 import { ensureTenantSetup, pipelineAllowed, pipelinesOf } from '../services/instructions';
 import { level } from '../services/scope';
 
+declare const __REVOPS_BUILD__: BuildIdentity | undefined;
 export const metaRoutes = [
+  defineRoute({
+    method: 'GET', url: '/meta/version', summary: 'Versão e identificação do build da API em execução', tag: 'Sistema', anyAuthenticated: true,
+    handler: async ({ reply }) => {
+      reply.header('Cache-Control', 'no-store');
+      return { version: APP_VERSION, build: typeof __REVOPS_BUILD__ === 'undefined' ? UNKNOWN_BUILD : __REVOPS_BUILD__ };
+    },
+  }),
   defineRoute({
     method: 'GET',
     url: '/meta/lookups',
