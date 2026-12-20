@@ -59,7 +59,7 @@ export const budgetRevisionRoutes = [
       const deciders = rows.filter((x) => x.r.decidedBy).map((x) => x.r.decidedBy!);
       const names = deciders.length ? await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, deciders)) : [];
       return {
-        items: rows.filter(({ r }) => r.items.some((i) => ccs.has(i.costCenterId))).map(({ r, by }) => ({ ...r, requestedByName: by, decidedByName: names.find((n) => n.id === r.decidedBy)?.name ?? null, needsDirector: needsDirector(r.kind, r.items), canDecide: r.status === 'pendente' && r.requestedBy !== auth.userId && (needsDirector(r.kind, r.items) ? decidesStages(auth).includes('diretoria') : decidesStages(auth).length > 0) })),
+        items: rows.filter(({ r }) => r.items.length > 0 && r.items.every((i) => ccs.has(i.costCenterId))).map(({ r, by }) => ({ ...r, requestedByName: by, decidedByName: names.find((n) => n.id === r.decidedBy)?.name ?? null, needsDirector: needsDirector(r.kind, r.items), canDecide: r.status === 'pendente' && r.requestedBy !== auth.userId && (needsDirector(r.kind, r.items) ? decidesStages(auth).includes('diretoria') : decidesStages(auth).length > 0) })),
       };
     },
   }),
@@ -92,7 +92,7 @@ export const budgetRevisionRoutes = [
         const [rev] = await tx.insert(s.budgetRevisions).values({ tenantId: auth.tenantId, year, version: Number(v), kind: body.kind, justification: body.justification, items, requestedBy: auth.userId }).returning();
         for (const i of items) await logLine(tx, auth, { id: i.lineId, costCenterId: i.costCenterId, code: i.code }, `${body.kind}_pedido`, `${body.kind === 'remanejamento' ? 'remanejamento' : 'revisão'} v${v} pedida: ${brl(i.beforeCents)} → ${brl(i.afterCents)}. ${body.justification}`, { revisionId: rev!.id, before: i.beforeCents, after: i.afterCents });
         const dir = needsDirector(body.kind, items);
-        await notifyBudget(tx, auth.tenantId, await deciders(tx, auth.tenantId, dir ? 'diretoria' : 'gerencia'), { event: 'revisao_pedida', title: `${body.kind === 'remanejamento' ? 'Remanejamento' : 'Revisão'} do orçamento v${v} aguardando decisão`, body: body.justification, link: '/orcamento?t=revisoes', key: `rev:${rev!.id}`, actorId: auth.userId });
+        await notifyBudget(tx, auth.tenantId, await deciders(tx, auth.tenantId, dir ? 'diretoria' : 'gerencia', [...new Set(items.map((i) => i.costCenterId))]), { event: 'revisao_pedida', title: `${body.kind === 'remanejamento' ? 'Remanejamento' : 'Revisão'} do orçamento v${v} aguardando decisão`, body: body.justification, link: '/orcamento?t=revisoes', key: `rev:${rev!.id}`, actorId: auth.userId });
         return rev!;
       });
       reply.code(201);
@@ -105,6 +105,8 @@ export const budgetRevisionRoutes = [
     handler: async ({ app, auth, params, body }) => app.db.transaction(async (tx) => {
       const [r] = await tx.select().from(s.budgetRevisions).where(and(eq(s.budgetRevisions.id, params.id), eq(s.budgetRevisions.tenantId, auth.tenantId))).for('update').limit(1);
       if (!r) throw notFound();
+      const visible = new Set((await visibleCostCenters(tx, auth)).map((c) => c.id));
+      if (!r.items.every((i) => visible.has(i.costCenterId))) throw notFound();
       if (r.status !== 'pendente') throw unprocessable('Já decidido.');
       if (r.requestedBy === auth.userId) throw forbidden('Quem pediu não decide.');
       const dir = needsDirector(r.kind, r.items);
