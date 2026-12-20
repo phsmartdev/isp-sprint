@@ -4,6 +4,7 @@
  */
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { customerLink } from '../http/externalPortal';
 import { defineRoute, IdParams } from '../http/route';
 import { AppError, forbidden, notFound } from '../http/errors';
 import type { DbOrTx } from '../db/client';
@@ -114,7 +115,7 @@ export const institutionalRoutes = [
       });
       await audit(app.db, req, { action: 'institutional_share.create', entityType: 'institutional_share_link', entityId: row.id });
       reply.code(201);
-      return { token: t.token, link: linkView(row) };
+      return { token: t.token, url: customerLink(app.config, `/a/${t.token}`), link: linkView(row) };
     },
   }),
   defineRoute({

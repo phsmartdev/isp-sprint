@@ -174,7 +174,7 @@ async function execute(ctx: Ctx, automationName: string, opportunityId: string, 
       const token = randomBytes(24).toString('base64url');
       const expiresAt = new Date(Date.now() + action.validadeDias * 86_400_000);
       await db.insert(s.surveyInvites).values({ tenantId, surveyId: sv.id, version: sv.version, contactId: o.opp.contactId, stakeholderId: p.stakeholderId ?? null, respondentName: p.name, respondentEmail: p.email ?? null, tokenHash: createHash('sha256').update(token).digest('hex'), expiresAt, createdBy: ctx.actorId ?? o.opp.ownerId });
-      const url = `${ctx.config.publicUrl}/p/${token}`;
+      const url = `${ctx.config.externalPublicUrl ?? ctx.config.publicUrl}/p/${token}`;
       const msg = `Olá, ${p.name.split(' ')[0]}!\n\n${def.intro || 'Gostaríamos de ouvir sua opinião.'}\n\nResponda aqui: ${url}\n\nO link é pessoal e vale até ${expiresAt.toLocaleDateString('pt-BR')}.`;
       if (action.canal === 'email') await sendEmail(db, { tenantId, kind: 'pesquisa', to: p.email!, subject: def.title || 'Pesquisa de satisfação', text: msg, opportunityId, createdBy: ctx.actorId });
       else await sendZapiText(zapi!, waPhone(p.phone)!, msg);

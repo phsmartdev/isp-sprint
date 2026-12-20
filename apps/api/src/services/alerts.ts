@@ -9,7 +9,7 @@ import * as s from '../db/schema';
 import type { AuthContext } from '../http/context';
 import { brl, notificationsOf, renderEmail, sendAlert, smtpConfig, tenantName, userBasics } from './email';
 
-export const publicLink = (config: Config, path = '/') => `${config.publicUrl.replace(/\/$/, '')}${path}`;
+export const publicLink = (config: Config, path = '/') => `${((/^\/(?:[kjpra]\/|api\/v1\/public\/(?:open|mail-open|files)\/)/.test(path) && config.externalPublicUrl) || config.publicUrl).replace(/\/$/, '')}${path}`;
 
 /** Venda fechada: avisa gerência e quem lidera o time do vendedor (menos quem fechou). */
 export async function notifyDealWon(db: DbOrTx, config: Config, auth: AuthContext, opp: { id: string; ownerId: string; ownerName: string; contactName: string; planName: string | null; valueCents: number | null }) {

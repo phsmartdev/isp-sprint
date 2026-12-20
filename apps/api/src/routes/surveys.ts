@@ -10,6 +10,7 @@ import {
   QUESTION_TYPES, SURVEY_DESTINATION_LABELS, answerErrors, atLeast, inviteStatus, npsOf, updatesFrom, validateSurvey,
   type AnswerValue, type SurveyDefinition,
 } from '@isp/domain';
+import { customerLink } from '../http/externalPortal';
 import { defineRoute, IdParams } from '../http/route';
 import { AppError, conflict, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -192,10 +193,10 @@ export const surveyRoutes = [
       const token = randomBytes(24).toString('base64url');
       const expiresAt = new Date(Date.now() + body.days * 86_400_000);
       const [i] = await app.db.insert(s.surveyInvites).values({ tenantId: auth.tenantId, surveyId: sv.id, version: sv.currentVersion, contactId: body.contactId, stakeholderId: body.stakeholderId, respondentName: name, respondentEmail: email, tokenHash: hash(token), expiresAt, createdBy: auth.userId }).returning({ id: s.surveyInvites.id });
-      const url = `/p/${token}`;
+      const url = customerLink(app.config, `/p/${token}`);
       let emailed: { ok: boolean; error?: string } | null = null;
       if (body.sendEmail && email) {
-        const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'pesquisa', to: email, subject: sv.definition.title, text: `Olá${name ? `, ${name.split(' ')[0]}` : ''}!\n\n${sv.definition.intro || 'Gostaríamos de ouvir sua opinião.'}\n\nResponda aqui: ${app.config.publicUrl}${url}\n\nO link é pessoal e vale até ${expiresAt.toLocaleDateString('pt-BR')}.`, createdBy: auth.userId });
+        const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'pesquisa', to: email, subject: sv.definition.title, text: `Olá${name ? `, ${name.split(' ')[0]}` : ''}!\n\n${sv.definition.intro || 'Gostaríamos de ouvir sua opinião.'}\n\nResponda aqui: ${app.config.externalPublicUrl ? url : app.config.publicUrl + url}\n\nO link é pessoal e vale até ${expiresAt.toLocaleDateString('pt-BR')}.`, createdBy: auth.userId });
         emailed = r.ok ? { ok: true } : { ok: false, error: r.error };
         if (r.ok) await app.db.update(s.surveyInvites).set({ emailedAt: new Date() }).where(eq(s.surveyInvites.id, i!.id));
       }

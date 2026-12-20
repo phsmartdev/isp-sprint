@@ -10,14 +10,17 @@ export class ApiError extends Error {
 }
 
 const BASE = '/api/v1';
+let externalOnly = false;
+export function enableExternalApi() { externalOnly = true; }
 
 /** Única porta de saída HTTP do frontend. Cookie de sessão vai junto; nada de token em storage. */
 export async function api<T>(path: string, init: { method?: string; body?: unknown; binary?: Blob; signal?: AbortSignal; keepalive?: boolean } = {}): Promise<T> {
+  if (externalOnly && !/^\/public\/(?:survey|kickoff|journey|notices|apresentacao)\/[A-Za-z0-9_-]{20,100}(?:\/(?:unlock|confirm))?$/.test(path)) throw new ApiError(404, { type: 'about:blank', title: 'Link indisponível', status: 404 });
   let res: Response;
   try {
     res = await fetch(BASE + path, {
       method: init.method ?? 'GET',
-      credentials: 'same-origin',
+      credentials: externalOnly ? 'omit' : 'same-origin',
       // binary: partes de anexos grandes (octet-stream); o resto é JSON
       headers: init.binary ? { 'content-type': 'application/octet-stream' } : init.body !== undefined ? { 'content-type': 'application/json' } : undefined,
       body: init.binary ?? (init.body !== undefined ? JSON.stringify(init.body) : undefined),

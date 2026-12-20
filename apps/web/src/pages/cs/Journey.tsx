@@ -124,7 +124,7 @@ function Editor({ d, onChanged }: { d: Data; onChanged: () => void }) {
   });
   const share = useMutation({
     mutationFn: (revoke: boolean) => api<{ url: string | null; expiresAt?: string }>(`/cs/journeys/${d.journey.id}/share`, { method: 'POST', body: { revoke } }),
-    onSuccess: (r) => { setShareUrl(r.url ? `${window.location.origin}${r.url}` : null); onChanged(); toast({ tone: 'success', message: r.url ? 'Link gerado (vale 30 dias)' : 'Link revogado' }); },
+    onSuccess: (r) => { setShareUrl(r.url ? new URL(r.url, window.location.origin).href : null); onChanged(); toast({ tone: 'success', message: r.url ? 'Link gerado (vale 30 dias)' : 'Link revogado' }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   if (!d.presentation) return <Notice>Apresentação ainda não gerada.</Notice>;

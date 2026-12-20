@@ -6,6 +6,7 @@ import { ensureCustomerSuccessPipeline } from '../services/customerSuccess';
 import {
   CS_ACTIVITY_KINDS, CS_LEVELS, IPC_CRITERIA, coverage, distributeAccounts, levelRank, validateCsConfig, type CsConfig, type CsLevel,
 } from '@isp/domain';
+import { customerLink } from '../http/externalPortal';
 import { defineRoute, IdParams } from '../http/route';
 import { AppError, forbidden, notFound, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
@@ -862,7 +863,7 @@ export const csRoutes = [
       const t = newShareToken();
       const exp = new Date(Date.now() + 30 * 86_400_000);
       await app.db.update(s.csJourneys).set({ shareTokenHash: t.hash, shareExpiresAt: exp }).where(eq(s.csJourneys.id, j.id));
-      return { url: `/k/${t.token}`, expiresAt: exp.toISOString() };
+      return { url: customerLink(app.config, `/k/${t.token}`), expiresAt: exp.toISOString() };
     },
   }),
   defineRoute({

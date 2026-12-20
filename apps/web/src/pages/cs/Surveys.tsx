@@ -266,7 +266,7 @@ export function InviteDialog({ surveyId, needsPerson, onClose, preset }: { surve
   const person = people.data?.items.find((p) => p.id === f.stakeholderId);
   const m = useMutation({
     mutationFn: () => api<{ url: string; emailed: { ok: boolean; error?: string } | null }>(`/surveys/${sid}/invites`, { method: 'POST', body: { contactId: acc!.id, stakeholderId: f.stakeholderId || null, respondentName: f.stakeholderId ? null : f.respondentName || null, respondentEmail: f.respondentEmail || null, days: f.days, sendEmail: f.sendEmail } }),
-    onSuccess: (r) => { setMade({ ...r, url: `${window.location.origin}${r.url}` }); void qc.invalidateQueries({ queryKey: ['survey'] }); void qc.invalidateQueries({ queryKey: ['surveys'] }); },
+    onSuccess: (r) => { setMade({ ...r, url: new URL(r.url, window.location.origin).href }); void qc.invalidateQueries({ queryKey: ['survey'] }); void qc.invalidateQueries({ queryKey: ['surveys'] }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   return (

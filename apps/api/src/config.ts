@@ -24,6 +24,8 @@ export type Config = {
   trustProxy: boolean;
   /** Endereço público do sistema, usado nos links dos e-mails. */
   publicUrl: string;
+  externalPublicUrl?: string;
+  externalGatewaySecret?: string;
   cronSecret: string | null;
   databaseUrl: string;
   port: number;
@@ -67,7 +69,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const isProd = e.NODE_ENV === 'production';
   if (isProd && !e.COOKIE_SECRET) throw new Error('COOKIE_SECRET (>= 32 caracteres) é obrigatório em produção');
   if (isProd && !e.COOKIE_SECURE) throw new Error('COOKIE_SECURE=true é obrigatório em produção (HTTPS)');
+  const externalPublicUrl = env.EXTERNAL_PUBLIC_URL?.trim();
+  const externalGatewaySecret = env.EXTERNAL_GATEWAY_SECRET;
+  if (externalPublicUrl || externalGatewaySecret) {
+    if (!externalPublicUrl || !externalGatewaySecret || !/^[a-f0-9]{64}$/.test(externalGatewaySecret)) throw new Error('Portal externo exige EXTERNAL_PUBLIC_URL e segredo hexadecimal de 64 caracteres.');
+    const url = new URL(externalPublicUrl);
+    if (url.protocol !== 'https:' || url.origin !== externalPublicUrl || e.WEB_ORIGIN.split(',').some((v) => new URL(v.trim()).host === url.host) || (env.PUBLIC_URL && new URL(env.PUBLIC_URL).host === url.host)) throw new Error('Portal externo deve ter origem HTTPS própria, distinta do RevOps.');
+  }
   return {
+    externalPublicUrl, externalGatewaySecret,
     publicUrl: env.PUBLIC_URL ?? (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : e.WEB_ORIGIN.split(',')[0]!.trim()),
     cronSecret: env.CRON_SECRET ?? null,
     trustProxy: !!env.VERCEL || isProd || env.TRUST_PROXY === 'true',

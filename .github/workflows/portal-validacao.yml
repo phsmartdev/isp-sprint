@@ -1,0 +1,21 @@
+name: Portal externo - isolamento
+on:
+  push:
+    branches: [feat/portal-externo-isolado]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: node --test deploy/vm/portal-gateway.test.mjs
+      - run: bash -n deploy/vm/ativar-portal.sh && bash -n deploy/vm/instalar-revops.sh
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm --filter @isp/web exec vite build --config vite.portal.config.ts
+      - run: pnpm --filter @isp/api build
+      - run: pnpm --filter @isp/api exec vitest run src/http/externalPortal.test.ts --config vitest.portal.config.ts
