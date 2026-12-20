@@ -14,8 +14,8 @@ export const entryInput=z.object({
  title:z.string().trim().min(2).max(160),description:z.string().trim().max(3000).default(''),
  channel:z.enum(channels).default('institucional'),link:link.nullable().default(null),
  scheduledOn:z.string().date().nullable().default(null),taskId:z.string().uuid().nullable().default(null),
- position:z.number().int().min(0).max(9999).default(0),
- traffic:z.object({platform:z.enum(['meta_ads','google_ads','linkedin_ads','tiktok_ads','outro']),objective:z.enum(['reconhecimento','trafego_site','engajamento','abm','outro']),plannedCents:z.number().int().min(0).max(1000000000),startOn:z.string().date(),endOn:z.string().date(),utmCampaign:z.string().trim().max(120).default('')}).nullable().default(null),
+ position:z.number().int().min(0).max(9999).default(0),ownerId:z.string().uuid().nullable().default(null),supervisorId:z.string().uuid().nullable().default(null),managerId:z.string().uuid().nullable().default(null),
+ traffic:z.object({platform:z.enum(['meta_ads','google_ads','linkedin_ads','tiktok_ads','outro']),objective:z.enum(['reconhecimento','trafego_site','engajamento','abm','outro']),plannedCents:z.number().int().min(0).max(1000000000),startOn:z.string().date(),endOn:z.string().date(),utmCampaign:z.string().trim().max(120).default(''),budgetLineId:z.string().uuid().nullable().default(null)}).nullable().default(null),
  file:z.object({name:z.string().max(100),mime:z.enum(['image/png','image/jpeg','image/webp','application/pdf']),data:z.string().max(2_800_000)}).nullable().default(null)
 }).superRefine((v,ctx)=>{
  if(v.kind==='bio'&&(v.audience!=='externo'||!v.link||v.file))ctx.addIssue({code:'custom',message:'Link na Bio exige destino externo autorizado e não recebe anexos.',path:['link']});
@@ -88,4 +88,4 @@ export function approvalStageFor(stage:string,profiles:readonly string[],already
  if(stage==='gestor'&&(profiles.includes('gerencia')||profiles.includes('gestor')))return 'concluida';
  return null;
 }
-export const trafficInput=z.object({day:z.string().date(),spendCents:z.number().int().min(0).max(1000000000),impressions:z.number().int().min(0).max(2147483647),clicks:z.number().int().min(0).max(2147483647),results:z.number().int().min(0).max(2147483647).nullable(),source:z.string().trim().min(2).max(200)});
+export const trafficInput=z.object({day:z.string().date(),spendCents:z.number().int().min(0).max(1000000000),impressions:z.number().int().min(0).max(2147483647),clicks:z.number().int().min(0).max(2147483647),results:z.number().int().min(0).max(2147483647).nullable(),source:z.string().trim().min(2).max(200),expenseId:z.string().uuid().nullable().default(null),correctionNote:z.string().trim().max(500).default('')});
