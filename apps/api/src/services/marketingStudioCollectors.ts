@@ -10,17 +10,17 @@ import { unprocessable } from '../http/errors';
 type Metric=z.infer<typeof metricInput>;
 const daysAgo=(n:number)=>new Date(Date.now()-n*86400000).toISOString().slice(0,10);
 const safeInt=z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(0).max(2147483647));
-export async function collectStudioMetrics(db:DbOrTx,tenantId:string,opts:{channel:'youtube'|'search_console';channelId?:string;scope:'proprio'|'concorrente'}):Promise<Metric[]> {
+export async function collectStudioMetrics(db:DbOrTx,tenantId:string,opts:{channel:'youtube'|'search_console';channelId?:string;handle?:string;scope:'proprio'|'concorrente'}):Promise<Metric[]> {
  const kind=opts.channel==='youtube'?'youtube':'ga4';
  const [row]=await db.select().from(s.integrations).where(and(eq(s.integrations.tenantId,tenantId),eq(s.integrations.kind,kind),eq(s.integrations.enabled,true))).limit(1);
  if(!row)throw unprocessable('Habilite a integração '+kind+' em Configurações.');
  if(opts.channel==='youtube'){
    const key=decryptSecret(row.secrets.apiKey??'');const id=opts.channelId;
-   if(!key||!id||!/^UC[A-Za-z0-9_-]{22}$/.test(id))throw unprocessable('Informe o ID de canal YouTube e configure a chave da API.');
-   const url=new URL('https://www.googleapis.com/youtube/v3/channels');url.search=new URLSearchParams({part:'statistics',id,key}).toString();
+   if(!key||!(id&&/^UC[A-Za-z0-9_-]{22}$/.test(id)||!id&&opts.handle&&/^@[\w.-]{3,100}$/.test(opts.handle)))throw unprocessable('Informe o ID de canal YouTube e configure a chave da API.');
+   const url=new URL('https://www.googleapis.com/youtube/v3/channels');url.search=new URLSearchParams({part:'statistics',...(id?{id}:{forHandle:opts.handle!}),key}).toString();
    let data;try{const res=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(8000)});if(!res.ok)throw Error();data=z.object({items:z.array(z.object({id:z.string(),statistics:z.object({subscriberCount:safeInt.optional(),hiddenSubscriberCount:z.boolean().optional(),viewCount:safeInt.optional(),videoCount:safeInt.optional()})})).max(1)}).parse(await res.json());}catch{throw unprocessable('YouTube não respondeu. Confira a chave, a quota e o ID do canal.');}
-   const item=data.items[0];if(!item||item.id!==id)return [];
-   const stats=item.statistics,date=daysAgo(0),base={channel:'youtube' as const,profile:id,scope:opts.scope,startOn:date,endOn:date,source:'https://www.youtube.com/channel/'+id};
+   const item=data.items[0];if(!item||(id&&item.id!==id)||!/^UC[A-Za-z0-9_-]{22}$/.test(item.id))return [];
+   const stats=item.statistics,date=daysAgo(0),base={channel:'youtube' as const,profile:item.id,scope:opts.scope,startOn:date,endOn:date,source:'https://www.youtube.com/channel/'+item.id};
    const pairs=[['inscritos',stats.hiddenSubscriberCount?undefined:stats.subscriberCount],['visualizacoes',stats.viewCount],['publicacoes',stats.videoCount]] as const;
    return pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({...base,metric,basis:metric==='inscritos'?'estoque':'acumulado',value})]);
  }

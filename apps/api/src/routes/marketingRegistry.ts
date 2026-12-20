@@ -8,6 +8,8 @@ import { tenants } from '../db/schema';
 import { digitalEntities as e, digitalProfiles as p } from '../db/marketingRegistry';
 import { socialConnections as c } from '../db/marketingSocial';
 import { entityCreate, entityUpdate, profileInput } from '../services/marketingRegistry';
+import { collectCompetitor } from '../services/marketingCompetitors';
+import { usersWithModule } from '../services/moduleAccess';
 import { audit } from '../services/audit';
 
 const conflict=(message:string)=>new AppError(409,'Conflito',message);
@@ -81,6 +83,9 @@ export const marketingRegistryRoutes=[
    await audit(tx,req,{action:'marketing.registry.criar_marca',entityType:'marketing_digital_entity',entityId:row.id,metadata:{scope:row.scope,default:true}});
    return row;
   });
+ }}),
+ defineRoute({method:'POST',url:'/marketing/studio/registry/profiles/:id/collect',summary:'Coletar perfil público concorrente',...access,min:'equipe',params:IdParams,rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,params})=>{
+  human(auth);return collectCompetitor(app.db,auth.tenantId,auth.userId,params.id,await usersWithModule(app.db,auth.tenantId,'marketing','campanhas'));
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/registry/benchmark-bkt',summary:'Preparar referências públicas BKT sem substituir cadastros',...access,min:'equipe',handler:async({app,auth,req})=>{
   human(auth);return app.db.transaction(async tx=>{const result=await setupBenchmark(tx,auth.tenantId);await audit(tx,req,{action:'marketing.registry.preparar_benchmark',metadata:result});return result;});

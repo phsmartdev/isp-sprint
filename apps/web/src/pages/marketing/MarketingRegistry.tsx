@@ -71,11 +71,11 @@ export function MarketingRegistryPanel({registry,scope,editable,canConfigure,con
     const connection=connections.find(c=>c.channel===profile.channel&&c.profileId===profile.profileId);
     return <div key={profile.id} className="border-t border-line pt-3 flex flex-wrap gap-3 justify-between items-center">
      <div className="min-w-0"><p className="font-semibold">{registryChannels[profile.channel]??profile.channel} · {profile.name} {!profile.active&&<Chip>Inativo</Chip>}</p><a className="text-xs text-primary break-all" href={profile.profileUrl} target="_blank" rel="noopener noreferrer">{profile.profileUrl}</a>
-     <p className="text-xs text-muted">{scope==='concorrente'?'Somente dados públicos':connection?connection.lastError?'Falha de coleta':connection.lastSuccessAt?'Última coleta: '+fmtDate(connection.lastSuccessAt):'Conectado · aguardando coleta':profile.channel==='youtube'?'Coleta pela integração YouTube':'Sem conexão de API'}</p></div>
+     <p className="text-xs text-muted">{scope==='concorrente'?(profile.channel==='tiktok'?'Registro manual · API exige titular':'Coleta pública diária · sujeita à API oficial'):connection?connection.lastError?'Falha de coleta':connection.lastSuccessAt?'Última coleta: '+fmtDate(connection.lastSuccessAt):'Conectado · aguardando coleta':profile.channel==='youtube'?'Coleta pela integração YouTube':'Sem conexão de API'}</p></div>
      {editable&&<div className="flex flex-wrap gap-2">
       <Button size="sm" onClick={()=>{setError('');setEntityForm(null);setProfileForm({id:profile.id,entityId:profile.entityId,channel:profile.channel,name:profile.name,profileUrl:profile.profileUrl,profileId:profile.profileId??'',active:profile.active});}}>Editar perfil</Button>
       {owner.active&&profile.active&&<><Button size="sm" onClick={()=>onRecord(profile,owner)}>Registrar indicador</Button>
-       {profile.channel==='youtube'&&profile.profileId&&<Button size="sm" onClick={()=>onCollect(profile,owner)}>Coletar</Button>}
+       {(scope==='concorrente'?profile.channel!=='tiktok':profile.channel==='youtube'&&profile.profileId)&&<Button size="sm" onClick={()=>onCollect(profile,owner)}>Coletar</Button>}
        {scope==='proprio'&&canConfigure&&tokenChannels.has(profile.channel)&&profile.profileId&&<Button size="sm" onClick={()=>onConnect(profile)}>{connection?'Renovar token':'Configurar conexão'}</Button>}
        {scope==='proprio'&&connection&&<Button size="sm" onClick={()=>onCollect(profile,owner)}>Coletar</Button>}
       </>}
@@ -89,7 +89,7 @@ export function MarketingRegistryPanel({registry,scope,editable,canConfigure,con
      <label className="text-sm font-semibold">Rede social<Select disabled={!!profileForm.id} value={profileForm.channel} onChange={e=>setProfileForm({...profileForm,channel:e.target.value,profileId:''})}>{Object.entries(registryChannels).map(([key,title])=><option key={key} value={key}>{title}</option>)}</Select></label>
      <label className="text-sm font-semibold">Nome do perfil<Input required maxLength={120} value={profileForm.name} onChange={e=>setProfileForm({...profileForm,name:e.target.value})}/></label>
      <label className="text-sm font-semibold">URL oficial<Input required type="url" maxLength={250} value={profileForm.profileUrl} onChange={e=>setProfileForm({...profileForm,profileUrl:e.target.value})}/></label>
-     <label className="text-sm font-semibold">ID oficial (opcional)<Input maxLength={100} readOnly={!!registry.profiles.find(p=>p.id===profileForm.id)?.profileId} value={profileForm.profileId} onChange={e=>setProfileForm({...profileForm,profileId:e.target.value})}/></label>
+     <label className="text-sm font-semibold">ID oficial {profileForm.channel==='facebook'?'(numérico para coleta)':'(opcional)'}<Input maxLength={100} readOnly={!!registry.profiles.find(p=>p.id===profileForm.id)?.profileId} value={profileForm.profileId} onChange={e=>setProfileForm({...profileForm,profileId:e.target.value})}/></label>
     </div>
     <label className="text-sm flex gap-2 items-center"><input type="checkbox" checked={profileForm.active} onChange={e=>setProfileForm({...profileForm,active:e.target.checked})}/> Ativo</label>
     <div className="flex gap-2"><Button type="submit" variant="primary" loading={saveProfile.isPending}>Salvar perfil</Button><Button onClick={()=>{setProfileForm(null);setError('');}}>Cancelar</Button></div>

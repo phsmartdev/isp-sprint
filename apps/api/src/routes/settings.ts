@@ -8,6 +8,7 @@ import { syncOpenTickets } from '../services/glpi';
 import { syncTenantMail } from '../services/gmail';
 import { runMeasurementDrafts } from '../services/measurementReports';
 import { runMarketingDueAlerts } from './marketingBoard';
+import { collectCompetitorsDaily } from '../services/marketingCompetitors';
 import { collectMarketingDaily } from '../services/marketingSocialCron';
 import { runBudgetReports } from './budgetClosing';
 import { runBudgetPaymentAlerts } from '../services/budgetClosing';
@@ -423,7 +424,7 @@ export const settingsRoutes = [
       for (const t of tenants) {
         try {
           const [tz] = await app.db.select({ tz: s.tenants.timezone }).from(s.tenants).where(eq(s.tenants.id, t.id)).limit(1);
-          marketing[t.id] = { alerts: await runMarketingDueAlerts(app.db, t.id, new Intl.DateTimeFormat('en-CA', { timeZone: tz?.tz ?? 'America/Sao_Paulo' }).format(new Date())), social: await collectMarketingDaily(app.db,t.id) };
+          marketing[t.id] = { alerts: await runMarketingDueAlerts(app.db, t.id, new Intl.DateTimeFormat('en-CA', { timeZone: tz?.tz ?? 'America/Sao_Paulo' }).format(new Date())), social: await collectMarketingDaily(app.db,t.id), competitors: await collectCompetitorsDaily(app.db,t.id) };
         } catch (e) { marketing[t.id] = { error: (e as Error).message }; }
       }
       // Orçamento: avisos de pagamento a vencer/vencido e relatório mensal automático dos meses fechados
