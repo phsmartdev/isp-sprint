@@ -292,6 +292,7 @@ export const SecurityUpdate = z.object({
   level: z.enum(ACCESS_LEVELS),
 });
 export const UserCreate = z.object({
+  primaryHome: z.enum(['comercial', 'marketing', 'sucesso_cliente', 'geral']).nullable().optional(),
   name: trimmed(120).min(2),
   email: z.string().trim().toLowerCase().email().max(200),
   jobTitle: optText(80),
@@ -310,6 +311,7 @@ export const UserCreate = z.object({
   glpiGroups: z.array(z.object({ id: z.number().int().min(0).max(100_000_000), name: z.string().trim().max(200) })).max(30).optional(),
 });
 export const UserUpdate = z.object({
+  primaryHome: z.enum(['comercial', 'marketing', 'sucesso_cliente', 'geral']).nullable().optional(),
   name: trimmed(120).min(2).optional(),
   email: z.string().trim().toLowerCase().email('E-mail inválido').max(200).optional(),
   jobTitle: optText(80),

@@ -1,3 +1,4 @@
+import { HOME_MODELS, HOME_LABELS, type HomeModel } from '@isp/domain';
 import { useSearchParams } from 'react-router-dom';
 import { OrgChart } from './OrgChart';
 import { useSectors } from '../../lib/hooks';
@@ -172,7 +173,7 @@ export function AdminOverview() {
 // =================================================================== usuários
 type AdminUser = {
   id: string; name: string; email: string; jobTitle: string | null; phone: string | null; active: boolean; ipBypass?: boolean; lastLoginAt: string | null; profile: ProfileKey | null;
-  goalSales: number; goalProposals: number; goalLeads: number; hasAvatar: boolean; glpiUserId?: number | null; glpiUserName?: string | null; glpiGroupIds?: number[]; glpiGroupNames?: string[]; teamIds: string[]; leadTeamIds: string[]; sectors: string[]; sectorViewer?: boolean; sectorRole?: SectorRole; isCsm?: boolean; playbookRoles?: PlaybookRole[];
+  goalSales: number; goalProposals: number; goalLeads: number; hasAvatar: boolean; glpiUserId?: number | null; glpiUserName?: string | null; glpiGroupIds?: number[]; glpiGroupNames?: string[]; teamIds: string[]; leadTeamIds: string[]; sectors: string[]; sectorViewer?: boolean; sectorRole?: SectorRole; isCsm?: boolean; primaryHome?: HomeModel | null; playbookRoles?: PlaybookRole[];
 };
 
 async function fileToBase64(file: File) {
@@ -184,7 +185,7 @@ async function fileToBase64(file: File) {
 }
 const IMG_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 
-type Team = { id: string; name: string; active?: boolean };
+type Team = { id: string; name: string; active?: boolean; homeModel?: HomeModel | null };
 type TeamWork = { goals: number; objectives: number; interventions: number; rituals: number; projects: number };
 const workText = (w: TeamWork) => [[w.goals, 'meta(s)'], [w.interventions, 'intervenção(ões)'], [w.objectives, 'objetivo(s)'], [w.rituals, 'ritual(is)'], [w.projects, 'projeto(s)']].filter(([n]) => (n as number) > 0).map(([n, l]) => `${n} ${l}`).join(', ');
 const workTotal = (w: TeamWork) => w.goals + w.objectives + w.interventions + w.rituals + w.projects;
@@ -235,8 +236,8 @@ function TeamRow({ t, members, others }: { t: Team; members: number; others: Tea
     onError: (e) => toast({ tone: 'error', message: (e as Error).message }),
   });
   const m = useMutation({
-    mutationFn: (body: { name?: string; active?: boolean }) => api(`/admin/teams/${t.id}`, { method: 'PATCH', body }),
-    onSuccess: (_r, b) => { setName(null); qc.invalidateQueries({ queryKey: ['admin', 'users'] }); qc.invalidateQueries({ queryKey: ['lookups'] }); toast({ tone: 'success', message: b.active === undefined ? 'Time renomeado' : b.active ? 'Time ativado' : 'Time inativado' }); },
+    mutationFn: (body: { name?: string; active?: boolean; homeModel?: HomeModel | null }) => api(`/admin/teams/${t.id}`, { method: 'PATCH', body }),
+    onSuccess: (_r, b) => { setName(null); qc.invalidateQueries({ queryKey: ['admin', 'users'] }); qc.invalidateQueries({ queryKey: ['lookups'] }); qc.invalidateQueries({ queryKey: ['home-context'] }); qc.invalidateQueries({ queryKey: ['admin', 'access-preview'] }); toast({ tone: 'success', message: b.homeModel !== undefined ? 'Home do time atualizada' : b.active === undefined ? 'Time renomeado' : b.active ? 'Time ativado' : 'Time inativado' }); },
     onError: (e) => toast({ tone: 'error', message: (e as Error).message }),
   });
   const active = t.active !== false;
@@ -252,6 +253,7 @@ function TeamRow({ t, members, others }: { t: Team; members: number; others: Tea
         <>
           <span className={clsx('min-w-0 flex-1 font-semibold', active ? 'text-ink' : 'text-muted')}>{t.name}</span>
           <span className="text-xs text-muted">{members} membro(s)</span>
+          <label className="flex items-center gap-2 text-xs text-muted">Modelo de Home <Select aria-label={`Modelo de Home de ${t.name}`} className="max-w-[190px]" value={t.homeModel ?? ''} disabled={m.isPending} onChange={e => m.mutate({ homeModel: (e.target.value || null) as HomeModel | null })}><option value="">Não definido</option>{HOME_MODELS.map(x => <option key={x} value={x}>{HOME_LABELS[x]}</option>)}</Select></label>
           {active ? <Chip tone="green">Ativo</Chip> : <Chip>Inativo</Chip>}
           <Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} onClick={() => setName(t.name)}>Editar</Button>
           <Button size="sm" variant="ghost" loading={m.isPending} onClick={() => m.mutate({ active: !active })}>{active ? 'Inativar' : 'Ativar'}</Button>
@@ -287,8 +289,9 @@ function UserForm({ user, teams: allTeams, users = [], onDone }: { user?: AdminU
   const [editingSectors, setEditingSectors] = useState(false);
   const [form, setForm] = useState({
     name: user?.name ?? '', email: user?.email ?? '', jobTitle: user?.jobTitle ?? '', phone: user?.phone ?? '', profile: (user?.profile ?? 'operacao') as ProfileKey, active: user?.active ?? true, ipBypass: user?.ipBypass ?? false,
-    teamIds: user?.teamIds ?? [], leadTeamIds: user?.leadTeamIds ?? [], sectors: user?.sectors ?? [], sectorRole: (user?.sectorRole ?? defaultSectorRole(user?.profile ?? 'operacao')) as SectorRole, isCsm: user?.isCsm ?? false, playbookRoles: (user?.playbookRoles ?? []) as PlaybookRole[], goalSales: user?.goalSales ?? 0, goalProposals: user?.goalProposals ?? 0, goalLeads: user?.goalLeads ?? 0,
+    primaryHome: (user?.primaryHome ?? '') as HomeModel | '', teamIds: user?.teamIds ?? [], leadTeamIds: user?.leadTeamIds ?? [], sectors: user?.sectors ?? [], sectorRole: (user?.sectorRole ?? defaultSectorRole(user?.profile ?? 'operacao')) as SectorRole, isCsm: user?.isCsm ?? false, playbookRoles: (user?.playbookRoles ?? []) as PlaybookRole[], goalSales: user?.goalSales ?? 0, goalProposals: user?.goalProposals ?? 0, goalLeads: user?.goalLeads ?? 0,
   });
+  const homeOptions = HOME_MODELS.filter(x => (form.profile === 'administrador' || form.profile === 'diretoria') || teams.some(t => t.active !== false && [...form.teamIds, ...form.leadTeamIds].includes(t.id) && t.homeModel === x));
   const [glpi, setGlpi] = useState<{ user: { id: number; name: string } | null; groups: { id: number; name: string }[] }>({
     user: user?.glpiUserId ? { id: user.glpiUserId, name: user.glpiUserName ?? `Usuário ${user.glpiUserId}` } : null,
     groups: (user?.glpiGroupIds ?? []).map((id, i) => ({ id, name: user?.glpiGroupNames?.[i] ?? `Grupo ${id}` })),
@@ -312,8 +315,8 @@ function UserForm({ user, teams: allTeams, users = [], onDone }: { user?: AdminU
       if (form.profile === 'supervisor' && !form.leadTeamIds.length) { setErrors({ leadTeamIds: 'Escolha ao menos um time para supervisionar.' }); throw new Error('O supervisor precisa supervisionar ao menos um time.'); }
       const leadTeamIds = form.profile === 'supervisor' ? form.leadTeamIds : [];
       const saved = await (user
-      ? api(`/admin/users/${user.id}`, { method: 'PATCH', body: { glpiUserId: glpi.user?.id ?? null, glpiUserName: glpi.user?.name ?? null, glpiGroups: glpi.groups, name: form.name, email: form.email, jobTitle: form.jobTitle || null, phone: form.phone.trim() || null, profile: form.profile, active: form.active, ipBypass: form.ipBypass, teamIds: form.teamIds, leadTeamIds, sectors: form.sectors, sectorRole: form.sectorRole, isCsm: form.isCsm, playbookRoles: form.playbookRoles, goalSales: form.goalSales, goalProposals: form.goalProposals, goalLeads: form.goalLeads } })
-      : api<{ temporaryPassword: string }>('/admin/users', { method: 'POST', body: { glpiUserId: glpi.user?.id ?? null, glpiUserName: glpi.user?.name ?? null, glpiGroups: glpi.groups, name: form.name, email: form.email, jobTitle: form.jobTitle || null, phone: form.phone.trim() || null, profile: form.profile, teamIds: form.teamIds, leadTeamIds, sectors: form.sectors, sectorRole: form.sectorRole, isCsm: form.isCsm, playbookRoles: form.playbookRoles } }));
+      ? api(`/admin/users/${user.id}`, { method: 'PATCH', body: { glpiUserId: glpi.user?.id ?? null, glpiUserName: glpi.user?.name ?? null, glpiGroups: glpi.groups, name: form.name, email: form.email, jobTitle: form.jobTitle || null, phone: form.phone.trim() || null, profile: form.profile, active: form.active, ipBypass: form.ipBypass, teamIds: form.teamIds, leadTeamIds, sectors: form.sectors, sectorRole: form.sectorRole, isCsm: form.isCsm, primaryHome: homeOptions.length > 1 && homeOptions.includes(form.primaryHome as HomeModel) ? form.primaryHome : null, playbookRoles: form.playbookRoles, goalSales: form.goalSales, goalProposals: form.goalProposals, goalLeads: form.goalLeads } })
+      : api<{ temporaryPassword: string }>('/admin/users', { method: 'POST', body: { glpiUserId: glpi.user?.id ?? null, glpiUserName: glpi.user?.name ?? null, glpiGroups: glpi.groups, name: form.name, email: form.email, jobTitle: form.jobTitle || null, phone: form.phone.trim() || null, profile: form.profile, teamIds: form.teamIds, leadTeamIds, sectors: form.sectors, sectorRole: form.sectorRole, isCsm: form.isCsm, primaryHome: homeOptions.length > 1 && homeOptions.includes(form.primaryHome as HomeModel) ? form.primaryHome : null, playbookRoles: form.playbookRoles } }));
       const id = user?.id ?? (saved as { id?: string }).id;
       if (photo && id) {
         try { await api(`/admin/users/${id}/avatar`, { method: 'PUT', body: { data: await fileToBase64(photo.file) } }); }
@@ -321,7 +324,7 @@ function UserForm({ user, teams: allTeams, users = [], onDone }: { user?: AdminU
       }
       return saved;
     },
-    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['admin'] }); qc.invalidateQueries({ queryKey: ['lookups'] }); toast({ tone: 'success', message: user ? 'Usuário atualizado' : 'Usuário cadastrado' }); onDone((r as { temporaryPassword?: string } | undefined)?.temporaryPassword); },
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['admin'] }); qc.invalidateQueries({ queryKey: ['lookups'] }); qc.invalidateQueries({ queryKey: ['home-context'] }); toast({ tone: 'success', message: user ? 'Usuário atualizado' : 'Usuário cadastrado' }); onDone((r as { temporaryPassword?: string } | undefined)?.temporaryPassword); },
     onError: (e) => { if (e instanceof ApiError) setErrors(e.fieldErrors()); toast({ tone: 'error', message: (e as Error).message }); },
   });
   const self = user?.id === me?.user.id;
@@ -387,6 +390,7 @@ function UserForm({ user, teams: allTeams, users = [], onDone }: { user?: AdminU
           </ul>
         </fieldset>
       )}
+      {homeOptions.length > 1 && <FormField label="Home principal" htmlFor="primary-home"><Select id="primary-home" value={homeOptions.includes(form.primaryHome as HomeModel) ? form.primaryHome : ''} onChange={e => set('primaryHome', e.target.value as HomeModel | '')}><option value="">Automática (conforme time e acesso)</option>{homeOptions.map(x => <option key={x} value={x}>{HOME_LABELS[x]}</option>)}</Select><p className="text-xs text-muted">Altera somente a página inicial. As permissões do perfil e os módulos continuam valendo.</p></FormField>}
       <fieldset>
         <legend className="mb-1 flex w-full items-center justify-between gap-2 text-sm font-semibold text-ink">Setores (Gestão de Contratos)<Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditingSectors(true)}>Editar setores</Button></legend>
         <p className="mb-2 text-xs text-muted">Definem quem recebe as tarefas e notificações dos contratos e quem conclui cada etapa. Setores de apoio enxergam todos os contratos.</p>

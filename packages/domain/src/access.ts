@@ -93,3 +93,13 @@ export function isModule(v: string): v is Module {
 export function isLevel(v: string): v is AccessLevel {
   return (ACCESS_LEVELS as readonly string[]).includes(v);
 }
+
+/** Contexto visual do Início, independente dos níveis de acesso. */
+export const HOME_MODELS = ['comercial', 'marketing', 'sucesso_cliente', 'geral'] as const;
+export type HomeModel = (typeof HOME_MODELS)[number];
+export const HOME_LABELS: Record<HomeModel, string> = { comercial: 'Comercial', marketing: 'Marketing', sucesso_cliente: 'Sucesso do Cliente', geral: 'Geral' };
+export function chooseHome(models: readonly HomeModel[], preferred: string | null, isCsm: boolean): HomeModel {
+  if (preferred && models.includes(preferred as HomeModel)) return preferred as HomeModel;
+  if (isCsm && models.includes('sucesso_cliente')) return 'sucesso_cliente';
+  return models.find((m) => m !== 'geral') ?? 'geral';
+}

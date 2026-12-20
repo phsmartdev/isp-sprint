@@ -57,6 +57,7 @@ export const users = pgTable(
     lockedUntil: ts('locked_until'),
     /** Cargo exibido no topo (ex.: "Comercial"). */
     jobTitle: text('job_title'),
+    primaryHome: text('primary_home'),
     /** WhatsApp para avisos internos (pedidos de aprovação). */
     phone: text('phone'),
     /** Usuário e grupos dela no GLPI (Dados Planejados: chamados atribuídos a ela ou aos grupos dela). */
@@ -189,6 +190,7 @@ export const teams = pgTable(
     id: id(),
     tenantId: tenantId(),
     name: text('name').notNull(),
+    homeModel: text('home_model'),
     /** Time inativo some das escolhas (cadastro de usuário, filtros); quem já é membro continua vinculado. */
     active: boolean('active').notNull().default(true),
     /** Gestão de Resultados: unidade organizacional a que o time pertence e líder substituto */
