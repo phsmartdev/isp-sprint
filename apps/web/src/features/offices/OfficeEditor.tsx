@@ -10,7 +10,7 @@ import { Button, FormField, Input, Select, Textarea } from '../../components/ui/
 
 export type OfficeBlock = { id: string; kind: 'texto' | 'assinatura'; label?: string; x: number; y: number; w: number; align: 'left' | 'right' | 'center' | 'justify'; size: number; lineGap: number; indent: number; paraGap: number; text: string;
   /** assinatura digitalizada inserida no bloco (PNG/JPG em base64); sem ela, a da filial */
-  sigImage?: string | null; sigH?: number; sigDx?: number; sigDy?: number };
+  flow?: boolean; sigImage?: string | null; sigH?: number; sigDx?: number; sigDy?: number };
 export type VarDef = { key: string; label: string; sample: string };
 type Box = { id: string; page: number; x: number; y: number; w: number; h: number };
 export type PreviewFn = (blocks: OfficeBlock[]) => Promise<{ pdf: string; boxes: Box[]; pages: number }>;
@@ -19,11 +19,11 @@ const A4W = 210, A4H = 297;
 const b64ToBytes = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
 /** Desenha a 1ª página do PDF no canvas (pdf.js, carregado só aqui). */
-async function drawPdf(canvas: HTMLCanvasElement, b64: string, cssWidth: number) {
+async function drawPdf(canvas: HTMLCanvasElement, b64: string, cssWidth: number, pageNumber: number) {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
   const doc = await pdfjs.getDocument({ data: b64ToBytes(b64) }).promise;
-  const page = await doc.getPage(1);
+  const page = await doc.getPage(Math.min(pageNumber, doc.numPages));
   const base = page.getViewport({ scale: 1 });
   const ratio = window.devicePixelRatio || 1;
   const vp = page.getViewport({ scale: (cssWidth / base.width) * ratio });
@@ -37,6 +37,7 @@ export function OfficePreview({ blocks, preview, selected, onSelect, onMove, onR
   const canvas = useRef<HTMLCanvasElement>(null);
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [pages, setPages] = useState(1);
+  const [pageNumber, setPageNumber] = useState(1);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number; x: number; y: number } | null>(null);
@@ -50,12 +51,12 @@ export function OfficePreview({ blocks, preview, selected, onSelect, onMove, onR
       try {
         const r = await preview(blocks);
         if (!alive) return;
-        if (canvas.current) await drawPdf(canvas.current, r.pdf, width);
-        setBoxes(r.boxes); setPages(r.pages); setErr(null);
+        if (canvas.current) await drawPdf(canvas.current, r.pdf, width, Math.min(pageNumber, r.pages));
+        if (!alive) return; setBoxes(r.boxes); setPages(r.pages); setPageNumber((p) => Math.min(p, r.pages)); setErr(null);
       } catch (e) { if (alive) setErr((e as Error).message); } finally { if (alive) setBusy(false); }
     }, 450);
     return () => { alive = false; clearTimeout(t); };
-  }, [key, width, preview]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, width, preview, pageNumber]); // eslint-disable-line react-hooks/exhaustive-deps
   const onDown = (e: React.PointerEvent, b: Box) => {
     onSelect?.(b.id);
     if (!onMove) return;
@@ -82,7 +83,7 @@ export function OfficePreview({ blocks, preview, selected, onSelect, onMove, onR
     <div className="space-y-1">
       <div className="relative select-none border border-line bg-white shadow-sm" style={{ width, height: width * (A4H / A4W) }} onPointerMove={onMoveP} onPointerUp={onUp} aria-label="Prévia do ofício">
         <canvas ref={canvas} className="absolute inset-0" />
-        {boxes.map((b) => {
+        {boxes.filter((b) => b.page === pageNumber - 1).map((b) => {
           const pos = drag?.id === b.id ? drag : b;
           return (
             <div key={b.id} role="button" tabIndex={0} aria-label={`Bloco ${blocks.find((x) => x.id === b.id)?.label ?? b.id}`}
@@ -98,14 +99,15 @@ export function OfficePreview({ blocks, preview, selected, onSelect, onMove, onR
         {busy && <span className="absolute right-2 top-2 rounded bg-ink/70 px-2 py-0.5 text-2xs text-white">Atualizando…</span>}
       </div>
       {err && <p className="text-xs text-danger">{err}</p>}
-      {pagesNote && pages > 1 && <p className="text-xs text-warning">O texto passou para {pages} páginas: diminua a fonte ou o espaçamento, ou reposicione os blocos.</p>}
+      {pagesNote && <div className="flex items-center justify-between gap-2 text-xs text-muted"><Button size="sm" disabled={pageNumber <= 1} onClick={() => setPageNumber((p) => p - 1)}>Anterior</Button><span>Página {pageNumber} de {pages}</span><Button size="sm" disabled={pageNumber >= pages} onClick={() => setPageNumber((p) => p + 1)}>Próxima</Button></div>}
     </div>
   );
 }
 
 /** Painel de edição: lista de blocos, texto com formatação e variáveis, posição e tipografia do bloco escolhido. */
-export function OfficeEditor({ blocks, onChange, preview, varDefs, previewWidth = 520 }: { blocks: OfficeBlock[]; onChange: (b: OfficeBlock[]) => void; preview: PreviewFn; varDefs: VarDef[]; previewWidth?: number }) {
+export function OfficeEditor({ blocks, onChange, preview, varDefs, previewWidth = 520, studio = false }: { blocks: OfficeBlock[]; onChange: (b: OfficeBlock[]) => void; preview: PreviewFn; varDefs: VarDef[]; previewWidth?: number; studio?: boolean }) {
   const [sel, setSel] = useState<string | null>(blocks[0]?.id ?? null);
+  const flow = blocks.length > 0 && blocks.every((x) => x.flow === true);
   const area = useRef<HTMLTextAreaElement>(null);
   const b = blocks.find((x) => x.id === sel) ?? null;
   const set = useCallback((patch: Partial<OfficeBlock>) => onChange(blocks.map((x) => (x.id === sel ? { ...x, ...patch } : x))), [blocks, sel, onChange]);
@@ -121,25 +123,30 @@ export function OfficeEditor({ blocks, onChange, preview, varDefs, previewWidth 
   const add = (kind: OfficeBlock['kind']) => {
     const id = `${kind}-${Date.now().toString(36)}`;
     onChange([...blocks, kind === 'assinatura'
-      ? { id, kind, label: 'Assinatura', x: 55, y: 230, w: 100, align: 'center', size: 8.5, lineGap: 1.3, indent: 0, paraGap: 0, text: '{{filial.razao_social}}\nCNPJ: {{filial.cnpj}}\n{{assinatura}}\n_{{assinante.nome}}_\n{{assinante.cargo}}' }
-      : { id, kind, label: 'Novo texto', x: 20, y: 120, w: 170, align: 'left', size: 11, lineGap: 1.35, indent: 0, paraGap: 2, text: 'Novo texto' }]);
+      ? { id, kind, flow, label: 'Assinatura', x: 55, y: 230, w: 100, align: 'center', size: 8.5, lineGap: 1.3, indent: 0, paraGap: 0, text: '{{filial.razao_social}}\nCNPJ: {{filial.cnpj}}\n{{assinatura}}\n_{{assinante.nome}}_\n{{assinante.cargo}}' }
+      : { id, kind, flow, label: 'Novo texto', x: 20, y: 120, w: 170, align: 'left', size: 11, lineGap: 1.35, indent: 0, paraGap: 2, text: 'Novo texto' }]);
     setSel(id);
   };
   const num = (k: keyof OfficeBlock, label: string, min: number, max: number, step = 0.5) => (
     <FormField label={label} htmlFor={`ob-${k}`}><Input id={`ob-${k}`} type="number" min={min} max={max} step={step} className="h-9" value={String(b![k])} onChange={(e) => set({ [k]: Math.max(min, Math.min(max, Number(e.target.value) || 0)) } as Partial<OfficeBlock>)} /></FormField>
   );
   return (
-    <div className="grid gap-4 xl:grid-cols-[auto_minmax(0,1fr)]">
-      <div>
-        <OfficePreview blocks={blocks} preview={preview} selected={sel} onSelect={setSel} width={previewWidth} onMove={(id, x, y) => onChange(blocks.map((bl) => (bl.id === id ? { ...bl, x, y } : bl)))} onResize={(id, w) => onChange(blocks.map((bl) => (bl.id === id ? { ...bl, w } : bl)))} />
-        <p className="mt-1 text-xs text-muted">Arraste um bloco para mudar a posição; a alça na borda direita ajusta a largura. Clique para editar o texto.</p>
+    <div className={clsx("grid gap-4", studio ? "xl:grid-cols-[200px_minmax(0,1fr)_340px]" : "xl:grid-cols-[auto_minmax(0,1fr)]")}>
+      <div className={clsx("space-y-2", studio ? "xl:order-2 min-w-0 overflow-x-auto bg-surface-2 p-3" : "xl:row-span-2 overflow-x-auto")}>
+        <OfficePreview blocks={blocks} preview={preview} selected={sel} onSelect={setSel} width={previewWidth} onMove={flow ? undefined : (id, x, y) => onChange(blocks.map((bl) => (bl.id === id ? { ...bl, x, y } : bl)))} onResize={flow ? undefined : (id, w) => onChange(blocks.map((bl) => (bl.id === id ? { ...bl, w } : bl)))} />
+        <p className="text-xs text-muted">{flow ? "Paginação automática. Os blocos seguem a ordem do documento." : "Arraste os blocos para posicioná-los sobre o timbrado."}</p>
       </div>
-      <div className="min-w-0 space-y-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {blocks.map((x) => <button key={x.id} type="button" onClick={() => setSel(x.id)} className={clsx('rounded-full border px-3 py-1 text-xs', sel === x.id ? 'border-primary bg-primary text-white' : 'border-line hover:bg-surface-2')}>{x.label ?? x.id}</button>)}
+      <div className={clsx("space-y-3", studio ? "xl:order-1 xl:border-r xl:border-line xl:pr-3" : "")}>
+        <h3 className="font-semibold text-ink">Estrutura do ofício</h3>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={flow} onChange={(e) => onChange(blocks.map((x) => ({ ...x, flow: e.target.checked })))} /> Paginação em fluxo</label>
+        <div className={clsx("flex gap-1.5", studio ? "flex-col" : "flex-wrap")}>
+          {blocks.map((x, index) => <div key={x.id} className="flex items-center gap-1"><button type="button" onClick={() => setSel(x.id)} className={clsx("flex-1 border px-2 py-2 text-left text-xs", sel === x.id ? "border-primary bg-primary-soft text-primary" : "border-line hover:bg-surface-2")}>{x.label ?? x.id}</button>{flow && <><button type="button" aria-label="Mover bloco para cima" disabled={index === 0} className="px-1 disabled:opacity-30" onClick={() => { const next = [...blocks]; [next[index - 1], next[index]] = [next[index]!, next[index - 1]!]; onChange(next); }}>↑</button><button type="button" aria-label="Mover bloco para baixo" disabled={index === blocks.length - 1} className="px-1 disabled:opacity-30" onClick={() => { const next = [...blocks]; [next[index + 1], next[index]] = [next[index]!, next[index + 1]!]; onChange(next); }}>↓</button></>}</div>)}
           <Button size="sm" variant="ghost" icon={<Plus className="h-4 w-4" />} onClick={() => add('texto')}>Texto</Button>
           {!blocks.some((x) => x.kind === 'assinatura') && <Button size="sm" variant="ghost" icon={<Plus className="h-4 w-4" />} onClick={() => add('assinatura')}>Assinatura</Button>}
         </div>
+      </div>
+      <div className={clsx("min-w-0 space-y-3", studio ? "xl:order-3 xl:border-l xl:border-line xl:pl-3" : "")}>
+        <h3 className="font-semibold text-ink">Propriedades</h3>
         {b && (
           <div className="space-y-3 border border-line p-3">
             <div className="flex flex-wrap items-end gap-2">
@@ -166,7 +173,7 @@ export function OfficeEditor({ blocks, onChange, preview, varDefs, previewWidth 
             <p className="text-xs text-muted">Linha em branco separa parágrafos. **negrito**, __sublinhado__, _itálico_. Variáveis entre chaves duplas mudam conforme o contrato.</p>
             {b.kind === 'assinatura' && <SignatureField b={b} set={set} />}
             <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-              {num('x', 'Esquerda (mm)', 0, 200)}{num('y', 'Topo (mm)', 0, 290)}{num('w', 'Largura (mm)', 10, 210)}{num('size', 'Fonte (pt)', 6, 28)}
+              {num('x', 'Esquerda (mm)', 0, 200)}{(!flow || b.id === blocks[0]?.id) && num('y', 'Topo (mm)', 0, 290)}{num('w', 'Largura (mm)', 10, 210)}{num('size', 'Fonte (pt)', 6, 28)}
               {num('lineGap', 'Entrelinhas', 1, 3, 0.05)}{num('indent', 'Recuo 1ª linha (mm)', 0, 60)}{num('paraGap', 'Entre parágrafos (mm)', 0, 30)}
             </div>
           </div>
