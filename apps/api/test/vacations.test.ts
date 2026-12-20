@@ -66,7 +66,7 @@ describe('Férias', () => {
     expect((await lucas.patch(`/times/ferias/${lv.id}`, { status: 'programada' })).statusCode).toBe(403);
     const sexta = isoAddDays(monday(isoAddDays(today, 40)), 4);
     expect((await ana.patch(`/times/ferias/${lv.id}`, { startDate: sexta })).json().detail).toMatch(/não podem começar em sexta/);
-    const nova = monday(isoAddDays(today, 14));
+    const nova = monday(isoAddDays(today, 35));
     ok(await ana.patch(`/times/ferias/${lv.id}`, { startDate: nova, days: 20, status: 'programada' }));
     const h = ok(await ana.get(`/times/ferias/${lv.id}/history`)).json();
     expect(h.items[0].payload.title).toMatch(/programadas: .* 20 dias/);

@@ -38,7 +38,9 @@ it('licitação vencida vira contrato com objeto, órgão, processo, itens pelo 
   // preço final do pregão (não o lance nem o valor de tabela)
   expect(v.items.map((i: { description: string; qty: number; unitCents: number }) => [i.description, i.qty, i.unitCents])).toEqual([['Link 500 Mbps', 1, 200_000], ['Link 100 Mbps', 2, 90_000]]);
   expect(v.monthlyCents).toBe(380_000);
-  expect(v.totalCents).toBe(380_000 * 12);
+  // Sem vigência contratual confirmada, não presumir doze meses nem valor global.
+  expect(v.termMonths).toBeNull();
+  expect(v.totalCents).toBeNull();
   expect(v.deliveryAddresses.rows).toEqual([
     { seq: 1, address: 'Rua da Sede, 10 · Aracaju · CEP 49000-000', service: 'Link 500 Mbps', extra: { Identificação: 'Principal' } },
     { seq: 2, address: 'Rua B · Itabaiana', service: 'Link 100 Mbps', extra: { Identificação: 'Delegacia Itabaiana', Observação: 'Falar com o zelador' } },
@@ -57,12 +59,13 @@ it('licitação vencida vira contrato com objeto, órgão, processo, itens pelo 
   expect(pre.suggestion.csmId).toBeNull();
   expect(pre.imported).toEqual(expect.arrayContaining(['Filial que vendeu', 'Tipo de serviço (telecom)']));
 
-  const c = ok(await carlos.post('/contracts', { opportunityId: o.id, kind: 'publico', legalRegime: 'lei_14133', commercialOwnerId: lucas.me.user.id, version: { ...v, number: '12/2026', zenith: undefined, serviceType: undefined } }), 201).json();
+  const c = ok(await carlos.post('/contracts', { opportunityId: o.id, kind: 'publico', legalRegime: 'lei_14133', commercialOwnerId: lucas.me.user.id, version: { ...v, number: '12/2026', termMonths: 12, totalCents: undefined, zenith: undefined, serviceType: undefined } }), 201).json();
   const docs = (await ctx.db.execute(sql`select category, summary, size, mime from contract_documents where contract_id = ${c.id}`)).rows;
   expect(docs).toEqual([{ category: 'OUTRO', summary: 'edital', size: Buffer.byteLength('%PDF-1.4\n% edital ficticio\n'), mime: 'application/pdf' }]);
   const people = (await ctx.db.execute(sql`select role from stakeholder_links where entity_type = 'contrato' and entity_id = ${c.id} and removed_at is null order by role`)).rows.map((r) => (r as { role: string }).role);
   expect(people).toEqual(['aprovador_financeiro', 'usuario']);
   const d = ok(await carlos.get(`/contracts/${c.id}`)).json();
+  expect(d.current.totalCents).toBe(380_000 * 12);
   expect(d.current.deliveryAddresses.rows).toHaveLength(2);
   expect(d.current.publicTerms.processNumber).toBe('PROC 77/2026');
 });

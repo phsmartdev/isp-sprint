@@ -57,8 +57,9 @@ describe('contrato privado: oportunidade → implantação → renovação → r
     expect(pre.won).toBe(true);
     expect(pre.client.name).toBe('Empresa Contrato Fictícia LTDA');
     expect(pre.suggestion.version.items.length).toBeGreaterThan(0);
-    const r = ok(await lucas.post('/contracts', { ...base, opportunityId: oppId }), 201);
-    contractId = r.json().id;
+    const attempts = await Promise.all([lucas.post('/contracts', { ...base, opportunityId: oppId }), lucas.post('/contracts', { ...base, opportunityId: oppId })]);
+    expect(attempts.map(r => r.statusCode).sort()).toEqual([201, 422]);
+    contractId = attempts.find(r => r.statusCode === 201)!.json().id;
     expect((await lucas.post('/contracts', { ...base, opportunityId: oppId })).statusCode).toBe(422);
     const d = await detail(contractId);
     expect(d.stage).toBe('cadastro_validacao');

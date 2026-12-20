@@ -30,6 +30,8 @@ beforeAll(async () => {
   const doc = docs.find((d: { code: string }) => d.code === 'NFSTUDIO');
   const corp = lk.pipelines.find((p: { key: string }) => p.key === 'empresarial');
   const o = ok(await carlos.post('/opportunities', { newContact: { name: `Empresa Studio ${Date.now()}`, segment: 'empresarial' }, pipelineId: corp.id, branchId: branch, saleKind: 'venda_consultiva' }), 201).json();
+  // Simula uma negociação histórica, salvando a fotografia anterior à adoção das cestas.
+  await ctx.db.execute(sql`update opportunities set reference_pricing = null where id = ${o.id}`);
   ok(await carlos.put(`/opportunities/${o.id}/items`, { rowVersion: o.rowVersion, items: [{ description: 'Link dedicado', unit: 'un', qtyMilli: 1000, unitCents: 1_292_500, discountCents: 0, surchargeCents: 0, dealKind: 'recorrencia', basketKind: 'recorrencia', fiscalDocTypeId: doc.id }] }));
   ok(await carlos.put(`/opportunities/${o.id}/economics`, { mode: 'recorrente', termMonths: 24, receiveMonth: 0, extraInitialCents: 0, commissionBp: null, lossBp: null, marginTargetBp: null, paybackMonths: null, priceCents: null,
     capex: [{ description: 'Cabo fibra', unit: 'm', impact: 'material', qtyMilli: 1_000_000, unitCents: 500 }], opex: [{ description: 'Aluguel de poste', unit: 'un', qtyMilli: 10_000, unitCents: 1_200 }] }));

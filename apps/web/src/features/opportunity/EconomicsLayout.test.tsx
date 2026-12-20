@@ -191,7 +191,7 @@ describe('viabilidade global por cesta', () => {
     fireEvent.click(within(panel('Recorrência')).getByRole('button', { name: 'Cálculo avançado' }));
     const dialog = screen.getByRole('dialog', { name: 'Cálculo avançado — Recorrência' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Mostrar Entradas' }));
-    expect(within(dialog).getByText(/com teto mensal de.*2\.000,00.*aplicado/)).toBeTruthy();
+    expect(within(dialog).getByText(/com teto mensal aplicado.*2\.000,00/)).toBeTruthy();
   });
   it('encurtar o payback eleva a sugestão sem trocar a margem alvo e explica o aumento do lucro final', async () => {
     setup(['recorrencia']);

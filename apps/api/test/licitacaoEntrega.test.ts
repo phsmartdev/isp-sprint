@@ -18,7 +18,7 @@ afterAll(async () => ctx.close());
 async function base() {
   const lk = ok(await lucas.get('/meta/lookups')).json();
   const p = lk.pipelines.find((x: { key: string }) => x.key === 'empresarial');
-  return { newContact: { name: `Prefeitura ${Date.now().toString(36)}`, segment: 'governamental' }, pipelineId: p.id, saleKind: 'licitacao', branchId: lk.branches[0].id, custom: { tipo_disputa: 'Aberta', lance_inicial: 1000, lance_minimo: 800 } };
+  return { newContact: { name: `Prefeitura ${Date.now().toString(36)}`, segment: 'governamental' }, pipelineId: p.id, saleKind: 'licitacao', referencePricing: true, branchId: lk.branches[0].id, custom: { tipo_disputa: 'Aberta', lance_inicial: 1000, lance_minimo: 800 } };
 }
 
 describe('Licitação: abertura', () => {
@@ -43,7 +43,7 @@ describe('Endereços de entrega', () => {
     // produtos apontam o endereço; endereço de outra oportunidade é recusado
     let items = ok(await lucas.get(`/opportunities/${o.id}/items`)).json();
     expect(items.deliveryAddresses).toHaveLength(2);
-    const item = (desc: string, deliveryAddressId: string | null) => ({ description: desc, unit: 'un', qtyMilli: 1000, unitCents: 1000, dealKind: 'venda', basketKind: 'venda', deliveryAddressId });
+    const item = (desc: string, deliveryAddressId: string | null) => ({ description: desc, unit: 'un', qtyMilli: 1000, unitCents: 1000, referenceUnitCents: 1000, dealKind: 'venda', basketKind: 'venda', deliveryAddressId });
     const saved = ok(await lucas.put(`/opportunities/${o.id}/items`, { rowVersion: items.rowVersion, items: [item('Roteador', a.id), item('Switch', bb.id), item('Link', null)] })).json();
     items = ok(await lucas.get(`/opportunities/${o.id}/items`)).json();
     expect(items.items.map((i: { deliveryAddressId: string | null }) => i.deliveryAddressId)).toEqual([a.id, bb.id, null]);

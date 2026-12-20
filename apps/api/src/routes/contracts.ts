@@ -418,7 +418,17 @@ export const contractRoutes = [
       if (ver.reportTerms?.validatorId) await assertUsers(app.db, auth, [ver.reportTerms.validatorId]);
       if (isMeasured(body.billingType) && !ver.totalCents && body.initialBalanceCents) ver.totalCents = body.initialBalanceCents;
       const c = await app.db.transaction(async (tx) => {
-        if (body.opportunityId) await wonSourceOpportunity(tx, auth, body.opportunityId, true);
+        if (body.opportunityId) {
+          // Serializa cadastros feitos a partir da mesma oportunidade e impede duplicatas exatas,
+          // mantendo a possibilidade de contratos distintos vindos de uma única negociação.
+          await tx.select({ id: s.opportunities.id }).from(s.opportunities).where(and(eq(s.opportunities.id, body.opportunityId), sourceOpportunityScope(auth))).for('update');
+          await wonSourceOpportunity(tx, auth, body.opportunityId);
+          const [duplicate] = await tx.select({ id: s.contracts.id }).from(s.contracts)
+            .innerJoin(s.contractVersions, and(eq(s.contractVersions.contractId, s.contracts.id), eq(s.contractVersions.version, s.contracts.currentVersion), eq(s.contractVersions.tenantId, auth.tenantId)))
+            .where(and(eq(s.contracts.tenantId, auth.tenantId), eq(s.contracts.opportunityId, body.opportunityId),
+              sql`lower(trim(${s.contractVersions.number})) = lower(${ver.number})`)).limit(1);
+          if (duplicate) throw unprocessable('Já existe um contrato com este número vinculado à oportunidade.');
+        }
         const [c] = await tx.insert(s.contracts).values({
           tenantId: auth.tenantId, contactId: contactId!, customerId, opportunityId: body.opportunityId, arpId: arpFromOpp, branchId, renewalClause: body.renewalClause ?? null, kind: body.kind, billingType: body.billingType, legalRegime: body.kind === 'privado' ? 'privado' : body.legalRegime,
           commercialOwnerId: body.commercialOwnerId, operationalOwnerId: body.operationalOwnerId, csmId: body.csmId, adminOwnerId: body.adminOwnerId, legalLimitAt: body.legalLimitAt ?? null,
