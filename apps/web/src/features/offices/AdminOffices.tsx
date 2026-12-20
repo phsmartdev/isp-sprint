@@ -4,12 +4,12 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { Lock, Plus } from 'lucide-react';
 import { api } from '../../lib/api';
 import { fileToBase64 } from '../../lib/files';
 import { fmtDateTime } from '../../lib/format';
 import { Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, Select } from '../../components/ui/primitives';
-import { ConfirmDialog, useToast } from '../../components/ui/overlay';
+import { ConfirmDialog, Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from '../contracts/shared';
 import { OfficeEditor, type OfficeBlock, type VarDef } from './OfficeEditor';
 
@@ -50,7 +50,7 @@ function TemplateEditor({ data, tpl, onClose }: { data: Data; tpl: Tpl | null; o
   const [description, setDescription] = useState(tpl?.description ?? '');
   const [branchIds, setBranchIds] = useState<string[]>(tpl?.branchIds ?? []);
   const [active, setActive] = useState(tpl?.active ?? true);
-  const [blocks, setBlocks] = useState<OfficeBlock[]>(tpl?.blocks ?? data.defaultBlocks);
+  const [blocks, setBlocks] = useState<OfficeBlock[]>(tpl?.blocks ?? data.defaultBlocks.map((b) => ({ ...b, flow: true })));
   const [previewBranch, setPreviewBranch] = useState<string>(tpl?.branchIds[0] ?? data.branches.find((b) => b.hasLetterhead)?.id ?? data.branches[0]?.id ?? '');
   const [confirmDel, setConfirmDel] = useState(false);
   const qc = useQueryClient();
@@ -62,9 +62,11 @@ function TemplateEditor({ data, tpl, onClose }: { data: Data; tpl: Tpl | null; o
   });
   const del = useMutation({ mutationFn: () => api(`/admin/oficios/${tpl!.id}`, { method: 'DELETE' }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['admin', 'oficios'] }); toast({ tone: 'success', message: 'Modelo excluído' }); onClose(); } });
   const preview = useMemo(() => (b: OfficeBlock[]) => api<{ pdf: string; boxes: { id: string; page: number; x: number; y: number; w: number; h: number }[]; pages: number }>('/admin/oficios/previa', { method: 'POST', body: { blocks: b, branchId: previewBranch || null } }), [previewBranch]);
+  const dirty = JSON.stringify([name, description, branchIds, active, blocks]) !== JSON.stringify([tpl?.name ?? 'Ofício de reajuste', tpl?.description ?? '', tpl?.branchIds ?? [], tpl?.active ?? true, tpl?.blocks ?? data.defaultBlocks.map((b) => ({ ...b, flow: true }))]);
+  const close = () => { if (!dirty || confirm('Sair sem salvar as alterações?')) onClose(); };
   return (
-    <div className="space-y-4">
-      <button type="button" className="inline-flex items-center gap-1 text-sm text-primary hover:underline" onClick={onClose}><ArrowLeft className="h-4 w-4" aria-hidden />Modelos de ofício</button>
+    <Modal open size="full" title={name || 'Modelo de ofício'} onClose={close} footer={<><span className="mr-auto self-center text-xs text-muted">{dirty ? 'Alterações não salvas' : 'Modelo sem alterações'}</span>{tpl && <Button variant="ghost" onClick={() => setConfirmDel(true)}>Excluir modelo</Button>}<Button onClick={close}>Cancelar</Button><Button variant="primary" loading={save.isPending} disabled={name.trim().length < 2} onClick={() => save.mutate()}>Salvar modelo</Button></>}>
+    <div className="space-y-3 p-4">
       <section className="card space-y-3 p-5" aria-label="Dados do modelo">
         <div className="grid gap-3 sm:grid-cols-2">
           <FormField label="Nome do modelo" htmlFor="of-name" required><Input id="of-name" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} /></FormField>
@@ -79,17 +81,13 @@ function TemplateEditor({ data, tpl, onClose }: { data: Data; tpl: Tpl | null; o
         <div className="flex flex-wrap items-end gap-3">
           <FormField label="Prévia no timbrado da filial" htmlFor="of-prev"><Select id="of-prev" className="w-64" value={previewBranch} onChange={(e) => setPreviewBranch(e.target.value)}>{data.branches.map((b) => <option key={b.id} value={b.id}>{b.name}{b.hasLetterhead ? '' : ' (sem timbrado)'}</option>)}</Select></FormField>
           {tpl && <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={active} onChange={(e) => setActive(e.target.checked)} />Ativo</label>}
-          <p className="pb-2 text-xs text-muted">A prévia usa valores de exemplo; na emissão entram os dados do contrato.</p>
+          <p className="flex items-center gap-2 pb-2 text-xs text-muted"><Lock className="h-4 w-4" /> Timbrado protegido · Prévia com valores de exemplo</p>
         </div>
       </section>
-      <section className="card p-5" aria-label="Texto e posição"><OfficeEditor blocks={blocks} onChange={setBlocks} preview={preview} varDefs={data.vars} /></section>
-      <div className="flex flex-wrap justify-end gap-2">
-        {tpl && <Button variant="ghost" onClick={() => setConfirmDel(true)}>Excluir modelo</Button>}
-        <Button onClick={onClose}>Cancelar</Button>
-        <Button variant="primary" loading={save.isPending} disabled={name.trim().length < 2} onClick={() => save.mutate()}>Salvar modelo</Button>
-      </div>
+      <section className="card p-5" aria-label="Texto e posição"><OfficeEditor blocks={blocks} onChange={setBlocks} preview={preview} varDefs={data.vars} studio /></section>
       <ConfirmDialog open={confirmDel} title="Excluir modelo" tone="danger" confirmLabel="Excluir" loading={del.isPending} onCancel={() => setConfirmDel(false)} onConfirm={() => del.mutate()}><p>Os ofícios já emitidos com este modelo continuam guardados.</p></ConfirmDialog>
     </div>
+    </Modal>
   );
 }
 

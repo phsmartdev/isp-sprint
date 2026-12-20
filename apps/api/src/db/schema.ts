@@ -57,6 +57,7 @@ export const users = pgTable(
     lockedUntil: ts('locked_until'),
     /** Cargo exibido no topo (ex.: "Comercial"). */
     jobTitle: text('job_title'),
+    primaryHome: text('primary_home'),
     /** WhatsApp para avisos internos (pedidos de aprovação). */
     phone: text('phone'),
     /** Usuário e grupos dela no GLPI (Dados Planejados: chamados atribuídos a ela ou aos grupos dela). */
@@ -189,6 +190,7 @@ export const teams = pgTable(
     id: id(),
     tenantId: tenantId(),
     name: text('name').notNull(),
+    homeModel: text('home_model'),
     /** Time inativo some das escolhas (cadastro de usuário, filtros); quem já é membro continua vinculado. */
     active: boolean('active').notNull().default(true),
     /** Gestão de Resultados: unidade organizacional a que o time pertence e líder substituto */
@@ -1199,9 +1201,10 @@ export const opportunityAttachments = pgTable(
   }),
 );
 
-/** Servidor SMTP da empresa. A senha fica cifrada (AES-256-GCM) e nunca volta para a tela. */
+/** Um SMTP independente por empresa e canal. A senha nunca volta para a tela. */
 export const smtpSettings = pgTable('smtp_settings', {
-  tenantId: uuid('tenant_id').primaryKey().references(() => tenants.id),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
+  channel: text('channel', { enum: ['sistema', 'comercial', 'marketing', 'sucesso'] }).notNull().default('sistema'),
   host: text('host').notNull(),
   port: integer('port').notNull(),
   secure: boolean('secure').notNull().default(false),
@@ -1216,7 +1219,10 @@ export const smtpSettings = pgTable('smtp_settings', {
   lastTestError: text('last_test_error'),
   updatedBy: uuid('updated_by').references(() => users.id),
   updatedAt: updatedAt(),
-});
+}, (t) => ({
+  pk: primaryKey({ name: 'smtp_settings_tenant_channel_pk', columns: [t.tenantId, t.channel] }),
+  channelCk: check('smtp_settings_channel_ck', inList('channel', ['sistema', 'comercial', 'marketing', 'sucesso'])),
+}));
 
 /** Quais alertas automáticos por e-mail estão ligados. */
 export const notificationSettings = pgTable('notification_settings', {
@@ -1236,6 +1242,8 @@ export const emailMessages = pgTable(
     id: id(),
     tenantId: tenantId(),
     kind: text('kind').notNull(),
+    /** Histórico anterior à separação: null. */
+    smtpChannel: text('smtp_channel', { enum: ['sistema', 'comercial', 'marketing', 'sucesso'] }),
     toAddress: text('to_address').notNull(),
     subject: text('subject').notNull(),
     status: text('status').notNull(),
@@ -1254,6 +1262,7 @@ export const emailMessages = pgTable(
     tenantIdx: index('email_messages_tenant_idx').on(t.tenantId, t.createdAt),
     openTokenUq: uniqueIndex('email_messages_open_token_uq').on(t.openToken),
     statusCk: check('email_messages_status_ck', inList('status', ['enviado', 'falhou', 'ignorado'])),
+    smtpChannelCk: check('email_messages_smtp_channel_ck', inList('smtp_channel', ['sistema', 'comercial', 'marketing', 'sucesso'])),
   }),
 );
 
@@ -1508,7 +1517,7 @@ export const integrations = pgTable(
   (t) => ({
     pk: primaryKey({ columns: [t.tenantId, t.kind] }),
     tokenUq: uniqueIndex('integrations_token_uq').on(t.webhookToken),
-    kindCk: check('integrations_kind_ck', inList('kind', ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith', 'openai', 'anthropic'])),
+    kindCk: check('integrations_kind_ck', inList('kind', ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith', 'openai', 'anthropic', 'wordpress', 'ga4'])),
   }),
 );
 
@@ -3101,6 +3110,9 @@ export const csSurveys = pgTable('cs_surveys', {
   respondent: text('respondent'),
   comment: text('comment'),
   respondedAt: date('responded_at', { mode: 'string' }).notNull(),
+  stakeholderId: uuid('stakeholder_id').references((): AnyPgColumn => accountStakeholders.id),
+  surveyResponseId: uuid('survey_response_id').references((): AnyPgColumn => surveyResponses.id),
+  followupActivityId: uuid('followup_activity_id').references(() => activities.id),
   actorId: uuid('actor_id').references(() => users.id),
   createdAt: createdAt(),
 }, (t) => ({ idx: index('cs_surveys_idx').on(t.tenantId, t.contactId, t.respondedAt) }));
@@ -4785,6 +4797,9 @@ export const surveyInvites = pgTable(
     openedAt: ts('opened_at'),
     respondedAt: ts('responded_at'),
     emailedAt: ts('emailed_at'),
+    deliveryStatus: text('delivery_status'),
+    lastSendAttemptAt: ts('last_send_attempt_at'),
+    sendAttempts: integer('send_attempts').notNull().default(0),
     canceledAt: ts('canceled_at'),
     canceledBy: uuid('canceled_by').references(() => users.id),
     cancelReason: text('cancel_reason'),
@@ -4806,6 +4821,7 @@ export const surveyResponses = pgTable(
     stakeholderId: uuid('stakeholder_id').references(() => accountStakeholders.id),
     answers: jsonb('answers').$type<Record<string, unknown>>().notNull(),
     npsScore: integer('nps_score'),
+    followupActivityId: uuid('followup_activity_id').references(() => activities.id),
     createdAt: createdAt(),
   },
   (t) => ({ inviteUq: uniqueIndex('survey_responses_invite_uq').on(t.inviteId), idx: index('survey_responses_idx').on(t.tenantId, t.surveyId) }),

@@ -1,0 +1,7 @@
+# Pesquisas — ciclo fechado
+- Modelos versionados, convites individuais, escopo do módulo Clientes (carteira própria/equipe/total), incluindo CSM atribuído. Liderança administra modelos. Usuários autorizados na carteira podem convidar; preserva uso ABM.
+- Link pessoal, não anônimo. Reemissão rotaciona o token e preserva o ID. SMTP aceito não significa entrega. Sem disparos automáticos ou lembretes.
+- Respostas associadas ao stakeholder e à resposta original. NPS e CSAT distintos; 180 dias corridos, última resposta por pessoa e indicador, pessoas com igual peso no componente de saúde. Histórico anterior de 180 dias usado para comparação. Respostas sem identificação agrupadas por nome normalizado, ou sem identificação. Dados expirados não contam.
+- NPS 0–6 ou CSAT 1–2 gera uma tarefa de prioridade alta para o CSM ativo, prazo de 48 horas corridas. Sem responsável, o alerta de convite indica necessidade de CSM. Registro de acompanhamento com resultado comprova tratativa, não comprova recuperação. Nova pesquisa pode verificar evolução.
+- Nenhuma jornada de contrato é encerrada automaticamente com uma pesquisa geral da conta. Conclua o marco específico após validar o vínculo.
+- Antes de produção: aplicar migração 0229, executar suíte de testes e recomputar carteira. Validar SMTP do Sucesso do Cliente (kind pesquisa), acesso próprio/equipe/total, resposta pública, reemissão/cancelamento e tratativa real em ambiente de homologação.

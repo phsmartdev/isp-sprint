@@ -37,16 +37,18 @@ const LINE_TONE: Record<LineStatus, string> = { rascunho: 'bg-surface-2 text-mut
 const Tag = ({ className, children }: { className: string; children: React.ReactNode }) => <span className={clsx('inline-flex whitespace-nowrap px-2 py-0.5 text-xs font-semibold', className)}>{children}</span>;
 
 export function BudgetPlanningPage() {
-  const [f, setF] = useUrlState({ y: String(now.getFullYear()), q: String(curQ), cc: '', t: 'ano' });
+  const [f, setF] = useUrlState({ y: String(now.getFullYear()), q: String(curQ), cc: '', t: 'central' });
   const st = useStructure();
   const year = Number(f.y), quarter = Number(f.q);
   const qc = useQueryClient();
   const toast = useToast();
   const setup = useMutation({ mutationFn: () => api('/budget/setup', { method: 'POST' }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['budget'] }); toast({ tone: 'success', message: 'Estrutura criada' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
-  const tabs = [{ key: 'ano', label: 'Planejar o ano' }, { key: 'central', label: 'Central do orçamento' }, { key: 'revisoes', label: 'Revisões e projeção' }, { key: 'fechamento', label: 'Fechamento mensal' }, { key: 'lancamentos', label: 'Lançamentos do trimestre' }, { key: 'visao', label: 'Visão por centro' }, { key: 'centro', label: 'Centro de custo' }, ...(st.data?.admin ? [{ key: 'estrutura', label: 'Plano de contas e centros' }] : []), { key: 'historico', label: 'Histórico' }];
+  const section = ['ano', 'revisoes', 'centro', 'estrutura'].includes(f.t) ? 'ano' : ['consumos', 'lancamentos', 'visao'].includes(f.t) ? 'consumos' : f.t === 'fechamento' || f.t === 'historico' ? f.t : 'central';
+  const tabs = [{ key: 'central', label: 'Dashboard' }, { key: 'ano', label: 'Planejamento' }, { key: 'consumos', label: 'Consumos' }, { key: 'fechamento', label: 'Fechamento' }, { key: 'historico', label: 'Auditoria' }];
+  const subtabs = section === 'ano' ? [{ key: 'ano', label: 'Planejar o ano' }, { key: 'revisoes', label: 'Revisões e projeção' }, { key: 'centro', label: 'Plano trimestral' }, ...(st.data?.admin ? [{ key: 'estrutura', label: 'Configurar estrutura' }] : [])] : section === 'consumos' ? [{ key: 'consumos', label: 'Lançamentos e comprovações' }, { key: 'lancamentos', label: 'Operação trimestral' }, { key: 'visao', label: 'Por centro de custo' }] : [];
   return (
-    <BudgetShell subtitle="Custos e investimentos do trimestre: lance, acompanhe e dê baixa em cada item." actions={<QuarterPicker year={year} quarter={quarter} onChange={(y, q) => setF({ y: String(y), q: String(q) })} />}>
-      {st.isLoading ? <div className="card"><LoadingRows /></div> : st.isError ? <ErrorState error={st.error} onRetry={() => st.refetch()} /> : !st.data!.accounts.length || !(st.data!.allCostCenters ?? st.data!.costCenters).length ? (
+    <BudgetShell subtitle="Planejamento, execução e governança dos recursos." actions={section === 'central' || section === 'ano' && f.t !== 'centro' || f.t === 'consumos' || f.t === 'historico' || f.t === 'fechamento' ? <Select aria-label="Exercício orçamentário" className="w-auto" value={String(year)} onChange={(e) => setF({ y: e.target.value })}>{[...new Set([year, now.getFullYear() - 2, now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1, now.getFullYear() + 2])].sort((a, b) => a - b).map((y) => <option key={y} value={y}>{y}</option>)}</Select> : <QuarterPicker year={year} quarter={quarter} onChange={(y, q) => setF({ y: String(y), q: String(q) })} />}>
+      {st.isLoading ? <div className="card"><LoadingRows /></div> : st.isError ? <ErrorState error={st.error} onRetry={() => st.refetch()} /> : !st.data!.accounts.length || !(st.data!.admin ? (st.data!.allCostCenters ?? st.data!.costCenters) : st.data!.costCenters).length ? (
         <div className="card">
           <EmptyState title={st.data!.admin ? 'Comece pela estrutura do orçamento' : 'Você ainda não é responsável por um centro de custo'}
             description={st.data!.admin ? 'Crie o plano de contas sugerido pela política (Comunicação, Ferramentas, Viagens, Serviços, Eventos) e os centros Marketing, Comercial, Sucesso do Cliente, YepNet e Produto. Depois ajuste à vontade.' : 'A Diretoria define o líder de cada centro de custo em Planejamento orçamentário → Plano de contas e centros.'}
@@ -54,16 +56,18 @@ export function BudgetPlanningPage() {
         </div>
       ) : (
         <>
-          <Tabs label="Planejamento" className="mb-5" value={f.t} onChange={(t) => setF({ t })} tabs={tabs} />
+          <Tabs label="Orçamento" className="mb-5" value={section} onChange={(t) => setF({ t })} tabs={tabs} />
+          {subtabs.length > 0 && <Tabs label={section === 'ano' ? 'Planejamento' : 'Consumos'} className="mb-4" value={f.t} onChange={(t) => setF({ t })} tabs={subtabs} />}
           {f.t === 'ano' && <AnnualPlanner st={st.data!} year={year} />}
-          {f.t === 'central' && <BudgetCentral st={st.data!} year={year} />}
+          {section === 'central' && <BudgetCentral key={`dashboard-${year}`} st={st.data!} year={year} mode="dashboard" onPlan={() => setF({ t: 'ano' })} onConsume={() => setF({ t: 'consumos' })} onAudit={() => setF({ t: 'historico' })} />}
+          {f.t === 'consumos' && <BudgetCentral key={`consumos-${year}`} st={st.data!} year={year} mode="consumos" />}
           {f.t === 'fechamento' && <ClosingPanel year={year} />}
           {f.t === 'revisoes' && <RevisionsPanel year={year} />}
           {f.t === 'lancamentos' && <BudgetLaunches st={st.data!} year={year} quarter={quarter} />}
           {f.t === 'visao' && <Overview year={year} quarter={quarter} onOpen={(cc) => setF({ cc, t: 'centro' })} />}
           {f.t === 'centro' && <CostCenterPlan st={st.data!} year={year} quarter={quarter} cc={f.cc || st.data!.costCenters.find((c) => c.active && c.kind !== 'area')?.id || ''} onCc={(cc) => setF({ cc })} />}
           {f.t === 'estrutura' && st.data!.admin && <StructureAdmin st={st.data!} />}
-          {f.t === 'historico' && <History />}
+          {f.t === 'historico' && <><BudgetCentral key={`audit-${year}`} st={st.data!} year={year} mode="auditoria" /><div className="mt-5"><History /></div></>}
         </>
       )}
     </BudgetShell>

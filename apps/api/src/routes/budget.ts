@@ -17,7 +17,7 @@ import { budgetGovernance } from '../services/budgetGovernance';
 import { todayIn } from '../services/vacations';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
-import { nextLineCode, accountsOf, availableFor, budgetCan, budgetRole, categoryOf, costCentersOf, decidesStages, isBudgetAdmin, isBudgetRestricted, loadCostCenter, costCenterRole, assertCostCenterPeople, logBudget, quarterNumbers, totals } from '../services/budget';
+import { nextLineCode, accountsOf, availableFor, budgetCan, budgetRole, categoryOf, costCentersOf, decidesStages, isBudgetAdmin, canManageBudgetStructure, isBudgetRestricted, loadCostCenter, costCenterRole, assertCostCenterPeople, logBudget, quarterNumbers, totals } from '../services/budget';
 import { groupBy } from '../services/group';
 import { assertOpenPeriod } from '../services/budgetClosing';
 import { detectAttachment } from './sprint';
@@ -31,7 +31,7 @@ const M = { module: 'orcamento' as const };
 const ADMIN = { module: 'orcamento' as const, min: 'total' as const };
 
 const SUPERVISION = 'A supervisão lança e dá baixa, mas não exclui nem altera valores. Peça à gestão.';
-function requireAdmin(auth: AuthContext) { if (!isBudgetAdmin(auth)) throw forbidden('Só a Diretoria (nível Total em Recursos e Orçamento) pode fazer isso.'); }
+function requireAdmin(auth: AuthContext) { if (!canManageBudgetStructure(auth)) throw forbidden('Só Diretoria, Gerência ou Administração com nível Total pode configurar a estrutura do orçamento.'); }
 
 async function leafAccount(db: DbOrTx, tenantId: string, id: string) {
   const all = await accountsOf(db, tenantId);
@@ -103,7 +103,7 @@ export const budgetRoutes = [
       const accounts = await accountsOf(app.db, auth.tenantId);
       const ccs = await costCentersOf(app.db, auth, true);
       // o nível Total administra o CADASTRO de todos os centros (nome e pessoas), sem ver os valores dos centros em que não está
-      const allCcs = isBudgetAdmin(auth) ? await app.db.select().from(s.costCenters).where(eq(s.costCenters.tenantId, auth.tenantId)).orderBy(s.costCenters.code) : null;
+      const allCcs = canManageBudgetStructure(auth) ? await app.db.select().from(s.costCenters).where(eq(s.costCenters.tenantId, auth.tenantId)).orderBy(s.costCenters.code) : null;
       const users0 = await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(and(eq(s.users.tenantId, auth.tenantId), eq(s.users.active, true))).orderBy(asc(s.users.name));
       const roleRows = users0.length ? await app.db.select({ userId: s.userRoles.userId, key: s.roles.key }).from(s.userRoles).innerJoin(s.roles, eq(s.roles.id, s.userRoles.roleId)).where(inArray(s.userRoles.userId, users0.map((u) => u.id))) : [];
       const users = users0.map((u) => ({ ...u, profiles: roleRows.filter((r) => r.userId === u.id).map((r) => r.key) }));
@@ -111,7 +111,7 @@ export const budgetRoutes = [
       const name = new Map(users.map((u) => [u.id, u.name]));
       const effAll = new Map(allCcs ? withHierarchy(allCcs).map((c) => [c.id, c]) : []);
       return {
-        admin: isBudgetAdmin(auth),
+        admin: canManageBudgetStructure(auth),
         accounts,
         costCenters: ccs.map((c) => ({ ...c, leaderName: c.leaderId ? name.get(c.leaderId) ?? null : null, memberNames: c.memberIds.map((m) => name.get(m) ?? ''), ownerNames: c.ownerIds.map((m) => name.get(m) ?? ''), executorNames: c.executorIds.map((m) => name.get(m) ?? ''), myRole: isBudgetAdmin(auth) ? 'dono' : costCenterRole(c, auth.userId) })),
         // cadastro de todos os centros (só para o nível Total, na aba da estrutura); visible = vê os valores
@@ -123,6 +123,7 @@ export const budgetRoutes = [
   defineRoute({
     method: 'POST', url: '/budget/setup', summary: 'Cria o plano de contas e os centros de custo sugeridos pela política (só o que ainda não existe)', tag: 'Orçamento', ...ADMIN,
     handler: async ({ app, auth, req }) => {
+      requireAdmin(auth);
       const r = await app.db.transaction(async (tx) => {
         const existing = await tx.select().from(s.budgetAccounts).where(eq(s.budgetAccounts.tenantId, auth.tenantId));
         const byCode = new Map(existing.map((a) => [a.code, a.id]));
@@ -145,6 +146,7 @@ export const budgetRoutes = [
     method: 'POST', url: '/budget/accounts', summary: 'Cria conta contábil (categoria ou subcategoria) com código hierárquico', tag: 'Orçamento', ...ADMIN,
     body: z.object({ parentId: uuid.nullable().default(null), code: z.string().trim().min(1).max(30), name: z.string().trim().min(2).max(120), nature: z.enum(ACCOUNT_NATURES).default('despesa'), description: z.string().trim().max(500).nullable().optional() }),
     handler: async ({ app, auth, body, req, reply }) => {
+      requireAdmin(auth);
       const all = await app.db.select().from(s.budgetAccounts).where(eq(s.budgetAccounts.tenantId, auth.tenantId));
       const parent = body.parentId ? all.find((a) => a.id === body.parentId) ?? null : null;
       if (body.parentId && !parent) throw unprocessable('Conta-mãe não encontrada.');
@@ -167,6 +169,7 @@ export const budgetRoutes = [
     method: 'PATCH', url: '/budget/accounts/:id', summary: 'Renomeia, descreve ou desativa a conta (o código não muda)', tag: 'Orçamento', ...ADMIN, params: IdParams,
     body: z.object({ name: z.string().trim().min(2).max(120).optional(), description: z.string().trim().max(500).nullable().optional(), active: z.boolean().optional() }),
     handler: async ({ app, auth, params, body }) => {
+      requireAdmin(auth);
       const [a] = await app.db.update(s.budgetAccounts).set({ ...body, updatedAt: new Date() }).where(and(eq(s.budgetAccounts.id, params.id), eq(s.budgetAccounts.tenantId, auth.tenantId))).returning();
       if (!a) throw notFound();
       await logBudget(app.db, auth, null, 'conta', a.id, 'alterada', `Conta ${a.code} ${a.name}${body.active === false ? ' desativada' : body.active ? ' reativada' : ' alterada'}.`);
@@ -177,6 +180,7 @@ export const budgetRoutes = [
     method: 'POST', url: '/budget/cost-centers', summary: 'Cria centro de custo com líder e quem mais pode consumir', tag: 'Orçamento', ...ADMIN,
     body: z.object({ code: z.string().trim().min(2).max(12).transform((x) => x.toUpperCase()), name: z.string().trim().min(2).max(80), leaderId: uuid.nullable().default(null), memberIds: z.array(uuid).max(30).default([]), ownerIds: z.array(uuid).max(10).default([]), executorIds: z.array(uuid).max(20).default([]), managerId: uuid.nullable().optional(), directorId: uuid.nullable().optional(), kind: z.enum(COST_CENTER_KINDS).default('centro'), parentId: uuid.nullable().default(null) }),
     handler: async ({ app, auth, body, reply }) => {
+      requireAdmin(auth);
       const [dup] = await app.db.select({ id: s.costCenters.id }).from(s.costCenters).where(and(eq(s.costCenters.tenantId, auth.tenantId), eq(s.costCenters.code, body.code))).limit(1);
       if (dup) throw unprocessable('Já existe um centro de custo com este código.', [{ path: 'code', message: 'Código em uso' }]);
       await assertCostCenterPeople(app.db, auth.tenantId, body.ownerIds, body.executorIds);
@@ -191,6 +195,7 @@ export const budgetRoutes = [
     method: 'PATCH', url: '/budget/cost-centers/:id', summary: 'Altera nome, líder, donos, execução, gestor superior, diretoria responsável ou desativa o centro de custo', tag: 'Orçamento', ...ADMIN, params: IdParams,
     body: z.object({ name: z.string().trim().min(2).max(80).optional(), leaderId: uuid.nullable().optional(), memberIds: z.array(uuid).max(30).optional(), ownerIds: z.array(uuid).max(10).optional(), executorIds: z.array(uuid).max(20).optional(), managerId: uuid.nullable().optional(), directorId: uuid.nullable().optional(), active: z.boolean().optional(), kind: z.enum(COST_CENTER_KINDS).optional(), parentId: uuid.nullable().optional() }),
     handler: async ({ app, auth, params, body }) => {
+      requireAdmin(auth);
       await assertCostCenterPeople(app.db, auth.tenantId, body.ownerIds, body.executorIds);
       if (body.kind !== undefined || body.parentId !== undefined) {
         const [cur] = await app.db.select().from(s.costCenters).where(and(eq(s.costCenters.id, params.id), eq(s.costCenters.tenantId, auth.tenantId))).limit(1);

@@ -1,3 +1,6 @@
+import { marketingDigital } from '../services/digitalMarketing';
+import { areaHome, homeContext, homeLevel } from '../services/homeContext';
+import { forbidden } from '../http/errors';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { pipelinesOf, resolvePipeline } from '../services/instructions';
 import { z } from 'zod';
@@ -13,6 +16,9 @@ import { ensureFreshEvents } from '../services/businessEvents';
 
 /** Início: visão do dia na carteira visível pelo nível do módulo Início. */
 export const homeRoutes = [
+  defineRoute({ method:'GET', url:'/home/digital', summary:'Métricas e publicações do site para Home de Marketing', tag:'Início', module:'inicio', handler:async ({app,auth})=>{ const ctx=await homeContext(app.db,auth); if(!ctx.available.includes('marketing')) throw forbidden('Home de Marketing indisponível.'); return marketingDigital(app.db,auth.tenantId); } }),
+  defineRoute({ method: 'GET', url: '/home/context', summary: 'Homes disponíveis e preferida', tag: 'Início', module: 'inicio', handler: async ({ app, auth }) => homeContext(app.db, auth) }),
+  defineRoute({ method: 'GET', url: '/home/area', summary: 'Resumo contextual com dados autorizados', tag: 'Início', module: 'inicio', query: z.object({ model: z.enum(['marketing', 'sucesso_cliente', 'geral']) }), handler: async ({ app, auth, query }) => areaHome(app.db, auth, query.model) }),
   defineRoute({
     method: 'GET',
     url: '/home',
@@ -20,7 +26,10 @@ export const homeRoutes = [
     tag: 'Início',
     module: 'inicio',
     query: z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), pipelineId: z.string().uuid().optional() }),
-    handler: async ({ app, auth, query }) => {
+    handler: async ({ app, auth: original, query }) => {
+      const ctx = await homeContext(app.db, original);
+      if (!ctx.available.includes('comercial')) throw forbidden('Home Comercial indisponível.');
+      const auth = { ...original, access: { ...original.access, inicio: homeLevel(original, 'oportunidades') } };
       const tz = auth.timezone;
       // período escolhido no Início; padrão: do dia 1 do mês até hoje (no fuso da empresa)
       const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
@@ -28,7 +37,7 @@ export const homeRoutes = [
       const to = query.to && query.to >= from ? query.to : todayStr < from ? from : todayStr;
       const p = periodBounds(auth, from, to);
       const oppScope = ownerScope(auth, 'inicio', { tenantId: s.opportunities.tenantId, ownerId: s.opportunities.ownerId, deletedAt: s.opportunities.deletedAt });
-      const leadScope = ownerScope(auth, 'inicio', { tenantId: s.leads.tenantId, ownerId: s.leads.ownerId, deletedAt: s.leads.deletedAt });
+      const leadScope = ownerScope({ ...auth, access: { ...auth.access, leads: homeLevel(original, 'leads') } }, 'leads', { tenantId: s.leads.tenantId, ownerId: s.leads.ownerId, deletedAt: s.leads.deletedAt });
       const users = visibleUserIds(auth, 'inicio');
       const localDay = sql`(${s.activities.dueAt} at time zone ${tz})::date`;
       const today = sql`(now() at time zone ${tz})::date`;
@@ -45,15 +54,15 @@ export const homeRoutes = [
             yesterday: sql<number>`count(*) filter (where ${localDay} = ${today} - 1)::int`,
           })
           .from(s.activities)
-          .where(and(eq(s.activities.tenantId, auth.tenantId), isNull(s.activities.deletedAt), eq(s.activities.ownerId, auth.userId))),
+          .where(and(eq(s.activities.tenantId, auth.tenantId), isNull(s.activities.deletedAt), eq(s.activities.ownerId, auth.userId), sql`${ctx.access.agenda}`)),
         app.db.execute<{ won: number; won_prev: number; proposals: number; proposals_prev: number; leads: number; leads_prev: number }>(sql`
           select
             (select count(*) from ${s.opportunities} where ${oppScope} and ${p.inCur(s.opportunities.wonAt)})::int won,
             (select count(*) from ${s.opportunities} where ${oppScope} and ${p.inPrev(s.opportunities.wonAt)})::int won_prev,
             (select count(*) from ${s.opportunities} where ${oppScope} and ${s.opportunities.proposalStatus} in ('enviada','aceita') and ${p.inCur(s.opportunities.createdAt)})::int proposals,
             (select count(*) from ${s.opportunities} where ${oppScope} and ${s.opportunities.proposalStatus} in ('enviada','aceita') and ${p.inPrev(s.opportunities.createdAt)})::int proposals_prev,
-            (select count(*) from ${s.leads} where ${leadScope} and ${p.inCur(s.leads.createdAt)})::int leads,
-            (select count(*) from ${s.leads} where ${leadScope} and ${p.inPrev(s.leads.createdAt)})::int leads_prev`),
+            (select count(*) from ${s.leads} where ${leadScope} and ${original.modules.marketing && !original.disabledFeatures.includes('marketing.leads')} and ${p.inCur(s.leads.createdAt)})::int leads,
+            (select count(*) from ${s.leads} where ${leadScope} and ${original.modules.marketing && !original.disabledFeatures.includes('marketing.leads')} and ${p.inPrev(s.leads.createdAt)})::int leads_prev`),
         app.db
           .select({ sales: sql<number>`coalesce(sum(${s.users.goalSales}),0)::int`, proposals: sql<number>`coalesce(sum(${s.users.goalProposals}),0)::int`, leads: sql<number>`coalesce(sum(${s.users.goalLeads}),0)::int` })
           .from(s.users)
@@ -61,7 +70,7 @@ export const homeRoutes = [
         app.db
           .select({ id: s.activities.id, type: s.activities.type, title: s.activities.title, notes: s.activities.notes, dueAt: s.activities.dueAt, completedAt: s.activities.completedAt, rowVersion: s.activities.rowVersion, opportunityId: s.activities.opportunityId, contractId: s.activities.contractId, contactId: s.activities.contactId, projectId: s.activities.projectId })
           .from(s.activities)
-          .where(and(eq(s.activities.tenantId, auth.tenantId), isNull(s.activities.deletedAt), eq(s.activities.ownerId, auth.userId), sql`${localDay} = ${today}`))
+          .where(and(eq(s.activities.tenantId, auth.tenantId), isNull(s.activities.deletedAt), eq(s.activities.ownerId, auth.userId), sql`${localDay} = ${today}`, sql`${ctx.access.agenda}`))
           .orderBy(asc(s.activities.dueAt))
           .limit(5),
         // funil: abertas criadas até o fim do período (num período passado, também as que estavam abertas nele), por jornada e etapa
@@ -94,7 +103,7 @@ export const homeRoutes = [
         performance: [
           { key: 'vendas', label: 'Vendas', value: m.won, target: g.sales, progress: ratio(m.won, g.sales) },
           { key: 'propostas', label: 'Propostas enviadas', value: m.proposals, target: g.proposals, progress: ratio(m.proposals, g.proposals) },
-          { key: 'leads', label: 'Novos leads', value: m.leads, target: g.leads, progress: ratio(m.leads, g.leads) },
+          ...(original.modules.marketing && !original.disabledFeatures.includes('marketing.leads') && homeLevel(original, 'leads') !== 'nenhum' ? [{ key: 'leads', label: 'Novos leads', value: m.leads, target: g.leads, progress: ratio(m.leads, g.leads) }] : []),
         ],
         agenda: agenda.map((x) => ({ ...x, overdue: !x.completedAt && !!x.dueAt && x.dueAt < new Date() })),
         pipelineName: pipe.name,

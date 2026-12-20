@@ -9,6 +9,8 @@ import { level } from './scope';
 
 /** Diretoria/gestão: nível Total no módulo (aprova, vê todos os centros, mantém a estrutura). */
 export const isBudgetAdmin = (auth: AuthContext) => level(auth, 'orcamento') === 'total';
+/** Cadastro global é distinto de autonomia Total no próprio centro. */
+export const canManageBudgetStructure = (auth: AuthContext) => isBudgetAdmin(auth) && auth.profiles.some((p) => p === 'diretoria' || p === 'administrador' || p === 'gerencia');
 
 /**
  * Alçadas do orçamento pelo perfil: a liderança planeja e executa o próprio centro; a Gerência aprova o que a liderança lança
@@ -89,7 +91,14 @@ export const isBudgetLeader = (auth: Pick<AuthContext, 'profiles'>) => auth.prof
 /** Está no centro: dono, execução, membro, líder, gestor ou diretor responsável. */
 export const inCostCenter = (c: CC, userId: string) =>
   costCenterRole(c, userId) !== null || c.leaderId === userId || c.memberIds.includes(userId) || c.managerId === userId || c.directorId === userId;
-export const seesCostCenter = (auth: AuthContext, c: CC) => auth.profiles.includes('diretoria') || (isBudgetLeader(auth) && inCostCenter(c, auth.userId));
+type ScopedCC = CC & { directBudgetMembers?: string[] };
+export const seesCostCenter = (auth: Pick<AuthContext, 'profiles' | 'userId'>, c: ScopedCC) => {
+  if (auth.profiles.includes('diretoria')) return true;
+  if (!isBudgetLeader(auth)) return false;
+  // Supervisão não herda outros centros pela hierarquia; apenas atribuições explícitas.
+  const onlyLeadership = auth.profiles.includes('supervisor') && !auth.profiles.some((p) => p === 'gerencia' || p === 'administrador');
+  return onlyLeadership && c.directBudgetMembers ? c.directBudgetMembers.includes(auth.userId) : inCostCenter(c, auth.userId);
+};
 
 export type CostCenterNeed = 'ver' | 'planejar' | 'executar';
 const allows = (auth: AuthContext, c: CC, need: CostCenterNeed) => {
@@ -120,7 +129,9 @@ export async function assertCostCenterPeople(db: DbOrTx, tenantId: string, owner
  * Só para decidir acesso: nunca grave estas listas de volta (o cadastro guarda só o que é do próprio centro).
  */
 export async function effectiveCostCenters(db: DbOrTx, tenantId: string) {
-  return withHierarchy(await db.select().from(s.costCenters).where(eq(s.costCenters.tenantId, tenantId)).orderBy(s.costCenters.code));
+  const raw = await db.select().from(s.costCenters).where(eq(s.costCenters.tenantId, tenantId)).orderBy(s.costCenters.code);
+  const direct = new Map(raw.map((c) => [c.id, [...new Set([...c.ownerIds, ...c.executorIds, ...c.memberIds, c.leaderId, c.managerId, c.directorId].filter((u): u is string => !!u))]]));
+  return withHierarchy(raw).map((c) => ({ ...c, directBudgetMembers: direct.get(c.id) ?? [] }));
 }
 export async function effectiveCostCenter(db: DbOrTx, tenantId: string, id: string) {
   return (await effectiveCostCenters(db, tenantId)).find((c) => c.id === id) ?? null;

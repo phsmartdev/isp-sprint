@@ -1,6 +1,8 @@
 /** Configurações ponta a ponta, com os mesmos corpos que as telas enviam. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { login, makeApp, type Client } from './helpers';
+import { sendEmail, setTransportFactory } from '../src/services/email';
+import { sql } from 'drizzle-orm';
 
 let ctx: Awaited<ReturnType<typeof makeApp>>;
 let carlos: Client, lucas: Client;
@@ -75,6 +77,48 @@ describe('telas de configuração (gerência)', () => {
     expect((await carlos.get('/admin/smtp')).json().hasPassword).toBe(true);
     ok(await carlos.put('/admin/notifications', { activityDigest: true, leadAssigned: false, dealWon: true, userAccess: true }));
     ok(await carlos.get('/admin/emails?page=1&pageSize=25'));
+  });
+
+  it('SMTP por área: credenciais isoladas, roteamento correto, sem contingência e histórico', async () => {
+    const base = { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', enabled: true };
+    const channels = ['sistema', 'comercial', 'marketing', 'sucesso'] as const;
+    for (const channel of channels) {
+      ok(await carlos.put('/admin/smtp', { ...base, channel, password: 'segredo-' + channel, fromEmail: channel + '@yepnet.test' }));
+      const g = (await carlos.get('/admin/smtp?channel=' + channel)).json();
+      expect(g.fromEmail).toBe(channel + '@yepnet.test');
+      expect(g.hasPassword).toBe(true);
+      expect(JSON.stringify(g)).not.toContain('segredo-');
+    }
+    expect((await lucas.get('/admin/smtp?channel=marketing')).statusCode).toBe(403);
+    expect((await carlos.get('/admin/smtp?channel=invalido')).statusCode).toBe(422);
+    const tenantId = ((await ctx.db.execute(sql`select tenant_id from users where email = 'carlos@yepnet.test'`)).rows[0] as { tenant_id: string }).tenant_id;
+    const others = ((await ctx.db.execute(sql`select tenant_id from users where email = 'vendedor@outro.test'`)).rows[0] as { tenant_id: string }).tenant_id;
+    const sent: string[] = [];
+    setTransportFactory(() => ({ sendMail: async (m: { from: { address: string } }) => { sent.push(m.from.address); return { messageId: 'smtp-' + sent.length }; } }) as never);
+    try {
+      for (const kind of ['senha_redefinir', 'proposta', 'mkt_sprint', 'pesquisa']) {
+        expect((await sendEmail(ctx.db, { tenantId, kind, to: 'cliente@example.test', subject: kind, text: 'teste' })).ok).toBe(true);
+      }
+      expect(sent).toEqual(channels.map((channel) => channel + '@yepnet.test'));
+      ok(await carlos.post('/admin/smtp/test', { channel: 'marketing', to: 'tester@example.test' }));
+      expect(sent.at(-1)).toBe('marketing@yepnet.test');
+      ok(await carlos.put('/admin/smtp', { ...base, channel: 'marketing', fromEmail: 'marketing@yepnet.test', enabled: false }));
+      const denied = await sendEmail(ctx.db, { tenantId, kind: 'mkt_sprint', to: 'cliente@example.test', subject: 'bloqueado', text: 'teste' });
+      expect(denied.ok).toBe(false);
+      expect(sent).toHaveLength(5);
+      expect((await carlos.get('/admin/smtp?channel=marketing')).json().hasPassword).toBe(true);
+      expect((await carlos.get('/admin/smtp?channel=comercial')).json().enabled).toBe(true);
+      expect((await sendEmail(ctx.db, { tenantId: others, kind: 'proposta', to: 'cliente@example.test', subject: 'outro tenant', text: 'teste' })).ok).toBe(false);
+      expect(sent).toHaveLength(5);
+      const log = (await carlos.get('/admin/emails?page=1&pageSize=25')).json();
+      expect(log.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: 'proposta', smtpChannel: 'comercial', status: 'enviado' }),
+        expect.objectContaining({ kind: 'mkt_sprint', smtpChannel: 'marketing', status: 'ignorado' }),
+      ]));
+    } finally {
+      setTransportFactory(null);
+      for (const channel of channels) await carlos.put('/admin/smtp', { ...base, channel, fromEmail: channel + '@yepnet.test', enabled: false });
+    }
   });
 
   it('plano com velocidade e canal de entrada', async () => {

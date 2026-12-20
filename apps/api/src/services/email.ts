@@ -5,9 +5,11 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { and, eq } from 'drizzle-orm';
-import { emailTemplateOf, renderTemplate, type EmailTemplateKey } from '@isp/shared';
+import { emailTemplateOf, renderTemplate, type EmailTemplateKey, type SmtpChannel, SMTP_CHANNEL_LABELS } from '@isp/shared';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
+import { brandForKind, brandMailHtml, type EmailBrand } from './emailBrand';
+import { BRAND_LOGO_CID, brandLogoAttachment } from './brandLogo';
 import { getActiveInstruction } from './instructions';
 
 // ------------------------------------------------------------------ cifra da senha SMTP
@@ -44,6 +46,8 @@ export type MailAttachment = { filename: string; content: Buffer; contentType: s
 export type SendInput = {
   tenantId: string;
   kind: string;
+  /** Canal definido exclusivamente pelo backend, quando a finalidade é ambígua. */
+  channel?: SmtpChannel;
   to: string;
   /** token do pixel de leitura (e-mails da oportunidade) */
   openToken?: string | null;
@@ -58,6 +62,8 @@ export type SendInput = {
   replyTo?: string | null;
   /** HTML pronto (ex.: e-mail com botão); sem ele, o texto vira HTML simples */
   html?: string;
+  /** Identidade explícita em fluxos com mais de um público. HTML pronto continua prioritário. */
+  brand?: EmailBrand;
 };
 export type SendResult = { ok: true; messageId: string; id: string } | { ok: false; error: string; id: string; notConfigured?: boolean };
 
@@ -68,8 +74,16 @@ export const textToHtml = (t: string) =>
     .map((p) => `<p style="margin:0 0 12px">${escapeHtml(p).replace(/\n/g, '<br>')}</p>`)
     .join('')}</div>`;
 
-export async function smtpConfig(db: DbOrTx, tenantId: string) {
-  const [c] = await db.select().from(s.smtpSettings).where(eq(s.smtpSettings.tenantId, tenantId)).limit(1);
+/** Classificação padrão: envios externos por finalidade, alertas internos pelo Sistema. */
+export function smtpChannelFor(kind: string): SmtpChannel {
+  if (kind === 'proposta' || kind === 'followup') return 'comercial';
+  if (kind.startsWith('mkt_')) return 'marketing';
+  if (['pesquisa', 'oficio', 'contrato_oficio', 'relatorio_medicao', 'medicao_mensal', 'contrato_esteira', 'contrato_esteira_teste'].includes(kind)) return 'sucesso';
+  return 'sistema';
+}
+
+export async function smtpConfig(db: DbOrTx, tenantId: string, channel: SmtpChannel = 'sistema') {
+  const [c] = await db.select().from(s.smtpSettings).where(and(eq(s.smtpSettings.tenantId, tenantId), eq(s.smtpSettings.channel, channel))).limit(1);
   return c ?? null;
 }
 
@@ -100,17 +114,18 @@ export function smtpErrorText(raw: string) {
 }
 
 export async function sendEmail(db: DbOrTx, input: SendInput): Promise<SendResult> {
-  const cfg = await smtpConfig(db, input.tenantId);
+  const channel = input.channel ?? smtpChannelFor(input.kind);
+  const cfg = await smtpConfig(db, input.tenantId, channel);
   const subject = input.subject.replace(/[\r\n]+/g, ' ').slice(0, 250);
   const log = async (status: 'enviado' | 'falhou' | 'ignorado', error: string | null, messageId: string | null) => {
     const [row] = await db
       .insert(s.emailMessages)
-      .values({ tenantId: input.tenantId, kind: input.kind, toAddress: input.to, subject, status, error, messageId, openToken: input.openToken ?? null, opportunityId: input.opportunityId ?? null, attachmentId: input.attachmentId ?? null, contractId: input.contractId ?? null, ccAddress: input.cc ?? null, createdBy: input.createdBy ?? null })
+      .values({ tenantId: input.tenantId, kind: input.kind, smtpChannel: channel, toAddress: input.to, subject, status, error, messageId, openToken: input.openToken ?? null, opportunityId: input.opportunityId ?? null, attachmentId: input.attachmentId ?? null, contractId: input.contractId ?? null, ccAddress: input.cc ?? null, createdBy: input.createdBy ?? null })
       .returning({ id: s.emailMessages.id });
     return row!.id;
   };
   if (!cfg || !cfg.enabled) {
-    const error = 'E-mail não configurado. Cadastre o SMTP em Configurações → Integrações.';
+    const error = `SMTP de ${SMTP_CHANNEL_LABELS[channel]} não configurado ou desativado. Confira Configurações → E-mail e alertas.`;
     return { ok: false, error, notConfigured: true, id: await log('ignorado', error, null) };
   }
   const password = cfg.passwordEnc ? decryptSecret(cfg.passwordEnc) : null;
@@ -131,6 +146,10 @@ export async function sendEmail(db: DbOrTx, input: SendInput): Promise<SendResul
     socketTimeout: 20_000,
   };
   try {
+    const brand = input.brand ?? brandForKind(input.kind);
+    const html = input.html ?? (brand ? brandMailHtml({ ...brand, subject, text: input.text }) : textToHtml(input.text));
+    const attachments = [...(input.attachments ?? [])];
+    if (html.includes(`src="cid:${BRAND_LOGO_CID}"`) && !attachments.some((a) => a.cid === BRAND_LOGO_CID)) attachments.unshift(brandLogoAttachment());
     const transport = transportFactory ? transportFactory(opts as never) : nodemailer.createTransport(opts);
     const info = await withTimeout(
       transport.sendMail({
@@ -140,8 +159,8 @@ export async function sendEmail(db: DbOrTx, input: SendInput): Promise<SendResul
         replyTo: input.replyTo ?? cfg.replyTo ?? undefined,
         subject,
         text: input.text,
-        html: input.html ?? textToHtml(input.text),
-        attachments: input.attachments,
+        html,
+        attachments: attachments.length ? attachments : undefined,
       }),
       25_000,
     );

@@ -129,13 +129,24 @@ export async function renderOffice(input: OfficeRenderInput) {
   const boxes: { id: string; page: number; x: number; y: number; w: number; h: number }[] = [];
   const ink = rgb(0.1, 0.1, 0.12);
 
-  for (const b of input.blocks) {
+  // O fluxo é opt-in e só se aplica quando todos os blocos pertencem ao novo modo.
+  // Os documentos existentes preservam o posicionamento absoluto.
+  const flow = input.blocks.length > 0 && input.blocks.every((b) => 'flow' in b && b.flow === true);
+  let flowPage = 0;
+  let flowY = H - Math.min(297 - bottomMm - 10, Math.max(topMm, input.blocks[0]?.y ?? topMm)) * MM;
+  const sideMm = Math.max(10, Math.min(85, input.letterhead?.sideMm ?? 20));
+  const orderedBlocks = flow ? [...input.blocks.filter((b) => b.kind !== 'assinatura'), ...input.blocks.filter((b) => b.kind === 'assinatura')] : input.blocks;
+  for (const b of orderedBlocks) {
     const size = Math.max(6, Math.min(28, b.size));
     const lineH = size * Math.max(1, b.lineGap);
-    const width = Math.max(10, b.w) * MM;
-    const left = b.x * MM;
-    let pg = 0;
-    let y = H - b.y * MM; // linha de base desce a partir do topo do bloco
+    const left = (flow ? Math.min(210 - sideMm - 10, Math.max(sideMm, b.x)) : b.x) * MM;
+    const width = (flow ? Math.min(Math.max(10, b.w), 210 - sideMm - left / MM) : Math.max(10, b.w)) * MM;
+    let pg = flow ? flowPage : 0;
+    let y = flow ? flowY : H - b.y * MM;
+    // Evita separar a identificação da assinatura do restante do bloco.
+    if (flow && b.kind === 'assinatura' && y - ((b.sigH ?? 13) * MM + lineH * 7) < bottomMm * MM) { pg++; page(pg); y = H - topMm * MM; }
+    if (flow && y - lineH < bottomMm * MM) { pg++; page(pg); y = H - topMm * MM; }
+    const startPage = pg; // linha de base desce a partir do topo do bloco
     const startY = y;
     const ensure = () => { if (y - lineH < bottomMm * MM) { pg++; page(pg); y = H - topMm * MM; } };
     const text = fillVars(b.text, input.vars).replace(/\r/g, '');
@@ -154,7 +165,7 @@ export async function renderOffice(input: OfficeRenderInput) {
           const w = Math.min(width, h * ratio);
           const x = (b.align === 'left' ? left : b.align === 'right' ? left + width - w : left + (width - w) / 2) + (b.sigDx ?? 0) * MM;
           if (y - h < bottomMm * MM) { pg++; page(pg); y = H - topMm * MM; }
-          page(pg).drawImage(sigImgUse, { x, y: y - h - (b.sigDy ?? 0) * MM, width: w, height: h });
+          page(pg).drawImage(sigImgUse, { x, y: y - h - (flow ? 0 : (b.sigDy ?? 0)) * MM, width: w, height: h });
         }
         y -= h;
         continue;
@@ -210,8 +221,9 @@ export async function renderOffice(input: OfficeRenderInput) {
       });
       paraStart = false;
     }
-    const h = pg === 0 ? (startY - y) / MM + 1.5 : (H - b.y * MM - (bottomMm * MM)) / MM;
-    boxes.push({ id: b.id, page: 0, x: b.x, y: b.y, w: b.w, h: Math.max(6, h) });
+    const h = pg === startPage ? (startY - y) / MM + 1.5 : (startY - bottomMm * MM) / MM;
+    boxes.push({ id: b.id, page: startPage, x: left / MM, y: (H - startY) / MM, w: width / MM, h: Math.max(6, h) });
+    if (flow) { flowPage = pg; flowY = y - Math.max(3, b.paraGap) * MM; }
   }
   const bytes = await doc.save();
   return { pdf: Buffer.from(bytes), boxes, pages: pages.length };

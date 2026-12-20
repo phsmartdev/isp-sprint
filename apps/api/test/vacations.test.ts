@@ -66,13 +66,13 @@ describe('Férias', () => {
     expect((await lucas.patch(`/times/ferias/${lv.id}`, { status: 'programada' })).statusCode).toBe(403);
     const sexta = isoAddDays(monday(isoAddDays(today, 40)), 4);
     expect((await ana.patch(`/times/ferias/${lv.id}`, { startDate: sexta })).json().detail).toMatch(/não podem começar em sexta/);
-    const nova = monday(isoAddDays(today, 50));
+    const nova = monday(isoAddDays(today, 35));
     ok(await ana.patch(`/times/ferias/${lv.id}`, { startDate: nova, days: 20, status: 'programada' }));
     const h = ok(await ana.get(`/times/ferias/${lv.id}/history`)).json();
     expect(h.items[0].payload.title).toMatch(/programadas: .* 20 dias/);
     // fracionado: segundo bloco de 10 no mesmo período
-    ok(await ana.post('/times/ferias', { userId: lucasId, periodStart: lv.periodStart, startDate: monday(isoAddDays(nova, 40)), days: 10 }), 201);
-    expect((await ana.post('/times/ferias', { userId: lucasId, periodStart: lv.periodStart, startDate: monday(isoAddDays(nova, 80)), days: 5 })).json().detail).toMatch(/já há 30 dias/);
+    ok(await ana.post('/times/ferias', { userId: lucasId, periodStart: lv.periodStart, startDate: monday(isoAddDays(nova, 28)), days: 10 }), 201);
+    expect((await ana.post('/times/ferias', { userId: lucasId, periodStart: lv.periodStart, startDate: monday(isoAddDays(nova, 42)), days: 5 })).json().detail).toMatch(/já há 30 dias/);
   });
   it('aviso N dias antes: pessoa e liderança, uma vez, no sino', async () => {
     const lucasId = await idOf(ana, 'lucas@yepnet.test');

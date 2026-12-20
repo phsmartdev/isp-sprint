@@ -171,6 +171,9 @@ export function PlannedDataPage() {
           <p className="-mt-2 text-xs text-muted">SLA {d.sla.source === 'universal' ? 'universal' : 'do GLPI (sem SLA lá, o universal)'}: {d.sla.solveHours} h {d.sla.businessHoursOnly ? 'úteis' : 'corridas'} para solucionar, {d.sla.ownHours} h para assumir.</p>
           {tv.active && lateAlert}
 
+          <ApprovalsList items={d.approvals} />
+          <MentionsList items={d.mentions} />
+
           <section id="pendencias" aria-label="Pendências" className="card">
             <div className="flex flex-wrap items-end justify-between gap-2 p-4 pb-2">
               <div><h2 className="text-lg font-bold text-ink">{view === 'requisitados' ? 'Requisitados pelo Comercial' : 'Pendências'}</h2><p className="text-sm text-muted">{view === 'requisitados' ? 'Chamados que o Comercial abriu no GLPI: quem está atendendo e até quando. Atrasados primeiro.' : 'Quem precisa agir, em qual chamado e até quando. Atrasados primeiro.'}</p></div>
@@ -194,9 +197,6 @@ export function PlannedDataPage() {
               </div>
             )}
           </section>
-
-          <ApprovalsList items={d.approvals} />
-          <MentionsList items={d.mentions} />
 
           <div className="flex flex-wrap gap-5">
             <DaysChart days={d.days} />
@@ -353,7 +353,7 @@ function Heat({ heat }: { heat: number[][] }) {
 type Cfg = {
   enabled: boolean; rootEntityId: number; managerIds: string[]; groupLeaders: Record<string, string[]>;
   sectors: { name: string; groupIds: number[]; groupNames: string[] }[];
-  settings: { goalPct: number; slaSource: 'universal' | 'glpi'; solveHours: number; ownHours: number; businessHoursOnly: boolean; businessStart: number; businessEnd: number; businessDays: number[]; warnHours: number[]; unassignedMinutes: number; repeatLateHours: number; escalateAfterHours: number; digestHour: number; email: boolean; whatsapp: boolean; mentionReplyHours?: number | null; approvalReplyHours?: number | null };
+  settings: { notifications: { days: number[]; start: number; end: number; criticalOutsideHours: boolean; email: { digest: boolean; critical: boolean; mention: boolean }; whatsapp: { digest: boolean; critical: boolean; mention: boolean } }; goalPct: number; slaSource: 'universal' | 'glpi'; solveHours: number; ownHours: number; businessHoursOnly: boolean; businessStart: number; businessEnd: number; businessDays: number[]; warnHours: number[]; unassignedMinutes: number; repeatLateHours: number; escalateAfterHours: number; digestHour: number; email: boolean; whatsapp: boolean; mentionReplyHours?: number | null; approvalReplyHours?: number | null };
   groups: { id: number; name: string; members: string[] }[]; people: { id: string; name: string; hasPhone: boolean }[];
   lastSyncAt: string | null; lastError: string | null;
   recent: { stage: string; channel: string; ok: boolean; error: string | null; sentAt: string; alertKey: string; userName: string }[];
@@ -408,19 +408,26 @@ function ConfigDrawer({ onClose }: { onClose: () => void }) {
 
           <fieldset className="space-y-3 border border-line p-3">
             <legend className="px-1 text-sm font-bold text-ink">Régua de avisos</legend>
-            <p className="mb-2 text-xs text-muted">Chamado vencido: um aviso por dia, enquanto não for solucionado.</p>
+            <p className="mb-2 text-xs text-muted">Um resumo por dia e por canal. Só menções diretas e escalonamentos críticos podem sair imediatamente.</p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <FormField label="Avisar antes do prazo (horas, separadas por vírgula)" htmlFor="sla-warn"><Input id="sla-warn" value={f.settings.warnHours.join(', ')} onChange={(e) => set('warnHours', e.target.value.split(/[;,\s]+/).map(num).filter((x) => x > 0).slice(0, 4))} /></FormField>
               <FormField label="Sem responsável após (minutos)" htmlFor="sla-un"><Input id="sla-un" inputMode="numeric" value={String(f.settings.unassignedMinutes)} onChange={(e) => set('unassignedMinutes', Math.round(num(e.target.value)))} /></FormField>
               <FormField label="Escalar para a gestão após vencer (horas)" htmlFor="sla-esc"><Input id="sla-esc" inputMode="decimal" value={String(f.settings.escalateAfterHours)} onChange={(e) => set('escalateAfterHours', num(e.target.value))} /></FormField>
               <FormField label="Resumo diário às (hora)" htmlFor="sla-dig"><Input id="sla-dig" type="number" min={0} max={23} value={f.settings.digestHour} onChange={(e) => set('digestHour', Math.round(num(e.target.value)))} /></FormField>
             </div>
-            <div className="flex flex-wrap gap-4 text-sm">
-              <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-primary" checked={f.settings.email} onChange={(e) => set('email', e.target.checked)} />E-mail (SMTP)</label>
-              <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-primary" checked={f.settings.whatsapp} onChange={(e) => set('whatsapp', e.target.checked)} />WhatsApp (Z-API)</label>
+            <div className="grid grid-cols-2 gap-3">
+              <FormField label="Início dos avisos" htmlFor="notify-start"><Input id="notify-start" type="number" min={0} max={23} value={f.settings.notifications.start} onChange={(e) => set('notifications', { ...f.settings.notifications, start: num(e.target.value) })} /></FormField>
+              <FormField label="Fim dos avisos" htmlFor="notify-end"><Input id="notify-end" type="number" min={1} max={24} value={f.settings.notifications.end} onChange={(e) => set('notifications', { ...f.settings.notifications, end: num(e.target.value) })} /></FormField>
             </div>
-            {f.settings.whatsapp && !!noPhone.length && <Notice tone="warning">Sem WhatsApp no cadastro: {noPhone.join(', ')}. Elas recebem só por e-mail.</Notice>}
-            <p className="text-xs text-muted">Quem recebe: chegou e a vencer → responsável (sem responsável, todos do grupo); sem responsável → líder do grupo; vencido → responsável e líder; escalado → gestão. Fora do horário comercial só o escalonamento sai.</p>
+            <div role="group" aria-label="Dias de envio" className="flex flex-wrap gap-1.5">{WD.map((w, i) => <button key={i} type="button" aria-pressed={f.settings.notifications.days.includes(i)} className={pill(f.settings.notifications.days.includes(i))} onClick={() => set('notifications', { ...f.settings.notifications, days: f.settings.notifications.days.includes(i) ? f.settings.notifications.days.filter((d) => d !== i) : [...f.settings.notifications.days, i].sort() })}>{w}</button>)}</div>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={f.settings.notifications.criticalOutsideHours} onChange={(e) => set('notifications', { ...f.settings.notifications, criticalOutsideHours: e.target.checked })} />Permitir escalonamento crítico fora da janela de avisos</label>
+            <p className="text-xs text-muted">Os dias e horários dos avisos não alteram o SLA. O resumo sai após o horário escolhido, dentro da janela.</p>
+            <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b border-line text-left"><th className="py-2">Evento</th><th className="text-center">E-mail</th><th className="text-center">WhatsApp</th></tr></thead><tbody>
+              <tr className="border-b border-line"><td className="py-2 font-semibold">Canal ativo</td>{(['email', 'whatsapp'] as const).map((ch) => <td key={ch} className="text-center"><input type="checkbox" aria-label={`Ativar ${ch}`} className="h-4 w-4 accent-primary" checked={f.settings[ch]} onChange={(e) => set(ch, e.target.checked)} /></td>)}</tr>
+              {([['digest', 'Resumo diário de pendências'], ['critical', 'Escalonamento crítico (uma vez)'], ['mention', 'Menção direta (uma vez)']] as const).map(([event, label]) => <tr className="border-b border-line" key={event}><td className="py-2">{label}</td>{(['email', 'whatsapp'] as const).map((ch) => <td key={ch} className="text-center"><input type="checkbox" aria-label={`${label} · ${ch}`} className="h-4 w-4 accent-primary" disabled={!f.settings[ch]} checked={f.settings.notifications[ch][event]} onChange={(e) => set('notifications', { ...f.settings.notifications, [ch]: { ...f.settings.notifications[ch], [event]: e.target.checked } })} /></td>)}</tr>)}
+            </tbody></table></div>
+            {f.settings.whatsapp && !!noPhone.length && <Notice tone="warning">Sem WhatsApp no cadastro: {noPhone.join(', ')}. Elas recebem apenas pelos canais disponíveis.</Notice>}
+            <p className="text-xs text-muted">Resumo: responsáveis, líderes dos grupos e gestão; menções e aprovações incluem quem precisa agir. Chamados antigos não geram escalonamento em massa. Acompanhe novos chamados e mudanças de status no painel.</p>
           </fieldset>
 
           <fieldset className="space-y-3 border border-line p-3">

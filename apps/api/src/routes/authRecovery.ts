@@ -141,7 +141,7 @@ export const authRecoveryRoutes = [
       const token = b64u(randomBytes(32));
       await app.db.insert(s.passwordResets).values({ userId: user.id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 60 * 60_000) });
       const link = publicLink(app.config, `/redefinir-senha?token=${token}`);
-      await sendAlert(app.db, { tenantId: user.tenantId, kind: 'senha_redefinir', to: user.email, subject: 'Criar nova senha do CRM', text: `Olá, ${user.name.split(' ')[0]}.\n\nRecebemos um pedido para criar uma nova senha. Use o link abaixo (vale por 1 hora, uma única vez):\n\n${link}\n\nSe não foi você, ignore este e-mail; sua senha continua a mesma.` });
+      await sendAlert(app.db, { tenantId: user.tenantId, kind: 'senha_redefinir', brand: { audience: 'interno', module: 'Segurança', cta: { label: 'Criar nova senha', href: link }, footer: 'Comunicação interna · RevOps BKT. Se não solicitou esta alteração, ignore esta mensagem.' }, to: user.email, subject: 'Criar nova senha do CRM', text: `Olá, ${user.name.split(' ')[0]}.\n\nRecebemos um pedido para criar uma nova senha. Use o link abaixo (vale por 1 hora, uma única vez):\n\n${link}\n\nSe não foi você, ignore este e-mail; sua senha continua a mesma.` });
       await audit(app.db, req, { action: 'auth.password_reset_requested', tenantId: user.tenantId, actorId: user.id });
       return generic;
     },

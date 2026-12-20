@@ -11,6 +11,7 @@ import { useLookups } from '../../lib/hooks';
 import { Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from '../contracts/shared';
+import { InviteDialog } from '../../pages/cs/Surveys';
 import { HealthBadge, IPC_LEVEL_OPTS, LevelChip, TierChip, covText, useCsms, ipcInheritedText, type Coverage, type Snapshot } from './shared';
 
 type FollowUp = { id: string; title: string; kind: string | null; dueAt: string | null; plannedAt: string | null; completedAt: string | null; result: string | null; cadence: string | null; ownerName: string | null };
@@ -197,6 +198,7 @@ export function Account360({ contactId }: { contactId: string }) {
   const csms = useCsms();
   const qc = useQueryClient();
   const toast = useToast();
+  const [inviteOpen,setInviteOpen] = useState(false);
   const [dlg, setDlg] = useState<null | 'followup' | 'visit' | 'survey' | 'ipc' | 'priority' | 'plan' | 'occ'>(null);
   const [act, setAct] = useState<FollowUp | null>(null);
   const [visit, setVisit] = useState<Data['visits'][number] | null>(null);
@@ -242,7 +244,7 @@ export function Account360({ contactId }: { contactId: string }) {
             <Button size="sm" variant="primary" icon={<MessageSquarePlus className="h-4 w-4" />} onClick={() => { setAct(null); setDlg('followup'); }}>Registrar contato</Button>
             <Button size="sm" variant="secondary" icon={<CalendarPlus className="h-4 w-4" />} onClick={() => setDlg('visit')}>Agendar visita</Button>
             <Button size="sm" variant="secondary" icon={<Target className="h-4 w-4" />} onClick={() => { setPlanAlert(null); setDlg('plan'); }}>Plano de ação</Button>
-            <Button size="sm" variant="secondary" icon={<Star className="h-4 w-4" />} onClick={() => setDlg('survey')}>Pesquisa</Button>
+            <Button size="sm" variant="secondary" icon={<Star className="h-4 w-4" />} onClick={() => setInviteOpen(true)}>Enviar pesquisa</Button>
             {!sn.ipc.inherited && <Button size="sm" variant="secondary" icon={<ClipboardCheck className="h-4 w-4" />} onClick={() => setDlg('ipc')}>Avaliar IPC</Button>}
             <Button size="sm" variant="secondary" icon={<Flag className="h-4 w-4" />} onClick={() => setDlg('priority')}>Revisar prioridade</Button>
             <Link to="/opportunities/new" className="inline-flex h-9 items-center rounded-md border border-line bg-surface px-3 text-sm font-semibold text-ink hover:bg-surface-2">Abrir negociação</Link>
@@ -302,15 +304,17 @@ export function Account360({ contactId }: { contactId: string }) {
         </Card>
 
         <Card title="Pesquisas e histórico">
+          <AccountSurveyPanel contactId={contactId} canEdit={d.canEdit} onSend={()=>setInviteOpen(true)} onManual={()=>setDlg('survey')} />
           {!d.surveys.length ? <p className="mb-2 text-sm text-muted">Nenhuma pesquisa registrada.</p> : <ul className="mb-2 space-y-1 text-sm">{d.surveys.slice(0, 6).map((s) => <li key={s.id}><span className="num text-xs text-muted">{fmtDate(s.respondedAt)}</span> <span className="font-semibold uppercase">{s.kind}</span> {s.score}/{s.scale}{s.comment ? ` · ${s.comment}` : ''}</li>)}</ul>}
           {!!d.history.length && <details className="text-sm"><summary className="cursor-pointer text-muted">Mudanças de Tier, saúde, criticidade, prioridade e CSM ({d.history.length})</summary><ul className="mt-1 space-y-1">{d.history.map((h) => <li key={h.id}>{fmtDateTime(h.createdAt)} · {KIND_LABEL[h.kind] ?? h.kind}: {h.level ?? ''}{h.score !== null ? ` (${h.score})` : ''}{h.justification ? ` · ${h.justification}` : ''} · {h.actorName ?? 'cálculo automático'}</li>)}</ul></details>}
           {d.canEdit && lookups.data && <div className="mt-3 flex items-center gap-2 text-sm"><label htmlFor="cs-csm" className="text-muted">CSM</label><Select id="cs-csm" className="h-9 w-auto" value={d.csm?.id ?? ''} onChange={(e) => e.target.value && patch.mutate({ csmId: e.target.value, justification: 'Troca de CSM pela ficha' })}><option value="">Escolha</option>{[...csms, ...(d.csm && !csms.some((c) => c.id === d.csm!.id) ? [d.csm] : [])].map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></div>}
         </Card>
       </div>
 
+      {inviteOpen && <InviteDialog preset={{contactId,account:d.contact.name}} onClose={()=>{setInviteOpen(false);void qc.invalidateQueries({queryKey:['account-surveys',contactId]});}} />}
       {dlg === 'followup' && <FollowUpDialog contactId={contactId} activity={act} open onClose={() => setDlg(null)} />}
       {dlg === 'visit' && <VisitDialog contactId={contactId} types={d.options.visitTypes} contracts={sn.contracts.map((c) => ({ id: c.id, number: c.number }))} open onClose={() => setDlg(null)} />}
-      {dlg === 'survey' && <SurveyDialog contactId={contactId} kinds={d.options.surveyKinds} open onClose={() => setDlg(null)} />}
+      {dlg === 'survey' && <SurveyDialog contactId={contactId} kinds={d.options.surveyKinds} open onClose={() => {setDlg(null);void qc.invalidateQueries({queryKey:['account-surveys',contactId]});}} />}
       {dlg === 'ipc' && <IpcDialog contactId={contactId} sn={sn} open onClose={() => setDlg(null)} />}
       {dlg === 'priority' && <PriorityDialog contactId={contactId} sn={sn} open onClose={() => setDlg(null)} />}
       {(dlg === 'plan' || dlg === 'occ') && <PlanDialog contactId={contactId} open kind={dlg === 'occ' ? 'ocorrencia' : 'plano'} alert={planAlert} onClose={() => setDlg(null)} />}
@@ -363,4 +367,22 @@ function AccountHistory({ contactId }: { contactId: string }) {
       )}
     </section>
   );
+}
+
+type AccountInvite = { id:string; survey:string; person:string|null; status:string; delivery:string; expiresAt:string; createdAt:string; npsScore:number|null; csatScore:number|null; followup:string|null };
+function AccountSurveyPanel({contactId,canEdit,onSend,onManual}:{contactId:string;canEdit:boolean;onSend:()=>void;onManual:()=>void}){
+  const qc=useQueryClient(), toast=useToast();
+  const [selected,setSelected]=useState<AccountInvite|null>(null);
+  const [send,setSend]=useState(false);
+  const [link,setLink]=useState<string|null>(null);
+  const q=useQuery({queryKey:['account-surveys',contactId],queryFn:()=>api<{items:AccountInvite[];summary:{nps:number|null;csatAvg:number|null;csatSatisfiedPct:number|null;participants:number;npsResponses:number;csatResponses:number;windowDays:number}}>(`/accounts/${contactId}/surveys`)});
+  const reissue=useMutation({mutationFn:()=>api<{url:string;emailed:{ok:boolean;error?:string}|null}>(`/survey-invites/${selected!.id}/reissue`,{method:'POST',body:{days:15,sendEmail:send}}),onSuccess:r=>{setLink(window.location.origin+r.url);if(r.emailed&&!r.emailed.ok)toast({tone:'error',message:'SMTP não aceitou. Copie o link para outro canal.'});void qc.invalidateQueries({queryKey:['account-surveys',contactId]});},onError:e=>toast({tone:'error',message:errMsg(e)})});
+  const delivery:Record<string,string>={aceito:'SMTP aceitou',falhou:'Falha de envio',enviando:'Envio iniciado',nao_enviado:'Link gerado',desconhecido:'Envio não confirmado'};
+  const lifecycle:Record<string,string>={enviado:'Aguardando resposta',aberto:'Link acessado',respondido:'Respondido',expirado:'Expirado',cancelado:'Cancelado'};
+  return <div className="mb-4 space-y-3">
+    {canEdit&&<div className="flex flex-wrap gap-2"><Button variant="primary" size="sm" onClick={onSend}>Enviar pesquisa</Button><Button variant="secondary" size="sm" onClick={onManual}>Registrar manualmente</Button></div>}
+    {q.data?.summary&&<div className="grid grid-cols-3 gap-2 rounded-md border border-line p-3 text-sm"><div><span className="text-xs text-muted">NPS · {q.data.summary.windowDays} dias</span><div className="text-lg font-semibold">{q.data.summary.nps??'—'}</div><span className="text-xs text-muted">{q.data.summary.npsResponses} respostas únicas</span></div><div><span className="text-xs text-muted">CSAT</span><div className="text-lg font-semibold">{q.data.summary.csatAvg===null?'—':q.data.summary.csatAvg+'/5'}</div><span className="text-xs text-muted">{q.data.summary.csatSatisfiedPct===null?'Sem dados':q.data.summary.csatSatisfiedPct+'% satisfeitos'}</span></div><div><span className="text-xs text-muted">Respondentes</span><div className="text-lg font-semibold">{q.data.summary.participants}</div><span className="text-xs text-muted">Pessoas identificadas ou grupos legados</span></div></div>}
+    {q.isLoading?<LoadingRows rows={2}/>:q.isError?<p className="text-sm text-muted">Não foi possível carregar os convites.</p>:!q.data?.items.length?<p className="text-sm text-muted">Nenhum convite nesta conta.</p>:<div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="border-b border-line text-muted"><th className="py-2">Pesquisa / pessoa</th><th>Situação</th><th>Nota / retorno</th><th/></tr></thead><tbody>{q.data.items.map(i=><tr key={i.id} className="border-b border-line"><td className="py-2 pr-2"><b>{i.survey}</b><div>{i.person??'Não identificada'}</div><div className="text-muted">{fmtDate(i.createdAt)} · validade {fmtDate(i.expiresAt)}</div></td><td className="pr-2">{lifecycle[i.status]??i.status}<div className={i.delivery==='falhou'?'font-semibold text-red-600':'text-muted'}>{delivery[i.delivery]??i.delivery}</div></td><td>{i.npsScore===null?'—':`NPS ${i.npsScore}/10`}{typeof i.csatScore==='number'&&<div>CSAT {i.csatScore}/5</div>}{i.followup&&<div className="font-semibold">{i.followup==='tratado'?'Tratativa registrada':i.followup==='sem_responsavel'?'Definir CSM':'Tratativa pendente'}</div>}</td><td>{canEdit&&!['respondido','cancelado'].includes(i.status)&&<button className="text-primary hover:underline" onClick={()=>{setSelected(i);setSend(false);setLink(null);}}>Reemitir</button>}</td></tr>)}</tbody></table></div>}
+    {selected&&<Modal open onClose={()=>setSelected(null)} title="Reemitir convite" footer={<><Button variant="secondary" onClick={()=>setSelected(null)}>Fechar</Button>{!link&&<Button variant="primary" loading={reissue.isPending} onClick={()=>reissue.mutate()}>Gerar novo link</Button>}</>}>{link?<div className="flex gap-2"><Input readOnly value={link}/><Button variant="secondary" onClick={()=>void navigator.clipboard.writeText(link)}>Copiar</Button></div>:<div className="space-y-3"><p className="text-sm">O link anterior será invalidado. O novo link vale por 15 dias.</p><label className="flex gap-2 text-sm"><input type="checkbox" checked={send} onChange={e=>setSend(e.target.checked)}/>Enviar por e-mail</label></div>}</Modal>}
+  </div>;
 }

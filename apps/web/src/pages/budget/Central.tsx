@@ -24,6 +24,7 @@ import { GlpiTicketsPanel } from '../../features/GlpiTickets';
 // ------------------------------------------------------------------ tipos da API
 type Figures = { planned: number; original: number; approved: number; reserved: number; committed: number; realized: number; paid: number; charges: number; consumption: number; balance: number; deviation: number | null; deviationPct: number | null; economy: number; excess: number; pending: number };
 type Row = Figures & {
+  documentKinds: string[]; requiredDocuments?: string[];
   id: string; code: string | null; what: string; costCenterId: string; accountId: string; month: string; ownerId: string | null; owner: string | null; qty: string; unit: string; unitCents: number | null;
   approvalState: ApprovalState; approvalStage: string | null; executionState: ExecutionState; financial: PaymentFlag; priority: string; expenseType: string; openQuestions: number; limitCents: number | null; targetUnitCents: number | null; canDecide: boolean; proposal?: boolean;
 };
@@ -32,7 +33,7 @@ type SeriesPoint = { month: string; original: number; revised: number; approved:
 type Opt = { id: string; name: string };
 type CentralData = {
   period: { from: string; to: string }; kpis: Kpis; series: SeriesPoint[]; rows: Row[];
-  centers: { id: string; code: string; name: string; authorized: number; consumed: number; alert: 'alerta' | 'bloqueio' | null; canPlan: boolean; canExecute: boolean }[];
+  centers: { id: string; code: string; name: string; authorized: number; consumed: number; reserved: number; available: number; projection: number; kind?: string; result?: { label: string; count: number; valueCents: number | null } | null; alert: 'alerta' | 'bloqueio' | null; canPlan: boolean; canExecute: boolean }[];
   accounts: { id: string; parentId: string | null; code: string; name: string; leaf: boolean; level: number }[];
   options: { costCenters: { id: string; code: string; name: string }[]; users: Opt[]; suppliers: Opt[]; projects: Opt[]; campaigns: Opt[] };
   policy: { alertPct: number | null; blockPct: number | null; reserveMode: string };
@@ -68,7 +69,7 @@ const loadCols = (): ColKey[] => { try { const v = JSON.parse(localStorage.getIt
 type PanelTab = 'planejamento' | 'aprovacao' | 'execucao' | 'financeiro' | 'auditoria' | 'resultado';
 
 // ------------------------------------------------------------------ tela
-export function BudgetCentral({ st, year }: { st: Structure; year: number }) {
+export function BudgetCentral({ st, year, mode = 'consumos', onPlan, onConsume, onAudit }: { st: Structure; year: number; mode?: 'dashboard' | 'consumos' | 'auditoria'; onPlan?: () => void; onConsume?: () => void; onAudit?: () => void }) {
   const [f, setF] = useState({ from: `${year}-01`, to: `${year}-12`, costCenterId: '', accountId: '', ownerId: '', projectId: '', campaignId: '', supplierId: '', approval: '', execution: '', financial: '', q: '' });
   const params = { year, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) };
   const q = useQuery({ queryKey: ['budget', 'central', params], queryFn: () => api<CentralData>(`/budget/central${qs(params)}`) });
@@ -89,9 +90,9 @@ export function BudgetCentral({ st, year }: { st: Structure; year: number }) {
     <div className="space-y-4">
       <section aria-label="Filtros" className="border border-line bg-surface px-4 py-3">
         <div className="grid items-end gap-3 sm:grid-cols-3 lg:grid-cols-[repeat(6,minmax(0,1fr))_auto]">
-          <FormField label="De" htmlFor="bc-from"><Select id="bc-from" value={f.from} onChange={(e) => set({ from: e.target.value })}>{months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}</Select></FormField>
+          <FormField label="De" htmlFor="bc-from"><Select id="bc-from" value={f.from} onChange={(e) => set({ from: e.target.value, to: e.target.value > f.to ? e.target.value : f.to })}>{months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}</Select></FormField>
           <FormField label="Até" htmlFor="bc-to"><Select id="bc-to" value={f.to} onChange={(e) => set({ to: e.target.value })}>{months.filter((m) => m >= f.from).map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}</Select></FormField>
-          <FormField label="Centro de custos" htmlFor="bc-cc"><Select id="bc-cc" value={f.costCenterId} onChange={(e) => set({ costCenterId: e.target.value })}><option value="">Todos que vejo</option>{d.options.costCenters.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</Select></FormField>
+          <FormField label="Centro de custos" htmlFor="bc-cc"><Select id="bc-cc" value={f.costCenterId} onChange={(e) => set({ costCenterId: e.target.value })}><option value="">{d.options.costCenters.length === 1 ? d.options.costCenters[0]!.name : 'Todos os centros autorizados'}</option>{d.options.costCenters.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}</Select></FormField>
           <FormField label="Conta" htmlFor="bc-acc"><Select id="bc-acc" value={f.accountId} onChange={(e) => set({ accountId: e.target.value })}><option value="">Todas</option>{d.accounts.map((a) => <option key={a.id} value={a.id}>{' '.repeat((a.level - 1) * 2)}{a.code} {a.name}</option>)}</Select></FormField>
           <FormField label="Responsável" htmlFor="bc-own"><Select id="bc-own" value={f.ownerId} onChange={(e) => set({ ownerId: e.target.value })}><option value="">Todos</option>{d.options.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>
           <FormField label="Buscar" htmlFor="bc-q"><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" aria-hidden /><Input id="bc-q" className="pl-9" placeholder="Código ou descrição" value={f.q} onChange={(e) => set({ q: e.target.value })} /></div></FormField>
@@ -108,7 +109,8 @@ export function BudgetCentral({ st, year }: { st: Structure; year: number }) {
           </div>
         )}
       </section>
-      <KpiStrip k={d.kpis} />
+      {mode === 'dashboard' ? <ExecutiveDashboard d={d} year={year} centerId={f.costCenterId} onPickCenter={(id) => set({ costCenterId: id })} onPickMonth={(m) => set({ from: m, to: m })} onOpen={(id, tab) => setOpen({ id, tab })} onPlan={onPlan} onConsume={onConsume} onAudit={onAudit} /> : mode === 'consumos' ? <KpiStrip k={d.kpis} /> : <><EvidenceQueue d={d} onOpen={(id, tab) => setOpen({ id, tab })} /><EvidencePolicyEditor /></>}
+      {mode === 'consumos' && <>
       {d.centers.some((c) => c.alert) && (
         <div className="flex flex-wrap gap-2" aria-label="Alertas dos centros de custo">
           {d.centers.filter((c) => c.alert).map((c) => (
@@ -121,7 +123,7 @@ export function BudgetCentral({ st, year }: { st: Structure; year: number }) {
       )}
       {d.rows.some((r) => r.canDecide) && <DecisionPanel d={d} onOpen={(id) => setOpen({ id, tab: 'aprovacao' })} />}
       <BudgetTable d={d} st={st} cols={cols} setCols={setCols} selected={selected} setSelected={setSelected} onOpen={(id, tab) => setOpen({ id, tab })} onCreate={() => setCreating(true)} onBatch={() => setBatch(true)} />
-      <Evolution series={d.series} onPick={(m) => set({ from: m, to: m })} />
+      </> }
       {open && <LinePanel id={open.id} tab={open.tab} onTab={(tab) => setOpen({ ...open, tab })} onClose={() => setOpen(null)} st={st} options={d.options} />}
       {creating && <NewLine st={st} d={d} year={year} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpen({ id, tab: 'planejamento' }); }} />}
       {batch && <BatchDecision rows={d.rows.filter((r) => selected.includes(r.id))} onClose={() => setBatch(false)} onDone={() => { setBatch(false); setSelected([]); }} />}
@@ -129,6 +131,80 @@ export function BudgetCentral({ st, year }: { st: Structure; year: number }) {
   );
 }
 
+/** Triagem documental: ausência de metadado é um alerta, não uma certificação da despesa. */
+function evidenceIssues(r: Row) {
+  const docs = r.documentKinds ?? [];
+  const required = (r.requiredDocuments ?? []).filter((k) => k === 'comprovante' ? r.paid > 0 : r.realized > 0 || r.executionState === 'encerrado');
+  return [
+    ...required.filter((k) => !docs.includes(k)).map((k) => `Obrigatório: ${k.replace(/_/g, ' ')}`),
+    ...(r.realized > 0 && !docs.some((d) => d === 'nota_fiscal' || d === 'entrega') ? ['Sem nota fiscal ou evidência de entrega no dossiê'] : []),
+    ...(r.paid > 0 && !docs.includes('comprovante') ? ['Sem comprovante de pagamento no dossiê'] : []),
+  ];
+}
+
+function EvidenceQueue({ d, onOpen }: { d: CentralData; onOpen: (id: string, tab: PanelTab) => void }) {
+  const rows = d.rows.filter((r) => evidenceIssues(r).length > 0);
+  return <section className="card p-0" aria-label="Comprovações pendentes">
+    <header className="border-b border-line px-4 py-3"><h2 className="font-bold text-ink">Comprovações a conferir ({rows.length})</h2><p className="text-xs text-muted">Indícios pela ausência de anexos no dossiê; a conferência humana confirma a documentação.</p></header>
+    {!rows.length ? <p className="px-4 py-5 text-sm text-muted">Nenhum alerta documental neste período.</p> : <ul className="divide-y divide-line">{rows.map((r) => <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+      <div><p className="font-semibold text-ink">{r.what} <span className="text-xs font-normal text-muted">{r.code}</span></p><p className="text-xs text-muted">{evidenceIssues(r).join(' · ')}</p></div><Button variant="outline" onClick={() => onOpen(r.id, r.paid > 0 && !(r.documentKinds ?? []).includes('comprovante') ? 'financeiro' : 'execucao')}>Conferir dossiê</Button>
+    </li>)}</ul>}
+  </section>;
+}
+
+function ExecutiveDashboard({ d, year, centerId, onPickCenter, onPickMonth, onOpen, onPlan, onConsume, onAudit }: { d: CentralData; year: number; centerId: string; onPickCenter: (id: string) => void; onPickMonth: (m: string) => void; onOpen: (id: string, tab: PanelTab) => void; onPlan?: () => void; onConsume?: () => void; onAudit?: () => void }) {
+  const k = d.kpis;
+  const consumed = k.revised - k.available - k.reserved;
+  const evidence = d.rows.filter((r) => evidenceIssues(r).length);
+  const pending = d.rows.filter((r) => r.canDecide);
+  const overdue = d.rows.filter((r) => r.financial === 'vencido');
+  const metrics = [
+    { label: 'Orçamento vigente', value: k.revised, detail: 'Autorizado + ajustes aprovados' },
+    { label: 'Consumido', value: consumed, detail: k.revised > 0 ? `${Math.round(consumed / k.revised * 100)}% do orçamento` : 'Comprometido ou realizado' },
+    { label: 'Reservado', value: k.reserved, detail: 'Aprovado ainda sem obrigação' },
+    { label: 'Saldo livre', value: k.available, detail: 'Disponível para alocação', danger: k.available < 0 },
+    { label: 'Projeção do período', value: k.projection, detail: `Desvio: ${fmtBRL(k.projection - k.revised)}`, danger: k.projection > k.revised },
+  ];
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-lg font-bold text-ink">Dashboard do orçamento</h2><p className="text-xs text-muted">{d.period.from.slice(5)}/{d.period.from.slice(0,4)} a {d.period.to.slice(5)}/{d.period.to.slice(0,4)} · {d.centers.length === 1 ? d.centers[0]!.name : 'Centros autorizados'}</p></div><div className="flex flex-wrap gap-2">{onPlan && d.centers.some((c) => c.canPlan) && <Button variant="outline" onClick={onPlan}>Planejar investimento</Button>}{onConsume && <Button variant="primary" onClick={onConsume}>Acessar consumos</Button>}</div></div>
+    <dl className="grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-3 xl:grid-cols-5">
+      {metrics.map((m) => <div key={m.label} className="min-w-0 bg-surface px-4 py-4"><dt className="text-xs font-semibold text-muted">{m.label}</dt><dd className={clsx('num mt-1 text-xl font-bold', m.danger ? 'text-danger' : 'text-ink')}>{fmtBRL(m.value)}</dd><dd className="mt-1 text-xs text-muted">{m.detail}</dd></div>)}
+    </dl>
+    <AnnualForecast year={year} centerId={centerId} />
+    <Evolution series={d.series} onPick={onPickMonth} />
+    <section className="card overflow-x-auto p-0" aria-label="Orçamento por centro de custo">
+      <header className="flex items-center justify-between border-b border-line px-4 py-3"><h2 className="font-bold text-ink">Desempenho por centro de custo</h2><button type="button" className="text-xs font-semibold text-primary" onClick={() => onPickCenter('')}>Visão autorizada</button></header>
+      <table className="min-w-[850px] w-full text-sm"><thead className="bg-surface-2 text-xs text-muted"><tr>{['Centro de custo', 'Vigente', 'Consumido', 'Reservado', 'Saldo livre', 'Projeção', 'Situação'].map((x,i) => <th key={x} className={clsx('px-3 py-2 font-semibold', i === 0 || i === 6 ? 'text-left' : 'text-right')}>{x}</th>)}</tr></thead><tbody>
+        {d.centers.filter((c) => c.kind !== 'area').map((c) => <tr key={c.id} className="border-t border-line"><td className="px-3 py-3"><button type="button" onClick={() => onPickCenter(c.id)} className="font-semibold text-primary hover:underline">{c.name}</button><p className="text-xs text-muted">{c.code}</p></td>{[c.authorized,c.consumed,c.reserved,c.available,c.projection].map((v,i) => <td key={i} className={clsx('num px-3 py-3 text-right', i===3 && v<0 && 'text-danger')}>{fmtBRL(v)}</td>)}<td className="px-3 py-3"><StatusDot tone={c.available < 0 || c.projection > c.authorized || c.alert === 'bloqueio' ? 'red' : c.alert ? 'orange' : 'neutral'}>{c.available < 0 || c.projection > c.authorized ? 'Acima do limite' : c.alert === 'bloqueio' ? 'Bloqueio' : c.alert ? 'Atenção' : 'Sem alerta'}</StatusDot></td></tr>)}
+      </tbody></table>
+    </section>
+    <div className="grid gap-4 lg:grid-cols-2">
+      <section className="card p-0"><header className="border-b border-line px-4 py-3"><h2 className="font-bold text-ink">Decisões pendentes ({pending.length})</h2></header>{pending.length ? <ul className="divide-y divide-line">{pending.slice(0,5).map((r) => <li key={r.id}><button className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm hover:bg-surface-2" onClick={() => onOpen(r.id,'aprovacao')}><span>{r.what}<span className="block text-xs text-muted">{r.code}</span></span><b className="num shrink-0">{fmtBRL(r.planned)}</b></button></li>)}</ul> : <p className="px-4 py-5 text-sm text-muted">Nenhuma decisão atribuída a você.</p>}{onConsume && pending.length > 5 && <Button variant="ghost" onClick={onConsume}>Ver todos</Button>}</section>
+      <section className="card p-0"><header className="border-b border-line px-4 py-3"><h2 className="font-bold text-ink">Riscos e governança</h2></header><ul className="divide-y divide-line text-sm"><li><button onClick={onAudit} className="flex w-full justify-between px-4 py-3 text-left hover:bg-surface-2"><span>Comprovações a conferir</span><b className={evidence.length ? 'text-warning' : 'text-ink'}>{evidence.length}</b></button></li><li className="flex justify-between px-4 py-3"><span>Lançamentos com títulos vencidos</span><b className={overdue.length ? 'text-danger' : 'text-ink'}>{overdue.length}</b></li><li className="flex justify-between px-4 py-3"><span>Centros com alerta da política</span><b>{d.centers.filter((c) => c.alert).length}</b></li><li className="flex justify-between px-4 py-3"><span>Valor aguardando aprovação</span><b className="num">{fmtBRL(k.awaiting)}</b></li></ul></section>
+    </div>
+    <section className="card"><h2 className="mb-3 font-bold text-ink">Investimentos e resultados por setor</h2><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{d.centers.filter((c)=>c.kind!=='area').map((c)=><div key={c.id} className="border border-line p-3"><p className="font-semibold text-ink">{c.name}</p><p className="text-xs text-muted">Consumido no período</p><p className="num font-bold">{fmtBRL(c.consumed)}</p>{c.result ? <><p className="mt-2 text-xs text-muted">{c.result.label}</p><p className="num font-bold">{c.result.count}{c.result.valueCents!==null ? ` · ${fmtBRL(c.result.valueCents)}` : ''}</p></> : <p className="mt-2 text-xs text-muted">Sem fonte de resultado atribuível vinculada.</p>}</div>)}</div><p className="mt-2 text-xs text-muted">Carteiras ABM e CSM são a posição atual; não representam retorno causal dos gastos. Tráfego, newsletter, retenção e produto precisam de fontes próprias.</p></section>
+    <section className="card"><h2 className="mb-3 font-bold text-ink">Execução financeira</h2><dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[['Comprometido',k.committed],['Realizado',k.realized],['Pago',k.paid],['Encargos',k.charges]].map(([l,v]) => <div key={String(l)}><dt className="text-xs text-muted">{l}</dt><dd className="num font-semibold text-ink">{fmtBRL(Number(v))}</dd></div>)}</dl><p className="mt-3 text-xs text-muted">Etapas do mesmo recurso; os valores não devem ser somados entre si. A projeção considera lançamentos autorizados, não despesas futuras ainda não planejadas.</p></section>
+  </div>;
+}
+
+type Rules = Record<'recorrente'|'pontual'|'investimento',string[]>;
+const docLabels = { cotacao: 'Cotação', pedido: 'Pedido', nota_fiscal: 'Nota fiscal', entrega: 'Evidência de entrega', comprovante: 'Comprovante de pagamento' };
+function EvidencePolicyEditor() {
+  const q=useQuery({queryKey:['budget','evidence-policy'],queryFn:()=>api<{rules:Rules;canEdit:boolean}>('/budget/evidence-policy')});
+  const [draft,setDraft]=useState<Rules|null>(null), qc=useQueryClient(), toast=useToast();
+  const value=draft??q.data?.rules;
+  const m=useMutation({mutationFn:()=>api('/budget/evidence-policy',{method:'PUT',body:value}),onSuccess:()=>{void qc.invalidateQueries({queryKey:['budget']});setDraft(null);toast({tone:'success',message:'Política publicada'});},onError:(err)=>toast({tone:'error',message:errMsg(err)})});
+  if(!q.data?.canEdit || !value)return null;
+  return <section className="card space-y-3"><h2 className="font-bold text-ink">Política de comprovação por natureza</h2><p className="text-xs text-muted">Quando marcada, a evidência é necessária para encerrar a execução; o comprovante é exigido no registro de pagamento. A existência do arquivo não substitui a conferência.</p><div className="grid gap-3 md:grid-cols-3">{(['recorrente','pontual','investimento'] as const).map((k)=><fieldset key={k} className="border border-line p-3"><legend className="font-semibold capitalize text-ink">{k}</legend>{Object.entries(docLabels).map(([key,label])=><label key={key} className="flex gap-2 py-1 text-sm"><input type="checkbox" checked={value[k].includes(key)} disabled={m.isPending} onChange={(ev)=>setDraft({...value,[k]:ev.target.checked?[...value[k],key]:value[k].filter((x)=>x!==key)})}/>{label}</label>)}</fieldset>)}</div><Button variant="primary" disabled={!draft} loading={m.isPending} onClick={()=>m.mutate()}>Publicar política</Button></section>;
+}
+type AnnualProjection={months:{month:string;approved:number;realized:number;projected:number;unplanned:number;future:boolean}[];totals:{approved:number;projected:number;unplannedRecurring:number;risk:number;futureCommitments:number}};
+function AnnualForecast({year,centerId}:{year:number;centerId:string}){
+  const q=useQuery({queryKey:['budget','projection',year,centerId],queryFn:()=>api<AnnualProjection>(`/budget/projection${qs({year,costCenterId:centerId||undefined})}`)});
+  if(q.isLoading)return <div className="card"><LoadingRows rows={2}/></div>;
+  if(q.isError||!q.data)return <ErrorState error={q.error} onRetry={()=>q.refetch()}/>;
+  const d=q.data, months=d.months, past=months.filter((m)=>m.month < new Date().toISOString().slice(0,7)), plannedToDate=past.reduce((a,m)=>a+m.approved,0), spentToDate=past.reduce((a,m)=>a+m.realized,0);
+  return <section className="card space-y-3"><header><h2 className="font-bold text-ink">Previsão de encerramento · {year}</h2><p className="text-xs text-muted">Exercício inteiro, independente do filtro de meses. Inclui contratos recorrentes ainda não lançados.</p></header><dl className="grid gap-3 sm:grid-cols-4">{[['Previsão anual',d.totals.projected],['Recorrências não planejadas',d.totals.unplannedRecurring],['Risco previsto de excedente',d.totals.risk],['Desvio frente ao planejado até o mês anterior',spentToDate-plannedToDate]].map(([label,v])=><div key={String(label)}><dt className="text-xs text-muted">{label}</dt><dd className="num font-bold text-ink">{fmtBRL(Number(v))}</dd></div>)}</dl><LineChart categories={months.map((m)=>monthShort(m.month))} series={[{key:'approved',label:'Vigente',color:'#2A78D6',values:months.map((m)=>m.approved)},{key:'projected',label:'Previsão',color:'#EB6834',values:months.map((m)=>m.projected)}]} format={(v)=>fmtBRL(Math.round(v))} axisFormat={compactBRL} tooltipTitle={(i)=>monthShort(months[i]!.month)} ariaLabel="Previsão mensal frente ao orçamento" height={180} width={1280}/></section>;
+}
 /** Indicadores em duas camadas: os seis que movem a decisão em destaque discreto; o resto numa linha de apoio. */
 function KpiStrip({ k }: { k: Kpis }) {
   type K = { label: string; v: number | null; hint: string; tone?: 'danger' | 'warning' };
@@ -197,7 +273,7 @@ function Evolution({ series, onPick }: { series: SeriesPoint[]; onPick: (month: 
   };
   const realized = values('realized'), approved = values('approved');
   const last = realized.length - 1, prev = realized[last - 1] ?? 0, cur = realized[last] ?? 0;
-  const total = realized.reduce((t, x) => t + x, 0);
+  const total = acc ? realized.at(-1) ?? 0 : realized.reduce((t, x) => t + x, 0);
   return (
     <section aria-label="Evolução orçamentária" className="rounded-lg border border-line bg-surface px-5 py-4">
       <div className="flex flex-wrap items-start justify-between gap-3">

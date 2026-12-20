@@ -15,7 +15,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { runAbmDaily } from '../services/abmFollowup';
 import { and, desc, eq, max, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ACCESS_EMAIL_BODIES, defaultInstruction, diffInstruction, EMAIL_TEMPLATE_KEYS, EMAIL_TEMPLATE_LABELS, EMAIL_VARIABLES, EmailTemplateSchema, emailTemplateOf, InstructionUpload, renderTemplate, type EmailTemplateKey, NotificationUpdate, parseInstruction, SmtpTest, SmtpUpdate, type Instruction } from '@isp/shared';
+import { ACCESS_EMAIL_BODIES, defaultInstruction, diffInstruction, EMAIL_TEMPLATE_KEYS, EMAIL_TEMPLATE_LABELS, EMAIL_VARIABLES, EmailTemplateSchema, emailTemplateOf, InstructionUpload, renderTemplate, type EmailTemplateKey, NotificationUpdate, parseInstruction, SmtpChannel, SmtpTest, SmtpUpdate, type Instruction } from '@isp/shared';
 import { defineRoute, IdParams } from '../http/route';
 import { notFound, unauthorized, unprocessable, AppError } from '../http/errors';
 import * as s from '../db/schema';
@@ -26,6 +26,7 @@ import { syncInterventions } from '../services/interventions';
 import { applyJourneys, exportable, getActiveInstruction, journeyBlockers, pipelinesOf } from '../services/instructions';
 import { encryptSecret, notificationsOf, sendEmail, smtpConfig } from '../services/email';
 import { publicLink, sendActivityDigests } from '../services/alerts';
+import { brandForKind, brandMailHtml, emailMetrics } from '../services/emailBrand';
 import { accessEmailHtml } from '../services/accessEmail';
 import { brandLogoDataUri } from '../services/brandLogo';
 import { signatureHtml, signatureOf } from '../services/mailSignature';
@@ -150,6 +151,24 @@ export const settingsRoutes = [
 
   // ------------------------------------------------------------------ modelos de e-mail do sistema (edição na tela)
   defineRoute({
+    method: 'GET', url: '/admin/email-brand/preview',
+    summary: 'Prévia das identidades interna e externa, sem enviar mensagens', tag: 'Modelo de instrução', ...ADMIN,
+    handler: async ({ app }) => ({
+      internal: { subject: 'Dados Planejados · Suas prioridades de hoje', html: brandMailHtml({
+        audience: 'interno', module: 'Dados Planejados', subject: 'Dados Planejados · Suas prioridades de hoje', title: 'Suas prioridades de hoje', inline: true,
+        bodyHtml: '<p>Bom dia, Mariana.</p><p>Confira suas pendências para hoje.</p>' + emailMetrics([{ label: 'Em atraso', value: 3, tone: 'danger' }, { label: 'A vencer', value: 4, tone: 'warning' }, { label: 'Sem responsável', value: 2 }, { label: 'Menções sem resposta', value: 1 }, { label: 'Aprovações pendentes', value: 2 }]),
+        cta: { label: 'Acessar minhas pendências', href: publicLink(app.config, '/dados-planejados') },
+      }) },
+      external: { subject: 'Queremos ouvir você', html: brandMailHtml({
+        audience: 'externo', module: 'Sucesso do Cliente', subject: 'Queremos ouvir você', title: 'Sua experiência importa para nós.', inline: true,
+        text: 'Olá, Ana.\n\nQueremos entender como está sendo sua experiência com as nossas soluções e com o nosso atendimento. Seu feedback nos ajuda a melhorar nossos serviços.\n\nObrigado pela confiança.\nTime de Sucesso do Cliente | BKT',
+        cta: { label: 'Responder à pesquisa', href: 'https://example.invalid/pesquisa' },
+      }) },
+    }),
+  }),
+
+
+  defineRoute({
     method: 'GET',
     url: '/admin/email-templates',
     summary: 'Modelos de e-mail do sistema (assunto e texto), com as variáveis de cada um e o texto padrão',
@@ -211,7 +230,11 @@ export const settingsRoutes = [
         quantidade: '3', lista: '• Ligar para Cliente Exemplo (hoje, 10:00)\n• Enviar proposta (vencida)', 'lead.nome': 'Lead Exemplo', 'lead.telefone': '79 90000-0000', atribuido_por: auth.name,
       };
       const subject = renderTemplate(body.assunto, sample), text = renderTemplate(body.corpo, sample);
-      if (!(params.key in ACCESS_EMAIL_BODIES)) return { subject, text, html: null };
+      if (!(params.key in ACCESS_EMAIL_BODIES)) {
+        const brand = brandForKind(params.key);
+        const actions = { alerta_atividades: { label: 'Acessar minhas atividades', href: publicLink(app.config, '/activities') }, alerta_lead_atribuido: { label: 'Acessar leads', href: publicLink(app.config, '/leads') }, alerta_venda_fechada: { label: 'Ver oportunidade', href: publicLink(app.config, '/opportunities') } } as Record<string, { label: string; href: string }>;
+        return { subject, text, html: brand ? brandMailHtml({ ...brand, subject, text, cta: actions[params.key], inline: true }) : null };
+      }
       const sig = await signatureOf(app.db, auth.userId);
       const sigImg = sig.image ? `<img src="data:${sig.image.mime};base64,${sig.image.data.toString('base64')}" width="${sig.image.width}" alt="Assinatura" style="display:block;border:0;max-width:100%">` : '';
       const html = accessEmailHtml({ kind: params.key as Extract<EmailTemplateKey, 'convite_usuario' | 'nova_senha'>, name: sample['usuario.nome']!, email: sample['usuario.email']!, password: sample.senha_temporaria!, loginUrl, wikiUrl, logoUrl: brandLogoDataUri(), company: sample['empresa.nome']!, message: text, signatureHtml: sigImg || signatureHtml({ ...sig, image: null }) || undefined });
@@ -260,11 +283,12 @@ export const settingsRoutes = [
   defineRoute({
     method: 'GET',
     url: '/admin/smtp',
-    summary: 'Configuração do SMTP (sem a senha)',
+    summary: 'Configuração do SMTP por área (sem a senha)',
     tag: 'E-mail',
     ...ADMIN,
-    handler: async ({ app, auth }) => {
-      const c = await smtpConfig(app.db, auth.tenantId);
+    query: z.object({ channel: SmtpChannel.default('sistema') }),
+    handler: async ({ app, auth, query }) => {
+      const c = await smtpConfig(app.db, auth.tenantId, query.channel);
       if (!c) return { configured: false };
       const { passwordEnc, tenantId: _t, updatedBy: _u, ...rest } = c;
       return { configured: true, ...rest, hasPassword: !!passwordEnc };
@@ -279,11 +303,11 @@ export const settingsRoutes = [
     ...ADMIN,
     body: SmtpUpdate,
     handler: async ({ app, auth, body, req }) => {
-      const cur = await smtpConfig(app.db, auth.tenantId);
+      const cur = await smtpConfig(app.db, auth.tenantId, body.channel);
       const passwordEnc = body.password === undefined ? (cur?.passwordEnc ?? null) : body.password === '' ? null : encryptSecret(body.password);
       const values = { host: body.host, port: body.port, secure: body.secure, username: body.username, passwordEnc, fromName: body.fromName, fromEmail: body.fromEmail, replyTo: body.replyTo ?? null, enabled: body.enabled, updatedBy: auth.userId, updatedAt: new Date() };
-      await app.db.insert(s.smtpSettings).values({ tenantId: auth.tenantId, ...values }).onConflictDoUpdate({ target: s.smtpSettings.tenantId, set: values });
-      await audit(app.db, req, { action: 'smtp.update', entityType: 'smtp', entityId: auth.tenantId, metadata: { host: body.host, port: body.port, passwordChanged: body.password !== undefined } });
+      await app.db.insert(s.smtpSettings).values({ tenantId: auth.tenantId, channel: body.channel, ...values }).onConflictDoUpdate({ target: [s.smtpSettings.tenantId, s.smtpSettings.channel], set: { ...values, lastTestAt: null, lastTestOk: null, lastTestError: null } });
+      await audit(app.db, req, { action: 'smtp.update', entityType: 'smtp', entityId: auth.tenantId, metadata: { channel: body.channel, host: body.host, port: body.port, passwordChanged: body.password !== undefined } });
       return { ok: true };
     },
   }),
@@ -297,9 +321,9 @@ export const settingsRoutes = [
     body: SmtpTest,
     rateLimit: () => ({ max: 10, timeWindow: '1 minute' }),
     handler: async ({ app, auth, body }) => {
-      if (!(await smtpConfig(app.db, auth.tenantId))) throw unprocessable('Salve a configuração do SMTP antes de testar.');
-      const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'teste', to: body.to, subject: 'Teste de e-mail do RevOps', text: `Olá!\n\nSe você recebeu esta mensagem, o envio de e-mail está funcionando.\n\nEnviado por ${auth.name}.`, createdBy: auth.userId });
-      await app.db.update(s.smtpSettings).set({ lastTestAt: new Date(), lastTestOk: r.ok, lastTestError: r.ok ? null : r.error }).where(eq(s.smtpSettings.tenantId, auth.tenantId));
+      if (!(await smtpConfig(app.db, auth.tenantId, body.channel))) throw unprocessable('Salve a configuração do SMTP desta área antes de testar.');
+      const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'teste', channel: body.channel, to: body.to, subject: 'Teste de e-mail do RevOps', text: `Olá!\n\nSe você recebeu esta mensagem, o envio de e-mail está funcionando.\n\nEnviado por ${auth.name}.`, createdBy: auth.userId });
+      await app.db.update(s.smtpSettings).set({ lastTestAt: new Date(), lastTestOk: r.ok, lastTestError: r.ok ? null : r.error }).where(and(eq(s.smtpSettings.tenantId, auth.tenantId), eq(s.smtpSettings.channel, body.channel)));
       return r.ok ? { ok: true } : { ok: false, error: r.error };
     },
   }),
@@ -312,7 +336,7 @@ export const settingsRoutes = [
     ...ADMIN,
     handler: async ({ app, auth }) => {
       const n = await notificationsOf(app.db, auth.tenantId);
-      return { activityDigest: n.activityDigest, leadAssigned: n.leadAssigned, dealWon: n.dealWon, userAccess: n.userAccess, smtpConfigured: !!(await smtpConfig(app.db, auth.tenantId)), cronConfigured: !!app.config.cronSecret };
+      return { activityDigest: n.activityDigest, leadAssigned: n.leadAssigned, dealWon: n.dealWon, userAccess: n.userAccess, smtpConfigured: !!(await smtpConfig(app.db, auth.tenantId))?.enabled, cronConfigured: !!app.config.cronSecret };
     },
   }),
 
@@ -342,7 +366,7 @@ export const settingsRoutes = [
       const where = and(eq(s.emailMessages.tenantId, auth.tenantId), ne(s.emailMessages.kind, '__never__'));
       const [items, [{ total } = { total: 0 }]] = await Promise.all([
         app.db
-          .select({ id: s.emailMessages.id, kind: s.emailMessages.kind, to: s.emailMessages.toAddress, subject: s.emailMessages.subject, status: s.emailMessages.status, error: s.emailMessages.error, createdAt: s.emailMessages.createdAt, createdByName: s.users.name })
+          .select({ id: s.emailMessages.id, kind: s.emailMessages.kind, smtpChannel: s.emailMessages.smtpChannel, to: s.emailMessages.toAddress, subject: s.emailMessages.subject, status: s.emailMessages.status, error: s.emailMessages.error, createdAt: s.emailMessages.createdAt, createdByName: s.users.name })
           .from(s.emailMessages)
           .leftJoin(s.users, eq(s.users.id, s.emailMessages.createdBy))
           .where(where)

@@ -79,21 +79,19 @@ describe('Dados Planejados', () => {
     expect(d.byGroup[0]).toMatchObject({ name: 'Comercial', open: 2, late: 1, serviceLevel: 50 });
     expect(d.sla).toMatchObject({ source: 'universal', solveHours: 8, businessHoursOnly: true });
 
-    // quem recebeu o quê (e-mail; WhatsApp sem Z-API não sai)
+    // Apenas o escalonamento e o resumo consolidado são enviados. Sem rajada por chamado.
     const to = (email: string, re: RegExp) => sent.some((m) => m.to === email && re.test(m.subject));
-    expect(to('lucas@yepnet.test', new RegExp(`\\[VENCEU\\] #${ids.A}`))).toBe(true);
-    expect(to('ana@yepnet.test', new RegExp(`\\[VENCEU\\] #${ids.A}`))).toBe(true); // líder do grupo
-    expect(to('ana@yepnet.test', new RegExp(`\\[SEM RESPONSÁVEL\\] #${ids.B}`))).toBe(true);
+    expect(sent.every((m) => !/^\[(VENCEU|SEM RESPONSÁVEL|A VENCER|CHEGOU)\]/.test(m.subject))).toBe(true);
     expect(to('carlos@yepnet.test', new RegExp(`\\[ESCALADO PARA A GESTÃO\\] #${ids.A}`))).toBe(true);
-    expect(to('lucas@yepnet.test', /^Dados Planejados: 1 atrasado/)).toBe(true); // resumo do dia
-    expect(sent.some((m) => new RegExp(`#${ids.C}\\b`).test(m.subject))).toBe(false);
-    const mail = sent.find((m) => m.to === 'lucas@yepnet.test' && m.subject.includes('VENCEU'))!;
-    expect(mail.text).toContain('Responsável: você');
-    expect(mail.text).toContain('Falta: assumir e solucionar');
-    expect(mail.html).toContain(`ticket.form.php?id=${ids.A}`);
+    expect(to('lucas@yepnet.test', /^Dados Planejados —/)).toBe(true);
+    const summaries = sent.filter((m) => m.subject.startsWith('Dados Planejados —'));
+    expect(summaries.filter((m) => m.to === 'ana@yepnet.test')).toHaveLength(1);
+    expect(summaries.find((m) => m.to === 'ana@yepnet.test')!.text).toContain(`#${ids.B}`);
+    expect(summaries.find((m) => m.to === 'lucas@yepnet.test')!.html).toContain(`ticket.form.php?id=${ids.A}`);
+    expect(sent.some((m) => m.text.includes(`#${ids.C} `))).toBe(false);
     const n = sent.length;
-    await runGlpiSla(ctx.db, ctx.app.config, tenantId, { force: true, now: new Date(NOW.getTime() + 10 * 60_000) });
-    expect(sent.length).toBe(n); // nada repete na mesma janela
+    await runGlpiSla(ctx.db, ctx.app.config, tenantId, { force: true, now: new Date(NOW.getTime() + 2 * 3_600_000) });
+    expect(sent.length).toBe(n); // mesmo após duas horas, nada repete
     expect(ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30')).json().pending[0].lastAlert).toMatchObject({ channels: ['email'] });
   });
 
@@ -106,8 +104,8 @@ describe('Dados Planejados', () => {
     expect(ok(await ana.post('/dados-planejados/tick')).json()).toEqual({ ran: false });
     const t = glpi.tickets.get(ids.B!)!;
     t.team = [{ type: 'Group', id: 11, role: 'assigned' }];
-    t.date_mod = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(Date.now() + 60_000));
-    await runGlpiSla(ctx.db, ctx.app.config, tenantId, { force: true, now: new Date(NOW.getTime() + 20 * 60_000) });
+    t.date_mod = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(NOW.getTime() + 121 * 60_000));
+    await runGlpiSla(ctx.db, ctx.app.config, tenantId, { force: true, now: new Date(NOW.getTime() + 140 * 60_000) });
     const d = ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30')).json();
     expect(d.pending.map((p: { glpiId: number }) => p.glpiId)).toEqual([ids.A]);
     const cfg = ok(await carlos.get('/admin/dados-planejados')).json();

@@ -1,5 +1,6 @@
 /** Sprint: roteiro (respostas), anexos de proposta e e-mail ao cliente a partir da oportunidade. */
 import { randomBytes } from 'node:crypto';
+import { CS_KEY } from '../services/customerSuccess';
 import { textToHtml } from '../services/email';
 import { ensureProposalNumber } from '../services/proposalNumber';
 import { todayIn } from '../services/vacations';
@@ -362,6 +363,7 @@ export const sprintRoutes = [
       const result = await sendEmail(app.db, {
         tenantId: auth.tenantId,
         kind: body.kind,
+        channel: opp.pipelineKey === CS_KEY ? 'sucesso' : 'comercial',
         to: body.to,
         subject: body.subject,
         text: body.body,
@@ -452,7 +454,7 @@ export const sprintRoutes = [
       if (!a) throw notFound('Arquivo não encontrado.');
       return reply
         .header('content-type', a.mime)
-        .header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(a.filename)}`)
+        .header('content-disposition', `${app.config.externalPublicUrl ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(a.filename)}`)
         .header('x-content-type-options', 'nosniff')
         .header('cache-control', 'private, max-age=300')
         .send(a.data);

@@ -110,7 +110,7 @@ Interface sóbria de trabalho: **grafite e azul BKT**, **cantos retos** em tudo,
 | ink | #2D3339 | Títulos e texto forte (grafite BKT) |
 | text | #3A424A | Texto corrido |
 | muted | #5F6B76 | Texto secundário (contraste AA) |
-| faint | #7D8791 | Legendas pequenas |
+| faint | #65717D | Legendas pequenas |
 | navy | #2D3339 | Menu lateral (gradiente até #23282D) |
 | navy-active / primary | #2F5986 | Azul BKT: item ativo, botões e links |
 | primary-hover | #25486E | Hover do botão principal |
@@ -134,8 +134,13 @@ Interface sóbria de trabalho: **grafite e azul BKT**, **cantos retos** em tudo,
 | muted | #A0A9B3 |
 | faint | #868F99 |
 | navy (menu) | um tom abaixo do fundo (#101317) |
-| primary | #2F5986 (o mesmo azul) |
+| primary | #4D8DCD (azul clareado) |
+| on-primary / on-danger | #14171B (texto sobre botão) |
+| primary-text | #9BCCF7 (links e seleção) |
 Implemente os tokens como variáveis CSS em canais RGB (ex.: --primary: 47 89 134) para permitir transparência, e troque só os valores no tema escuro. Ofereça claro, escuro e "seguir o sistema".
+
+# Kit oficial de desenvolvimento
+Consulte o Guia de Design RevOps e baixe BKT Design System 2.0.0 para usar os tokens JSON/CSS, instruções para IA, componentes portáteis e vitrine interativa. Nenhuma dependência do back-end RevOps. Os pares on-primary/primary e on-danger/danger devem ser respeitados nos dois temas. Valide o contraste e preserve a versão anterior antes de migrar.
 
 # Gráficos
 Entradas em azul #3885D3 e saídas em laranja #D4752C (par seguro para daltonismo). Séries em tons de azul e grafite; vermelho e verde só para sentido (ruim/bom). Todo gráfico tem tabela acessível equivalente.
@@ -155,11 +160,11 @@ Escala (rem / altura de linha): 2xs 0,6875/1 · xs 0,75/1,05 · sm 0,8125/1,25 �
 
 # Componentes
 | Componente | Padrão |
-| Botão principal | Fundo #2F5986, texto branco, hover #25486E; um por área |
+| Botão principal | Fundo primary, texto on-primary, hover primary-hover; um por área |
 | Botão contorno | Fundo branco, texto azul, borda azul a 60% |
 | Botão secundário | Fundo branco, texto grafite, borda #E1E5EA |
 | Botão fantasma | Sem fundo nem borda; hover em surface-2 |
-| Botão de perigo | Fundo #D23434, texto branco; sempre com confirmação |
+| Botão de perigo | Fundo danger, texto on-danger; sempre com confirmação |
 | Tamanhos de botão | 32 px (sm), 40 px (md, padrão), 48 px (lg) |
 | Campo | Rótulo acima, dica e erro abaixo; borda vermelha e mensagem quando inválido |
 | Etiqueta (chip) | Tons neutro, azul, verde, laranja, vermelho; texto curto |
@@ -175,7 +180,7 @@ Escala (rem / altura de linha): 2xs 0,6875/1 · xs 0,75/1,05 · sm 0,8125/1,25 �
 | Paginação | Total, página e tamanho (8, 10, 25, 50) |
 
 # Padrões de tela
-- **Menu lateral grafite** com grupos recolhíveis, item ativo em azul, recolhível; topo com busca (/), ação principal e sino.
+- **Menu lateral grafite de 228 px (gaveta mobile de 260 px)** com grupos recolhíveis, item ativo em azul, recolhível; topo de 72 px com busca (/), ação principal e sino.
 - **Listas**: indicadores no topo, filtros guardados no endereço, alternância Kanban/Lista quando houver etapas.
 - **Ficha de registro**: três áreas (dados à esquerda, acompanhamento no centro, apoio à direita) que viram abas no celular.
 - **Seções recolhíveis**: abertas quando falta informação, fechadas com resumo quando preenchidas.

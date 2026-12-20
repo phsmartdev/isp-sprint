@@ -7,6 +7,7 @@ import { AppShell } from './components/layout/AppShell';
 import { EmptyState, LoadingRows } from './components/ui/primitives';
 import { LoginPage, ResetPasswordPage } from './pages/Login';
 import { useMoneyHidden } from './lib/privacy';
+const ReleaseHistoryPage = lazy(() => import('./pages/ReleaseHistory').then((m) => ({ default: m.ReleaseHistoryPage })));
 const PeopleLayout = lazy(() => import('./pages/people/PeopleLayout').then((m) => ({ default: m.PeopleLayout })));
 const MySpacePage = lazy(() => import('./pages/people/MySpace').then((m) => ({ default: m.MySpacePage })));
 const PeopleProfilePage = lazy(() => import('./pages/people/Profile').then((m) => ({ default: m.ProfilePage })));
@@ -196,6 +197,7 @@ export function App() {
       <Route path="/painel/indicadores" element={<RequireAuth><Gate module="inteligencia"><KpiBoardPage /></Gate></RequireAuth>} />
       <Route element={<RequireAuth><AppShell /></RequireAuth>}>
         <Route index element={<Gate module="inicio"><HomePage /></Gate>} />
+        <Route path="versoes" element={<ReleaseHistoryPage />} />
         <Route path="dados-planejados" element={<Gate module="inicio"><PlannedDataPage /></Gate>} />
         <Route path="jornadas" element={<Gate module="inicio"><ObjectJourneysPage /></Gate>} />
         <Route path="jornadas/:id" element={<Gate module="inicio"><ObjectJourneysPage /></Gate>} />

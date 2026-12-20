@@ -42,6 +42,7 @@ it('edita a inferência de serviço e publica despesas fixas em zero, sem exibir
     fireEvent.blur(privateMax);
     fireEvent.change(field, { target: { value: '20,5' } });
     fireEvent.blur(field);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Publicar parâmetros' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Publicar parâmetros' }));
     await waitFor(() => expect(published).toHaveLength(1));
     expect(published[0]).toMatchObject({ serviceCostBp: 2050, overheadBp: 0, contingencyCapexBp: 200, netMarginTargetBp: 2000, netMarginTargetPrivateBp: 600, netMarginMinPrivateBp: 400, netMarginMaxPrivateBp: 900 });

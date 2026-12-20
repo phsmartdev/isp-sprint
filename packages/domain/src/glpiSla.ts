@@ -4,6 +4,18 @@
  * já deveriam ter saído (a régua). O envio, a leitura do GLPI e o registro dos avisos ficam no servidor.
  */
 
+export type NotificationChannel = { digest: boolean; critical: boolean; mention: boolean };
+export type SlaNotificationPolicy = {
+  days: number[]; start: number; end: number;
+  criticalOutsideHours: boolean;
+  email: NotificationChannel; whatsapp: NotificationChannel;
+};
+export const DEFAULT_SLA_NOTIFICATION_POLICY: SlaNotificationPolicy = {
+  days: [1, 2, 3, 4, 5], start: 8, end: 18, criticalOutsideHours: true,
+  email: { digest: true, critical: true, mention: true },
+  whatsapp: { digest: true, critical: true, mention: true },
+};
+
 export type SlaSettings = {
   /** meta do nível de serviço, em % (resolvidos no prazo ÷ resolvidos) */
   goalPct: number;
@@ -20,6 +32,7 @@ export type SlaSettings = {
   /** hora do resumo diário */
   digestHour: number;
   email: boolean; whatsapp: boolean;
+  notifications?: SlaNotificationPolicy;
   /**
    * SLA que conta o nível de serviço: "universal" = o mesmo prazo para todos os grupos (abaixo), "glpi" = o SLA de cada
    * chamado no GLPI (sem SLA lá, vale o universal).
@@ -41,6 +54,7 @@ export type SlaSettings = {
 export const DEFAULT_SLA_SETTINGS: SlaSettings = {
   goalPct: 95, businessStart: 8, businessEnd: 18, businessDays: [1, 2, 3, 4, 5], warnHours: [4, 1], unassignedMinutes: 60,
   repeatLateHours: 2, escalateAfterHours: 4, digestHour: 8, email: true, whatsapp: true,
+  notifications: DEFAULT_SLA_NOTIFICATION_POLICY,
   slaSource: 'universal', solveHours: 24, ownHours: 4, businessHoursOnly: true,
 };
 
@@ -139,6 +153,20 @@ export function localParts(d: Date, tz: string) {
 export function inBusinessHours(d: Date, tz: string, s: Pick<SlaSettings, 'businessStart' | 'businessEnd' | 'businessDays'>) {
   const p = localParts(d, tz);
   return s.businessDays.includes(p.weekday) && p.hour >= s.businessStart && p.hour < s.businessEnd;
+}
+
+/** A janela dos avisos é independente do calendário usado para calcular o SLA. */
+export function slaNotificationWindow(now: Date, tz: string, policy: SlaNotificationPolicy) {
+  const p = localParts(now, tz);
+  return policy.days.includes(p.weekday) && p.hour >= policy.start && p.hour < policy.end;
+}
+export type SlaOutboundEvent = keyof NotificationChannel;
+export function slaOutboundChannels(settings: SlaSettings, event: SlaOutboundEvent, now: Date, tz: string): ('email' | 'whatsapp')[] {
+  const policy = settings.notifications ?? DEFAULT_SLA_NOTIFICATION_POLICY;
+  const window = slaNotificationWindow(now, tz, policy);
+  if (!window && !(event === 'critical' && policy.criticalOutsideHours)) return [];
+  if (event === 'digest' && localParts(now, tz).hour < settings.digestHour) return [];
+  return (['email', 'whatsapp'] as const).filter((ch) => settings[ch] && policy[ch][event]);
 }
 
 export type AlertStage = 'chegou' | 'sem_dono' | 'vence' | 'venceu' | 'escalado' | 'mencao';

@@ -292,6 +292,7 @@ export const SecurityUpdate = z.object({
   level: z.enum(ACCESS_LEVELS),
 });
 export const UserCreate = z.object({
+  primaryHome: z.enum(['comercial', 'marketing', 'sucesso_cliente', 'geral']).nullable().optional(),
   name: trimmed(120).min(2),
   email: z.string().trim().toLowerCase().email().max(200),
   jobTitle: optText(80),
@@ -310,6 +311,7 @@ export const UserCreate = z.object({
   glpiGroups: z.array(z.object({ id: z.number().int().min(0).max(100_000_000), name: z.string().trim().max(200) })).max(30).optional(),
 });
 export const UserUpdate = z.object({
+  primaryHome: z.enum(['comercial', 'marketing', 'sucesso_cliente', 'geral']).nullable().optional(),
   name: trimmed(120).min(2).optional(),
   email: z.string().trim().toLowerCase().email('E-mail inválido').max(200).optional(),
   jobTitle: optText(80),
@@ -430,7 +432,12 @@ export const OpportunityEmail = z.object({
 });
 
 // ------------------------------------------------------------------ SMTP, notificações e modelo de instrução
+export const SMTP_CHANNELS = ['sistema', 'comercial', 'marketing', 'sucesso'] as const;
+export const SmtpChannel = z.enum(SMTP_CHANNELS);
+export type SmtpChannel = z.infer<typeof SmtpChannel>;
+export const SMTP_CHANNEL_LABELS: Record<SmtpChannel, string> = { sistema: 'Sistema', comercial: 'Comercial', marketing: 'Marketing', sucesso: 'Sucesso do Cliente' };
 export const SmtpUpdate = z.object({
+  channel: SmtpChannel.default('sistema'),
   host: z.string().trim().min(3).max(200).regex(/^[a-zA-Z0-9.-]+$/, 'Servidor inválido'),
   port: z.number().int().min(1).max(65535),
   secure: z.boolean(),
@@ -442,7 +449,7 @@ export const SmtpUpdate = z.object({
   replyTo: z.string().trim().toLowerCase().email('Responder para inválido').max(200).optional().nullable().or(z.literal('').transform(() => null)),
   enabled: z.boolean().default(true),
 });
-export const SmtpTest = z.object({ to: z.string().trim().toLowerCase().email('E-mail inválido').max(200) });
+export const SmtpTest = z.object({ channel: SmtpChannel.default('sistema'), to: z.string().trim().toLowerCase().email('E-mail inválido').max(200) });
 export const NotificationUpdate = z.object({
   activityDigest: z.boolean(),
   leadAssigned: z.boolean(),
@@ -576,3 +583,5 @@ export const CampaignCostCreate = z.object({
   description: z.string().trim().min(2).max(300),
   amountCents: z.number().int().min(1).max(1_000_000_000_00),
 });
+
+export * from './releaseHistory';

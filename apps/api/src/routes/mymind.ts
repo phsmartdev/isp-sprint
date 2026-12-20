@@ -95,6 +95,47 @@ export const mymindRoutes = [
     },
   }),
   mm({
+    method: 'GET', url: '/mymind/review', summary: 'Revisão privada de gestão: prioridades atuais, memória recente e recorrências registradas',
+    query: z.object({ period: z.enum(['day', 'week', 'month']).default('week') }),
+    handler: async ({ app, auth, query, reply }) => {
+      reply.header('cache-control', 'private, no-store');
+      const today = todayIn(auth.timezone);
+      const daysAgo = (n: number) => { const d = new Date(today + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+      const start = query.period === 'day' ? today : query.period === 'week' ? daysAgo(6) : today.slice(0, 7) + '-01';
+      const e = s.mymindEvents;
+      const open = inArray(e.status, ['aberto', 'acompanhando']);
+      const pending = and(open, sql`${e.occurredOn} <= ${today}`);
+      const inPeriod = sql`${e.occurredOn} between ${start} and ${today}`;
+      const staleBefore = daysAgo(7);
+      const cols = { id: e.id, title: e.title, category: e.category, status: e.status, criticality: e.criticality, occurredOn: e.occurredOn, dueOn: e.dueOn, watching: e.watching, summary: e.summary };
+      // Uma revisão não inventa relações causais: prioriza por sinais registrados e só mostra recorrências vinculadas.
+      const [counts, priorities, recent, recurring, updates] = await Promise.all([
+        app.db.select({
+          critical: sql<number>`count(*) filter (where ${pending} and ${e.criticality} in ('alta','critica'))::int`,
+          commitments: sql<number>`count(*) filter (where ${pending} and ${e.category} = 'compromisso')::int`,
+          overdue: sql<number>`count(*) filter (where ${pending} and ${e.dueOn} < ${today})::int`,
+          gains: sql<number>`count(*) filter (where ${inPeriod} and ${e.category} = 'ganho')::int`,
+          decisions: sql<number>`count(*) filter (where ${inPeriod} and ${e.category} = 'decisao')::int`,
+          problems: sql<number>`count(*) filter (where ${inPeriod} and ${e.category} = 'problema')::int`,
+          learnings: sql<number>`count(*) filter (where ${inPeriod} and ${e.category} = 'aprendizado')::int`,
+        }).from(e).where(ownEvent(auth)),
+        app.db.select({ ...cols, stale: sql<boolean>`date(${e.updatedAt}) <= ${staleBefore}::date` }).from(e).where(and(ownEvent(auth), pending,
+          or(inArray(e.criticality, ['alta', 'critica']), eq(e.watching, true), eq(e.category, 'compromisso'), sql`${e.dueOn} <= ${today}`, sql`date(${e.updatedAt}) <= ${staleBefore}::date`)))
+          .orderBy(desc(sql`case when ${e.dueOn} < ${today} then 1 else 0 end`), desc(sql`case ${e.criticality} when 'critica' then 3 when 'alta' then 2 else 0 end`), asc(e.dueOn), desc(e.watching), asc(e.updatedAt)).limit(8),
+        app.db.select(cols).from(e).where(and(ownEvent(auth), inPeriod)).orderBy(desc(e.occurredOn), desc(e.createdAt)).limit(8),
+        app.db.select({ id: e.id, title: e.title, n: sql<number>`count(*)::int` }).from(e)
+          .innerJoin(s.mymindLinks, and(eq(s.mymindLinks.toId, e.id), eq(s.mymindLinks.kind, 'recorrencia'), eq(s.mymindLinks.tenantId, auth.tenantId), eq(s.mymindLinks.ownerId, auth.userId)))
+          .where(ownEvent(auth)).groupBy(e.id, e.title).orderBy(desc(sql`count(*)`)).limit(5),
+        app.db.select({ id: e.id, title: e.title, kind: s.mymindUpdates.kind, occurredOn: s.mymindUpdates.occurredOn, body: s.mymindUpdates.body })
+          .from(s.mymindUpdates).innerJoin(e, eq(s.mymindUpdates.eventId, e.id))
+          .where(and(ownEvent(auth), eq(s.mymindUpdates.tenantId, auth.tenantId), eq(s.mymindUpdates.ownerId, auth.userId),
+            inArray(s.mymindUpdates.kind, ['decisao', 'aprendizado', 'acao', 'resolucao']), sql`${s.mymindUpdates.occurredOn} between ${start} and ${today}`))
+          .orderBy(desc(s.mymindUpdates.occurredOn), desc(s.mymindUpdates.createdAt)).limit(8),
+      ]);
+      return { today, start, period: query.period, counts: counts[0]!, priorities, recent, recurring, updates };
+    },
+  }),
+  mm({
     method: 'GET', url: '/mymind/events', summary: 'Timeline do ciclo mensal: acontecimentos do mês + os que seguem vivos de meses anteriores, com indicadores',
     query: z.object({ cycle: Cycle.optional(), q: z.string().max(200).optional(), category: Category.optional(), sphere: Sphere.optional(), status: Status.optional(), watching: z.enum(['1']).optional(), module: z.string().max(60).optional() }),
     handler: async ({ app, auth, query }) => {
@@ -111,7 +152,7 @@ export const mymindRoutes = [
         id: s.mymindEvents.id, title: s.mymindEvents.title, category: s.mymindEvents.category, extraCategories: s.mymindEvents.extraCategories, sphere: s.mymindEvents.sphere,
         status: s.mymindEvents.status, criticality: s.mymindEvents.criticality, occurredOn: s.mymindEvents.occurredOn, cycle: s.mymindEvents.cycle, summary: s.mymindEvents.summary,
         tags: s.mymindEvents.tags, watching: s.mymindEvents.watching, dueOn: s.mymindEvents.dueOn, resolvedOn: s.mymindEvents.resolvedOn, updatedAt: s.mymindEvents.updatedAt,
-        updates: sql<number>`(select count(*)::int from mymind_updates u where u.event_id = ${s.mymindEvents.id})`,
+        updates: sql<number>`(select count(*)::int from mymind_updates u where u.event_id = "mymind_events"."id")`,
         evidences: sql<number>`(select count(*)::int from mymind_evidences v where v.event_id = ${s.mymindEvents.id})`,
         modules: sql<string[]>`coalesce((select array_agg(distinct ms.module) from mymind_sources ms where ms.event_id = ${s.mymindEvents.id}), '{}')`,
       }).from(s.mymindEvents).where(and(...conds)).orderBy(desc(s.mymindEvents.occurredOn), desc(s.mymindEvents.createdAt)).limit(1000);
@@ -255,12 +296,24 @@ export const mymindRoutes = [
     },
   }),
   mm({
-    method: 'GET', url: '/mymind/search', summary: 'Busca nos meus acontecimentos (para vincular)', query: z.object({ q: z.string().max(200).default(''), except: z.string().uuid().optional() }),
-    handler: async ({ app, auth, query }) => {
+    method: 'GET', url: '/mymind/search', summary: 'Busca privada em toda a memória, inclusive atualizações e metadados de fontes e evidências', query: z.object({ q: z.string().max(200).default(''), except: z.string().uuid().optional() }),
+    handler: async ({ app, auth, query, reply }) => {
+      reply.header('cache-control', 'private, no-store');
+      const e = s.mymindEvents;
       const conds = [ownEvent(auth)];
-      if (query.q) conds.push(ilike(s.mymindEvents.title, `%${query.q}%`));
-      if (query.except) conds.push(sql`${s.mymindEvents.id} <> ${query.except}`);
-      return { items: await app.db.select({ id: s.mymindEvents.id, title: s.mymindEvents.title, category: s.mymindEvents.category, status: s.mymindEvents.status, occurredOn: s.mymindEvents.occurredOn }).from(s.mymindEvents).where(and(...conds)).orderBy(desc(s.mymindEvents.occurredOn)).limit(20) };
+      const term = query.q.trim();
+      const q = '%' + term.replace(/[\\%_]/g, (ch) => '\\' + ch) + '%';
+      const sameOwner = (alias: 'u' | 'v' | 'ms') => sql`${sql.raw(alias + '.tenant_id')} = ${auth.tenantId} and ${sql.raw(alias + '.owner_id')} = ${auth.userId}`;
+      if (term) conds.push(or(ilike(e.title, q), ilike(e.summary, q), ilike(e.note, q), ilike(e.originArea, q),
+        sql`exists (select 1 from unnest(${e.tags}) t where t ilike ${q})`,
+        sql`exists (select 1 from unnest(${e.impactedAreas}) t where t ilike ${q})`,
+        sql`exists (select 1 from mymind_updates u where u.event_id = ${e.id} and ${sameOwner('u')} and u.body ilike ${q})`,
+        sql`exists (select 1 from mymind_sources ms where ms.event_id = ${e.id} and ${sameOwner('ms')} and (ms.title ilike ${q} or ms.module ilike ${q} or ms.snapshot::text ilike ${q}))`,
+        sql`exists (select 1 from mymind_evidences v where v.event_id = ${e.id} and ${sameOwner('v')} and v.name ilike ${q})`));
+      if (query.except) conds.push(sql`${e.id} <> ${query.except}`);
+      return { items: await app.db.select({ id: e.id, title: e.title, category: e.category, status: e.status, occurredOn: e.occurredOn, summary: e.summary,
+        matchUpdate: term ? sql<string | null>`(select left(u.body, 300) from mymind_updates u where u.event_id = "mymind_events"."id" and ${sameOwner('u')} and u.body ilike ${q} order by u.occurred_on desc limit 1)` : sql<null>`null`,
+      }).from(e).where(and(...conds)).orderBy(desc(e.occurredOn), desc(e.createdAt)).limit(30) };
     },
   }),
 ];

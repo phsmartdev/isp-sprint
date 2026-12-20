@@ -67,11 +67,18 @@ function Editor({ item, onClose }: { item: Item; onClose: () => void }) {
 export function SystemEmailTemplates() {
   const q = useQuery({ queryKey: ['admin', 'email-templates'], queryFn: () => api<{ version: number; items: Item[] }>('/admin/email-templates') });
   const [open, setOpen] = useState<string | null>(null);
+  const [brandPreview, setBrandPreview] = useState<'internal' | 'external' | null>(null);
+  const examples = useQuery({ queryKey: ['admin', 'email-brand', 'preview'], queryFn: () => api<Record<'internal' | 'external', { subject: string; html: string }>>('/admin/email-brand/preview'), enabled: brandPreview !== null });
   useEffect(() => { if (open && q.data && !q.data.items.some((i) => i.key === open)) setOpen(null); }, [open, q.data]);
   const item = q.data?.items.find((i) => i.key === open);
   return (
     <section className="card overflow-hidden" aria-label="Modelos de e-mail do sistema">
       <div className="px-5 pb-3 pt-4"><h2 className="text-lg font-bold text-ink">Modelos de e-mail do sistema</h2><p className="text-sm text-muted">Assunto e texto de cada e-mail automático. Cada mudança salva vira uma nova versão do modelo de instrução; a anterior fica no histórico.</p></div>
+      <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3"><span className="mr-auto text-sm text-muted">Identidade visual BKT</span><Button size="sm" variant="secondary" onClick={() => setBrandPreview('internal')}>Prévia interna</Button><Button size="sm" variant="secondary" onClick={() => setBrandPreview('external')}>Prévia externa</Button></div>
+      {brandPreview && <Drawer open onClose={() => setBrandPreview(null)} title={brandPreview === 'internal' ? 'E-mail interno · RevOps' : 'E-mail externo · BKT'} width="lg">
+        <p className="mb-3 text-sm text-muted">Exemplo fictício do padrão visual automático. Nenhum e-mail será enviado.</p>
+        {examples.isError ? <ErrorState error={examples.error} onRetry={() => examples.refetch()} /> : !examples.data ? <LoadingRows /> : <><p className="mb-2 text-sm font-semibold text-ink">Assunto: {examples.data[brandPreview].subject}</p><iframe title="Prévia da identidade visual" sandbox="" srcDoc={examples.data[brandPreview].html} className="h-[720px] w-full border border-line bg-white" /></>}
+      </Drawer>}
       {q.isLoading ? <LoadingRows /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : (
         <ul className="divide-y divide-line border-t border-line">
           {q.data!.items.map((i) => (

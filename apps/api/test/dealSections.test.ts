@@ -1,5 +1,6 @@
 /** Negociação por seções (tipos de negócio): itens por seção, custos com dedução, cálculo por seção e visão geral. */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { login, makeApp, type Client } from './helpers';
 
 let ctx: Awaited<ReturnType<typeof makeApp>>;
@@ -22,9 +23,11 @@ describe('seções da negociação', () => {
     const srv = docs.find((d: { code: string }) => d.code === 'SEC-SRV').id, nfe = docs.find((d: { code: string }) => d.code === 'SEC-NFE').id;
     const corp = lk.pipelines.find((p: { key: string }) => p.key === 'empresarial');
     const o = ok(await carlos.post('/opportunities', { newContact: { name: `Empresa Seções ${Date.now()}`, segment: 'empresarial' }, pipelineId: corp.id, branchId: branch, saleKind: 'venda_consultiva' }), 201).json();
+    // Cenário legado: seções históricas precisam continuar calculáveis após a migração por cestas.
+    await ctx.db.execute(sql`update opportunities set reference_pricing = null where id = ${o.id}`);
     ok(await carlos.put(`/opportunities/${o.id}/items`, { rowVersion: o.rowVersion, items: [
-      { description: 'Link dedicado fictício', unit: 'un', qtyMilli: 1000, unitCents: 0, dealKind: 'recorrencia', fiscalDocTypeId: srv, section: 0 },
-      { description: 'Roteador fictício', unit: 'un', qtyMilli: 2000, unitCents: 0, dealKind: 'venda', fiscalDocTypeId: nfe, section: 1 },
+      { description: 'Link dedicado fictício', unit: 'un', qtyMilli: 1000, unitCents: 0, dealKind: 'recorrencia', basketKind: 'recorrencia', fiscalDocTypeId: srv, section: 0 },
+      { description: 'Roteador fictício', unit: 'un', qtyMilli: 2000, unitCents: 0, dealKind: 'venda', basketKind: 'venda', fiscalDocTypeId: nfe, section: 1 },
     ] }));
     const it = ok(await carlos.get(`/opportunities/${o.id}/items`)).json();
     expect(it.items.map((x: { section: number }) => x.section)).toEqual([0, 1]);

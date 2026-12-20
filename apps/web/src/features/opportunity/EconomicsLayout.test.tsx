@@ -187,11 +187,11 @@ describe('viabilidade global por cesta', () => {
   it('mostra o custo limitado no painel e no cálculo avançado', async () => {
     setup(['recorrencia'], { capex: [{ description: 'Implantação', kind: 'recorrencia', impact: 'material', qtyMilli: 1000, unitCents: 800000 }] });
     const warning = await screen.findByText('35% da base · teto mensal aplicado');
-    expect(warning.parentElement?.textContent).toContain('2.500,00');
+    expect(warning.parentElement?.textContent).toContain('2.000,00');
     fireEvent.click(within(panel('Recorrência')).getByRole('button', { name: 'Cálculo avançado' }));
     const dialog = screen.getByRole('dialog', { name: 'Cálculo avançado — Recorrência' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Mostrar Entradas' }));
-    expect(within(dialog).getByText(/com teto mensal de.*2\.500,00.*aplicado/)).toBeTruthy();
+    expect(within(dialog).getByText(/com teto mensal aplicado.*2\.000,00/)).toBeTruthy();
   });
   it('encurtar o payback eleva a sugestão sem trocar a margem alvo e explica o aumento do lucro final', async () => {
     setup(['recorrencia']);

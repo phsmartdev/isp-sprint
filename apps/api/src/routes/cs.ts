@@ -2,10 +2,12 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { completeIpcReview, csmUsers } from '../services/cs';
+import { createSatisfactionFollowup,isNegativeRating } from '../services/satisfaction';
 import { ensureCustomerSuccessPipeline } from '../services/customerSuccess';
 import {
   CS_ACTIVITY_KINDS, CS_LEVELS, IPC_CRITERIA, coverage, distributeAccounts, levelRank, validateCsConfig, type CsConfig, type CsLevel,
 } from '@isp/domain';
+import { customerLink } from '../http/externalPortal';
 import { defineRoute, IdParams } from '../http/route';
 import { AppError, forbidden, notFound, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
@@ -601,10 +603,15 @@ export const csRoutes = [
     handler: async ({ app, auth, params, body, reply }) => {
       const x = await account(app.db, auth, params.contactId);
       requireEdit(x);
+      const kind=body.kind.toLowerCase();
       if (body.scale === 5 && (body.score < 1 || body.score > 5)) throw unprocessable('Na escala de 5, a nota vai de 1 a 5.');
-      await app.db.insert(s.csSurveys).values({ tenantId: auth.tenantId, contactId: params.contactId, ...body, actorId: auth.userId });
-      // pesquisa prevista na jornada fica cumprida
-      await app.db.update(s.csMilestones).set({ doneAt: new Date(), doneBy: auth.userId }).where(and(isNull(s.csMilestones.doneAt), sql`${s.csMilestones.key} in ('pesquisa','satisfacao_ren')`, sql`${s.csMilestones.journeyId} in (select id from cs_journeys where contact_id = ${params.contactId} and status = 'ativa')`, sql`${s.csMilestones.plannedAt} <= ${addDays(todayIso(), 30)}`));
+      if ((kind==='nps' && body.scale!==10)||(kind==='csat' && body.scale!==5)) throw unprocessable('A escala precisa corresponder ao indicador.');
+      if(body.respondedAt>todayIso()) throw unprocessable('A data da resposta não pode estar no futuro.');
+      await app.db.transaction(async tx=>{
+        const followupActivityId=isNegativeRating(kind,body.score)?await createSatisfactionFollowup(tx,auth.tenantId,params.contactId,auth.userId,'Pesquisa registrada manualmente com insatisfação. Registre a tratativa na conta.'):null;
+        await tx.insert(s.csSurveys).values({tenantId:auth.tenantId,contactId:params.contactId,...body,kind,followupActivityId,actorId:auth.userId});
+      });
+      // A pesquisa é da conta; não encerra automaticamente jornadas de contratos distintos.
       await recomputeAccounts(app.db, auth.tenantId, [params.contactId]);
       reply.code(201);
       return { ok: true };
@@ -862,7 +869,7 @@ export const csRoutes = [
       const t = newShareToken();
       const exp = new Date(Date.now() + 30 * 86_400_000);
       await app.db.update(s.csJourneys).set({ shareTokenHash: t.hash, shareExpiresAt: exp }).where(eq(s.csJourneys.id, j.id));
-      return { url: `/k/${t.token}`, expiresAt: exp.toISOString() };
+      return { url: customerLink(app.config, `/k/${t.token}`), expiresAt: exp.toISOString() };
     },
   }),
   defineRoute({

@@ -17,6 +17,7 @@ beforeAll(async () => {
   [carlos, lucas, ana, rafael, mariana] = (await Promise.all(['carlos', 'lucas', 'ana', 'rafael', 'mariana'].map((n) => login(ctx.app, `${n}@yepnet.test`)))) as [Client, Client, Client, Client, Client];
   setTransportFactory(() => ({ sendMail: async (m: { to: string; cc?: string; subject: string; attachments?: unknown[] }) => { sent.push(m); return { messageId: `m${sent.length}` }; } }) as never);
   ok(await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: true }));
+  ok(await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: true }));
   const users = (await carlos.get('/admin/users')).json().users as { id: string; email: string }[];
   const id = (e: string) => users.find((u) => u.email === e)!.id;
   ok(await carlos.patch(`/admin/users/${id('ana@yepnet.test')}`, { sectors: ['financeiro'] }));
@@ -26,6 +27,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: false });
+  await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: false });
   setTransportFactory(null);
   await ctx.close();
 });
@@ -55,8 +57,9 @@ describe('contrato privado: oportunidade → implantação → renovação → r
     expect(pre.won).toBe(true);
     expect(pre.client.name).toBe('Empresa Contrato Fictícia LTDA');
     expect(pre.suggestion.version.items.length).toBeGreaterThan(0);
-    const r = ok(await lucas.post('/contracts', { ...base, opportunityId: oppId }), 201);
-    contractId = r.json().id;
+    const attempts = await Promise.all([lucas.post('/contracts', { ...base, opportunityId: oppId }), lucas.post('/contracts', { ...base, opportunityId: oppId })]);
+    expect(attempts.map(r => r.statusCode).sort()).toEqual([201, 422]);
+    contractId = attempts.find(r => r.statusCode === 201)!.json().id;
     expect((await lucas.post('/contracts', { ...base, opportunityId: oppId })).statusCode).toBe(422);
     const d = await detail(contractId);
     expect(d.stage).toBe('cadastro_validacao');
@@ -223,7 +226,8 @@ describe('contrato público: ofício, não renovação e encerramento com valida
     const r = ok(await rafael.post(`/contracts/${id}/processes/${p.id}/oficio/send`, { to: 'compras@prefeitura.test' })).json();
     expect(r.subject).toBe('Ofício de Renovação Contratual – Contrato 045/2025 – Cliente Prefeitura Fictícia de Teste');
     expect(sent[0]).toMatchObject({ to: 'compras@prefeitura.test', cc: 'contratos@bktele.com.br' });
-    expect(sent[0]!.attachments).toHaveLength(1);
+    expect(sent[0]!.attachments?.filter(a => !(a as { cid?: string }).cid)).toHaveLength(1);
+    expect(sent[0]!.attachments?.some(a => !!(a as { cid?: string }).cid)).toBe(true);
     const steps = (await proc(id, 'renovacao')).steps;
     expect(Object.keys(steps).sort()).toEqual(['enviar_oficio', 'gerar_oficio', 'verificar_prorrogacao']);
   });

@@ -143,7 +143,14 @@ construir() {
   # a senha inicial do admin só precisa ser aplicada uma vez
   sed -i '/^ADMIN_RESET_\(EMAIL\|PASSWORD\)=/d' "$ENV_FILE"
   pnpm --filter @isp/web build >/dev/null
+  pnpm --filter @isp/web exec vite build --config vite.portal.config.ts >/dev/null
   chown -R revops:revops "$APP_DIR"; chown root:revops "$ENV_FILE"; chmod 640 "$ENV_FILE"
+  if [ -n "$(envget EXTERNAL_PUBLIC_URL)" ] && [ -d /var/www/revops-portal ]; then
+    cp -a apps/web/dist-portal/. /var/www/revops-portal/
+    chown -R root:root /var/www/revops-portal
+    install -m 644 deploy/vm/portal-gateway.mjs /opt/revops-portal/gateway.mjs
+    systemctl restart revops-portal
+  fi
   ok "Versão construída e banco atualizado"
 }
 
@@ -208,6 +215,8 @@ web() {
     openssl req -x509 -nodes -newkey rsa:2048 -days 825 -subj "/CN=revops" -keyout "$key" -out "$cert" >/dev/null 2>&1
     aviso "Sem domínio: certificado próprio (o navegador vai avisar 'não seguro' — use um domínio para certificado válido)."
   fi
+  mkdir -p /etc/nginx/snippets
+  touch /etc/nginx/snippets/revops-public-legacy.conf
   cat > /etc/nginx/sites-available/revops <<EOF
 server {
   listen 80;
@@ -222,6 +231,7 @@ server {
   ssl_certificate_key $key;
   client_max_body_size 10m;
   root $APP_DIR/apps/web/dist;
+  include /etc/nginx/snippets/revops-public-legacy.conf;
   add_header X-Content-Type-Options nosniff always;
 
   location ~ ^/(api|health|\.well-known)/ {

@@ -1,3 +1,4 @@
+import { ContextualHome } from './ContextualHome';
 import { Link, useNavigate } from 'react-router-dom';
 import { SeloHighlight, fmtPts } from '../features/gamification/Gamification';
 import { BadgeIcon } from '../features/gamification/Badges';
@@ -171,7 +172,9 @@ function GoalRing({ value, target }: { value: number; target: number }) {
 const taskTarget = (a: { id: string; opportunityId: string | null; contractId?: string | null; contactId?: string | null }) =>
   a.opportunityId ? `/opportunities/${a.opportunityId}` : a.contractId ? `/contracts/${a.contractId}` : a.contactId ? `/customers/${a.contactId}` : `/tarefas?task=${a.id}`;
 
-export function HomePage() {
+export function HomePage() { return <ContextualHome commercial={<CommercialHome />} />; }
+
+function CommercialHome() {
   const stageInfo = useStageInfo();
   const { me } = useAuth();
   const nav = useNavigate();

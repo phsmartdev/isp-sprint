@@ -18,11 +18,11 @@ beforeAll(async () => {
   ctx = await makeApp();
   [carlos, ana, lucas] = (await Promise.all(['carlos', 'ana', 'lucas'].map((n) => login(ctx.app, `${n}@yepnet.test`)))) as [Client, Client, Client];
   setTransportFactory(() => ({ sendMail: async (m: { to: string; subject: string; text: string; html?: string }) => { sent.push(m); return { messageId: `m${sent.length}` }; } }) as never);
-  ok(await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: true }));
+  ok(await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: true }));
   ok(await carlos.patch(`/admin/users/${ana.me.user.id}`, { playbookRoles: ['SC'] }));
 });
 afterAll(async () => {
-  await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: false });
+  await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: false });
   setTransportFactory(null);
   await ctx.db.execute(sql`update users set playbook_roles = '{}'`);
   await ctx.db.execute(sql`update comm_flows set active = false`);
@@ -60,9 +60,9 @@ describe('esteira de comunicação de contratos', () => {
     expect(withFrame).toContain('<h2>Cliente Exemplo Ltda</h2>');
     expect(withFrame).not.toMatch(/<script|onclick|javascript:/i);
     expect(withFrame).toContain('Responder a esta mensagem');
-    expect(withFrame).toContain('#1F3A5F'); // moldura institucional
+    expect(withFrame).toContain('bgcolor="#2F5986"'); // moldura institucional BKT
     const bare = ok(await carlos.post('/comm/templates/preview', { subject: 'S', body: '<html><body><p>{{contrato}}</p></body></html>', whatsapp: '', format: 'html', layout: false })).json().html as string;
-    expect(bare).not.toContain('#1F3A5F');
+    expect(bare).not.toContain('bgcolor="#2F5986"');
     expect(bare).toContain('<p>045/2026</p>');
   });
 

@@ -9,7 +9,7 @@ import * as s from '../db/schema';
 import type { AuthContext } from '../http/context';
 import { brl, notificationsOf, renderEmail, sendAlert, smtpConfig, tenantName, userBasics } from './email';
 
-export const publicLink = (config: Config, path = '/') => `${config.publicUrl.replace(/\/$/, '')}${path}`;
+export const publicLink = (config: Config, path = '/') => `${((/^\/(?:[kjpra]\/|api\/v1\/public\/(?:open|mail-open|files)\/)/.test(path) && config.externalPublicUrl) || config.publicUrl).replace(/\/$/, '')}${path}`;
 
 /** Venda fechada: avisa gerência e quem lidera o time do vendedor (menos quem fechou). */
 export async function notifyDealWon(db: DbOrTx, config: Config, auth: AuthContext, opp: { id: string; ownerId: string; ownerName: string; contactName: string; planName: string | null; valueCents: number | null }) {
@@ -26,7 +26,7 @@ export async function notifyDealWon(db: DbOrTx, config: Config, auth: AuthContex
     const mail = await renderEmail(db, auth.tenantId, 'alerta_venda_fechada', {
       'usuario.nome': m.name, 'cliente.nome': opp.contactName, 'vendedor.nome': opp.ownerName, 'plano.nome': opp.planName ?? '', 'plano.valor': brl(opp.valueCents), link: publicLink(config, `/opportunities/${opp.id}`), 'empresa.nome': empresa,
     });
-    await sendAlert(db, { tenantId: auth.tenantId, kind: 'alerta_venda_fechada', to: m.email, ...mail, opportunityId: opp.id, createdBy: auth.userId });
+    await sendAlert(db, { tenantId: auth.tenantId, kind: 'alerta_venda_fechada', brand: { audience: 'interno', module: 'Comercial', cta: { label: 'Ver oportunidade', href: publicLink(config, `/opportunities/${opp.id}`) } }, to: m.email, ...mail, opportunityId: opp.id, createdBy: auth.userId });
   }
 }
 
@@ -47,7 +47,7 @@ export async function notifyLeadAssigned(db: DbOrTx, config: Config, auth: AuthC
     link: publicLink(config, '/leads'),
     'empresa.nome': empresa,
   });
-  await sendAlert(db, { tenantId: auth.tenantId, kind: 'alerta_lead_atribuido', to: u.email, ...mail, createdBy: auth.userId });
+  await sendAlert(db, { tenantId: auth.tenantId, kind: 'alerta_lead_atribuido', brand: { audience: 'interno', module: 'Comercial', cta: { label: 'Acessar leads', href: publicLink(config, '/leads') } }, to: u.email, ...mail, createdBy: auth.userId });
 }
 
 /** Acesso de usuário (convite ou nova senha). Devolve se o e-mail saiu. */
@@ -92,7 +92,7 @@ export async function sendActivityDigests(db: DbOrTx, config: Config) {
       const fmt = new Intl.DateTimeFormat('pt-BR', { timeZone: t.tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       const lista = list.slice(0, 30).map((a) => `• ${a.dueAt ? fmt.format(a.dueAt) : ''} — ${a.title}`).join('\n') + (list.length > 30 ? `\n… e mais ${list.length - 30}` : '');
       const mail = await renderEmail(db, t.id, 'alerta_atividades', { 'usuario.nome': u.name, quantidade: list.length, lista, link: publicLink(config, '/activities'), 'empresa.nome': t.name });
-      const r = await sendAlert(db, { tenantId: t.id, kind: 'alerta_atividades', to: u.email, ...mail });
+      const r = await sendAlert(db, { tenantId: t.id, kind: 'alerta_atividades', brand: { audience: 'interno', module: 'Atividades', cta: { label: 'Acessar minhas atividades', href: publicLink(config, '/activities') } }, to: u.email, ...mail });
       if (r?.ok) sent++;
     }
   }

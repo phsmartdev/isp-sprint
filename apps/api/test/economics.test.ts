@@ -77,18 +77,18 @@ describe('viabilidade econômica', () => {
     expect(saved.result.rates.a).toBeCloseTo(0.2, 8);
     expect(saved.result.lots).toEqual([expect.objectContaining({ lot: 'servico', percentBp: 2000, items: 2 })]);
     expect(saved.result.withReservations).toBe(false);
-    // Investimento 30.000; operação 2.000 + inferência mensal limitada a 2.500. O sugerido atende margem e payback.
+    // Investimento 30.000; operação 2.000 + inferência mensal limitada a 2.000. O sugerido atende margem e payback.
     expect(saved.result.engineVersion).toBe(ENGINE_VERSION);
     const parc = 3_000_000 / annuityFactor(saved.result.rates.r, 6);
-    expect(Math.abs(saved.result.suggestedCents - (parc + 450_000) / (1 - 0.2))).toBeLessThanOrEqual(1);
+    expect(Math.abs(saved.result.suggestedCents - (parc + 400_000) / (1 - 0.2))).toBeLessThanOrEqual(1);
     expect(saved.result.kpi.marginPct).toBeCloseTo(saved.result.rates.m * 100, 4);
     expect(saved.result.recommendation.netTargetPct).toBe(20); // sem margem líquida alvo nos parâmetros
-    // No proposto, o caixa mensal fica em 3.500 e leva mais de seis meses para recuperar o investimento.
+    // No proposto, o caixa mensal fica em 4.000 e leva mais de seis meses para recuperar o investimento.
     expect(saved.result.decision).toMatchObject({ basis: 'proposto', source: 'itens', priceCents: 1_000_000 });
-    expect(saved.result.decision.marginPct).toBeCloseTo(((350_000 - parc) / 1_000_000) * 100, 6);
-    expect(saved.result.decision.paybackMonths).toBeCloseTo(3_000_000 / 350_000, 4);
-    expect(saved.result.monthlyCostCents).toBe(450_000);
-    expect(saved.result.serviceMonthlyCents).toBe(250_000);
+    expect(saved.result.decision.marginPct).toBeCloseTo(((400_000 - parc) / 1_000_000) * 100, 6);
+    expect(saved.result.decision.paybackMonths).toBeCloseTo(3_000_000 / 400_000, 4);
+    expect(saved.result.monthlyCostCents).toBe(400_000);
+    expect(saved.result.serviceMonthlyCents).toBe(200_000);
     expect(saved.result.serviceMonthlyLimited).toBe(true);
     expect(saved.result.verdict).not.toBe('fora_politica');
     expect(saved.history).toHaveLength(1);
@@ -524,7 +524,7 @@ describe('viabilidade econômica', () => {
     let saved = ok(await carlos.get('/opportunities/' + o.id + '/economics')).json();
     expect(saved.input).toMatchObject({ paybackMonths: 6, b2g: { netTargetBp: 3000 }, opex: [expect.objectContaining({ category: 'parceiros', kind: 'recorrencia' })] });
     expect(saved.result.targetNetMarginPct).toBe(30);
-    expect(saved.result.b2g.recorrente.monthlyCostCents).toBe(260500);
+    expect(saved.result.b2g.recorrente.monthlyCostCents).toBe(210500);
     const snapshot = ok(await carlos.get('/opportunities/' + o.id + '/economics/runs/ultimo')).json();
     expect(snapshot).toMatchObject({ reason: 'produtos_e_custos', verified: true });
     const initialSuggested = saved.result.suggestedCents;

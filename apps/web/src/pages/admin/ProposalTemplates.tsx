@@ -2,7 +2,7 @@
 import { normalizeSections, type ProposalSectionsConfig } from '@isp/domain';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, Plus, Trash2, Upload } from 'lucide-react';
+import { FileText, Lock, Plus, Trash2, Upload } from 'lucide-react';
 import { BILLING_TYPES, BILLING_TYPE_LABELS, SEGMENTS, SEGMENT_LABELS, type BillingType, type Segment } from '@isp/domain';
 import { api, ApiError } from '../../lib/api';
 import { compressImage, fileToBase64 } from '../../lib/files';
@@ -60,17 +60,24 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
     },
   });
   const page = t.pages[pageIdx];
+  const close = () => { if (!dirty || confirm("Sair sem salvar as alterações?")) onClose(); };
 
   return (
-    <Modal open onClose={() => { if (!dirty || confirm('Sair sem salvar as alterações?')) onClose(); }} title={`Modelo: ${t.name}`} size="xl" footer={<><Button onClick={onClose}>Fechar</Button><Button variant="primary" loading={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>Salvar modelo</Button></>}>
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="min-w-0 space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            {t.pages.map((p, i) => <Button key={p.id} size="sm" variant={i === pageIdx ? 'primary' : 'secondary'} onClick={() => { setPageIdx(i); setSel(null); }}>Página {i + 1}</Button>)}
+    <Modal open onClose={close} title={`${t.purpose === "proposta" ? "Proposta" : "Contrato"}: ${t.name}`} size="full" footer={<><span className="mr-auto self-center text-xs text-muted">{dirty ? "Alterações não salvas" : "Modelo salvo"}</span><Button onClick={close}>Fechar</Button><Button variant="primary" loading={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>Salvar modelo</Button></>}>
+      <div className="grid min-h-full grid-cols-1 xl:grid-cols-[220px_minmax(0,1fr)_340px]">
+        <aside className="space-y-4 border-b border-line p-4 xl:border-b-0 xl:border-r">
+          <h3 className="font-semibold text-ink">Páginas do modelo</h3>
+          <div className="flex flex-col items-stretch gap-2">
+            {t.pages.map((p, i) => <Button key={p.id} size="sm" variant={i === pageIdx ? 'primary' : 'secondary'} onClick={() => { setPageIdx(i); setSel(null); }}><FileText className="mr-1 h-4 w-4" /> Página {i + 1}</Button>)}
             <input ref={fileRef} type="file" accept="image/png,image/jpeg" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ''; }} />
-            <Button size="sm" icon={<Upload className="h-4 w-4" />} loading={upload.isPending} onClick={() => fileRef.current?.click()}>Enviar página (PNG/JPG)</Button>
+            <Button size="sm" icon={<Upload className="h-4 w-4" />} loading={upload.isPending} onClick={() => fileRef.current?.click()}>Adicionar página</Button>
             {page && <Button size="sm" variant="ghost" onClick={() => { if (confirm('Remover esta página e os campos dela?')) delPage.mutate(page); }} icon={<Trash2 className="h-4 w-4 text-danger" />}>Remover página</Button>}
           </div>
+          <p className="flex items-center gap-2 text-xs text-muted"><Lock className="h-4 w-4 shrink-0" /> Arte oficial como fundo protegido</p>
+          {page && <div className="space-y-2"><h3 className="font-semibold text-ink">Campos da página</h3>{t.fields.filter((f) => f.page === pageIdx).map((f) => <button key={f.id} type="button" onClick={() => setSel(f.id)} className={`block w-full truncate border p-2 text-left text-xs ${sel === f.id ? "border-primary bg-primary-soft" : "border-line"}`}>{f.text || "Campo sem texto"}</button>)}<Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setPlacing(true)}>Adicionar campo</Button></div>}
+          {t.purpose === "proposta" && <div><h3 className="mb-2 font-semibold text-ink">Componentes automáticos</h3><p className="text-xs text-muted">Serviços, investimento e condições. Configure as seções no painel de propriedades.</p><Button size="sm" className="mt-2" onClick={() => update({ sections: { ...normalizeSections(t.sections), enabled: true } })}>Ativar seções</Button></div>}
+        </aside>
+        <div className="min-w-0 space-y-3 bg-surface-2 p-4">
           {!page ? (
             <EmptyState title="Envie a arte do modelo" description="No Canva: Compartilhar → Baixar → PNG (todas as páginas). Envie cada página aqui, na ordem." />
           ) : (
@@ -79,7 +86,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
                 <Button size="sm" variant={placing ? 'primary' : 'secondary'} icon={<Plus className="h-4 w-4" />} onClick={() => setPlacing((x) => !x)}>{placing ? 'Clique na arte onde o campo começa…' : 'Adicionar campo'}</Button>
                 <span className="text-xs text-muted">Arraste os campos para posicionar. A prévia usa valores de exemplo.</span>
               </div>
-              <div className="mx-auto max-w-[620px] rounded-md border border-line">
+              <div className="mx-auto max-w-[720px] border border-line bg-white shadow-sm">
                 <ProposalCanvas
                   templateId={t.id} page={page} index={pageIdx} fields={t.fields} values={values} selectedId={sel}
                   onSelect={setSel}
@@ -91,7 +98,8 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
           )}
         </div>
 
-        <div className="space-y-4">
+        <aside className="space-y-4 border-t border-line p-4 xl:border-l xl:border-t-0">
+          <h3 className="font-semibold text-ink">Propriedades</h3>
           <FormField label="Nome do modelo" htmlFor="pt-name"><Input id="pt-name" value={t.name} onChange={(e) => update({ name: e.target.value })} /></FormField>
           {t.purpose === 'contrato' ? (
             <FormField label="Usado para contratos do tipo" htmlFor="pt-bt">
@@ -145,7 +153,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
             ))}
             <Button size="sm" icon={<Plus className="h-4 w-4" />} onClick={() => update({ variables: [...t.variables, { key: `var_${t.variables.length + 1}`, label: '', type: 'texto', default: '' }] })}>Nova variável</Button>
           </fieldset>
-        </div>
+        </aside>
       </div>
     </Modal>
   );

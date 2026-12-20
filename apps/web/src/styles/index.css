@@ -27,7 +27,7 @@
   }
   .field-input[aria-invalid='true'] { @apply border-danger; }
   .card { @apply min-w-0 rounded-lg border border-line bg-surface shadow-card; }
-  .link { @apply text-primary underline-offset-2 hover:underline; }
+  .link { @apply text-primary-text underline-offset-2 hover:underline; }
   .skeleton { @apply animate-pulse rounded-sm bg-surface-2; }
   .scroll-thin { scrollbar-width: thin; }
 }

@@ -233,7 +233,7 @@ async function execute(db: DB, config: Config, j: Journey, automationName: strin
       await db.insert(s.userNotifications).values({ tenantId, userId: owner.id, module: 'jornadas', event: 'automacao', title: `${automationName}: ${info.title}`.slice(0, 200), body: text, link: info.path, dedupeKey: `oj:${ev.objectId}:${automationName}:${Date.now()}` });
     }
     if (action.canais.includes('email')) {
-      const r = await sendEmail(db, { tenantId, kind: 'automacao', to: owner.email, subject: `${automationName}: ${info.title}`.slice(0, 200), text: `${text}\n\n${link}`, contractId: info.links.contractId ?? null, createdBy: actorId });
+      const r = await sendEmail(db, { tenantId, kind: 'automacao', brand: { audience: 'interno', module: 'Jornadas' }, to: owner.email, subject: `${automationName}: ${info.title}`.slice(0, 200), text: `${text}\n\n${link}`, contractId: info.links.contractId ?? null, createdBy: actorId });
       if (!r.ok) throw new Error(r.error);
     }
     return { notified: owner.name, channels: action.canais };
@@ -250,7 +250,7 @@ async function execute(db: DB, config: Config, j: Journey, automationName: strin
     if (!to.length) return { skipped: 'sem destinatário com e-mail' };
     const v = await vars();
     for (const addr of to) {
-      const r = await sendEmail(db, { tenantId, kind: 'automacao', to: addr, subject: renderTemplate(action.assunto, v), text: renderTemplate(action.corpo, v), contractId: info.links.contractId ?? null, createdBy: actorId });
+      const r = await sendEmail(db, { tenantId, kind: 'automacao', channel: action.para === 'cliente' ? (ev.object === 'lead' ? 'comercial' : 'sucesso') : 'sistema', brand: { audience: action.para === 'cliente' ? 'externo' : 'interno', module: 'Relacionamento' }, to: addr, subject: renderTemplate(action.assunto, v), text: renderTemplate(action.corpo, v), contractId: info.links.contractId ?? null, createdBy: actorId });
       if (!r.ok) throw new Error(r.error);
     }
     return { sent: to };

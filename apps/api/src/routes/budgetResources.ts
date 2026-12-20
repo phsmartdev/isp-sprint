@@ -6,11 +6,11 @@ import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { ASSET_CATEGORIES, ASSET_STATUS, CURRENCIES, PAYMENT_METHODS, PURCHASE_KINDS, PURCHASE_STATUS, RESOURCE_KINDS, RESOURCE_PERIODS, bookValueCents, monthlyBrlCents, purchasePending } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
-import { notFound, unprocessable } from '../http/errors';
+import { forbidden, notFound, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
-import { costCentersOf, isBudgetAdmin, loadCostCenter, logBudget } from '../services/budget';
+import { costCentersOf, canManageBudgetStructure, isBudgetAdmin, loadCostCenter, logBudget } from '../services/budget';
 import { supplierHistory, supplierUsage } from '../services/supplierHistory';
 import { todayIn } from '../services/vacations';
 
@@ -73,13 +73,16 @@ export const budgetResourceRoutes = [
     handler: async ({ app, auth, params }) => {
       const [f] = await app.db.select().from(s.suppliers).where(and(eq(s.suppliers.id, params.id), eq(s.suppliers.tenantId, auth.tenantId))).limit(1);
       if (!f) throw notFound('Fornecedor não encontrado.');
-      const usage = await supplierUsage(app.db, auth.tenantId, f.id);
-      return { supplier: f, ...(await supplierHistory(app.db, auth.tenantId, f.id, todayIn(auth.timezone))), usage, canDelete: usage.total === 0 };
+      const global = auth.profiles.includes('diretoria');
+      const scope = global ? undefined : (await costCentersOf(app.db, auth, true)).map((c) => c.id);
+      const usage = canManageBudgetStructure(auth) ? await supplierUsage(app.db, auth.tenantId, f.id) : { total: 0, used: [] };
+      return { supplier: f, ...(await supplierHistory(app.db, auth.tenantId, f.id, todayIn(auth.timezone), scope)), usage, canDelete: canManageBudgetStructure(auth) && usage.total === 0 };
     },
   }),
   defineRoute({
     method: 'DELETE', url: '/budget/suppliers/:id', summary: 'Exclui o fornecedor sem nenhuma movimentação (com movimentação, só inativar)', tag: 'Orçamento', ...M, params: IdParams,
     handler: async ({ app, auth, params, req, reply }) => {
+      if (!canManageBudgetStructure(auth)) throw forbidden('Somente gestão autorizada exclui cadastro de fornecedor.');
       const [f] = await app.db.select().from(s.suppliers).where(and(eq(s.suppliers.id, params.id), eq(s.suppliers.tenantId, auth.tenantId))).limit(1);
       if (!f) throw notFound('Fornecedor não encontrado.');
       const usage = await supplierUsage(app.db, auth.tenantId, f.id);
