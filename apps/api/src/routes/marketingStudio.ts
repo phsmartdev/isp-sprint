@@ -10,6 +10,9 @@ import { studioEntries as e, studioVersions as v, studioMetrics as m } from '../
 import { audit } from '../services/audit';
 import { level } from '../services/scope';
 import { entryInput, metricInput, nextState, buildRelease } from '../services/marketingStudio';
+import { socialConnections } from '../db/marketingSocial';
+import { collectSocial, socialChannels, socialConfig } from '../services/marketingSocial';
+import { encryptSecret } from '../services/email';
 import { runAi } from '../services/ai/router';
 import { collectStudioMetrics } from '../services/marketingStudioCollectors';
 
@@ -106,6 +109,20 @@ export const marketingStudioRoutes=[
  defineRoute({method:'GET',url:'/marketing/studio/metrics',summary:'Histórico dos indicadores próprios e concorrentes',...M,handler:async({app,auth})=>app.db.select().from(m).where(eq(m.tenantId,auth.tenantId)).orderBy(desc(m.endOn),asc(m.channel)).limit(1000)}),
  defineRoute({method:'POST',url:'/marketing/studio/metrics',summary:'Importar indicadores com fonte e período',...M,min:'equipe',body:batch,handler:async({app,auth,req,body})=>{
   human(auth);await app.db.transaction(async tx=>{await saveMetrics(tx,auth,body.metrics,'importado');await audit(tx,req,{action:'marketing.studio.importar_metricas',metadata:{count:body.metrics.length}});});return {count:body.metrics.length};
+ }}),
+ defineRoute({method:'GET',url:'/marketing/studio/connections',summary:'Conexões sociais (sem credenciais)',...M,min:'equipe',handler:async({app,auth})=>app.db.select({channel:socialConnections.channel,profileId:socialConnections.profileId,profileUrl:socialConnections.profileUrl,apiVersion:socialConnections.apiVersion,updatedAt:socialConnections.updatedAt}).from(socialConnections).where(eq(socialConnections.tenantId,auth.tenantId))}),
+ defineRoute({method:'PUT',url:'/marketing/studio/connections',summary:'Configurar token de leitura cifrado',...M,min:'total',body:socialConfig,handler:async({app,auth,body,req})=>{
+  human(auth);if(!atLeast(level(auth,'configuracoes'),'total'))throw forbidden('Somente Administração configura credenciais.');
+  const {token,...config}=body;const encryptedToken=encryptSecret(token);
+  await app.db.transaction(async tx=>{await tx.insert(socialConnections).values({...config,tenantId:auth.tenantId,encryptedToken}).onConflictDoUpdate({target:[socialConnections.tenantId,socialConnections.channel],set:{...config,encryptedToken,updatedAt:new Date()}});await audit(tx,req,{action:'marketing.studio.configurar_canal',metadata:{channel:body.channel}});});return {ok:true};
+ }}),
+ defineRoute({method:'DELETE',url:'/marketing/studio/connections/:channel',summary:'Desconectar e eliminar token social',...M,min:'total',params:z.object({channel:z.enum(socialChannels)}),handler:async({app,auth,params,req})=>{
+  human(auth);if(!atLeast(level(auth,'configuracoes'),'total'))throw forbidden('Somente Administração configura credenciais.');
+  await app.db.transaction(async tx=>{await tx.delete(socialConnections).where(and(eq(socialConnections.tenantId,auth.tenantId),eq(socialConnections.channel,params.channel)));await audit(tx,req,{action:'marketing.studio.desconectar_canal',metadata:{channel:params.channel}});});return {ok:true};
+ }}),
+ defineRoute({method:'POST',url:'/marketing/studio/collect-social',summary:'Coletar indicadores oficiais da conta autorizada',...M,min:'equipe',body:z.object({channel:z.enum(socialChannels)}),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,body,req})=>{
+  human(auth);const rows=await collectSocial(app.db,auth.tenantId,body.channel);
+  if(rows.length)await app.db.transaction(async tx=>{await saveMetrics(tx,auth,rows,'api');await audit(tx,req,{action:'marketing.studio.coletar_canal',metadata:{channel:body.channel,count:rows.length}});});return {count:rows.length,message:rows.length?'Indicadores recebidos.':'A fonte não retornou dados.'};
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/collect',summary:'Consultar APIs oficiais de YouTube e Search Console',...M,min:'equipe',body:z.object({channel:z.enum(['youtube','search_console']),channelId:z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).optional(),scope:z.enum(['proprio','concorrente']).default('proprio')}),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,req,body})=>{
   human(auth);const result=await collectStudioMetrics(app.db,auth.tenantId,body);
