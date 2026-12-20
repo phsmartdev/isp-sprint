@@ -82,8 +82,9 @@ export function WordpressPanel({ wordpress, compact = false }: { wordpress: Word
   </Panel>;
 }
 function MarketingHome({ data }: { data: Marketing }) {
-  const {me}=useAuth();
-  const digital=useQuery({queryKey:['home-digital',me?.user.id],queryFn:()=>api<{traffic:Traffic;wordpress:Wordpress}>('/home/digital'),staleTime:5*60_000,retry:false});
+  const {me,feature}=useAuth();
+  const digitalEnabled=feature('marketing.digital');
+  const digital=useQuery({enabled:digitalEnabled,queryKey:['home-digital',me?.user.id],queryFn:()=>api<{traffic:Traffic;wordpress:Wordpress}>('/home/digital'),staleTime:5*60_000,retry:false});
   const traffic:Traffic=digital.data?.traffic??{status:digital.isError?'error':'loading'};
   const wordpress:Wordpress=digital.data?.wordpress??{status:digital.isError?'error':'loading'};
   const total = data.abm?.counts.reduce((sum,x)=>sum+x.count,0) ?? 0;
@@ -92,8 +93,8 @@ function MarketingHome({ data }: { data: Marketing }) {
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       {data.abm && <Metric icon={<Target size={22}/>} label="Contas-alvo ABM" value={total}/>}
       {data.sprint && <Metric icon={<BarChart3 size={22}/>} label="Entregas da sprint" value={pct===null?'—':`${pct}%`} note={`${data.sprint.done} de ${data.sprint.total} tarefas`}/>}
-      <Metric icon={<Globe size={22}/>} label="Tráfego do site (sessões)" value={traffic.status==='ready'?dash(traffic.sessions):'—'} note={traffic.status==='ready'?(traffic.delta===null?'Últimos 30 dias completos':`${traffic.delta>=0?'+':''}${dash(traffic.delta)}% vs período anterior`):traffic.status==='loading'?'Consultando…':traffic.status==='waiting'?'Aguardando coleta':traffic.status==='error'?'Consulta indisponível':'Fonte não conectada'}/>
-      <Metric icon={<Mail size={22}/>} label="Inscritos na newsletter" value="—" note="Plataforma não definida"/>
+      {digitalEnabled&&<Metric icon={<Globe size={22}/>} label="Tráfego do site (sessões)" value={traffic.status==='ready'?dash(traffic.sessions):'—'} note={traffic.status==='ready'?(traffic.delta===null?'Últimos 30 dias completos':`${traffic.delta>=0?'+':''}${dash(traffic.delta)}% vs período anterior`):traffic.status==='loading'?'Consultando…':traffic.status==='waiting'?'Aguardando coleta':traffic.status==='error'?'Consulta indisponível':'Fonte não conectada'}/>}
+      {digitalEnabled&&<Metric icon={<Mail size={22}/>} label="Inscritos na newsletter" value="—" note="Plataforma não definida"/>}
     </div>
     {data.sprint && <><Link to="/marketing/quadro" className="card flex items-center gap-4 bg-primary-soft p-5 text-primary"><ClipboardList size={30}/><div className="flex-1"><h2 className="font-bold text-lg">Quadro de Marketing</h2><p className="text-sm">Planejamento e execução da sprint</p></div><ArrowRight/></Link>
     <Panel title="Próximas tarefas" icon={<ClipboardList size={20}/>} link={{to:'/marketing/quadro',label:'Ver todas'}}><Tasks tasks={data.sprint.tasks} to={t=>`/marketing/quadro?tarefa=${t.id}`}/></Panel></>}
@@ -101,7 +102,7 @@ function MarketingHome({ data }: { data: Marketing }) {
       {data.abm && <Panel title="Contas estratégicas — ABM" icon={<Target size={20}/>} link={{to:'/abm',label:'Ver todas'}}><ul className="divide-y divide-line">{data.abm.upcoming.map(x=><li key={x.id} className="py-3"><Link to={`/abm/contas/${x.id}`} className="font-semibold text-primary text-sm">{x.name}</Link><p className="text-xs text-muted">{x.step || 'Próximo passo não definido'} · {dateLabel(x.date)}</p></li>)}</ul>{!data.abm.upcoming.length && <p className="text-sm text-muted py-4">Nenhum próximo passo registrado.</p>}</Panel>}
       {data.sprint && <Panel title="Sprint atual" icon={<BarChart3 size={20}/>} link={{to:'/marketing/quadro',label:'Ver detalhes'}}>{data.sprint.current?<><p className="font-semibold text-ink">{data.sprint.current.name}</p><p className="text-sm mt-2">{data.sprint.done} de {data.sprint.total} concluídas</p><div className="my-3 h-2 rounded-full bg-surface-2"><div className="h-full rounded-full bg-primary" style={{width:`${pct??0}%`}}/></div><div className="flex justify-between text-sm py-2 border-t border-line"><span>Pendentes</span><b>{data.sprint.total-data.sprint.done}</b></div><div className="flex justify-between text-sm py-2 border-t border-line"><span>Atrasadas</span><b>{data.sprint.late}</b></div></>:<p className="py-3 text-sm text-muted">Nenhuma sprint aberta.</p>}</Panel>}
     </div>
-    <div className="grid gap-4 lg:grid-cols-2"><TrafficPanel traffic={traffic}/><WordpressPanel wordpress={wordpress} compact/></div>
+    {digitalEnabled&&<div className="grid gap-4 lg:grid-cols-2"><TrafficPanel traffic={traffic}/><WordpressPanel wordpress={wordpress} compact/></div>}
   </div>;
 }
 function Area({ model, context }: { model: Exclude<HomeModel,'comercial'>; context: Context }) {
