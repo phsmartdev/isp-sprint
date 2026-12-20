@@ -2,6 +2,7 @@ import { pgTable, uuid, text, integer, timestamp, jsonb, date, index, uniqueInde
 import { tenants, users, mktCards } from './schema';
 export const studioEntries=pgTable('mkt_studio_entries',{
  id:uuid('id').primaryKey().defaultRandom(),tenantId:uuid('tenant_id').notNull().references(()=>tenants.id),
+ approvalStage:text('approval_stage').notNull().default('operacao'),traffic:jsonb('traffic').$type<{platform:string;objective:string;plannedCents:number;startOn:string;endOn:string;utmCampaign:string}>(),
  kind:text('kind').notNull(),audience:text('audience').notNull(),state:text('state').notNull().default('rascunho'),
  title:text('title').notNull(),description:text('description').notNull().default(''),channel:text('channel').notNull(),
  link:text('link'),scheduledOn:date('scheduled_on',{mode:'string'}),publishedOn:date('published_on',{mode:'string'}),
@@ -25,3 +26,15 @@ export const studioMetrics=pgTable('mkt_studio_metrics',{
  metric:text('metric').notNull(),value:integer('value').notNull(),source:text('source').notNull(),method:text('method').notNull(),
  actorId:uuid('actor_id').notNull().references(()=>users.id),updatedAt:timestamp('updated_at',{withTimezone:true}).notNull().defaultNow(),
 },t=>({uq:uniqueIndex('mkt_studio_metrics_uq').on(t.tenantId,t.channel,t.profile,t.scope,t.startOn,t.endOn,t.metric),idx:index('mkt_studio_metrics_tenant_idx').on(t.tenantId,t.channel,t.endOn)}));
+
+export const studioDecisions=pgTable('mkt_studio_decisions',{
+ id:uuid('id').primaryKey().defaultRandom(),tenantId:uuid('tenant_id').notNull().references(()=>tenants.id),entryId:uuid('entry_id').notNull().references(()=>studioEntries.id),
+ revision:integer('revision').notNull(),stage:text('stage').notNull(),action:text('action').notNull(),fromState:text('from_state').notNull(),toState:text('to_state').notNull(),
+ actorId:uuid('actor_id').notNull().references(()=>users.id),actorName:text('actor_name').notNull(),note:text('note').notNull().default(''),
+ createdAt:timestamp('created_at',{withTimezone:true}).notNull().defaultNow(),
+},t=>({idx:index('mkt_studio_decisions_entry_idx').on(t.tenantId,t.entryId,t.revision,t.createdAt)}));
+export const trafficDaily=pgTable('mkt_traffic_daily',{
+ id:uuid('id').primaryKey().defaultRandom(),tenantId:uuid('tenant_id').notNull().references(()=>tenants.id),entryId:uuid('entry_id').notNull().references(()=>studioEntries.id),
+ day:date('day',{mode:'string'}).notNull(),spendCents:integer('spend_cents').notNull(),impressions:integer('impressions').notNull(),clicks:integer('clicks').notNull(),results:integer('results'),source:text('source').notNull(),
+ actorId:uuid('actor_id').notNull().references(()=>users.id),updatedAt:timestamp('updated_at',{withTimezone:true}).notNull().defaultNow(),
+},t=>({uq:uniqueIndex('mkt_traffic_daily_uq').on(t.tenantId,t.entryId,t.day)}));
