@@ -26,7 +26,7 @@ export const studioMetrics=pgTable('mkt_studio_metrics',{
  startOn:date('start_on',{mode:'string'}).notNull(),endOn:date('end_on',{mode:'string'}).notNull(),
  metric:text('metric').notNull(),value:integer('value').notNull(),source:text('source').notNull(),method:text('method').notNull(),
  actorId:uuid('actor_id').notNull().references(()=>users.id),updatedAt:timestamp('updated_at',{withTimezone:true}).notNull().defaultNow(),
-},t=>({uq:uniqueIndex('mkt_studio_metrics_uq').on(t.tenantId,t.channel,t.profile,t.scope,t.startOn,t.endOn,t.metric),idx:index('mkt_studio_metrics_tenant_idx').on(t.tenantId,t.channel,t.endOn)}));
+},t=>({uq:uniqueIndex('mkt_studio_metrics_uq').on(t.tenantId,t.channel,t.profile,t.scope,t.startOn,t.endOn,t.metric,t.method),idx:index('mkt_studio_metrics_tenant_idx').on(t.tenantId,t.channel,t.endOn)}));
 
 export const studioDecisions=pgTable('mkt_studio_decisions',{
  id:uuid('id').primaryKey().defaultRandom(),tenantId:uuid('tenant_id').notNull().references(()=>tenants.id),entryId:uuid('entry_id').notNull().references(()=>studioEntries.id),
