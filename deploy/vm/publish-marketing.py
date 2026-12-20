@@ -45,7 +45,13 @@ def safe_names(z,target,key_path=PUBLIC_KEY,verify=verify_signature,now_ms=None)
     if not {"index.html","style.css"}<=payload.keys(): raise ValueError("Missing portal files")
     if target!="brand-public" and "kit-bkt.zip" in payload: raise ValueError("Unexpected kit")
     if target!="bio-public" and any(n.startswith("go/") for n in payload): raise ValueError("Unexpected redirect")
-    if target=="bio-public" and any(n.startswith("assets/") for n in payload): raise ValueError("Unexpected asset")
+    if target=="bio-public":
+        for n,f in payload.items():
+            if not n.startswith("assets/"): continue
+            if f.file_size>2*1024*1024: raise ValueError("Oversized Bio image")
+            ext=n.rsplit(".",1)[-1]
+            with z.open(f) as stream: head=stream.read(12)
+            if not ((ext=="png" and head.startswith(b"\x89PNG\r\n\x1a\n")) or (ext in ("jpg","jpeg") and head.startswith(b"\xff\xd8\xff")) or (ext=="webp" and head[:4]==b"RIFF" and head[8:12]==b"WEBP")): raise ValueError("Invalid Bio image")
     if "kit-bkt.zip" in payload and not any(n.startswith("assets/") for n in payload): raise ValueError("Kit without files")
     return files,manifest
 def write_state(dest,manifest,release):

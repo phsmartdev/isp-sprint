@@ -54,6 +54,15 @@ class PublicationTest(unittest.TestCase):
         self.make(expire=now()-1000);self.assertRaises(ValueError,self.deliver)
         self.make(extra=("assets/1.pdf",b"unsigned file"));self.assertRaises(ValueError,self.deliver)
         self.assertFalse(gate.valid_lease(self.root,"brand-public"))
+    def test_bio_signed_image_only_and_scanned(self):
+        target="bio-public"
+        files={"index.html":b"approved","style.css":b"","assets/1.jpg":b"\xff\xd8\xff\xe0"}
+        self.make(target=target,files=files);scanned=[]
+        self.deliver(target,scan=lambda path:scanned.append(path))
+        self.assertTrue(scanned);self.assertTrue(gate.valid_lease(self.root,target))
+        for bad in ("assets/1.pdf","assets/1.jpg"):
+            self.make(seq=2,target=target,files={"index.html":b"approved","style.css":b"",bad:b"%PDF-1.7"})
+            self.assertRaises(ValueError,lambda:self.deliver(target))
     def test_renew_missing_and_scanner_failure(self):
         self.make(1,1,"renew");self.assertRaises(ValueError,self.deliver)
         self.make(2,1,files={"index.html":b"approved","style.css":b"","assets/1.pdf":b"unsafe"})

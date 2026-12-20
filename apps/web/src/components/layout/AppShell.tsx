@@ -73,9 +73,11 @@ export const NAV: NavEntry[] = [
     { to: '/leads', label: 'Leads', module: 'leads', feature: 'marketing.leads' },
     { to: '/abm', label: 'ABM', module: 'clientes', feature: 'marketing.abm' },
     { to: '/marketing/trafego', label: 'Gestão de Tráfego', module: 'campanhas', feature: 'marketing.trafego' },
-    { to: '/marketing/studio', label: 'Estúdio de Marketing', module: 'campanhas', feature: 'marketing.studio' },
+    { to: '/marketing/studio?tab=editorial', label: 'Calendário editorial', module: 'campanhas', feature: 'marketing.studio' },
+    { to: '/marketing/studio?tab=review', label: 'Aprovações de Marketing', module: 'campanhas', feature: 'marketing.studio' },
+    { to: '/marketing/studio?tab=material', label: 'Brand Hub', module: 'campanhas', feature: 'marketing.studio' },
     { to: '/marketing/digital', label: 'Inteligência Digital', module: 'campanhas', feature: 'marketing.digital' },
-    { to: '/marketing/calendario', label: 'Calendário de Marketing', module: 'campanhas', feature: 'marketing.quadro' },
+    { to: '/marketing/calendario', label: 'Prazos de tarefas', module: 'campanhas', feature: 'marketing.quadro' },
     { to: '/marketing/quadro', label: 'Quadro de tarefas', module: 'campanhas', feature: 'marketing.quadro' },
     { to: '/campaigns', label: 'Plays/Campanhas', module: 'campanhas', feature: 'marketing.campanhas' },
     { to: '/brindes', label: 'Brindes', module: 'campanhas', feature: 'marketing.campanhas' },
@@ -165,6 +167,8 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     // a ficha de um contrato (/contracts/:id) acende "Lista de contratos"; /contracts sem aba abre o Painel
     if (c.to === '/contracts?t=lista' && loc.pathname.startsWith('/contracts/')) return true;
     if (c.to === '/contracts?t=painel' && loc.pathname === '/contracts' && !(CONTRACT_MENU_TABS as readonly string[]).includes(currentTab ?? '')) return true;
+    if(c.to==='/marketing/digital'&&loc.pathname==='/marketing/studio'&&['metrics','competitors','bio'].includes(new URLSearchParams(loc.search).get('tab')??''))return true;
+    if(path==='/marketing/studio'&&query)return loc.pathname===path&&(new URLSearchParams(loc.search).get('tab')??'editorial')===new URLSearchParams(query).get('tab');
     if (query) return loc.pathname === path && currentTab === new URLSearchParams(query).get('t');
     return loc.pathname === c.to || loc.pathname.startsWith(`${c.to}/`);
   };
@@ -207,7 +211,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                               {c.badge === 'approvals' && approvals > 0 && <span className="num rounded-full bg-white px-2 py-0.5 text-xs font-bold text-navy" aria-label={`${approvals} aguardando sua decisão`}>{approvals}</span>}
                             </>;
                             // submenus de Contratos: a aba (?t=) decide qual está ativo, não só o caminho
-                            if (n.key === 'contratos') { const on = leafActive(c); return <Link to={c.to} onClick={onNavigate} aria-current={on ? 'page' : undefined} className={cls(on)}>{inner}</Link>; }
+                            if (n.key === 'contratos'||n.key==='marketing') { const on = leafActive(c); return <Link to={c.to} onClick={onNavigate} aria-current={on ? 'page' : undefined} className={cls(on)}>{inner}</Link>; }
                             return <NavLink to={c.to} end={kids.some((o) => o !== c && o.to.startsWith(`${c.to}/`))} onClick={onNavigate} className={({ isActive }) => cls(isActive)}>{inner}</NavLink>;
                           })()}
                         </li>

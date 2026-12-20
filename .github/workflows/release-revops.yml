@@ -67,3 +67,19 @@ jobs:
         with: { node-version: '22' }
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: pnpm --filter @isp/api exec vitest run --shard=${{ matrix.shard }}/4
+  marketing-visual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright test --config playwright.marketing.config.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: marketing-visual-desktop-mobile
+          path: test-results/marketing-visual
+          retention-days: 7
