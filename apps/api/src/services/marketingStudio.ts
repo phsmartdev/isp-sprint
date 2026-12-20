@@ -1,11 +1,12 @@
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import PizZip from 'pizzip';
 export const channels=['wordpress','ga4','search_console','instagram','linkedin','youtube','tiktok','spotify','newsletter','institucional'] as const;
 export const metricNames=['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','cliques','impressoes','sessoes','usuarios','alcance','ouvintes','episodios'] as const;
 const publicMetrics=new Set(['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','episodios']);
 const allowLinkHosts=['grupobkt.com.br','www.grupobkt.com.br','instagram.com','www.instagram.com','linkedin.com','www.linkedin.com','youtube.com','www.youtube.com','youtu.be','tiktok.com','www.tiktok.com','open.spotify.com','spotify.com','www.spotify.com'];
 export function approvedLink(value:string){
- try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&allowLinkHosts.includes(u.hostname)&&!/[\\\r\n]/.test(value);}catch{return false;}
+ try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&allowLinkHosts.includes(u.hostname)&&!/(?:^|\/)(?:redirect|url|l\.php|login|oauth|auth)(?:\/|$)/i.test(u.pathname)&&[...u.searchParams.keys()].every(k=>['v','si','t','utm_source','utm_medium','utm_campaign','utm_content','utm_term'].includes(k))&&!/[\\\r\n]/.test(value);}catch{return false;}
 }
 const link=z.string().max(1500).refine(approvedLink,'Use um link HTTPS em um domínio autorizado.');
 export const entryInput=z.object({
@@ -61,6 +62,10 @@ export function buildRelease(rows:ReleaseEntry[],audience:'externo'|'colaborador
      const ext=row.fileName.split('.').pop()!.toLowerCase();href='assets/'+(++index)+'.'+ext;zip.file(href,Buffer.from(row.fileData,'base64'));download=true;
    }
    if(!href)continue;
+   if(surface==='bio'){
+     const dest=href,token=createHash('sha256').update(dest).digest('hex').slice(0,16);href='go/'+token+'.html';
+     zip.file(href,'<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta http-equiv="refresh" content="0;url='+escapeHtml(dest)+'"><title>Continuar para o canal oficial</title></head><body><a href="'+escapeHtml(dest)+'" rel="noreferrer">Continuar</a></body></html>');
+   }
    cards.push('<article><small>'+escapeHtml(row.channel)+' · v'+row.revision+'</small><h2>'+escapeHtml(row.title)+'</h2><p>'+escapeHtml(row.description)+'</p><a '+(download?'download':'target="_blank" rel="noopener noreferrer"')+' href="'+escapeHtml(href)+'">'+(download?'Baixar material':'Acessar')+'</a></article>');
  }
  const title=surface==='bio'?'Conecte-se com a BKT':audience==='externo'?'Materiais da marca BKT':'Materiais para colaboradores';
