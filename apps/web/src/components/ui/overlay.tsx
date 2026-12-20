@@ -47,18 +47,18 @@ function useDialogFocus(open: boolean, onClose: () => void) {
   return ref;
 }
 
-export function Modal({ open, onClose, title, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl' }) {
+export function Modal({ open, onClose, title, children, footer, size = 'md' }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl' | 'full' }) {
   const ref = useDialogFocus(open, onClose);
   const titleId = useId();
   if (!open) return null;
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 p-0 sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className={clsx('flex max-h-[92vh] w-full flex-col rounded-t-lg bg-surface shadow-overlay sm:rounded-lg', size === 'sm' ? 'sm:max-w-md' : size === 'lg' ? 'sm:max-w-3xl' : size === 'xl' ? 'sm:max-w-6xl' : 'sm:max-w-xl')}>
+    <div className={clsx("fixed inset-0 z-50 flex items-end justify-center bg-ink/40", size === "full" ? "p-0" : "p-0 sm:items-center sm:p-4")} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={titleId} className={clsx('flex w-full flex-col bg-surface shadow-overlay', size === 'full' ? 'h-full max-h-[100dvh]' : 'max-h-[92vh] rounded-t-lg sm:rounded-lg', size === 'full' ? 'max-w-none' : size === 'sm' ? 'sm:max-w-md' : size === 'lg' ? 'sm:max-w-3xl' : size === 'xl' ? 'sm:max-w-6xl' : 'sm:max-w-xl')}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <h2 id={titleId} className="text-lg font-bold text-ink">{title}</h2>
           <button onClick={onClose} className="rounded-sm p-1 text-muted hover:bg-surface-2 hover:text-ink" aria-label="Fechar"><X className="h-5 w-5" /></button>
         </div>
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
+        <div className={clsx("min-h-0 overflow-y-auto", size === "full" ? "flex-1 p-0" : "px-5 py-4")}>{children}</div>
         {footer && <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
       </div>
     </div>,
