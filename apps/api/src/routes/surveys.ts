@@ -195,7 +195,7 @@ export const surveyRoutes = [
       const url = `/p/${token}`;
       let emailed: { ok: boolean; error?: string } | null = null;
       if (body.sendEmail && email) {
-        const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'pesquisa', to: email, subject: sv.definition.title, text: `Olá${name ? `, ${name.split(' ')[0]}` : ''}!\n\n${sv.definition.intro || 'Gostaríamos de ouvir sua opinião.'}\n\nResponda aqui: ${app.config.publicUrl}${url}\n\nO link é pessoal e vale até ${expiresAt.toLocaleDateString('pt-BR')}.`, createdBy: auth.userId });
+        const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'pesquisa', brand: { audience: 'externo', module: 'Sucesso do Cliente', title: 'Sua experiência importa para nós.', cta: { label: 'Responder à pesquisa', href: `${app.config.publicUrl}${url}` } }, to: email, subject: sv.definition.title, text: `Olá${name ? `, ${name.split(' ')[0]}` : ''}!\n\n${sv.definition.intro || 'Gostaríamos de ouvir sua opinião.'}\n\nResponda aqui: ${app.config.publicUrl}${url}\n\nO link é pessoal e vale até ${expiresAt.toLocaleDateString('pt-BR')}.`, createdBy: auth.userId });
         emailed = r.ok ? { ok: true } : { ok: false, error: r.error };
         if (r.ok) await app.db.update(s.surveyInvites).set({ emailedAt: new Date() }).where(eq(s.surveyInvites.id, i!.id));
       }

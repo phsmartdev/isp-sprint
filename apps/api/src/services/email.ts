@@ -8,6 +8,8 @@ import { and, eq } from 'drizzle-orm';
 import { emailTemplateOf, renderTemplate, type EmailTemplateKey } from '@isp/shared';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
+import { brandForKind, brandMailHtml, type EmailBrand } from './emailBrand';
+import { BRAND_LOGO_CID, brandLogoAttachment } from './brandLogo';
 import { getActiveInstruction } from './instructions';
 
 // ------------------------------------------------------------------ cifra da senha SMTP
@@ -58,6 +60,8 @@ export type SendInput = {
   replyTo?: string | null;
   /** HTML pronto (ex.: e-mail com botão); sem ele, o texto vira HTML simples */
   html?: string;
+  /** Identidade explícita em fluxos com mais de um público. HTML pronto continua prioritário. */
+  brand?: EmailBrand;
 };
 export type SendResult = { ok: true; messageId: string; id: string } | { ok: false; error: string; id: string; notConfigured?: boolean };
 
@@ -131,6 +135,10 @@ export async function sendEmail(db: DbOrTx, input: SendInput): Promise<SendResul
     socketTimeout: 20_000,
   };
   try {
+    const brand = input.brand ?? brandForKind(input.kind);
+    const html = input.html ?? (brand ? brandMailHtml({ ...brand, subject, text: input.text }) : textToHtml(input.text));
+    const attachments = [...(input.attachments ?? [])];
+    if (html.includes(`src="cid:${BRAND_LOGO_CID}"`) && !attachments.some((a) => a.cid === BRAND_LOGO_CID)) attachments.unshift(brandLogoAttachment());
     const transport = transportFactory ? transportFactory(opts as never) : nodemailer.createTransport(opts);
     const info = await withTimeout(
       transport.sendMail({
@@ -140,8 +148,8 @@ export async function sendEmail(db: DbOrTx, input: SendInput): Promise<SendResul
         replyTo: input.replyTo ?? cfg.replyTo ?? undefined,
         subject,
         text: input.text,
-        html: input.html ?? textToHtml(input.text),
-        attachments: input.attachments,
+        html,
+        attachments: attachments.length ? attachments : undefined,
       }),
       25_000,
     );

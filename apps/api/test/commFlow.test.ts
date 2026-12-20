@@ -60,9 +60,9 @@ describe('esteira de comunicação de contratos', () => {
     expect(withFrame).toContain('<h2>Cliente Exemplo Ltda</h2>');
     expect(withFrame).not.toMatch(/<script|onclick|javascript:/i);
     expect(withFrame).toContain('Responder a esta mensagem');
-    expect(withFrame).toContain('#1F3A5F'); // moldura institucional
+    expect(withFrame).toContain('bgcolor="#2F5986"'); // moldura institucional BKT
     const bare = ok(await carlos.post('/comm/templates/preview', { subject: 'S', body: '<html><body><p>{{contrato}}</p></body></html>', whatsapp: '', format: 'html', layout: false })).json().html as string;
-    expect(bare).not.toContain('#1F3A5F');
+    expect(bare).not.toContain('bgcolor="#2F5986"');
     expect(bare).toContain('<p>045/2026</p>');
   });
 

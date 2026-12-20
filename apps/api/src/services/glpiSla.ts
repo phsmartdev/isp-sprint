@@ -18,6 +18,7 @@ import type { Config } from '../config';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { glpiCall, glpiConfig, glpiDate, type GlpiCfg } from './glpi';
+import { brandMailHtml, emailLink, emailMetrics } from './emailBrand';
 import { sendAlert, smtpConfig } from './email';
 import { publicLink } from './alerts';
 import { zapiCfg } from './contractNotify';
@@ -312,18 +313,13 @@ export function alertMessage(stage: AlertStage, r: Row, who: { forName: string; 
   const wa = `*${head}*\n${lines.join('\n')}${details}${links.glpi ? `\n\n${links.glpi}` : ''}`;
   const color = STAGE_COLOR[stage];
   const row = (k: string, v: string, strong = false) => `<tr><td style="padding:8px 12px;border-bottom:1px solid #E1E5EA;font-size:12px;color:#5F6B76;width:110px">${k}</td><td style="padding:8px 12px;border-bottom:1px solid #E1E5EA;font-size:14px;color:${strong ? color : '#2D3339'};font-weight:${strong ? 700 : 600}">${v}</td></tr>`;
-  const html = `<!doctype html><html lang="pt-BR"><body style="margin:0;background:#F2F4F6;font-family:'Work Sans','Segoe UI',Arial,sans-serif">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#FFFFFF;border-collapse:collapse">
-<tr><td style="background:#2D3339;padding:16px 24px;font-family:Orbitron,Arial,sans-serif;color:#FFFFFF;font-size:18px;font-weight:700">BKT <span style="font-size:12px;font-weight:600;color:rgba(255,255,255,.8);border-left:1px solid rgba(255,255,255,.35);padding-left:10px;margin-left:6px">RevOps · Dados Planejados</span></td></tr>
-<tr><td style="height:4px;background:${color};font-size:0;line-height:4px">&nbsp;</td></tr>
-<tr><td style="padding:20px 24px">
-<p style="margin:0 0 14px;font-size:15px;color:#2D3339">${esc(who.forName)}, <b style="color:${color}">${esc(head.toLowerCase())}</b>.</p>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #E1E5EA;border-left:4px solid ${color}">
+  const bodyHtml = `<p style="margin:0 0 18px">Olá, ${esc(who.forName)}. <b style="color:${color}">${esc(head.toLowerCase())}</b>.</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #E1E5EA;border-left:4px solid ${color};margin-bottom:22px">
 ${row('Chamado', `#${r.glpiId} · ${esc(r.title)}`)}${row('Cliente', esc(r.entityName ?? '—'))}${row('Grupo', esc(r.groupNames.join(', ') || '—'))}${row('Responsável', who.isAssignee ? 'você' : esc(resp))}${row('O que falta', what)}${row('Prazo', `${esc(fmtWhen(due, tz))}${due ? ` (${esc(dueText(due, now))})` : ''}`, stage !== 'chegou')}
-</table>
-<p style="margin:18px 0 0">${links.glpi ? `<a href="${esc(links.glpi)}" style="display:inline-block;background:#2F5986;color:#FFFFFF;text-decoration:none;font-weight:600;font-size:14px;padding:12px 18px;margin-right:8px">Abrir no GLPI</a>` : ''}<a href="${esc(links.revops)}" style="display:inline-block;border:1px solid #2F5986;color:#2F5986;text-decoration:none;font-weight:600;font-size:14px;padding:11px 18px">Ver no RevOps</a></p>
-</td></tr></table></td></tr></table></body></html>`;
+</table>`;
+  const html = brandMailHtml({ audience: 'interno', module: 'Dados Planejados', subject, title: head, bodyHtml,
+    cta: { label: links.glpi ? 'Abrir no GLPI' : 'Ver no RevOps', href: links.glpi ?? links.revops },
+    secondary: links.glpi ? { label: 'Ver no RevOps', href: links.revops } : undefined });
   return { subject, text, wa, html };
 }
 
@@ -444,7 +440,10 @@ export async function runSlaAlerts(db: DbOrTx, config: Config, tenantId: string,
     const subject = `Dados Planejados — ${list.length} chamado(s) para acompanhar`;
     const remaining = (limit: number) => list.length > limit ? `\n… e mais ${list.length - limit}. Confira no RevOps.` : '';
     const text = `${person.name.split(' ')[0]}, suas prioridades:\n\n${stats.join('\n')}\n\n${list.slice(0, 40).map(line).join('\n')}${remaining(40)}\n\n${revops}`;
-    const html = `<!doctype html><html lang="pt-BR"><body style="margin:0;background:#F2F4F6;font-family:'Work Sans','Segoe UI',Arial,sans-serif"><table role="presentation" width="100%"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="600" style="max-width:600px;width:100%;background:#FFFFFF;border-collapse:collapse"><tr><td style="background:#2D3339;padding:16px 24px;color:#FFFFFF;font-weight:700">BKT · RevOps · Prioridades do dia</td></tr><tr><td style="padding:20px 24px;font-size:14px;color:#2D3339"><p>Olá, ${esc(person.name.split(' ')[0]!)}.</p><ul>${stats.map((v) => `<li>${esc(v)}</li>`).join('')}</ul><hr style="border:0;border-top:1px solid #E1E5EA"><ul style="padding-left:18px">${list.slice(0, 40).map((e) => `<li style="margin:6px 0">${cfg ? `<a href="${esc(glpiLink(cfg, e.r.glpiId)!)}" style="color:#2F5986">#${e.r.glpiId}</a>` : `#${e.r.glpiId}`} ${esc(e.r.title)} · <b>${esc([...e.flags].join(' / '))}</b></li>`).join('')}</ul><p>${esc(remaining(40))}</p><a href="${esc(revops)}" style="display:inline-block;background:#2F5986;color:#FFFFFF;padding:12px 18px;text-decoration:none">Acessar minhas pendências</a></td></tr></table></td></tr></table></body></html>`;
+    const labels = ['Atrasado', 'A vencer', 'Sem responsável', 'Menção sem resposta', 'Aprovação pendente'];
+    const metrics = emailMetrics(labels.map((label) => ({ label, value: list.filter((e) => e.flags.has(label)).length, tone: label === 'Atrasado' ? 'danger' : label === 'A vencer' ? 'warning' : 'neutral' })));
+    const bodyHtml = `<p style="margin:0 0 12px;font-weight:600">Olá, ${esc(person.name.split(' ')[0]!)}.</p><p style="margin:0 0 20px">Confira suas pendências para hoje.</p>${metrics}<ul style="padding-left:18px;margin:0 0 20px">${list.slice(0, 40).map((entry) => `<li style="margin:6px 0">${cfg ? emailLink(glpiLink(cfg, entry.r.glpiId)!, `#${entry.r.glpiId}`) : `#${entry.r.glpiId}`} ${esc(entry.r.title)} · <b>${esc([...entry.flags].join(' / '))}</b></li>`).join('')}</ul><p>${esc(remaining(40))}</p>`;
+    const html = brandMailHtml({ audience: 'interno', module: 'Dados Planejados', subject, title: 'Suas prioridades de hoje', bodyHtml, cta: { label: 'Acessar minhas pendências', href: revops }, footer: 'Comunicação interna · RevOps BKT. Resumo automático de Dados Planejados.' });
     const wa = `*Dados Planejados · Prioridades do dia*\n${stats.join('\n')}\n\n${list.slice(0, 10).map(line).join('\n')}${remaining(10)}\n\n${revops}`;
     for (const ch of digestChannels) sent += await deliver(db, tenantId, `resumo:${today}`, 'resumo', null, person, ch, { subject, text, html, wa }, zapi);
   }
