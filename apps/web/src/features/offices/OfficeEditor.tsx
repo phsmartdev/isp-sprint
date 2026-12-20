@@ -122,9 +122,10 @@ export function OfficeEditor({ blocks, onChange, preview, varDefs, previewWidth 
   };
   const add = (kind: OfficeBlock['kind']) => {
     const id = `${kind}-${Date.now().toString(36)}`;
-    onChange([...blocks, kind === 'assinatura'
+    const next: OfficeBlock = kind === 'assinatura'
       ? { id, kind, flow, label: 'Assinatura', x: 55, y: 230, w: 100, align: 'center', size: 8.5, lineGap: 1.3, indent: 0, paraGap: 0, text: '{{filial.razao_social}}\nCNPJ: {{filial.cnpj}}\n{{assinatura}}\n_{{assinante.nome}}_\n{{assinante.cargo}}' }
-      : { id, kind, flow, label: 'Novo texto', x: 20, y: 120, w: 170, align: 'left', size: 11, lineGap: 1.35, indent: 0, paraGap: 2, text: 'Novo texto' }]);
+      : { id, kind, flow, label: 'Novo texto', x: 20, y: 120, w: 170, align: 'left', size: 11, lineGap: 1.35, indent: 0, paraGap: 2, text: 'Novo texto' };
+    onChange(flow ? [...blocks.filter((x) => x.kind !== 'assinatura'), next, ...blocks.filter((x) => x.kind === 'assinatura')] : [...blocks, next]);
     setSel(id);
   };
   const num = (k: keyof OfficeBlock, label: string, min: number, max: number, step = 0.5) => (
@@ -138,9 +139,9 @@ export function OfficeEditor({ blocks, onChange, preview, varDefs, previewWidth 
       </div>
       <div className={clsx("space-y-3", studio ? "xl:order-1 xl:border-r xl:border-line xl:pr-3" : "")}>
         <h3 className="font-semibold text-ink">Estrutura do ofício</h3>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={flow} onChange={(e) => onChange(blocks.map((x) => ({ ...x, flow: e.target.checked })))} /> Paginação em fluxo</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={flow} onChange={(e) => onChange((e.target.checked ? [...blocks.filter((x) => x.kind !== 'assinatura'), ...blocks.filter((x) => x.kind === 'assinatura')] : blocks).map((x) => ({ ...x, flow: e.target.checked })))} /> Paginação em fluxo</label>
         <div className={clsx("flex gap-1.5", studio ? "flex-col" : "flex-wrap")}>
-          {blocks.map((x, index) => <div key={x.id} className="flex items-center gap-1"><button type="button" onClick={() => setSel(x.id)} className={clsx("flex-1 border px-2 py-2 text-left text-xs", sel === x.id ? "border-primary bg-primary-soft text-primary" : "border-line hover:bg-surface-2")}>{x.label ?? x.id}</button>{flow && <><button type="button" aria-label="Mover bloco para cima" disabled={index === 0} className="px-1 disabled:opacity-30" onClick={() => { const next = [...blocks]; [next[index - 1], next[index]] = [next[index]!, next[index - 1]!]; onChange(next); }}>↑</button><button type="button" aria-label="Mover bloco para baixo" disabled={index === blocks.length - 1} className="px-1 disabled:opacity-30" onClick={() => { const next = [...blocks]; [next[index + 1], next[index]] = [next[index]!, next[index + 1]!]; onChange(next); }}>↓</button></>}</div>)}
+          {blocks.map((x, index) => <div key={x.id} className="flex items-center gap-1"><button type="button" onClick={() => setSel(x.id)} className={clsx("flex-1 border px-2 py-2 text-left text-xs", sel === x.id ? "border-primary bg-primary-soft text-primary" : "border-line hover:bg-surface-2")}>{x.label ?? x.id}</button>{flow && x.kind !== 'assinatura' && <><button type="button" aria-label="Mover bloco para cima" disabled={index === 0} className="px-1 disabled:opacity-30" onClick={() => { const next = [...blocks]; [next[index - 1], next[index]] = [next[index]!, next[index - 1]!]; onChange(next); }}>↑</button><button type="button" aria-label="Mover bloco para baixo" disabled={index === blocks.length - 1 || blocks[index + 1]?.kind === 'assinatura'} className="px-1 disabled:opacity-30" onClick={() => { const next = [...blocks]; [next[index + 1], next[index]] = [next[index]!, next[index + 1]!]; onChange(next); }}>↓</button></>}</div>)}
           <Button size="sm" variant="ghost" icon={<Plus className="h-4 w-4" />} onClick={() => add('texto')}>Texto</Button>
           {!blocks.some((x) => x.kind === 'assinatura') && <Button size="sm" variant="ghost" icon={<Plus className="h-4 w-4" />} onClick={() => add('assinatura')}>Assinatura</Button>}
         </div>
