@@ -13,9 +13,9 @@ def safe_names(z, target):
     files = {}
     for entry in z.infolist():
         n = entry.filename
-        if entry.is_dir() and n == "assets/":
+        if entry.is_dir() and n in {"assets/", "go/"}:
             continue
-        if entry.is_dir() or n in files or not (n in {"index.html", "style.css", "release.json", "kit-bkt.zip"} or re.fullmatch(r"assets/[1-9][0-9]{0,2}\.(png|jpe?g|webp|pdf)", n)):
+        if entry.is_dir() or n in files or not (n in {"index.html", "style.css", "release.json", "kit-bkt.zip"} or re.fullmatch(r"assets/[1-9][0-9]{0,2}\.(png|jpe?g|webp|pdf)", n) or re.fullmatch(r"go/[a-f0-9]{16}\.html", n)):
             raise ValueError("Unexpected ZIP entry: " + n)
         mode = entry.external_attr >> 16
         if stat.S_ISLNK(mode) or (mode and stat.S_IFMT(mode) not in (0, stat.S_IFREG)):
@@ -33,6 +33,10 @@ def safe_names(z, target):
         raise ValueError("Audience/surface does not match destination")
     if target != "brand-public" and "kit-bkt.zip" in files:
         raise ValueError("Unexpected public kit")
+    if target != "bio-public" and any(n.startswith("go/") for n in files):
+        raise ValueError("Unexpected links in material package")
+    if "kit-bkt.zip" in files and not any(n.startswith("assets/") for n in files):
+        raise ValueError("Kit without assets")
     if target == "bio-public" and any(n.startswith("assets/") for n in files):
         raise ValueError("Bio must not contain files")
     return files
@@ -58,7 +62,7 @@ def deploy(package, target, root):
                 with z.open(entry) as src, out.open("xb") as dst:
                     shutil.copyfileobj(src, dst, 65536)
                 out.chmod(0o644)
-            if any(name.startswith("assets/") for name in files):
+            if any(name.startswith("assets/") or name == "kit-bkt.zip" for name in files):
                 subprocess.run([scanner, "--recursive", "--infected", str(staging)], check=True, timeout=180)
             revision = uuid.uuid4().hex
             final = releases / revision
