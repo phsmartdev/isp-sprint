@@ -1639,6 +1639,13 @@
       "when": 1797770002004,
       "tag": "0233_marketing_aprovacao_trafego",
       "breakpoints": true
+    },
+    {
+      "idx": 234,
+      "version": "7",
+      "when": 1797770002005,
+      "tag": "0234_marketing_hardening",
+      "breakpoints": true
     }
   ]
 }
