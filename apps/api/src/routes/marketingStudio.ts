@@ -6,10 +6,10 @@ import { conflict, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
-import { studioEntries as e, studioVersions as v, studioMetrics as m } from '../db/marketingStudio';
+import { studioEntries as e, studioVersions as v, studioMetrics as m, studioDecisions as d, trafficDaily as spend } from '../db/marketingStudio';
 import { audit } from '../services/audit';
 import { level } from '../services/scope';
-import { entryInput, metricInput, nextState, buildRelease } from '../services/marketingStudio';
+import { entryInput, metricInput, nextState, buildRelease, approvalStageFor, trafficInput } from '../services/marketingStudio';
 import { socialConnections } from '../db/marketingSocial';
 import { collectSocial, socialChannels, socialConfig } from '../services/marketingSocial';
 import { encryptSecret } from '../services/email';
@@ -20,7 +20,7 @@ const M={tag:'Marketing Studio',module:'campanhas' as const};
 const leader=(a:AuthContext)=>atLeast(level(a,'campanhas'),'equipe');
 const publisher=(a:AuthContext)=>atLeast(level(a,'campanhas'),'total');
 const human=(a:AuthContext)=>{if(a.sessionId.startsWith('api:')||a.sessionId.startsWith('mcp:'))throw forbidden('Esta ação exige sessão humana.');};
-const fields={id:e.id,kind:e.kind,audience:e.audience,state:e.state,title:e.title,description:e.description,channel:e.channel,link:e.link,scheduledOn:e.scheduledOn,publishedOn:e.publishedOn,taskId:e.taskId,ownerId:e.ownerId,revision:e.revision,position:e.position,fileName:e.fileName,fileMime:e.fileMime,reviewedBy:e.reviewedBy,reviewNote:e.reviewNote,updatedAt:e.updatedAt};
+const fields={id:e.id,approvalStage:e.approvalStage,traffic:e.traffic,kind:e.kind,audience:e.audience,state:e.state,title:e.title,description:e.description,channel:e.channel,link:e.link,scheduledOn:e.scheduledOn,publishedOn:e.publishedOn,taskId:e.taskId,ownerId:e.ownerId,revision:e.revision,position:e.position,fileName:e.fileName,fileMime:e.fileMime,reviewedBy:e.reviewedBy,reviewNote:e.reviewNote,updatedAt:e.updatedAt};
 async function getEntry(db:DbOrTx,a:AuthContext,id:string){
  const [row]=await db.select().from(e).where(and(eq(e.tenantId,a.tenantId),eq(e.id,id)));
  if(!row||(!leader(a)&&row.ownerId!==a.userId))throw notFound('Registro não encontrado.');
@@ -37,7 +37,7 @@ function entryValues(body:z.infer<typeof entryInput>){
  return {...rest,fileName:file?.name??null,fileMime:file?.mime??null,fileData:file?.data??null};
 }
 async function version(db:DbOrTx,a:AuthContext,row:typeof e.$inferSelect){
- await db.insert(v).values({tenantId:a.tenantId,entryId:row.id,revision:row.revision,snapshot:{kind:row.kind,audience:row.audience,title:row.title,description:row.description,channel:row.channel,link:row.link,scheduledOn:row.scheduledOn,taskId:row.taskId,position:row.position,fileName:row.fileName,fileMime:row.fileMime,fileData:row.fileData},actorId:a.userId});
+ await db.insert(v).values({tenantId:a.tenantId,entryId:row.id,revision:row.revision,snapshot:{kind:row.kind,audience:row.audience,title:row.title,description:row.description,channel:row.channel,link:row.link,scheduledOn:row.scheduledOn,taskId:row.taskId,position:row.position,traffic:row.traffic,fileName:row.fileName,fileMime:row.fileMime,fileData:row.fileData},actorId:a.userId});
 }
 const decision=z.object({action:z.enum(['enviar','aprovar','devolver','liberar','revogar','reabrir','registrar']),revision:z.number().int().min(1),note:z.string().trim().max(1000).default(''),confirmed:z.boolean().default(false)});
 const batch=z.object({metrics:z.array(metricInput).min(1).max(100)});
@@ -50,7 +50,7 @@ export const marketingStudioRoutes=[
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/entries',summary:'Pautas, materiais e links da marca',...M,handler:async({app,auth})=>app.db.select(fields).from(e).where(and(eq(e.tenantId,auth.tenantId),leader(auth)?undefined:eq(e.ownerId,auth.userId))).orderBy(desc(e.updatedAt)).limit(500)}),
  defineRoute({method:'POST',url:'/marketing/studio/entries',summary:'Criar revisão inicial de conteúdo',...M,body:entryInput,bodyLimit:3*1024*1024,handler:async({app,auth,req,body})=>{
-  human(auth);return app.db.transaction(async tx=>{
+  human(auth);if(body.kind==='trafego'&&!auth.actions.ver_financeiro)throw forbidden('Seu perfil não pode lançar orçamento de mídia.');return app.db.transaction(async tx=>{
    await validateTask(tx,auth,body.taskId);const [row]=await tx.insert(e).values({...entryValues(body),tenantId:auth.tenantId,ownerId:auth.userId}).returning();
    if(!row)throw conflict('Falha ao criar revisão.');await version(tx,auth,row);await audit(tx,req,{action:'marketing.studio.criar',entityType:'marketing_studio',entityId:row.id});return {id:row.id,revision:row.revision};
   });
@@ -58,10 +58,11 @@ export const marketingStudioRoutes=[
  defineRoute({method:'PUT',url:'/marketing/studio/entries/:id',summary:'Editar rascunho e gerar nova revisão',...M,params:IdParams,body:z.object({revision:z.number().int().min(1),content:entryInput}),bodyLimit:3*1024*1024,handler:async({app,auth,req,params,body})=>{
   human(auth);return app.db.transaction(async tx=>{
    const row=await getEntry(tx,auth,params.id);
+   if(row.kind==='trafego'&&!auth.actions.ver_financeiro)throw forbidden('Seu perfil não pode lançar orçamento de mídia.');
    if(!['rascunho','ajustes'].includes(row.state)||row.kind!==body.content.kind)throw conflict('Reabra ou devolva para ajustes antes de editar.');
    if(row.revision!==body.revision)throw conflict('Revisão desatualizada.');
    await validateTask(tx,auth,body.content.taskId);
-   const [updated]=await tx.update(e).set({...entryValues(body.content),revision:row.revision+1,state:'rascunho',reviewedBy:null,reviewNote:null,publishedOn:null,updatedAt:new Date()}).where(and(eq(e.tenantId,auth.tenantId),eq(e.id,row.id),eq(e.revision,row.revision),eq(e.state,row.state))).returning();
+   const [updated]=await tx.update(e).set({...entryValues(body.content),revision:row.revision+1,state:'rascunho',approvalStage:'operacao',reviewedBy:null,reviewNote:null,publishedOn:null,updatedAt:new Date()}).where(and(eq(e.tenantId,auth.tenantId),eq(e.id,row.id),eq(e.revision,row.revision),eq(e.state,row.state))).returning();
    if(!updated)throw conflict('O registro mudou. Atualize a página.');
    await version(tx,auth,updated);await audit(tx,req,{action:'marketing.studio.editar',entityType:'marketing_studio',entityId:row.id,metadata:{revision:updated.revision}});return {id:row.id,revision:updated.revision};
   });
@@ -73,12 +74,52 @@ export const marketingStudioRoutes=[
    if(['liberar','revogar','registrar'].includes(body.action)&&!publisher(auth))throw forbidden('A liberação ou revogação exige acesso total de Marketing.');
    if(body.action==='devolver'&&!body.note)throw unprocessable('Informe o motivo dos ajustes.');
    if(body.action==='registrar'&&row.kind!=='editorial')throw unprocessable('Registro de publicação só se aplica a pautas editoriais.');
-   const state=nextState(row.state,body.action,leader(auth),row.ownerId===auth.userId,body.confirmed);
+   const stage=row.approvalStage;
+   let step=stage,state:string|null=null;
+   if(body.action==='aprovar'||(body.action==='devolver'&&row.state==='revisao')){
+    if(row.state!=='revisao')throw conflict('A revisão não está em análise.');
+    const [prior]=await tx.select({id:d.id}).from(d).where(and(eq(d.tenantId,auth.tenantId),eq(d.entryId,row.id),eq(d.revision,row.revision),eq(d.actorId,auth.userId),eq(d.action,'aprovar'))).limit(1);
+    const next=approvalStageFor(stage,auth.profiles,body.action==='aprovar'&&!!prior,body.action==='devolver'||body.confirmed);
+    if(!next||((stage==='supervisor'||stage==='gestor')&&!leader(auth)))throw forbidden('Esta etapa exige o perfil correspondente e a aprovação de uma pessoa distinta.');
+    if(body.action==='aprovar'){step=next;state=step==='concluida'?'aprovado':'revisao';}
+    else {state='ajustes';step='operacao';}
+   }else{
+    if(body.action==='liberar'&&stage!=='concluida')throw forbidden('As três etapas precisam estar aprovadas.');
+    if(body.action==='devolver'&&row.state==='aprovado'&&!auth.profiles.some(p=>p==='gerencia'||p==='gestor'))throw forbidden('Somente o gestor devolve uma revisão já aprovada.');
+    state=nextState(row.state,body.action,leader(auth),row.ownerId===auth.userId,body.confirmed);
+    if(body.action==='devolver'||body.action==='reabrir'||body.action==='enviar')step='operacao';
+   }
    if(!state)throw forbidden('Transição indisponível para este registro ou perfil.');
-   if(body.action==='aprovar'&&row.fileData&&!body.note)throw unprocessable('Registre a verificação manual do arquivo e dos direitos de uso antes de aprovar.');
-   const [updated]=await tx.update(e).set({state,reviewedBy:body.action==='aprovar'?auth.userId:row.reviewedBy,reviewNote:body.note||row.reviewNote,publishedOn:body.action==='registrar'&&row.kind==='editorial'?new Intl.DateTimeFormat('en-CA',{timeZone:auth.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()):row.publishedOn,updatedAt:new Date()}).where(and(eq(e.tenantId,auth.tenantId),eq(e.id,row.id),eq(e.revision,row.revision),eq(e.state,row.state))).returning({id:e.id,state:e.state});
+   if(body.action==='aprovar'&&stage==='operacao'&&row.fileData&&!body.note)throw unprocessable('Registre a verificação manual do arquivo e dos direitos de uso antes de aprovar.');
+   const reopen=body.action==='reabrir';
+   const [updated]=await tx.update(e).set({state,approvalStage:step,revision:reopen?row.revision+1:row.revision,reviewedBy:reopen?null:body.action==='aprovar'?auth.userId:row.reviewedBy,reviewNote:reopen?null:body.note||row.reviewNote,publishedOn:reopen?null:body.action==='registrar'&&row.kind==='editorial'?new Intl.DateTimeFormat('en-CA',{timeZone:auth.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()):row.publishedOn,updatedAt:new Date()}).where(and(eq(e.tenantId,auth.tenantId),eq(e.id,row.id),eq(e.revision,row.revision),eq(e.state,row.state),eq(e.approvalStage,stage))).returning();
    if(!updated)throw conflict('O registro mudou. Atualize a página.');
-   await audit(tx,req,{action:'marketing.studio.'+body.action,entityType:'marketing_studio',entityId:row.id,metadata:{revision:row.revision,from:row.state,to:state}});return updated;
+   if(reopen)await version(tx,auth,updated);
+   await tx.insert(d).values({tenantId:auth.tenantId,entryId:row.id,revision:row.revision,stage,action:body.action,fromState:row.state,toState:state,actorId:auth.userId,actorName:auth.name,note:body.note});
+   await audit(tx,req,{action:'marketing.studio.'+body.action,entityType:'marketing_studio',entityId:row.id,metadata:{revision:row.revision,stage,from:row.state,to:state}});return {id:updated.id,state:updated.state,approvalStage:updated.approvalStage};
+  });
+ }}),
+ defineRoute({method:'GET',url:'/marketing/studio/entries/:id/decisions',summary:'Histórico de decisões por revisão e etapa',...M,params:IdParams,handler:async({app,auth,params})=>{
+  await getEntry(app.db,auth,params.id);return app.db.select({revision:d.revision,stage:d.stage,action:d.action,actorId:d.actorId,actorName:d.actorName,note:d.note,fromState:d.fromState,toState:d.toState,createdAt:d.createdAt}).from(d).where(and(eq(d.tenantId,auth.tenantId),eq(d.entryId,params.id))).orderBy(desc(d.createdAt)).limit(300);
+ }}),
+ defineRoute({method:'GET',url:'/marketing/studio/traffic/summary',summary:'Visão consolidada das campanhas de mídia paga',...M,handler:async({app,auth})=>{
+  const rows=await app.db.select({id:e.id,state:e.state,traffic:e.traffic}).from(e).where(and(eq(e.tenantId,auth.tenantId),eq(e.kind,'trafego'),leader(auth)?undefined:eq(e.ownerId,auth.userId))).limit(1000);
+  const totals=await app.db.select({spendCents:sql<string>`coalesce(sum(${spend.spendCents}),0)::text`,impressions:sql<string>`coalesce(sum(${spend.impressions}),0)::text`,clicks:sql<string>`coalesce(sum(${spend.clicks}),0)::text`}).from(spend).innerJoin(e,and(eq(e.id,spend.entryId),eq(e.tenantId,auth.tenantId))).where(and(eq(spend.tenantId,auth.tenantId),eq(e.kind,'trafego'),eq(e.state,'liberado'),leader(auth)?undefined:eq(e.ownerId,auth.userId)));
+  return {campaigns:rows.length,active:rows.filter(row=>row.state==='liberado').length,plannedCents:rows.filter(row=>row.state==='liberado').reduce((n,row)=>n+(row.traffic?.plannedCents??0),0),spendCents:Number(totals[0]?.spendCents??0),impressions:Number(totals[0]?.impressions??0),clicks:Number(totals[0]?.clicks??0)};
+ }}),
+ defineRoute({method:'GET',url:'/marketing/studio/entries/:id/traffic',summary:'Consumo e performance da campanha de tráfego',...M,params:IdParams,handler:async({app,auth,params})=>{
+  const row=await getEntry(app.db,auth,params.id);if(row.kind!=='trafego')throw notFound('Campanha não encontrada.');
+  return app.db.select({day:spend.day,spendCents:spend.spendCents,impressions:spend.impressions,clicks:spend.clicks,results:spend.results,source:spend.source,updatedAt:spend.updatedAt}).from(spend).where(and(eq(spend.tenantId,auth.tenantId),eq(spend.entryId,row.id))).orderBy(desc(spend.day)).limit(366);
+ }}),
+ defineRoute({method:'POST',url:'/marketing/studio/entries/:id/traffic',summary:'Lançar consumo real e métricas de mídia de um dia',...M,params:IdParams,body:trafficInput,handler:async({app,auth,req,params,body})=>{
+  human(auth);if(!auth.actions.ver_financeiro)throw forbidden('Seu perfil não pode lançar valores financeiros.');
+  return app.db.transaction(async tx=>{
+   const row=await getEntry(tx,auth,params.id);if(row.kind!=='trafego'||!row.traffic)throw notFound('Campanha não encontrada.');
+   if(row.state!=='liberado'||row.approvalStage!=='concluida')throw conflict('Liberar a campanha após as três aprovações antes de registrar consumo.');
+   if(body.day<row.traffic.startOn||body.day>row.traffic.endOn)throw unprocessable('Data fora do período aprovado da campanha.');
+   if(body.clicks>body.impressions)throw unprocessable('Cliques não podem superar impressões nesta métrica.');
+   await tx.insert(spend).values({...body,tenantId:auth.tenantId,entryId:row.id,actorId:auth.userId}).onConflictDoUpdate({target:[spend.tenantId,spend.entryId,spend.day],set:{...body,actorId:auth.userId,updatedAt:new Date()}});
+   await audit(tx,req,{action:'marketing.trafego.consumo',entityType:'marketing_studio',entityId:row.id,metadata:{revision:row.revision,day:body.day,spendCents:body.spendCents,impressions:body.impressions,clicks:body.clicks,results:body.results}});return {ok:true};
   });
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/entries/:id/versions',summary:'Histórico de versões',...M,params:IdParams,handler:async({app,auth,params})=>{
@@ -90,7 +131,7 @@ export const marketingStudioRoutes=[
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/release',summary:'Gerar pacote estático isolado de revisão liberada',...M,min:'total',body:z.object({audience:z.enum(['externo','colaborador']),surface:z.enum(['material','bio']),confirmed:z.literal(true)}),handler:async({app,auth,body,req,reply})=>{
   human(auth);if(body.surface==='bio'&&body.audience!=='externo')throw unprocessable('Audiência incompatível.');
-  const rows=await app.db.select().from(e).where(and(eq(e.tenantId,auth.tenantId),eq(e.kind,body.surface),eq(e.audience,body.audience),eq(e.state,'liberado'))).orderBy(asc(e.position)).limit(101);
+  const rows=await app.db.select().from(e).where(and(eq(e.tenantId,auth.tenantId),eq(e.kind,body.surface),eq(e.audience,body.audience),eq(e.state,'liberado'),eq(e.approvalStage,'concluida'))).orderBy(asc(e.position)).limit(101);
   if(rows.length>100)throw unprocessable('Limite de 100 materiais por pacote; reduza os materiais liberados.');
   const size=rows.reduce((n,r)=>n+(r.fileData?.length??0),0);if(size>32_000_000)throw unprocessable('Pacote excede o limite de 24 MB.');
   const zip=buildRelease(rows,body.audience,body.surface);
