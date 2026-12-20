@@ -43,7 +43,7 @@ describe('Endereços de entrega', () => {
     // produtos apontam o endereço; endereço de outra oportunidade é recusado
     let items = ok(await lucas.get(`/opportunities/${o.id}/items`)).json();
     expect(items.deliveryAddresses).toHaveLength(2);
-    const item = (desc: string, deliveryAddressId: string | null) => ({ description: desc, unit: 'un', qtyMilli: 1000, unitCents: 1000, deliveryAddressId });
+    const item = (desc: string, deliveryAddressId: string | null) => ({ description: desc, unit: 'un', qtyMilli: 1000, unitCents: 1000, dealKind: 'venda', basketKind: 'venda', deliveryAddressId });
     const saved = ok(await lucas.put(`/opportunities/${o.id}/items`, { rowVersion: items.rowVersion, items: [item('Roteador', a.id), item('Switch', bb.id), item('Link', null)] })).json();
     items = ok(await lucas.get(`/opportunities/${o.id}/items`)).json();
     expect(items.items.map((i: { deliveryAddressId: string | null }) => i.deliveryAddressId)).toEqual([a.id, bb.id, null]);

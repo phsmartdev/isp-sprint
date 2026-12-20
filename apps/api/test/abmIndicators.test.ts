@@ -31,6 +31,7 @@ describe('indicadores do ABM', () => {
   });
 
   it('fatos do ABM viram eventos com dono, contexto e sem duplicar', async () => {
+    await syncBusinessEvents(ctx.db, tenantId); // estabiliza fatos existentes antes de medir o incremento
     const before = { dec: (await value('abm_decisores')).value ?? 0, int: (await value('abm_interacoes')).value ?? 0, pipe: (await value('abm_pipeline')).value ?? 0 };
     const a = ok(await lucas.post('/abm/new-account', { name: `Prefeitura Fictícia Indicadores ${stamp}`, reason: 'Teste de indicadores do ABM' }), 201).json();
     contactId = a.contactId;
