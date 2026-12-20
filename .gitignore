@@ -5,3 +5,12 @@ dist
 test-results
 playwright-report
 .vite
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+credentials-*.json
+service-account*.json

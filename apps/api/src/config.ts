@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import { randomBytes } from 'node:crypto';
+
+// Apenas ambientes locais sem configuração: chave aleatória, nunca um valor público fixo.
+const ephemeralCookieSecret = randomBytes(32).toString('hex');
 
 const Env = z.object({
   DATABASE_URL: z.string().url(),
@@ -9,6 +13,7 @@ const Env = z.object({
   NODE_ENV: z.string().default('development'),
   LOG_LEVEL: z.string().default('info'),
   COOKIE_SECRET: z.string().min(32).optional(),
+  APP_ENCRYPTION_KEY: z.string().min(32).optional(),
   LOGIN_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).default(10),
 });
 
@@ -81,7 +86,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     publicUrl: env.PUBLIC_URL ?? (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : e.WEB_ORIGIN.split(',')[0]!.trim()),
     cronSecret: env.CRON_SECRET ?? null,
     trustProxy: !!env.VERCEL || isProd || env.TRUST_PROXY === 'true',
-    cookieSecret: e.COOKIE_SECRET ?? 'dev-only-cookie-secret-change-me-0123456789',
+    cookieSecret: e.COOKIE_SECRET ?? ephemeralCookieSecret,
     databaseUrl: e.DATABASE_URL,
     port: e.API_PORT,
     webOrigins: e.WEB_ORIGIN.split(',').map((s) => s.trim()),

@@ -168,7 +168,7 @@ export function LoginPage() {
         </p>
         {mode === 'forgot' && <p className="text-center text-xs text-muted">Não recebeu? Confira o spam ou peça à gerência uma senha temporária em Configurações → Usuários.</p>}
         {import.meta.env.DEV && (
-          <p className="text-center text-xs text-muted">Demonstração: carlos@yepnet.test (gerência), ana@yepnet.test (supervisão), lucas@yepnet.test (vendedor) · senha Sprint@2026</p>
+          <p className="text-center text-xs text-muted">Demonstração: carlos@yepnet.test (gerência), ana@yepnet.test (supervisão), lucas@yepnet.test (vendedor) · utilize a senha criada pelo responsável do ambiente</p>
         )}
       </form>
     </AuthFrame>
