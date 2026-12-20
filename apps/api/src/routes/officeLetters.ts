@@ -24,6 +24,7 @@ const CTR = { tag: 'Ofícios', module: 'contratos' as const };
 
 const Block = z.object({
   id: z.string().min(1).max(40), kind: z.enum(['texto', 'assinatura']), label: z.string().max(60).optional(),
+  flow: z.boolean().optional(), // JSON compatível: modelos antigos mantêm posições fixas
   x: z.number().min(0).max(200), y: z.number().min(0).max(290), w: z.number().min(10).max(210),
   align: z.enum(['left', 'right', 'center', 'justify']), size: z.number().min(6).max(28), lineGap: z.number().min(1).max(3),
   indent: z.number().min(0).max(60), paraGap: z.number().min(0).max(30), text: z.string().max(10000),
