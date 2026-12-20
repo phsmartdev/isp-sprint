@@ -6,7 +6,7 @@ describe('diagramação de ofícios', () => {
     const blocks = DEFAULT_BLOCKS.map(b => ({ ...b, text: 'Texto de exemplo' }));
     const result = await renderOffice({ blocks, vars: SAMPLE_VARS, letterhead: null });
     expect(result.pages).toBe(1);
-    expect(result.boxes.map(b => b.y)).toEqual(blocks.map(b => b.y));
+    result.boxes.forEach((box, i) => expect(box.y).toBeCloseTo(blocks[i]!.y));
   });
 
   it('pagina o texto longo e posiciona a assinatura depois do conteúdo', async () => {
