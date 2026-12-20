@@ -430,7 +430,12 @@ export const OpportunityEmail = z.object({
 });
 
 // ------------------------------------------------------------------ SMTP, notificações e modelo de instrução
+export const SMTP_CHANNELS = ['sistema', 'comercial', 'marketing', 'sucesso'] as const;
+export const SmtpChannel = z.enum(SMTP_CHANNELS);
+export type SmtpChannel = z.infer<typeof SmtpChannel>;
+export const SMTP_CHANNEL_LABELS: Record<SmtpChannel, string> = { sistema: 'Sistema', comercial: 'Comercial', marketing: 'Marketing', sucesso: 'Sucesso do Cliente' };
 export const SmtpUpdate = z.object({
+  channel: SmtpChannel.default('sistema'),
   host: z.string().trim().min(3).max(200).regex(/^[a-zA-Z0-9.-]+$/, 'Servidor inválido'),
   port: z.number().int().min(1).max(65535),
   secure: z.boolean(),
@@ -442,7 +447,7 @@ export const SmtpUpdate = z.object({
   replyTo: z.string().trim().toLowerCase().email('Responder para inválido').max(200).optional().nullable().or(z.literal('').transform(() => null)),
   enabled: z.boolean().default(true),
 });
-export const SmtpTest = z.object({ to: z.string().trim().toLowerCase().email('E-mail inválido').max(200) });
+export const SmtpTest = z.object({ channel: SmtpChannel.default('sistema'), to: z.string().trim().toLowerCase().email('E-mail inválido').max(200) });
 export const NotificationUpdate = z.object({
   activityDigest: z.boolean(),
   leadAssigned: z.boolean(),

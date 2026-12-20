@@ -1,5 +1,6 @@
 /** Sprint: roteiro (respostas), anexos de proposta e e-mail ao cliente a partir da oportunidade. */
 import { randomBytes } from 'node:crypto';
+import { CS_KEY } from '../services/customerSuccess';
 import { textToHtml } from '../services/email';
 import { ensureProposalNumber } from '../services/proposalNumber';
 import { todayIn } from '../services/vacations';
@@ -362,6 +363,7 @@ export const sprintRoutes = [
       const result = await sendEmail(app.db, {
         tenantId: auth.tenantId,
         kind: body.kind,
+        channel: opp.pipelineKey === CS_KEY ? 'sucesso' : 'comercial',
         to: body.to,
         subject: body.subject,
         text: body.body,

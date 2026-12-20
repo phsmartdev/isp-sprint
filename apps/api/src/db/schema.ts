@@ -1199,9 +1199,10 @@ export const opportunityAttachments = pgTable(
   }),
 );
 
-/** Servidor SMTP da empresa. A senha fica cifrada (AES-256-GCM) e nunca volta para a tela. */
+/** Um SMTP independente por empresa e canal. A senha nunca volta para a tela. */
 export const smtpSettings = pgTable('smtp_settings', {
-  tenantId: uuid('tenant_id').primaryKey().references(() => tenants.id),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
+  channel: text('channel', { enum: ['sistema', 'comercial', 'marketing', 'sucesso'] }).notNull().default('sistema'),
   host: text('host').notNull(),
   port: integer('port').notNull(),
   secure: boolean('secure').notNull().default(false),
@@ -1216,7 +1217,10 @@ export const smtpSettings = pgTable('smtp_settings', {
   lastTestError: text('last_test_error'),
   updatedBy: uuid('updated_by').references(() => users.id),
   updatedAt: updatedAt(),
-});
+}, (t) => ({
+  pk: primaryKey({ name: 'smtp_settings_tenant_channel_pk', columns: [t.tenantId, t.channel] }),
+  channelCk: check('smtp_settings_channel_ck', inList('channel', ['sistema', 'comercial', 'marketing', 'sucesso'])),
+}));
 
 /** Quais alertas automáticos por e-mail estão ligados. */
 export const notificationSettings = pgTable('notification_settings', {
@@ -1236,6 +1240,8 @@ export const emailMessages = pgTable(
     id: id(),
     tenantId: tenantId(),
     kind: text('kind').notNull(),
+    /** Histórico anterior à separação: null. */
+    smtpChannel: text('smtp_channel', { enum: ['sistema', 'comercial', 'marketing', 'sucesso'] }),
     toAddress: text('to_address').notNull(),
     subject: text('subject').notNull(),
     status: text('status').notNull(),
@@ -1254,6 +1260,7 @@ export const emailMessages = pgTable(
     tenantIdx: index('email_messages_tenant_idx').on(t.tenantId, t.createdAt),
     openTokenUq: uniqueIndex('email_messages_open_token_uq').on(t.openToken),
     statusCk: check('email_messages_status_ck', inList('status', ['enviado', 'falhou', 'ignorado'])),
+    smtpChannelCk: check('email_messages_smtp_channel_ck', inList('smtp_channel', ['sistema', 'comercial', 'marketing', 'sucesso'])),
   }),
 );
 

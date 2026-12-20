@@ -166,7 +166,7 @@ export function AdminIntegrations() {
     <div className="space-y-4">
       <section className="card p-5">
         <h2 className="text-lg font-bold text-ink">Integrações</h2>
-        <p className="text-sm text-muted">Credenciais ficam cifradas no servidor e nunca aparecem aqui. Leads recebidos entram em Leads com o canal de entrada da integração; se o telefone ou e-mail já tem lead aberto, só a interação é registrada. E-mail (SMTP): {smtp.data?.configured ? (smtp.data.enabled ? 'configurado' : 'desligado') : 'não configurado'} — veja em E-mail e alertas.</p>
+        <p className="text-sm text-muted">Credenciais ficam cifradas no servidor e nunca aparecem aqui. Leads recebidos entram em Leads com o canal de entrada da integração; se o telefone ou e-mail já tem lead aberto, só a interação é registrada. E-mail (SMTP de Sistema): {smtp.data?.configured ? (smtp.data.enabled ? 'configurado' : 'desligado') : 'não configurado'} — veja em E-mail e alertas.</p>
       </section>
       {q.data!.items.map((i) => <IntegrationCard key={i.kind} item={i} />)}
       <section className="card overflow-hidden">

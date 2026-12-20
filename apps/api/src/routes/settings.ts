@@ -15,7 +15,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { runAbmDaily } from '../services/abmFollowup';
 import { and, desc, eq, max, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ACCESS_EMAIL_BODIES, defaultInstruction, diffInstruction, EMAIL_TEMPLATE_KEYS, EMAIL_TEMPLATE_LABELS, EMAIL_VARIABLES, EmailTemplateSchema, emailTemplateOf, InstructionUpload, renderTemplate, type EmailTemplateKey, NotificationUpdate, parseInstruction, SmtpTest, SmtpUpdate, type Instruction } from '@isp/shared';
+import { ACCESS_EMAIL_BODIES, defaultInstruction, diffInstruction, EMAIL_TEMPLATE_KEYS, EMAIL_TEMPLATE_LABELS, EMAIL_VARIABLES, EmailTemplateSchema, emailTemplateOf, InstructionUpload, renderTemplate, type EmailTemplateKey, NotificationUpdate, parseInstruction, SmtpChannel, SmtpTest, SmtpUpdate, type Instruction } from '@isp/shared';
 import { defineRoute, IdParams } from '../http/route';
 import { notFound, unauthorized, unprocessable, AppError } from '../http/errors';
 import * as s from '../db/schema';
@@ -260,11 +260,12 @@ export const settingsRoutes = [
   defineRoute({
     method: 'GET',
     url: '/admin/smtp',
-    summary: 'Configuração do SMTP (sem a senha)',
+    summary: 'Configuração do SMTP por área (sem a senha)',
     tag: 'E-mail',
     ...ADMIN,
-    handler: async ({ app, auth }) => {
-      const c = await smtpConfig(app.db, auth.tenantId);
+    query: z.object({ channel: SmtpChannel.default('sistema') }),
+    handler: async ({ app, auth, query }) => {
+      const c = await smtpConfig(app.db, auth.tenantId, query.channel);
       if (!c) return { configured: false };
       const { passwordEnc, tenantId: _t, updatedBy: _u, ...rest } = c;
       return { configured: true, ...rest, hasPassword: !!passwordEnc };
@@ -279,11 +280,11 @@ export const settingsRoutes = [
     ...ADMIN,
     body: SmtpUpdate,
     handler: async ({ app, auth, body, req }) => {
-      const cur = await smtpConfig(app.db, auth.tenantId);
+      const cur = await smtpConfig(app.db, auth.tenantId, body.channel);
       const passwordEnc = body.password === undefined ? (cur?.passwordEnc ?? null) : body.password === '' ? null : encryptSecret(body.password);
       const values = { host: body.host, port: body.port, secure: body.secure, username: body.username, passwordEnc, fromName: body.fromName, fromEmail: body.fromEmail, replyTo: body.replyTo ?? null, enabled: body.enabled, updatedBy: auth.userId, updatedAt: new Date() };
-      await app.db.insert(s.smtpSettings).values({ tenantId: auth.tenantId, ...values }).onConflictDoUpdate({ target: s.smtpSettings.tenantId, set: values });
-      await audit(app.db, req, { action: 'smtp.update', entityType: 'smtp', entityId: auth.tenantId, metadata: { host: body.host, port: body.port, passwordChanged: body.password !== undefined } });
+      await app.db.insert(s.smtpSettings).values({ tenantId: auth.tenantId, channel: body.channel, ...values }).onConflictDoUpdate({ target: [s.smtpSettings.tenantId, s.smtpSettings.channel], set: { ...values, lastTestAt: null, lastTestOk: null, lastTestError: null } });
+      await audit(app.db, req, { action: 'smtp.update', entityType: 'smtp', entityId: auth.tenantId, metadata: { channel: body.channel, host: body.host, port: body.port, passwordChanged: body.password !== undefined } });
       return { ok: true };
     },
   }),
@@ -297,9 +298,9 @@ export const settingsRoutes = [
     body: SmtpTest,
     rateLimit: () => ({ max: 10, timeWindow: '1 minute' }),
     handler: async ({ app, auth, body }) => {
-      if (!(await smtpConfig(app.db, auth.tenantId))) throw unprocessable('Salve a configuração do SMTP antes de testar.');
-      const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'teste', to: body.to, subject: 'Teste de e-mail do RevOps', text: `Olá!\n\nSe você recebeu esta mensagem, o envio de e-mail está funcionando.\n\nEnviado por ${auth.name}.`, createdBy: auth.userId });
-      await app.db.update(s.smtpSettings).set({ lastTestAt: new Date(), lastTestOk: r.ok, lastTestError: r.ok ? null : r.error }).where(eq(s.smtpSettings.tenantId, auth.tenantId));
+      if (!(await smtpConfig(app.db, auth.tenantId, body.channel))) throw unprocessable('Salve a configuração do SMTP desta área antes de testar.');
+      const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'teste', channel: body.channel, to: body.to, subject: 'Teste de e-mail do RevOps', text: `Olá!\n\nSe você recebeu esta mensagem, o envio de e-mail está funcionando.\n\nEnviado por ${auth.name}.`, createdBy: auth.userId });
+      await app.db.update(s.smtpSettings).set({ lastTestAt: new Date(), lastTestOk: r.ok, lastTestError: r.ok ? null : r.error }).where(and(eq(s.smtpSettings.tenantId, auth.tenantId), eq(s.smtpSettings.channel, body.channel)));
       return r.ok ? { ok: true } : { ok: false, error: r.error };
     },
   }),
@@ -312,7 +313,7 @@ export const settingsRoutes = [
     ...ADMIN,
     handler: async ({ app, auth }) => {
       const n = await notificationsOf(app.db, auth.tenantId);
-      return { activityDigest: n.activityDigest, leadAssigned: n.leadAssigned, dealWon: n.dealWon, userAccess: n.userAccess, smtpConfigured: !!(await smtpConfig(app.db, auth.tenantId)), cronConfigured: !!app.config.cronSecret };
+      return { activityDigest: n.activityDigest, leadAssigned: n.leadAssigned, dealWon: n.dealWon, userAccess: n.userAccess, smtpConfigured: !!(await smtpConfig(app.db, auth.tenantId))?.enabled, cronConfigured: !!app.config.cronSecret };
     },
   }),
 
@@ -342,7 +343,7 @@ export const settingsRoutes = [
       const where = and(eq(s.emailMessages.tenantId, auth.tenantId), ne(s.emailMessages.kind, '__never__'));
       const [items, [{ total } = { total: 0 }]] = await Promise.all([
         app.db
-          .select({ id: s.emailMessages.id, kind: s.emailMessages.kind, to: s.emailMessages.toAddress, subject: s.emailMessages.subject, status: s.emailMessages.status, error: s.emailMessages.error, createdAt: s.emailMessages.createdAt, createdByName: s.users.name })
+          .select({ id: s.emailMessages.id, kind: s.emailMessages.kind, smtpChannel: s.emailMessages.smtpChannel, to: s.emailMessages.toAddress, subject: s.emailMessages.subject, status: s.emailMessages.status, error: s.emailMessages.error, createdAt: s.emailMessages.createdAt, createdByName: s.users.name })
           .from(s.emailMessages)
           .leftJoin(s.users, eq(s.users.id, s.emailMessages.createdBy))
           .where(where)

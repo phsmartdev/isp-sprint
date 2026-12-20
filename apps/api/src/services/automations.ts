@@ -114,7 +114,7 @@ async function execute(ctx: Ctx, automationName: string, opportunityId: string, 
     if (!to.length) return { skipped: 'sem destinatário com e-mail' };
     const sent = [];
     for (const addr of to) {
-      const r = await sendEmail(db, { tenantId, kind: 'automacao', to: addr, subject: renderTemplate(action.assunto, vars), text: renderTemplate(action.corpo, vars), opportunityId, createdBy: ctx.actorId });
+      const r = await sendEmail(db, { tenantId, kind: 'automacao', channel: action.para === 'cliente' ? (o.pipelineKey === CS_KEY ? 'sucesso' : 'comercial') : 'sistema', to: addr, subject: renderTemplate(action.assunto, vars), text: renderTemplate(action.corpo, vars), opportunityId, createdBy: ctx.actorId });
       if (!r.ok) throw new Error(r.error);
       sent.push(addr);
     }

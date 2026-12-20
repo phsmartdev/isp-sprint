@@ -18,11 +18,11 @@ beforeAll(async () => {
   ctx = await makeApp();
   [carlos, ana, lucas] = (await Promise.all(['carlos', 'ana', 'lucas'].map((n) => login(ctx.app, `${n}@yepnet.test`)))) as [Client, Client, Client];
   setTransportFactory(() => ({ sendMail: async (m: { to: string; subject: string; text: string; html?: string }) => { sent.push(m); return { messageId: `m${sent.length}` }; } }) as never);
-  ok(await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: true }));
+  ok(await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: true }));
   ok(await carlos.patch(`/admin/users/${ana.me.user.id}`, { playbookRoles: ['SC'] }));
 });
 afterAll(async () => {
-  await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: false });
+  await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'contratos@yepnet.test', replyTo: null, enabled: false });
   setTransportFactory(null);
   await ctx.db.execute(sql`update users set playbook_roles = '{}'`);
   await ctx.db.execute(sql`update comm_flows set active = false`);

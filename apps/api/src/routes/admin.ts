@@ -16,7 +16,6 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { notifyUserAccess } from '../services/alerts';
-import { smtpConfig } from '../services/email';
 import { decodeImage } from '../services/images';
 import { hashPassword, verifyPassword } from '../auth/password';
 import { clientIp, forgetIpPolicy, ipPolicyOf } from '../services/ipAccess';
@@ -167,7 +166,7 @@ export const adminRoutes = [
       ]);
       const sources = await app.db.select({ n: sql<number>`count(*)::int` }).from(s.leadSources).where(and(eq(s.leadSources.tenantId, t), eq(s.leadSources.active, true)));
       return {
-        counts: { users: u!.n, plans: p!.n, stages: st!.n, sources: sources[0]!.n, integrations: (await smtpConfig(app.db, t)) ? 1 : 0, pipelines: (await app.db.select({ n: sql<number>`count(*)::int` }).from(s.pipelines).where(and(eq(s.pipelines.tenantId, t), eq(s.pipelines.active, true))))[0]!.n },
+        counts: { users: u!.n, plans: p!.n, stages: st!.n, sources: sources[0]!.n, integrations: (await app.db.select({ n: sql<number>`count(*)::int` }).from(s.smtpSettings).where(eq(s.smtpSettings.tenantId, t)))[0]!.n, pipelines: (await app.db.select({ n: sql<number>`count(*)::int` }).from(s.pipelines).where(and(eq(s.pipelines.tenantId, t), eq(s.pipelines.active, true))))[0]!.n },
         system: {
           version: 'v1.2.0-fase1',
           online: true,

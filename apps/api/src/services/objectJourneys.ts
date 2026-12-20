@@ -250,7 +250,7 @@ async function execute(db: DB, config: Config, j: Journey, automationName: strin
     if (!to.length) return { skipped: 'sem destinatário com e-mail' };
     const v = await vars();
     for (const addr of to) {
-      const r = await sendEmail(db, { tenantId, kind: 'automacao', to: addr, subject: renderTemplate(action.assunto, v), text: renderTemplate(action.corpo, v), contractId: info.links.contractId ?? null, createdBy: actorId });
+      const r = await sendEmail(db, { tenantId, kind: 'automacao', channel: action.para === 'cliente' ? (ev.object === 'lead' ? 'comercial' : 'sucesso') : 'sistema', to: addr, subject: renderTemplate(action.assunto, v), text: renderTemplate(action.corpo, v), contractId: info.links.contractId ?? null, createdBy: actorId });
       if (!r.ok) throw new Error(r.error);
     }
     return { sent: to };

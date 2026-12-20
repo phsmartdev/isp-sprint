@@ -100,7 +100,7 @@ describe('Ofício de reajuste e renovação', () => {
     // série simulada do Banco Central: 0,5% ao mês em todos os índices
     setIndexFetcher(async (_code, from, to) => { const out = []; for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = iso(new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1))).slice(0, 7)) out.push({ month: m, pct: 0.5 }); return out; });
     setTransportFactory(() => ({ sendMail: async (m: { to: string; subject: string; attachments?: { filename: string }[] }) => { sent.push(m); return { messageId: `m${sent.length}` }; } }) as never);
-    ok(await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: true }));
+    ok(await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: true }));
     const contactId = ((await ctx.db.execute(sql`select id from contacts where tenant_id = ${tenantId} order by created_at limit 1`)).rows[0] as { id: string }).id;
     // assinado há 11 meses: aniversário em ~1 mês e término em ~1 mês (dentro dos dois períodos)
     const start = shift(-335);
@@ -111,7 +111,7 @@ describe('Ofício de reajuste e renovação', () => {
     const { setIndexFetcher } = await import('../src/services/indices');
     const { setTransportFactory } = await import('../src/services/email');
     setIndexFetcher(null); setTransportFactory(null);
-    await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: false });
+    await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: false });
   });
 
   it('reajuste por item, índices, envio ao cliente, aplicação no período e conferência', async () => {

@@ -17,6 +17,7 @@ beforeAll(async () => {
   [carlos, lucas, ana, rafael, mariana] = (await Promise.all(['carlos', 'lucas', 'ana', 'rafael', 'mariana'].map((n) => login(ctx.app, `${n}@yepnet.test`)))) as [Client, Client, Client, Client, Client];
   setTransportFactory(() => ({ sendMail: async (m: { to: string; cc?: string; subject: string; attachments?: unknown[] }) => { sent.push(m); return { messageId: `m${sent.length}` }; } }) as never);
   ok(await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: true }));
+  ok(await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: true }));
   const users = (await carlos.get('/admin/users')).json().users as { id: string; email: string }[];
   const id = (e: string) => users.find((u) => u.email === e)!.id;
   ok(await carlos.patch(`/admin/users/${id('ana@yepnet.test')}`, { sectors: ['financeiro'] }));
@@ -26,6 +27,7 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await carlos.put('/admin/smtp', { host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: false });
+  await carlos.put('/admin/smtp', { channel: 'sucesso', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'Yepnet', fromEmail: 'vendas@yepnet.test', replyTo: null, enabled: false });
   setTransportFactory(null);
   await ctx.close();
 });
