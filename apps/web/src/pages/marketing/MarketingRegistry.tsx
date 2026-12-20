@@ -26,6 +26,7 @@ export function MarketingRegistryPanel({registry,scope,editable,canConfigure,con
  const [entityForm,setEntityForm]=useState<EntityDraft|null>(null),[profileForm,setProfileForm]=useState<ProfileDraft|null>(null),[error,setError]=useState(''),[showInactive,setShowInactive]=useState(false);
  const base='/marketing/studio/registry';
  const finish=()=>{setEntityForm(null);setProfileForm(null);setError('');void qc.invalidateQueries({queryKey});};
+ const defaultBrand=useMutation({mutationFn:()=>api<DigitalEntity>(base+'/default-brand',{method:'POST'}),onSuccess:row=>{setError('');setEntityForm(null);setProfileForm(emptyProfile(row.id));void qc.invalidateQueries({queryKey});},onError:e=>setError(errorText(e))});
  const saveEntity=useMutation({mutationFn:()=>{
   if(!entityForm)throw Error('Preencha o cadastro.');
   const {id,website,...values}=entityForm;
@@ -41,7 +42,7 @@ export function MarketingRegistryPanel({registry,scope,editable,canConfigure,con
  return <section className="card p-4 space-y-4">
   <div className="flex flex-wrap items-start justify-between gap-2">
    <div><h2 className="font-bold text-lg flex gap-2 items-center"><Globe size={18}/>{scope==='proprio'?'Meus canais e marcas':'Cadastro de concorrentes'}</h2><p className="text-sm text-muted">Cadastre os perfis agora. Credenciais e coleta são configuradas separadamente.</p></div>
-   {editable&&<Button variant="primary" icon={<Plus size={16}/>} onClick={()=>{setError('');setProfileForm(null);setEntityForm(emptyEntity());}}>Cadastrar {label}</Button>}
+   {editable&&<div className="flex gap-2 flex-wrap">{scope==='proprio'&&!registry.entities.some(e=>e.scope==='proprio')&&<Button variant="primary" loading={defaultBrand.isPending} icon={<Plus size={16}/>} onClick={()=>defaultBrand.mutate()}>Adicionar rede social</Button>}<Button variant={scope==='concorrente'?'primary':'secondary'} icon={<Plus size={16}/>} onClick={()=>{setError('');setProfileForm(null);setEntityForm(emptyEntity());}}>Cadastrar {label}</Button></div>}
   </div>
   <div className="flex flex-wrap items-center gap-3"><label className="text-sm flex items-center gap-2"><input type="checkbox" checked={showInactive} onChange={e=>setShowInactive(e.target.checked)}/> Mostrar inativos</label>{entityFilter&&<Button size="sm" onClick={()=>onFilter('')}>Limpar filtro de indicadores</Button>}</div>
   {error&&<p role="alert" className="text-sm text-danger">{error}</p>}

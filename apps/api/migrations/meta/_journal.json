@@ -1674,6 +1674,13 @@
       "when": 1797770002009,
       "tag": "0238_marketing_channel_registry",
       "breakpoints": true
+    },
+    {
+      "idx": 239,
+      "version": "7",
+      "when": 1797770002010,
+      "tag": "0239_marketing_cmo_classification",
+      "breakpoints": true
     }
   ]
 }

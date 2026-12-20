@@ -1,3 +1,4 @@
+import { MARKETING_PILLARS, MARKETING_OBJECTIVES, MARKETING_FORMATS, MARKETING_MATERIALS } from '@isp/domain';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import PizZip from 'pizzip';
@@ -9,7 +10,12 @@ export function approvedLink(value:string){
  try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&allowLinkHosts.includes(u.hostname)&&!/(?:^|\/)(?:redirect|url|l\.php|login|oauth|auth)(?:\/|$)/i.test(u.pathname)&&[...u.searchParams.keys()].every(k=>['v','si','t','utm_source','utm_medium','utm_campaign','utm_content','utm_term'].includes(k))&&!/[\\\r\n]/.test(value);}catch{return false;}
 }
 const link=z.string().max(1500).refine(approvedLink,'Use um link HTTPS em um domínio autorizado.');
+const classification=z.discriminatedUnion('kind',[
+ z.object({kind:z.literal('editorial'),pillar:z.enum(Object.keys(MARKETING_PILLARS) as [keyof typeof MARKETING_PILLARS,...(keyof typeof MARKETING_PILLARS)[]]),objective:z.enum(Object.keys(MARKETING_OBJECTIVES) as [keyof typeof MARKETING_OBJECTIVES,...(keyof typeof MARKETING_OBJECTIVES)[]]),format:z.enum(Object.keys(MARKETING_FORMATS) as [keyof typeof MARKETING_FORMATS,...(keyof typeof MARKETING_FORMATS)[]])}).strict(),
+ z.object({kind:z.literal('material'),category:z.enum(Object.keys(MARKETING_MATERIALS) as [keyof typeof MARKETING_MATERIALS,...(keyof typeof MARKETING_MATERIALS)[]])}).strict()
+]);
 export const entryInput=z.object({
+ classification:classification.nullable().optional(),
  kind:z.enum(['editorial','material','bio','trafego']),audience:z.enum(['interno','colaborador','externo']),
  title:z.string().trim().min(2).max(160),description:z.string().trim().max(3000).default(''),
  channel:z.enum(channels).default('institucional'),link:link.nullable().default(null),
@@ -18,6 +24,7 @@ export const entryInput=z.object({
  traffic:z.object({platform:z.enum(['meta_ads','google_ads','linkedin_ads','tiktok_ads','outro']),objective:z.enum(['reconhecimento','trafego_site','engajamento','abm','outro']),plannedCents:z.number().int().min(0).max(1000000000),startOn:z.string().date(),endOn:z.string().date(),utmCampaign:z.string().trim().max(120).default(''),budgetLineId:z.string().uuid().nullable().default(null)}).nullable().default(null),
  file:z.object({name:z.string().max(100),mime:z.enum(['image/png','image/jpeg','image/webp','application/pdf']),data:z.string().max(2_800_000)}).nullable().default(null)
 }).superRefine((v,ctx)=>{
+ if(v.classification&&v.classification.kind!==v.kind)ctx.addIssue({code:'custom',message:'Classificação incompatível com o tipo de registro.',path:['classification']});
  if(v.kind==='bio'&&(v.audience!=='externo'||!v.link||v.file))ctx.addIssue({code:'custom',message:'Link na Bio exige destino externo autorizado e não recebe anexos.',path:['link']});
  if(v.kind==='material'&&(v.audience==='interno'||(!v.file&&!v.link)))ctx.addIssue({code:'custom',message:'Material precisa de audiência e arquivo ou link oficial.',path:['audience']});
  if(v.kind==='trafego'&&(!v.traffic||v.traffic.startOn>v.traffic.endOn||v.audience!=='interno'))ctx.addIssue({code:'custom',message:'Informe plataforma, objetivo, período e orçamento da campanha interna.',path:['traffic']});

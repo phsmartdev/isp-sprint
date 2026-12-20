@@ -2,15 +2,28 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { BarChart3, CalendarDays, Globe, ChevronLeft, ChevronRight, Users, Eye, MousePointerClick, Layers, MessageSquare, RefreshCw, Radar } from 'lucide-react';
-import { MKT_COLUMN_LABELS } from '@isp/domain';
+import { MKT_COLUMN_LABELS, MARKETING_PILLARS, MARKETING_FORMATS } from '@isp/domain';
 import { useAuth } from '../../auth/AuthProvider';
 import { api } from '../../lib/api';
 import { PageHeader } from '../../components/layout/PageHeader';
-import { Button, Chip } from '../../components/ui/primitives';
+import { Button, Chip, Input, Select } from '../../components/ui/primitives';
 import { WordpressPanel, type Traffic, type Wordpress } from '../ContextualHome';
 
+import { DesignKpis, type DesignEntry } from './MarketingDesignPanels';
 import type { DigitalRegistry } from './MarketingRegistry';
 
+function DigitalContent({entries,wordpress,loading,failed,studio}:{entries:DesignEntry[];wordpress:Wordpress;loading:boolean;failed:boolean;studio:boolean}){
+ const [channel,setChannel]=useState(''),[search,setSearch]=useState(''),[month,setMonth]=useState(''),[pillar,setPillar]=useState('');
+ const rows=entries.filter(r=>r.kind==='editorial'&&r.state==='publicado');
+ const list=rows.filter(r=>(!channel||r.channel===channel)&&(!month||r.publishedOn?.startsWith(month))&&(!pillar||r.classification?.kind==='editorial'&&r.classification.pillar===pillar)&&(!search||r.title.toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR'))));
+ const groups=Object.entries(MARKETING_PILLARS).map(([key,label])=>({key,label,count:list.filter(r=>r.classification?.kind==='editorial'&&r.classification.pillar===key).length})).filter(g=>g.count>0).sort((a,b)=>b.count-a.count);
+ const formats=Object.entries(MARKETING_FORMATS).map(([key,label])=>({key,label,count:list.filter(r=>r.classification?.kind==='editorial'&&r.classification.format===key).length})).filter(g=>g.count>0).sort((a,b)=>b.count-a.count);
+ return <div className="space-y-3">{studio&&<><div className="card p-3 flex flex-wrap items-center gap-3"><Select aria-label="Canal de conteúdo" value={channel} onChange={e=>setChannel(e.target.value)}><option value="">Todos os canais</option>{Object.entries(channels).map(([k,label])=><option key={k} value={k}>{label}</option>)}</Select><Select aria-label="Pilar editorial" value={pillar} onChange={e=>setPillar(e.target.value)}><option value="">Todos os pilares</option>{Object.entries(MARKETING_PILLARS).map(([k,label])=><option key={k} value={k}>{label}</option>)}</Select><Input aria-label="Mês de publicação" type="month" value={month} onChange={e=>setMonth(e.target.value)}/><Input aria-label="Buscar conteúdo" placeholder="Buscar conteúdo" value={search} onChange={e=>setSearch(e.target.value)}/><Link className="text-sm font-semibold text-primary ml-auto" to="/marketing/studio?tab=editorial">+ Conteúdo</Link></div>
+ <DesignKpis items={[{label:'Conteúdos publicados',value:loading||failed?'—':list.length,icon:Layers},{label:'Engajamento por conteúdo',value:'—',note:'Fonte por publicação não disponível',icon:MessageSquare},{label:'Cliques por conteúdo',value:'—',note:'Fonte por publicação não disponível',icon:MousePointerClick},{label:'Vinculados ao quadro',value:loading||failed?'—':list.filter(r=>r.taskId).length,icon:CalendarDays}]}/>
+ <div className="grid gap-3 xl:grid-cols-2"><section className="card p-4"><h2 className="font-bold">Desempenho por pilar editorial</h2><div className="space-y-3 mt-4">{groups.map(g=><div key={g.key} className="flex gap-3 items-center text-sm"><span className="w-24">{g.label}</span><div className="h-2 flex-1 bg-surface-2 rounded"><div className="h-full bg-primary rounded" style={{width:(100*g.count/Math.max(1,list.length))+'%'}}/></div><b>{g.count}</b></div>)}{!groups.length&&<p className="text-sm text-muted">Nenhuma publicação registrada nesta seleção.</p>}</div></section><section className="card p-4"><h2 className="font-bold">Formatos publicados</h2><table className="w-full text-sm mt-3 text-left"><thead className="bg-surface-2 text-muted"><tr><th className="p-2">Formato</th><th className="p-2">Publicações</th></tr></thead><tbody className="divide-y divide-line">{formats.map(f=><tr key={f.key}><td className="p-2">{f.label}</td><td className="p-2 num">{f.count}</td></tr>)}</tbody></table>{!formats.length&&<p className="text-sm text-muted mt-3">Nenhum conteúdo classificado nesta seleção.</p>}</section></div>
+ <section className="card p-4"><h2 className="font-bold mb-3">Conteúdos publicados</h2>{failed?<p role="alert" className="text-sm text-danger">Não foi possível carregar publicações.</p>:loading?<p className="text-sm text-muted">Carregando…</p>:<div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-2 text-muted"><tr>{['Conteúdo','Canal','Pilar / formato','Data de publicação','Tarefa','Situação','Ações'].map(h=><th key={h} className="p-2 whitespace-nowrap">{h}</th>)}</tr></thead><tbody className="divide-y divide-line">{list.map(r=><tr key={r.id}><td className="p-2 font-semibold">{r.title}</td><td className="p-2">{channels[r.channel]??r.channel}</td><td className="p-2">{r.classification?.kind==='editorial'?MARKETING_PILLARS[r.classification.pillar]+' · '+MARKETING_FORMATS[r.classification.format]:'—'}</td><td className="p-2">{r.publishedOn?dateLabel(r.publishedOn):'—'}</td><td className="p-2">{r.taskId?'Vinculada':'—'}</td><td className="p-2"><Chip tone="green">Publicado</Chip></td><td className="p-2">{r.link?<a href={r.link} target="_blank" rel="noopener noreferrer" className="text-primary">Ver publicação</a>:'—'}</td></tr>)}</tbody></table>{!list.length&&<p className="text-sm text-center text-muted py-4">Nenhum conteúdo nesta seleção.</p>}</div>}</section></>}
+ <WordpressPanel wordpress={wordpress}/></div>;
+}
 type DigitalData = {traffic:Traffic;wordpress:Wordpress};
 const labels:Record<string,string>={ready:'Dados recebidos',waiting:'Aguardando coleta',error:'Coleta indisponível',not_configured:'Não conectado',loading:'Consultando'};
 const number=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('pt-BR');
@@ -36,6 +49,7 @@ export function DigitalMarketingPage() {
   const query=useQuery({queryKey:['marketing','digital',me?.user.id],queryFn:()=>api<DigitalData>('/marketing/digital'),staleTime:5*60_000,retry:false});
   const sources=useQuery({queryKey:['marketing','channel-status',me?.user.id],queryFn:()=>api<{channel:string;status:string;last:string|null}[]>('/marketing/studio/channel-status'),enabled:studio,retry:false,staleTime:60000});
   const metrics=useQuery({queryKey:[...key,'metrics'],queryFn:()=>api<MetricRow[]>('/marketing/studio/metrics'),enabled:studio,retry:false});
+  const entries=useQuery({queryKey:[...key,'entries'],queryFn:()=>api<DesignEntry[]>('/marketing/studio/entries'),enabled:studio&&tab==='content',retry:false});
   const registry=useQuery({queryKey:[...key,'registry'],queryFn:()=>api<DigitalRegistry>('/marketing/studio/registry'),enabled:studio,retry:false});
   const fallback={status:query.isError?'error' as const:'loading' as const};
   const traffic:Traffic=query.data?.traffic??fallback, wordpress:Wordpress=query.data?.wordpress??fallback;
@@ -84,7 +98,7 @@ export function DigitalMarketingPage() {
       return <tr key={channel}><td className="px-3 py-2 font-semibold text-ink">{name}</td>{[pub,aud,imp].map((r,i)=><td key={i} className="px-3 py-2 num" title={r.note}>{number(r.value)}</td>)}<td className="px-3 py-2 whitespace-nowrap text-muted text-xs">{last?new Date(last).toLocaleString('pt-BR',{timeZone:'America/Maceio'}):'—'}</td><td className="px-3 py-2 whitespace-nowrap"><Chip tone={status==='ready'?'green':status==='error'||status==='stale'?'orange':'neutral'}>{status==='stale'?'Desatualizado':labels[status]??'Indisponível'}</Chip></td></tr>;
       })}</tbody></table></div><p className="text-xs text-muted mt-3">Cada indicador usa a última data ou janela disponível da fonte; datas diferentes não são somadas. Valores ausentes: —.</p></section>
     </>}
-    {tab==='content'&&<WordpressPanel wordpress={wordpress}/>}
+    {tab==='content'&&<DigitalContent entries={entries.data??[]} wordpress={wordpress} loading={entries.isLoading} failed={entries.isError} studio={studio}/>}
   </div>;
 }
 

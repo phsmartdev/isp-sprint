@@ -4,6 +4,7 @@ import { defineRoute, IdParams } from '../http/route';
 import { AppError, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
+import { tenants } from '../db/schema';
 import { digitalEntities as e, digitalProfiles as p } from '../db/marketingRegistry';
 import { socialConnections as c } from '../db/marketingSocial';
 import { entityCreate, entityUpdate, profileInput } from '../services/marketingRegistry';
@@ -41,6 +42,19 @@ export const marketingRegistryRoutes=[
    app.db.select().from(p).where(eq(p.tenantId,auth.tenantId)).orderBy(asc(p.name)),
   ]);
   return {entities,profiles};
+ }}),
+ defineRoute({method:'POST',url:'/marketing/studio/registry/default-brand',summary:'Preparar marca própria a partir do nome do tenant',...access,min:'equipe',handler:async({app,auth,req})=>{
+  human(auth);return app.db.transaction(async tx=>{
+   const [tenant]=await tx.select({name:tenants.name}).from(tenants).where(eq(tenants.id,auth.tenantId)).for('update');
+   if(!tenant)throw notFound('Organização não encontrada.');
+   const [current]=await tx.select().from(e).where(and(eq(e.tenantId,auth.tenantId),eq(e.scope,'proprio'),eq(e.active,true))).orderBy(asc(e.createdAt)).limit(1);
+   if(current)return current;
+   const name=tenant.name.trim().slice(0,120);
+   const [row]=await tx.insert(e).values({tenantId:auth.tenantId,name,scope:'proprio'}).onConflictDoNothing().returning();
+   if(!row)throw conflict('Existe uma marca inativa. Reative-a no cadastro.');
+   await audit(tx,req,{action:'marketing.registry.criar_marca',entityType:'marketing_digital_entity',entityId:row.id,metadata:{scope:row.scope,default:true}});
+   return row;
+  });
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/registry/entities',summary:'Cadastrar marca própria ou concorrente',...access,min:'equipe',body:entityCreate,handler:async({app,auth,req,body})=>{
   human(auth);return app.db.transaction(async tx=>{

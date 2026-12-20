@@ -35,6 +35,7 @@ describe('Marketing digital registry',()=>{
  it('persists own brands and competitor profiles, isolates tenants and preserves scope',async()=>{
   expect((await operation.post(base+'/entities',{...entity,scope:'proprio'})).statusCode).toBe(403);
   const brand=await manager.post(base+'/entities',{...entity,scope:'proprio'});expect(brand.statusCode,brand.body).toBe(200);const id=brand.json().id;ids.push(id);
+  const defaultBrand=await manager.post(base+'/default-brand');expect(defaultBrand.statusCode,defaultBrand.body).toBe(200);expect(defaultBrand.json().id).toBe(id);
   const comp=await manager.post(base+'/entities',{...entity,name:'Concorrente registry',scope:'concorrente'});expect(comp.statusCode,comp.body).toBe(200);const competitorId=comp.json().id;ids.push(competitorId);
   expect((await manager.post(base+'/entities',{...entity,name:entity.name.toUpperCase(),scope:'proprio'})).statusCode).toBe(409);
   const created=await manager.post(base+'/entities/'+id+'/profiles',profile);expect(created.statusCode,created.body).toBe(200);const pid=created.json().id;

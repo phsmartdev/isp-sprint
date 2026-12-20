@@ -40,6 +40,14 @@ describe('Marketing Studio',()=>{
   expect(entryInput.safeParse({...base,traffic:{...base.traffic,endOn:'2026-11-01'}}).success).toBe(false);
   expect(trafficInput.safeParse({day:'2026-12-01',spendCents:-1,impressions:100,clicks:10,results:null,source:'Meta Ads'}).success).toBe(false);
  });
+ it('validates CMO classification by record type without classifying older records',()=>{
+  const base={kind:'editorial',audience:'interno',title:'Pauta de infraestrutura'};
+  const classification={kind:'editorial',pillar:'autoridade',objective:'demanda',format:'carrossel'};
+  expect(entryInput.parse({...base,classification}).classification).toEqual(classification);
+  expect(entryInput.parse(base).classification).toBeUndefined();
+  expect(entryInput.safeParse({...base,classification:{...classification,pillar:'invalid'}}).success).toBe(false);
+  expect(entryInput.safeParse({...base,classification:{kind:'material',category:'case'}}).success).toBe(false);
+ });
  it('rejects spoofed files',()=>{
   expect(validFile({name:'test.pdf',mime:'application/pdf',data:Buffer.from('<html>').toString('base64')})).toBe(false);
   expect(validFile({name:'../file.pdf',mime:'application/pdf',data:Buffer.from('%PDF-1.7').toString('base64')})).toBe(false);
