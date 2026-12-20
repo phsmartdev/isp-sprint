@@ -106,7 +106,7 @@ export const budgetRevisionRoutes = [
       const [r] = await tx.select().from(s.budgetRevisions).where(and(eq(s.budgetRevisions.id, params.id), eq(s.budgetRevisions.tenantId, auth.tenantId))).for('update').limit(1);
       if (!r) throw notFound();
       const visible = new Set((await visibleCostCenters(tx, auth)).map((c) => c.id));
-      if (!r.items.every((i) => visible.has(i.costCenterId))) throw notFound();
+      if (!r.items.every((i) => visible.has(i.costCenterId))) throw forbidden('Revisão fora do seu escopo.');
       if (r.status !== 'pendente') throw unprocessable('Já decidido.');
       if (r.requestedBy === auth.userId) throw forbidden('Quem pediu não decide.');
       const dir = needsDirector(r.kind, r.items);

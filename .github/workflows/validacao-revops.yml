@@ -29,9 +29,14 @@ jobs:
         with:
           node-version: '22'
       - run: corepack enable
-      - run: pnpm install --frozen-lockfile
+      - id: install
+        run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
-      - run: pnpm --filter @isp/domain test
-      - run: pnpm --filter @isp/web test
-      - run: pnpm --filter @isp/api exec vitest run test/budget.test.ts test/budgetCentral.test.ts test/budgetClosing.test.ts test/budgetDirector.test.ts test/budgetEfficiency.test.ts test/budgetGifts.test.ts test/budgetGovernance.test.ts test/budgetHierarchy.test.ts test/budgetRevisions.test.ts src/services/budgetScope.test.ts
-      - run: pnpm build
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm --filter @isp/domain test
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm --filter @isp/web test
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm --filter @isp/api exec vitest run test/budget.test.ts test/budgetCentral.test.ts test/budgetClosing.test.ts test/budgetDirector.test.ts test/budgetEfficiency.test.ts test/budgetGifts.test.ts test/budgetGovernance.test.ts test/budgetHierarchy.test.ts test/budgetRevisions.test.ts src/services/budgetScope.test.ts
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm build

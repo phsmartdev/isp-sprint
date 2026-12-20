@@ -54,7 +54,8 @@ export const budgetEfficiencyRoutes = [
       const sum = <T extends { v: number }>(xs: T[], f: (x: T) => boolean = () => true) => xs.filter(f).reduce((t, x) => t + x.v, 0);
       const count = <T extends { n: number }>(xs: T[], f: (x: T) => boolean = () => true) => xs.filter(f).reduce((t, x) => t + x.n, 0);
       const teamIds = new Set(ccs.map((c) => c.teamId).filter(Boolean));
-      const salesScope = (r: { team: string | null }) => (query.costCenterId ? teamIds.has(r.team) : true);
+      const global = auth.profiles.includes('diretoria') && !query.costCenterId;
+      const salesScope = (r: { team: string | null }) => global || teamIds.has(r.team);
 
       // totais
       const invested = sum(cur.cost), investedPrev = sum(prev.cost);
@@ -96,14 +97,14 @@ export const budgetEfficiencyRoutes = [
         return { id: c.id!, name: campNames.find((n) => n.id === c.id)?.name ?? 'Campanha', cost, leads: l?.leads ?? 0, qualifiedLeads: l?.qualified ?? 0, opportunities: l?.opps ?? 0, wins: l?.wins ?? 0, revenue: rev, costPerLead: costPer(cost, l?.leads), costPerQualifiedLead: costPer(cost, l?.qualified), costPerOpportunity: costPer(cost, l?.opps), revenuePerReal: ratio(rev, cost), attribution: 'direta' };
       }).sort((a, b) => b.cost - a.cost);
       // relacionamento (influenciado): brindes enviados às contas × vendas dessas contas em até 180 dias
-      const rel = await app.db.execute<{ accounts: number; invested: string; revenue: string; wins: number }>(sql`
+      const rel = global ? await app.db.execute<{ accounts: number; invested: string; revenue: string; wins: number }>(sql`
         with d as (select contact_id, min(occurred_on) as first_on, sum(total_cents) as cents from gift_deliveries
           where tenant_id = ${auth.tenantId} and cancelled_at is null and contact_id is not null and occurred_on >= ${firstDay(query.from)} and occurred_on < ${until} group by contact_id)
         select count(*)::int as accounts, coalesce(sum(d.cents), 0)::bigint as invested,
           coalesce(sum((select coalesce(sum(o.value_cents), 0) from opportunities o where o.contact_id = d.contact_id and o.stage = 'ganha' and o.deleted_at is null and o.won_at >= d.first_on and o.won_at < d.first_on + interval '180 days')), 0)::bigint as revenue,
           coalesce(sum((select count(*) from opportunities o where o.contact_id = d.contact_id and o.stage = 'ganha' and o.deleted_at is null and o.won_at >= d.first_on and o.won_at < d.first_on + interval '180 days')), 0)::int as wins
-        from d`);
-      const r0 = rel.rows[0]!;
+        from d`) : null;
+      const r0 = rel?.rows[0] ?? { accounts: 0, invested: '0', revenue: '0', wins: 0 };
       const relationship = { accounts: r0.accounts, invested: Number(r0.invested), influencedRevenue: Number(r0.revenue), influencedWins: r0.wins, investmentPerAccount: ratio(Number(r0.invested), r0.accounts), attribution: 'influenciada' };
       const alerts = centers.flatMap((c) => c.situations.filter((x) => EFFICIENCY_SITUATION_INFO[x].tone === 'atencao').map((x) => ({ costCenterId: c.id, code: c.code, teamId: c.teamId, cost: c.cost, result: c.result, situation: x, ...EFFICIENCY_SITUATION_INFO[x] })));
       return {
@@ -112,7 +113,7 @@ export const budgetEfficiencyRoutes = [
           custo: 'Despesas realizadas do orçamento (competência), nos centros de custo que você vê.',
           vendas: 'Oportunidades ganhas no período (data da venda) e o valor delas. Centro ligado a um time conta as vendas do time (atribuição direta); no total da empresa é correlação.',
           campanhas: 'Custo dos lançamentos ligados à campanha × leads da campanha e vendas convertidas desses leads (atribuição direta). A receita da conta inteira não é atribuída à campanha.',
-          relacionamento: 'Brindes enviados às contas no período × vendas dessas contas em até 180 dias depois do primeiro envio (influenciado, não é causa).',
+          relacionamento: global ? 'Brindes enviados às contas no período × vendas dessas contas em até 180 dias depois do primeiro envio (influenciado, não é causa).' : 'Consolidado de brindes indisponível para escopo de centro; não representa ausência de investimentos.',
           maturação: 'Resultados de investimento podem aparecer em períodos seguintes; redução de gasto sozinha não é eficiência.',
         },
       };

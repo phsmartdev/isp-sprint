@@ -3,7 +3,7 @@
  * Só registros do sistema (lançamentos do orçamento contratados, pedidos de compra, entradas de brinde, contratos,
  * equipamentos, despesas e pagamentos). Nada é estimado: o que não existe aparece como "sem dado".
  */
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 
@@ -38,15 +38,15 @@ export async function supplierUsage(db: DbOrTx, tenantId: string, id: string) {
   return { total: parts.reduce((t, [k]) => t + k, 0), used };
 }
 
-export async function supplierHistory(db: DbOrTx, tenantId: string, id: string, today: string) {
+export async function supplierHistory(db: DbOrTx, tenantId: string, id: string, today: string, ccIds?: string[]) {
   const [lines, purchases, moves, expenses, contracts, assets, pays] = await Promise.all([
-    db.select().from(s.budgetLines).where(and(eq(s.budgetLines.tenantId, tenantId), eq(s.budgetLines.supplierId, id), isNull(s.budgetLines.deletedAt))),
-    db.select().from(s.purchaseRequests).where(and(eq(s.purchaseRequests.tenantId, tenantId), eq(s.purchaseRequests.supplierId, id))),
-    db.select({ m: s.giftMovements, item: s.giftItems.name }).from(s.giftMovements).innerJoin(s.giftItems, eq(s.giftItems.id, s.giftMovements.itemId)).where(and(eq(s.giftMovements.tenantId, tenantId), eq(s.giftMovements.supplierId, id), eq(s.giftMovements.kind, 'entrada'))),
-    db.select().from(s.budgetExpenses).where(and(eq(s.budgetExpenses.tenantId, tenantId), eq(s.budgetExpenses.supplierId, id))),
-    db.select().from(s.resourceContracts).where(and(eq(s.resourceContracts.tenantId, tenantId), eq(s.resourceContracts.supplierId, id))),
-    db.select().from(s.resourceAssets).where(and(eq(s.resourceAssets.tenantId, tenantId), eq(s.resourceAssets.supplierId, id))),
-    db.select({ p: s.budgetPayments, dueOn: s.budgetPayables.dueOn }).from(s.budgetPayments).innerJoin(s.budgetPayables, eq(s.budgetPayables.id, s.budgetPayments.payableId)).where(and(eq(s.budgetPayables.tenantId, tenantId), eq(s.budgetPayables.supplierId, id))),
+    db.select().from(s.budgetLines).where(and(eq(s.budgetLines.tenantId, tenantId), eq(s.budgetLines.supplierId, id), ccIds === undefined ? sql`true` : ccIds.length ? inArray(s.budgetLines.costCenterId, ccIds) : sql`false`, isNull(s.budgetLines.deletedAt))),
+    db.select().from(s.purchaseRequests).where(and(eq(s.purchaseRequests.tenantId, tenantId), eq(s.purchaseRequests.supplierId, id), ccIds === undefined ? sql`true` : ccIds.length ? inArray(s.purchaseRequests.costCenterId, ccIds) : sql`false`)),
+    db.select({ m: s.giftMovements, item: s.giftItems.name }).from(s.giftMovements).innerJoin(s.giftItems, eq(s.giftItems.id, s.giftMovements.itemId)).where(and(eq(s.giftMovements.tenantId, tenantId), eq(s.giftMovements.supplierId, id), eq(s.giftMovements.kind, 'entrada'), ccIds === undefined ? sql`true` : sql`false`)),
+    db.select().from(s.budgetExpenses).where(and(eq(s.budgetExpenses.tenantId, tenantId), eq(s.budgetExpenses.supplierId, id), ccIds === undefined ? sql`true` : ccIds.length ? inArray(s.budgetExpenses.costCenterId, ccIds) : sql`false`)),
+    db.select().from(s.resourceContracts).where(and(eq(s.resourceContracts.tenantId, tenantId), eq(s.resourceContracts.supplierId, id), ccIds === undefined ? sql`true` : ccIds.length ? inArray(s.resourceContracts.costCenterId, ccIds) : sql`false`)),
+    db.select().from(s.resourceAssets).where(and(eq(s.resourceAssets.tenantId, tenantId), eq(s.resourceAssets.supplierId, id), ccIds === undefined ? sql`true` : ccIds.length ? inArray(s.resourceAssets.costCenterId, ccIds) : sql`false`)),
+    db.select({ p: s.budgetPayments, dueOn: s.budgetPayables.dueOn }).from(s.budgetPayments).innerJoin(s.budgetPayables, eq(s.budgetPayables.id, s.budgetPayments.payableId)).where(and(eq(s.budgetPayables.tenantId, tenantId), eq(s.budgetPayables.supplierId, id), ccIds === undefined ? sql`true` : ccIds.length ? inArray(s.budgetPayables.costCenterId, ccIds) : sql`false`)),
   ]);
   const out: SupplierPurchase[] = [];
   // 1) lançamentos do orçamento contratados com o fornecedor (a compra "oficial")

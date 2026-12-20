@@ -62,6 +62,11 @@ async function buildReports(db: DbOrTx, config: Config, tenantId: string, closin
 }
 
 async function sendDispatch(db: DbOrTx, tenantId: string, d: typeof s.budgetReportDispatches.$inferSelect, actorId: string | null) {
+  const recipient = (await reportRecipients(db, tenantId)).find((u) => u.userId === d.userId && u.email === d.email);
+  if (!recipient || !d.costCenterIds.every((id) => recipient.costCenterIds.includes(id))) {
+    await db.update(s.budgetReportDispatches).set({ status: 'cancelado', lastError: 'Escopo ou endereço do destinatário mudou. Gere novo relatório.' }).where(eq(s.budgetReportDispatches.id, d.id));
+    return false;
+  }
   const r = await sendEmail(db, { tenantId, kind: 'orcamento_relatorio', to: d.email, subject: d.subject, text: budgetReportText(d.html), html: d.html, createdBy: actorId });
   const ok = r.ok;
   await db.update(s.budgetReportDispatches).set({ status: ok ? 'enviado' : 'falhou', attempts: d.attempts + 1, lastError: ok ? null : r.error, sentAt: ok ? new Date() : d.sentAt, emailMessageId: r.id }).where(eq(s.budgetReportDispatches.id, d.id));
@@ -168,6 +173,8 @@ export const budgetClosingRoutes = [
       const [d] = await app.db.select().from(s.budgetReportDispatches).where(and(eq(s.budgetReportDispatches.id, params.id), eq(s.budgetReportDispatches.tenantId, auth.tenantId))).limit(1);
       if (!d) throw notFound();
       if (d.userId !== auth.userId && !canConduct(auth) && !isDirector(auth)) throw forbidden();
+      const scope = new Set((await visibleCostCenters(app.db, auth)).map((cc) => cc.id));
+      if (!d.costCenterIds.every((id) => scope.has(id))) throw forbidden('Relatório fora do seu escopo atual.');
       reply.header('content-type', 'text/html; charset=utf-8').header('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:");
       return reply.send(d.html);
     },
@@ -179,8 +186,9 @@ export const budgetClosingRoutes = [
       if (!isDirector(auth) && !decidesStages(auth).includes('gerencia')) throw forbidden('Quem aprova o envio do relatório é a Gerência ou a Diretoria.');
       const c = await closingRow(app.db, auth.tenantId, params.month);
       const list = await app.db.select().from(s.budgetReportDispatches).where(and(eq(s.budgetReportDispatches.closingId, c.id), inArray(s.budgetReportDispatches.status, ['aguardando_aprovacao', 'aprovado', 'falhou']), body.ids ? inArray(s.budgetReportDispatches.id, body.ids) : sql`true`));
+      const scope = new Set((await visibleCostCenters(app.db, auth)).map((cc) => cc.id));
       let sent = 0, failed = 0;
-      for (const d of list) {
+      for (const d of list.filter((d) => d.costCenterIds.every((id) => scope.has(id)))) {
         // trava a linha: dois cliques simultâneos não mandam o mesmo e-mail duas vezes
         const [locked] = await app.db.update(s.budgetReportDispatches).set({ status: 'aprovado', approvedBy: d.approvedBy ?? auth.userId, approvedAt: d.approvedAt ?? new Date() }).where(and(eq(s.budgetReportDispatches.id, d.id), inArray(s.budgetReportDispatches.status, ['aguardando_aprovacao', 'aprovado', 'falhou']), eq(s.budgetReportDispatches.attempts, d.attempts))).returning();
         if (!locked) continue;
