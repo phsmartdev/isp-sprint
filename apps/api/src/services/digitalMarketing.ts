@@ -70,12 +70,12 @@ export function summarizeGa4(payload: unknown) {
   };
 }
 
-async function getToken(row: Row) {
+export async function getToken(row: Row, scope: string = READ_SCOPE) {
   const email = serviceEmail(row.config.serviceAccountEmail ?? '');
   const key = privateKey(decryptSecret(row.secrets.privateKey ?? '') ?? '');
   const now = Math.floor(Date.now()/1000);
   const enc = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const unsigned = `${enc({alg:'RS256',typ:'JWT'})}.${enc({iss:email,scope:READ_SCOPE,aud:TOKEN_URL,iat:now,exp:now+3600})}`;
+  const unsigned = `${enc({alg:'RS256',typ:'JWT'})}.${enc({iss:email,scope,aud:TOKEN_URL,iat:now,exp:now+3600})}`;
   const jwt = `${unsigned}.${sign('RSA-SHA256',Buffer.from(unsigned),key).toString('base64url')}`;
   const res = await fetch(TOKEN_URL, { method:'POST', redirect:'error', signal:AbortSignal.timeout(8000), headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion:jwt}) });
   if (!res.ok) throw new Error('Não foi possível autenticar a conta de serviço.');
