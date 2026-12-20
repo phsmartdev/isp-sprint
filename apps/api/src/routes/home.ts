@@ -1,3 +1,4 @@
+import { marketingDigital } from '../services/digitalMarketing';
 import { areaHome, homeContext, homeLevel } from '../services/homeContext';
 import { forbidden } from '../http/errors';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
@@ -15,6 +16,7 @@ import { ensureFreshEvents } from '../services/businessEvents';
 
 /** Início: visão do dia na carteira visível pelo nível do módulo Início. */
 export const homeRoutes = [
+  defineRoute({ method:'GET', url:'/home/digital', summary:'Métricas e publicações do site para Home de Marketing', tag:'Início', module:'inicio', handler:async ({app,auth})=>{ const ctx=await homeContext(app.db,auth); if(!ctx.available.includes('marketing')) throw forbidden('Home de Marketing indisponível.'); return marketingDigital(app.db,auth.tenantId); } }),
   defineRoute({ method: 'GET', url: '/home/context', summary: 'Homes disponíveis e preferida', tag: 'Início', module: 'inicio', handler: async ({ app, auth }) => homeContext(app.db, auth) }),
   defineRoute({ method: 'GET', url: '/home/area', summary: 'Resumo contextual com dados autorizados', tag: 'Início', module: 'inicio', query: z.object({ model: z.enum(['marketing', 'sucesso_cliente', 'geral']) }), handler: async ({ app, auth, query }) => areaHome(app.db, auth, query.model) }),
   defineRoute({

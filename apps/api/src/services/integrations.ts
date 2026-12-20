@@ -8,9 +8,9 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { encryptSecret } from './email';
 
-export const INTEGRATION_KINDS = ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith', 'openai', 'anthropic'] as const;
+export const INTEGRATION_KINDS = ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith', 'openai', 'anthropic', 'wordpress', 'ga4'] as const;
 export type IntegrationKind = (typeof INTEGRATION_KINDS)[number];
-type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' | 'stage' };
+type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' | 'stage' | 'pem' };
 
 /** O que cada integração pede. A tela é montada a partir daqui. */
 export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; description: string; fields: Field[]; receivesLeads: boolean; status: string; webhook?: boolean }> = {
@@ -130,6 +130,22 @@ export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; descript
       { key: 'entryStage', label: 'Onde o contato entra', type: 'stage', hint: 'Lead (fila) ou uma etapa do funil' },
     ],
   },
+  wordpress: {
+    name: 'WordPress (conteúdo do site BKT)',
+    description: 'Consulta publicações do site oficial em somente leitura. Não instala plugins, não altera posts e não envia formulários ao CRM; essa conexão continua na integração Site.',
+    receivesLeads: false, status: 'Somente leitura · publicações',
+    fields: [{ key: 'siteUrl', label: 'Endereço do WordPress', hint: 'https://grupobkt.com.br (ou www.grupobkt.com.br)' }],
+  },
+  ga4: {
+    name: 'Google Analytics 4',
+    description: 'Consulta o tráfego do site pela Google Analytics Data API. Configure a propriedade no Site Kit do WordPress, habilite a Data API no Google Cloud e adicione uma conta de serviço como Leitor na propriedade. A chave é armazenada cifrada e usada somente no servidor.',
+    receivesLeads: false, status: 'Somente leitura · sessões, usuários e visualizações',
+    fields: [
+      { key: 'propertyId', label: 'ID numérico da propriedade GA4', hint: 'Não é o ID da tag G-…; Administração do GA4 → Detalhes da propriedade.' },
+      { key: 'serviceAccountEmail', label: 'E-mail da conta de serviço', hint: '…@….iam.gserviceaccount.com' },
+      { key: 'privateKey', label: 'Chave privada PEM da conta de serviço', secret: true, type: 'pem', hint: 'Cole apenas private_key do JSON da credencial, incluindo BEGIN e END PRIVATE KEY.' },
+    ],
+  },
   site: {
     name: 'Site (formulário de contato)',
     description: 'O formulário do site (WordPress ou outro) envia nome, empresa, telefone, e-mail e mensagem para o endereço abaixo. O contato entra no CRM na hora: como lead ou já como oportunidade na etapa escolhida, com tarefa de retorno para o responsável.',
@@ -178,7 +194,7 @@ export async function logEvent(db: DbOrTx, tenantId: string, kind: IntegrationKi
   await db.update(s.integrations).set({ lastEventAt: new Date() }).where(and(eq(s.integrations.tenantId, tenantId), eq(s.integrations.kind, kind)));
 }
 
-const DEFAULT_SOURCE: Record<IntegrationKind, string> = { openai: 'OpenAI', anthropic: 'Anthropic', zenith: 'Zenith', youtube: 'YouTube', ixc: 'IXC', zapi: 'WhatsApp', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp', meta: 'Instagram/Facebook', site: 'Site' };
+const DEFAULT_SOURCE: Record<IntegrationKind, string> = { openai: 'OpenAI', anthropic: 'Anthropic', zenith: 'Zenith', youtube: 'YouTube', ixc: 'IXC', zapi: 'WhatsApp', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp', meta: 'Instagram/Facebook', site: 'Site', wordpress: 'WordPress', ga4: 'GA4' };
 const clean = (v: unknown, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const digits = (v: string | null) => (v ? v.replace(/\D/g, '') : '');
 

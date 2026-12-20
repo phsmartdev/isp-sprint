@@ -10,13 +10,13 @@ import { useToast } from '../../components/ui/overlay';
 import { GlpiTemplates } from '../../features/GlpiTemplates';
 import { GlpiCatalogView } from '../../features/GlpiCatalog';
 
-type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' | 'stage' };
-type Item = { kind: 'ixc' | 'zapi' | 'zapsign' | 'glpi' | 'whatsapp' | 'meta' | 'site' | 'youtube' | 'zenith'; name: string; description: string; status: string; fields: Field[]; receivesLeads: boolean; enabled: boolean; config: Record<string, string | null>; secretsSet: Record<string, boolean>; webhookUrl: string | null; lastEventAt: string | null };
+type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' | 'stage' | 'pem' };
+type Item = { kind: 'ixc' | 'zapi' | 'zapsign' | 'glpi' | 'whatsapp' | 'meta' | 'site' | 'youtube' | 'zenith' | 'wordpress' | 'ga4' | 'openai' | 'anthropic'; name: string; description: string; status: string; fields: Field[]; receivesLeads: boolean; enabled: boolean; config: Record<string, string | null>; secretsSet: Record<string, boolean>; webhookUrl: string | null; lastEventAt: string | null };
 type Event = { id: string; kind: string; status: string; summary: string; leadId: string | null; createdAt: string };
 
-const ICONS: Record<string, typeof Database> = { zenith: Network, ixc: Database, zapi: MessageCircle, zapsign: PenLine, glpi: LifeBuoy, whatsapp: MessageSquare, meta: Users, site: Globe, youtube: Youtube };
+const ICONS: Record<string, typeof Database> = { zenith: Network, ixc: Database, zapi: MessageCircle, zapsign: PenLine, glpi: LifeBuoy, whatsapp: MessageSquare, meta: Users, site: Globe, youtube: Youtube, wordpress: Globe, ga4: Globe };
 const EVENT_LABEL: Record<string, { label: string; tone: 'green' | 'neutral' | 'red' | 'yellow' }> = { lead_criado: { label: 'Lead criado', tone: 'green' }, duplicado: { label: 'Já existia', tone: 'yellow' }, ignorado: { label: 'Ignorado', tone: 'neutral' }, erro: { label: 'Erro', tone: 'red' }, recebido: { label: 'Recebido', tone: 'neutral' }, enviado: { label: 'Enviado', tone: 'green' } };
-const KIND_NAME: Record<string, string> = { zenith: 'Zenith', ixc: 'IXC', zapi: 'Z-API', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp Cloud', meta: 'Meta', site: 'Site', youtube: 'YouTube' };
+const KIND_NAME: Record<string, string> = { zenith: 'Zenith', ixc: 'IXC', zapi: 'Z-API', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp Cloud', meta: 'Meta', site: 'Site', youtube: 'YouTube', wordpress: 'WordPress', ga4: 'GA4' };
 
 function copy(text: string, toast: ReturnType<typeof useToast>) {
   void navigator.clipboard?.writeText(text).then(() => toast({ tone: 'success', message: 'Copiado' }), () => toast({ tone: 'error', message: 'Não foi possível copiar' }));
@@ -58,7 +58,7 @@ function IntegrationCard({ item }: { item: Item }) {
   });
   const save = useMutation({
     mutationFn: () => api(`/admin/integrations/${item.kind}`, { method: 'PUT', body: { enabled, config, secrets: Object.fromEntries(Object.entries(secrets).filter(([, v]) => v !== '')) } }),
-    onSuccess: () => { setSecrets({}); qc.invalidateQueries({ queryKey: ['admin', 'integrations'] }); toast({ tone: 'success', message: `${item.name}: salvo` }); },
+    onSuccess: () => { setSecrets({}); qc.invalidateQueries({ queryKey: ['admin', 'integrations'] }); qc.invalidateQueries({queryKey:['home-digital']}); toast({ tone: 'success', message: `${item.name}: salvo` }); },
     onError: (e) => toast({ tone: 'error', message: e instanceof ApiError ? e.problem.detail ?? e.message : (e as Error).message }),
   });
   const rotate = useMutation({
@@ -102,6 +102,11 @@ function IntegrationCard({ item }: { item: Item }) {
                 <option value="">Ninguém (fila)</option>
                 {lookups.data?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
               </Select>
+            </FormField>
+          );
+          if (f.type === 'pem') return (
+            <FormField key={f.key} label={f.label} htmlFor={id} hint={item.secretsSet[f.key] ? 'Chave cifrada guardada. Preencha apenas para substituir.' : f.hint}>
+              <textarea id={id} rows={3} spellCheck={false} autoComplete="off" className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm" style={{WebkitTextSecurity:'disc'} as React.CSSProperties} value={secrets[f.key] ?? ''} onChange={e=>setSecrets({...secrets,[f.key]:e.target.value})} placeholder={item.secretsSet[f.key]?'••••••••':''}/>
             </FormField>
           );
           if (f.secret) return (
@@ -149,7 +154,7 @@ function IntegrationCard({ item }: { item: Item }) {
         </div>
       )}
       <div className="mt-4 flex flex-wrap justify-end gap-2">
-        {(item.kind === 'zapi' || item.kind === 'glpi' || item.kind === 'ixc' || item.kind === 'zenith') && <Button icon={<PlugZap className="h-4 w-4" />} loading={test.isPending} onClick={() => test.mutate()}>Testar conexão</Button>}
+        {(item.kind === 'zapi' || item.kind === 'glpi' || item.kind === 'ixc' || item.kind === 'zenith' || item.kind === 'ga4' || item.kind === 'wordpress') && <Button icon={<PlugZap className="h-4 w-4" />} loading={test.isPending} onClick={() => test.mutate()}>Testar conexão</Button>}
         <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar</Button>
       </div>
       {item.kind === 'glpi' && item.enabled && <><GlpiTemplates /><GlpiCatalogView /></>}

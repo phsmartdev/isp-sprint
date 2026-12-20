@@ -1597,6 +1597,13 @@
       "when": 1797770000000,
       "tag": "0227_home_contexto",
       "breakpoints": true
+    },
+    {
+      "idx": 228,
+      "version": "7",
+      "when": 1797770001000,
+      "tag": "0228_integracoes_marketing_digital",
+      "breakpoints": true
     }
   ]
 }

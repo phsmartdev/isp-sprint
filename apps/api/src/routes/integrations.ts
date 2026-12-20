@@ -1,9 +1,10 @@
+import { ga4Property, serviceEmail, privateKey, wordpressOrigin, testDigital } from '../services/digitalMarketing';
 /** Integrações: configuração pela gerência e endereços públicos de recebimento (webhooks) por código secreto. */
 import { timingSafeEqual } from 'node:crypto';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { defineRoute } from '../http/route';
-import { notFound, unauthorized } from '../http/errors';
+import { notFound, unauthorized, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
 import type { DB } from '../db/client';
 import { decryptSecret } from '../services/email';
@@ -74,9 +75,17 @@ export const integrationRoutes = [
     tag: 'Integrações',
     ...ADMIN,
     params: KindParams,
-    body: z.object({ enabled: z.boolean(), config: z.record(z.string(), z.string().max(500).nullable()).default({}), secrets: z.record(z.string(), z.string().max(2000)).default({}) }),
+    body: z.object({ enabled: z.boolean(), config: z.record(z.string(), z.string().max(500).nullable()).default({}), secrets: z.record(z.string(), z.string().max(8192)).default({}) }),
     handler: async ({ app, auth, params, body, req }) => {
       if (params.kind === 'site' || params.kind === 'meta') await assertEntryStage(app.db, auth.tenantId, { entryStage: body.config.entryStage?.trim() || null, defaultOwnerId: body.config.defaultOwnerId?.trim() || null });
+      if (params.kind === 'wordpress' && body.enabled) {
+        try { body.config.siteUrl = wordpressOrigin(body.config.siteUrl?.trim() ?? ''); } catch { throw unprocessable('Informe o site HTTPS grupobkt.com.br.', [{path:'siteUrl',message:'Endereço do WordPress inválido'}]); }
+      }
+      if (params.kind === 'ga4' && body.enabled) {
+        try { ga4Property(body.config.propertyId?.trim() ?? ''); serviceEmail(body.config.serviceAccountEmail?.trim() ?? ''); } catch { throw unprocessable('Informe o ID numérico da propriedade e o e-mail da conta de serviço.'); }
+        const current = await integrationRow(app.db,auth.tenantId,'ga4');
+        try { const key = body.secrets.privateKey === undefined ? (current.secrets.privateKey ? decryptSecret(current.secrets.privateKey) : '') : body.secrets.privateKey; privateKey(key); } catch { throw unprocessable('Informe uma chave privada RSA válida da conta de serviço.'); }
+      }
       await saveIntegration(app.db, auth.tenantId, params.kind, auth.userId, body);
       await audit(app.db, req, { action: 'integration.update', entityType: 'integration', entityId: params.kind, metadata: { enabled: body.enabled, secretsChanged: Object.keys(body.secrets) } });
       return { ok: true };
@@ -118,6 +127,14 @@ export const integrationRoutes = [
     },
   }),
 
+  defineRoute({
+    method:'POST', url:'/admin/integrations/ga4/test', summary:'Testa leitura da propriedade GA4', tag:'Integrações', ...ADMIN,
+    handler: async ({app,auth})=>{const row=await integrationRow(app.db,auth.tenantId,'ga4');const result=await testDigital(row,'ga4');await logEvent(app.db,auth.tenantId,'ga4',result.ok?'recebido':'erro',result.message);return result;},
+  }),
+  defineRoute({
+    method:'POST', url:'/admin/integrations/wordpress/test', summary:'Testa leitura pública do WordPress', tag:'Integrações', ...ADMIN,
+    handler: async ({app,auth})=>{const row=await integrationRow(app.db,auth.tenantId,'wordpress');const result=await testDigital(row,'wordpress');await logEvent(app.db,auth.tenantId,'wordpress',result.ok?'recebido':'erro',result.message);return result;},
+  }),
   // ------------------------------------------------------------------ recebimento (públicos, por código secreto)
   defineRoute({
     method: 'POST',
