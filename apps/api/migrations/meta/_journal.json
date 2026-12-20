@@ -1625,6 +1625,13 @@
       "when": 1797770002002,
       "tag": "0231_marketing_studio",
       "breakpoints": true
+    },
+    {
+      "idx": 232,
+      "version": "7",
+      "when": 1797770002003,
+      "tag": "0232_marketing_social",
+      "breakpoints": true
     }
   ]
 }
