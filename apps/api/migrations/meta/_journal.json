@@ -1646,6 +1646,13 @@
       "when": 1797770002005,
       "tag": "0234_marketing_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 235,
+      "version": "7",
+      "when": 1797770002006,
+      "tag": "0235_marketing_collection",
+      "breakpoints": true
     }
   ]
 }
