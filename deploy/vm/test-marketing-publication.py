@@ -69,6 +69,14 @@ class PublicationTest(unittest.TestCase):
         req=Request();gate.Handler.do_GET(req);self.assertEqual(req.status,403)
         self.make();self.deliver();gate.Handler.do_GET(req);self.assertEqual(req.status,204)
         self.make(2,2,"withdraw");self.deliver();gate.Handler.do_GET(req);self.assertEqual(req.status,403)
+    def test_emergency_stop_blocks_renew_and_publication(self):
+        self.make();self.deliver();(self.root/"brand-public"/".emergency-stop").touch()
+        self.assertFalse(gate.valid_lease(self.root,"brand-public"))
+        self.make(2,1,"renew");self.assertRaises(ValueError,self.deliver)
+        self.make(3,2);self.assertRaises(ValueError,self.deliver)
+        self.make(4,2,"withdraw");self.deliver()
+        (self.root/"brand-public"/".emergency-stop").unlink()
+        self.make(5,2);self.deliver();self.assertTrue(gate.valid_lease(self.root,"brand-public"))
     def test_http_gate_fails_closed(self):
         gate.ROOT=self.root
         try: server=gate.ThreadingHTTPServer(("127.0.0.1",0),gate.Handler)
