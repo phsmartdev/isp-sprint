@@ -22,7 +22,13 @@ it('sem movimentação exclui; com movimentação mostra o histórico e não exc
   const item = ok(await carlos.post('/brindes/itens', { name: `Caneta ${stamp}`, unitCostCents: 300, initialStock: 0 }), 201).json().id;
   ok(await carlos.post(`/brindes/itens/${item}/movimento`, { kind: 'entrada', qty: 100, unitCostCents: 300, supplierId: sup.id }));
   ok(await carlos.post(`/brindes/itens/${item}/movimento`, { kind: 'entrada', qty: 100, unitCostCents: 400, supplierId: sup.id }));
-  const card = ok(await carlos.get(`/budget/suppliers/${sup.id}/historico`)).json();
+  const restricted = ok(await carlos.get(`/budget/suppliers/${sup.id}/historico`)).json();
+  expect(restricted.kpis).toMatchObject({ count: 0, totalCents: 0 });
+  expect(restricted.canDelete).toBe(false);
+  const email = `dir-fornecedor-${stamp}@yepnet.test`;
+  const user = ok(await carlos.post('/admin/users', { name: 'Diretor Fornecedor', email, profile: 'diretoria', teamIds: [] }), 201).json();
+  const dir = await login(ctx.app, email, user.temporaryPassword);
+  const card = ok(await dir.get(`/budget/suppliers/${sup.id}/historico`)).json();
   expect(card.kpis.count).toBe(2);
   expect(card.kpis.totalCents).toBe(70_000);
   expect(card.items[0]).toMatchObject({ qty: 200, avgUnitCents: 350, lastUnitCents: 400 });

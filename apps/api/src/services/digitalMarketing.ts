@@ -72,7 +72,7 @@ export function summarizeGa4(payload: unknown) {
 
 async function getToken(row: Row) {
   const email = serviceEmail(row.config.serviceAccountEmail ?? '');
-  const key = privateKey(decryptSecret(row.secrets.privateKey ?? ''));
+  const key = privateKey(decryptSecret(row.secrets.privateKey ?? '') ?? '');
   const now = Math.floor(Date.now()/1000);
   const enc = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const unsigned = `${enc({alg:'RS256',typ:'JWT'})}.${enc({iss:email,scope:READ_SCOPE,aud:TOKEN_URL,iat:now,exp:now+3600})}`;

@@ -84,7 +84,7 @@ export const integrationRoutes = [
       if (params.kind === 'ga4' && body.enabled) {
         try { ga4Property(body.config.propertyId?.trim() ?? ''); serviceEmail(body.config.serviceAccountEmail?.trim() ?? ''); } catch { throw unprocessable('Informe o ID numérico da propriedade e o e-mail da conta de serviço.'); }
         const current = await integrationRow(app.db,auth.tenantId,'ga4');
-        try { const key = body.secrets.privateKey === undefined ? (current.secrets.privateKey ? decryptSecret(current.secrets.privateKey) : '') : body.secrets.privateKey; privateKey(key); } catch { throw unprocessable('Informe uma chave privada RSA válida da conta de serviço.'); }
+        try { const key = body.secrets.privateKey === undefined ? (current.secrets.privateKey ? decryptSecret(current.secrets.privateKey) : '') : body.secrets.privateKey; privateKey(key ?? ''); } catch { throw unprocessable('Informe uma chave privada RSA válida da conta de serviço.'); }
       }
       await saveIntegration(app.db, auth.tenantId, params.kind, auth.userId, body);
       await audit(app.db, req, { action: 'integration.update', entityType: 'integration', entityId: params.kind, metadata: { enabled: body.enabled, secretsChanged: Object.keys(body.secrets) } });

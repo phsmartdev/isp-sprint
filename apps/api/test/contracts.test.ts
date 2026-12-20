@@ -225,7 +225,8 @@ describe('contrato público: ofício, não renovação e encerramento com valida
     const r = ok(await rafael.post(`/contracts/${id}/processes/${p.id}/oficio/send`, { to: 'compras@prefeitura.test' })).json();
     expect(r.subject).toBe('Ofício de Renovação Contratual – Contrato 045/2025 – Cliente Prefeitura Fictícia de Teste');
     expect(sent[0]).toMatchObject({ to: 'compras@prefeitura.test', cc: 'contratos@bktele.com.br' });
-    expect(sent[0]!.attachments).toHaveLength(1);
+    expect(sent[0]!.attachments?.filter(a => !(a as { cid?: string }).cid)).toHaveLength(1);
+    expect(sent[0]!.attachments?.some(a => !!(a as { cid?: string }).cid)).toBe(true);
     const steps = (await proc(id, 'renovacao')).steps;
     expect(Object.keys(steps).sort()).toEqual(['enviar_oficio', 'gerar_oficio', 'verificar_prorrogacao']);
   });

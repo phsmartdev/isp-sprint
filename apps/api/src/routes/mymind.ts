@@ -152,7 +152,7 @@ export const mymindRoutes = [
         id: s.mymindEvents.id, title: s.mymindEvents.title, category: s.mymindEvents.category, extraCategories: s.mymindEvents.extraCategories, sphere: s.mymindEvents.sphere,
         status: s.mymindEvents.status, criticality: s.mymindEvents.criticality, occurredOn: s.mymindEvents.occurredOn, cycle: s.mymindEvents.cycle, summary: s.mymindEvents.summary,
         tags: s.mymindEvents.tags, watching: s.mymindEvents.watching, dueOn: s.mymindEvents.dueOn, resolvedOn: s.mymindEvents.resolvedOn, updatedAt: s.mymindEvents.updatedAt,
-        updates: sql<number>`(select count(*)::int from mymind_updates u where u.event_id = ${s.mymindEvents.id})`,
+        updates: sql<number>`(select count(*)::int from mymind_updates u where u.event_id = "mymind_events"."id")`,
         evidences: sql<number>`(select count(*)::int from mymind_evidences v where v.event_id = ${s.mymindEvents.id})`,
         modules: sql<string[]>`coalesce((select array_agg(distinct ms.module) from mymind_sources ms where ms.event_id = ${s.mymindEvents.id}), '{}')`,
       }).from(s.mymindEvents).where(and(...conds)).orderBy(desc(s.mymindEvents.occurredOn), desc(s.mymindEvents.createdAt)).limit(1000);
@@ -312,7 +312,7 @@ export const mymindRoutes = [
         sql`exists (select 1 from mymind_evidences v where v.event_id = ${e.id} and ${sameOwner('v')} and v.name ilike ${q})`));
       if (query.except) conds.push(sql`${e.id} <> ${query.except}`);
       return { items: await app.db.select({ id: e.id, title: e.title, category: e.category, status: e.status, occurredOn: e.occurredOn, summary: e.summary,
-        matchUpdate: term ? sql<string | null>`(select left(u.body, 300) from mymind_updates u where u.event_id = ${e.id} and ${sameOwner('u')} and u.body ilike ${q} order by u.occurred_on desc limit 1)` : sql<null>`null`,
+        matchUpdate: term ? sql<string | null>`(select left(u.body, 300) from mymind_updates u where u.event_id = "mymind_events"."id" and ${sameOwner('u')} and u.body ilike ${q} order by u.occurred_on desc limit 1)` : sql<null>`null`,
       }).from(e).where(and(...conds)).orderBy(desc(e.occurredOn), desc(e.createdAt)).limit(30) };
     },
   }),

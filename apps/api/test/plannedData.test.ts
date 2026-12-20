@@ -104,8 +104,8 @@ describe('Dados Planejados', () => {
     expect(ok(await ana.post('/dados-planejados/tick')).json()).toEqual({ ran: false });
     const t = glpi.tickets.get(ids.B!)!;
     t.team = [{ type: 'Group', id: 11, role: 'assigned' }];
-    t.date_mod = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(Date.now() + 60_000));
-    await runGlpiSla(ctx.db, ctx.app.config, tenantId, { force: true, now: new Date(NOW.getTime() + 20 * 60_000) });
+    t.date_mod = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(NOW.getTime() + 121 * 60_000));
+    await runGlpiSla(ctx.db, ctx.app.config, tenantId, { force: true, now: new Date(NOW.getTime() + 140 * 60_000) });
     const d = ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30')).json();
     expect(d.pending.map((p: { glpiId: number }) => p.glpiId)).toEqual([ids.A]);
     const cfg = ok(await carlos.get('/admin/dados-planejados')).json();
