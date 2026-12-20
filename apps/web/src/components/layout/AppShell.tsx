@@ -72,6 +72,7 @@ export const NAV: NavEntry[] = [
   { key: 'marketing', label: 'Marketing', icon: <Megaphone className={ICON} />, children: [
     { to: '/leads', label: 'Leads', module: 'leads', feature: 'marketing.leads' },
     { to: '/abm', label: 'ABM', module: 'clientes', feature: 'marketing.abm' },
+    { to: '/marketing/studio', label: 'Estúdio de Marketing', module: 'campanhas', feature: 'marketing.studio' },
     { to: '/marketing/digital', label: 'Inteligência Digital', module: 'campanhas', feature: 'marketing.digital' },
     { to: '/marketing/calendario', label: 'Calendário de Marketing', module: 'campanhas', feature: 'marketing.quadro' },
     { to: '/marketing/quadro', label: 'Quadro de tarefas', module: 'campanhas', feature: 'marketing.quadro' },
