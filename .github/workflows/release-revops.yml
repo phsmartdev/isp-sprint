@@ -36,10 +36,34 @@ jobs:
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm --filter @isp/web test
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm --filter @isp/api test
-      - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm build
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm --filter @isp/web exec vite build --config vite.portal.config.ts
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node --test deploy/vm/portal-gateway.test.mjs && bash -n deploy/vm/ativar-portal.sh && bash -n deploy/vm/instalar-revops.sh
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: isp
+          POSTGRES_PASSWORD: isp
+          POSTGRES_DB: isp_sprint_test
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U isp" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgres://isp:isp@localhost:5432/isp_sprint_test
+      DATABASE_URL: postgres://isp:isp@localhost:5432/isp_sprint_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm --filter @isp/api exec vitest run --shard=${{ matrix.shard }}/4

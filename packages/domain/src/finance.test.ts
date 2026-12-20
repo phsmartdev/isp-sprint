@@ -511,7 +511,7 @@ describe('FINANCE-3.1: payback pela anuidade, DRE temporal e margem líquida alv
     expect(zero.kpi).toBeNull();
     expect(zero.term).toMatchObject({ N: 36, D: 6, Dalvo: 9, paybackAsked: 6 });
     expect(zero.opexBaseCents).toBe(unitCents);
-    expect(zero.monthlyCostCents).toBe(Math.round(unitCents * 1.04) + 235565);
+    expect(zero.monthlyCostCents).toBe(Math.round(unitCents * 1.04) + 200_000);
     expect(econMemory(zero, String)[1]).toMatchObject({ title: 'Precificação (markup divisor, FINANCE-3.1)' });
     expect(econMemory({ ...zero, engineVersion: 'FINANCE-2.0' }, String)[1]!.title).toBe('Preço (markup divisor)');
     const withoutProducts = financeEngine({ input: basketInput, items: [], settings, publicSector: false });

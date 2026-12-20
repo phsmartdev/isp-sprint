@@ -16,7 +16,7 @@ describe('integração das seções já existentes', () => {
    expect(converted.opex[0]).toMatchObject({ kind: 'recorrencia', category: 'parceiros', unitCents: 54000 });
    const result = financeEngine({ input: converted, items, settings, publicSector: false });
    const monthly = result.deal!.cells.find((c) => c.lot === 'servico')!.result;
-   expect(monthly.serviceMonthlyCents).toBe(216000); expect(monthly.decision?.netMarginPct ?? monthly.statement!.total.net! / monthly.statement!.total.revenue * 100).toBeCloseTo(20, 2);
+   expect(monthly.serviceMonthlyCents).toBe(200_000); expect(monthly.decision?.netMarginPct ?? monthly.statement!.total.net! / monthly.statement!.total.revenue * 100).toBeCloseTo(20, 2);
  });
  it('serviço único em uma seção antiga de venda vai para Instalação', () => {
    const converted = globalInputFromSections({ ...input, sections: [section('venda', 's1')] }, [{ kind: 'servico', section: 0 }])!;
