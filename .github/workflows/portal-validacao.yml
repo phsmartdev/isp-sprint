@@ -18,4 +18,4 @@ jobs:
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: pnpm --filter @isp/web exec vite build --config vite.portal.config.ts
       - run: pnpm --filter @isp/api build
-      - run: pnpm --filter @isp/api exec vitest run src/http/externalPortal.test.ts --config vitest.portal.config.ts
+      - run: pnpm --filter @isp/api exec vitest run src/http/externalPortal.test.ts src/http/externalPortal.integration.test.ts --config vitest.portal.config.ts

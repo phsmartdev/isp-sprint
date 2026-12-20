@@ -74,7 +74,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (externalPublicUrl || externalGatewaySecret) {
     if (!externalPublicUrl || !externalGatewaySecret || !/^[a-f0-9]{64}$/.test(externalGatewaySecret)) throw new Error('Portal externo exige EXTERNAL_PUBLIC_URL e segredo hexadecimal de 64 caracteres.');
     const url = new URL(externalPublicUrl);
-    if (url.protocol !== 'https:' || url.origin !== externalPublicUrl || e.WEB_ORIGIN.split(',').some((v) => new URL(v.trim()).host === url.host) || (env.PUBLIC_URL && new URL(env.PUBLIC_URL).host === url.host)) throw new Error('Portal externo deve ter origem HTTPS própria, distinta do RevOps.');
+    if (url.protocol !== 'https:' || url.origin !== externalPublicUrl || e.WEB_ORIGIN.split(',').some((v) => new URL(v.trim()).hostname === url.hostname) || (env.PUBLIC_URL && new URL(env.PUBLIC_URL).hostname === url.hostname)) throw new Error('Portal externo deve ter origem HTTPS própria, distinta do RevOps.');
   }
   return {
     externalPublicUrl, externalGatewaySecret,

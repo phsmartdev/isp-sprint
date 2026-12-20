@@ -6,7 +6,7 @@
 import type { DB } from '../db/client';
 import type { Config } from '../config';
 import { drainAutomationQueue, enqueueAutomation } from '../services/automationQueue';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, gte, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { RACI_LETTER_LABELS, type RaciLetter } from '@isp/domain';
 import { defineRoute } from '../http/route';
@@ -16,13 +16,15 @@ import { addEvent } from '../services/contracts';
 
 const Token = z.object({ token: z.string().min(20).max(80).regex(/^[A-Za-z0-9_-]+$/) });
 
+// Ao ativar o portal, avisos pessoais expiram após 90 dias; pixels antigos não reabrem o histórico.
+const noticeFilter = (token: string, external: boolean) => and(eq(s.contractNotifications.token, token), external ? gte(s.contractNotifications.sentAt, new Date(Date.now() - 90 * 86_400_000)) : undefined);
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 
 /** Registra uma abertura (pixel do e-mail ou visita ao link): primeira, última e contagem. */
-async function markOpen(db: Parameters<typeof addEvent>[0], token: string, ua: string | undefined) {
+async function markOpen(db: Parameters<typeof addEvent>[0], token: string, ua: string | undefined, external = false) {
   const [n] = await db.update(s.contractNotifications).set({
     openedAt: sql`coalesce(${s.contractNotifications.openedAt}, now())`, lastOpenedAt: new Date(), openCount: sql`${s.contractNotifications.openCount} + 1`, openUa: (ua ?? '').slice(0, 300) || null,
-  }).where(eq(s.contractNotifications.token, token)).returning({ id: s.contractNotifications.id, openCount: s.contractNotifications.openCount, tenantId: s.contractNotifications.tenantId, contractId: s.contractNotifications.contractId, activityId: s.contractNotifications.activityId, recipientName: s.contractNotifications.recipientName, title: s.contractNotifications.title, userId: s.contractNotifications.userId, channel: s.contractNotifications.channel });
+  }).where(noticeFilter(token, external)).returning({ id: s.contractNotifications.id, openCount: s.contractNotifications.openCount, tenantId: s.contractNotifications.tenantId, contractId: s.contractNotifications.contractId, activityId: s.contractNotifications.activityId, recipientName: s.contractNotifications.recipientName, title: s.contractNotifications.title, userId: s.contractNotifications.userId, channel: s.contractNotifications.channel });
   // só a primeira abertura vai para o histórico (as demais ficam na contagem)
   if (n && n.openCount === 1) {
     if (n.activityId) await db.insert(s.activityEvents).values({ tenantId: n.tenantId, activityId: n.activityId, type: 'aviso_aberto', actorId: n.userId, payload: { recipient: n.recipientName, channel: n.channel } });
@@ -60,7 +62,7 @@ export const publicNoticeRoutes = [
     params: Token,
     rateLimit: () => ({ max: 120, timeWindow: '1 minute' }),
     handler: async ({ app, params, req, reply }) => {
-      await markOpen(app.db, params.token, req.headers['user-agent']).catch(() => undefined);
+      await markOpen(app.db, params.token, req.headers['user-agent'], !!app.config.externalPublicUrl).catch(() => undefined);
       reply.header('content-type', 'image/gif').header('cache-control', 'no-store, no-cache, must-revalidate, max-age=0').header('pragma', 'no-cache');
       return reply.send(GIF);
     },
@@ -75,9 +77,9 @@ export const publicNoticeRoutes = [
     params: Token,
     rateLimit: () => ({ max: 60, timeWindow: '1 minute' }),
     handler: async ({ app, params, req }) => {
-      await markOpen(app.db, params.token, req.headers['user-agent']).catch(() => undefined);
+      await markOpen(app.db, params.token, req.headers['user-agent'], !!app.config.externalPublicUrl).catch(() => undefined);
       const [n] = await app.db.select({ title: s.contractNotifications.title, recipientName: s.contractNotifications.recipientName, raciLetter: s.contractNotifications.raciLetter, actorId: s.contractNotifications.actorId, userId: s.contractNotifications.userId, sentAt: s.contractNotifications.sentAt, confirmedAt: s.contractNotifications.confirmedAt, responseText: s.contractNotifications.responseText, activityId: s.contractNotifications.activityId })
-        .from(s.contractNotifications).where(eq(s.contractNotifications.token, params.token)).limit(1);
+        .from(s.contractNotifications).where(noticeFilter(params.token, !!app.config.externalPublicUrl)).limit(1);
       if (!n) throw notFound('Link inválido ou expirado.');
       const [a] = n.activityId ? await app.db.select({ title: s.activities.title, dueAt: s.activities.dueAt, completedAt: s.activities.completedAt }).from(s.activities).where(eq(s.activities.id, n.activityId)).limit(1) : [];
       return {
@@ -98,7 +100,7 @@ export const publicNoticeRoutes = [
     body: z.object({ response: z.string().trim().max(2000).optional() }),
     rateLimit: () => ({ max: 20, timeWindow: '1 minute' }),
     handler: async ({ app, params, body, req }) => {
-      const [n] = await app.db.select().from(s.contractNotifications).where(eq(s.contractNotifications.token, params.token)).limit(1);
+      const [n] = await app.db.select().from(s.contractNotifications).where(noticeFilter(params.token, !!app.config.externalPublicUrl)).limit(1);
       if (!n) throw notFound('Link inválido ou expirado.');
       const now = new Date();
       // quem está fora do sistema (ator externo, cliente, e-mail avulso) pode responder pelo link

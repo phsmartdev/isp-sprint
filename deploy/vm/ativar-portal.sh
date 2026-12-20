@@ -115,6 +115,10 @@ location ~ "^/api/v1/public/(open|mail-open|files)/[A-Za-z0-9_.-]{20,300}\$" {
  access_log off;
  return 302 https://$DOMAIN\$uri;
 }
+location ~ ^/api/v1/public/(survey|kickoff|journey|notices|apresentacao)/ {
+ access_log off;
+ return 404;
+}
 EOF
 # O include deve preceder o location regex genérico /api do vhost interno.
 PRIVATE=/etc/nginx/sites-available/revops
