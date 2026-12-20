@@ -22,7 +22,7 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
-import { accountsOf, costCenterRole, costCentersOf, decidesStages, effectiveCostCenter, effectiveCostCenters, isBudgetAdmin, isFinance, loadCostCenter, seesCostCenter, logBudget, nextLineCode } from '../services/budget';
+import { accountsOf, costCenterRole, costCentersOf, canManageBudgetStructure, decidesStages, effectiveCostCenter, effectiveCostCenters, isBudgetAdmin, isFinance, loadCostCenter, seesCostCenter, logBudget, nextLineCode } from '../services/budget';
 import { groupBy } from '../services/group';
 import { todayIn } from '../services/vacations';
 import { assertOpenPeriod, checkCostCenterLimit, deciders, notifyBudget } from '../services/budgetClosing';
@@ -196,6 +196,8 @@ export const budgetCentralRoutes = [
       const ccs = await visibleCostCenters(app.db, auth);
       const ccIds = (query.costCenterId ? ccs.filter((c) => c.id === query.costCenterId) : ccs).map((c) => c.id);
       const from = query.from ?? `${query.year}-01`, to = query.to ?? `${query.year}-12`;
+      if (from > to || !from.startsWith(`${query.year}-`) || !to.startsWith(`${query.year}-`)) throw unprocessable('Selecione um período dentro do exercício.');
+      if (query.costCenterId && !ccIds.length) throw forbidden('Centro de custo fora do seu escopo.');
       const accounts = await accountsOf(app.db, auth.tenantId);
       const accIds = query.accountId ? accounts.filter((a) => a.id === query.accountId || a.code.startsWith(`${accounts.find((x) => x.id === query.accountId)?.code}.`)).map((a) => a.id) : null;
       const lines = ccIds.length ? await app.db.select().from(s.budgetLines).where(and(
@@ -219,8 +221,11 @@ export const budgetCentralRoutes = [
       const guardianApproved = adj.filter((a) => a.kind === 'guardiao' && (a.status === 'aprovado' || a.status === 'registrado')).reduce((t, a) => t + a.deltaCents, 0);
       const excessApproved = adj.filter((a) => a.kind === 'excedente' && a.status === 'aprovado').reduce((t, a) => t + a.deltaCents, 0);
       const guardianPending = adj.filter((a) => (a.kind === 'guardiao' || a.kind === 'excedente') && a.status === 'pendente').reduce((t, a) => t + a.deltaCents, 0);
-      const reserve = policy.reserveMode === 'nenhuma' ? null : (policy.reserveMode === 'centro' ? 0 : (policy.globalReserveCents ?? 0)) + (policy.reserveMode === 'global' ? 0 : ccs.filter((c) => ccIds.includes(c.id)).reduce((t, c) => t + (c.guardianReserveCents ?? 0), 0));
-      const used = adj.filter((a) => a.kind === 'excedente' && a.status === 'aprovado' && a.fromReserve).reduce((t, a) => t + a.deltaCents, 0);
+      const globalVisible = auth.profiles.includes('diretoria') && !query.costCenterId;
+      const globalIncluded = globalVisible && ['global', 'hibrida'].includes(policy.reserveMode);
+      const localIncluded = ['centro', 'hibrida'].includes(policy.reserveMode);
+      const reserve = !globalIncluded && !localIncluded ? null : (globalIncluded ? policy.globalReserveCents ?? 0 : 0) + (localIncluded ? ccs.filter((c) => ccIds.includes(c.id)).reduce((t, c) => t + (c.guardianReserveCents ?? 0), 0) : 0);
+      const used = adj.filter((a) => a.kind === 'excedente' && a.status === 'aprovado' && ((globalIncluded && a.fromReserve === 'global') || (localIncluded && a.fromReserve === 'centro'))).reduce((t, a) => t + a.deltaCents, 0);
       const unlinkedCents = unlinked.reduce((t, e) => t + e.amount, 0);
       const kpis = consolidateBudget(rows.map((r) => ({ f: r.f, executionState: r.l.executionState as ExecutionState, sent: !['rascunho', 'planejado'].includes(r.l.approvalState) })), { unlinkedRealizedCents: unlinkedCents, guardianApprovedCents: guardianApproved, guardianPendingCents: guardianPending, guardianReserveCents: reserve, guardianUsedCents: used });
       // evolução mensal (custos pela competência; pago pela data do pagamento)
@@ -241,20 +246,26 @@ export const budgetCentralRoutes = [
         const authorized = rs.reduce((t, r) => t + r.f.approved, 0) + adj.filter((a) => a.costCenterId === c.id && a.kind === 'guardiao' && (a.status === 'aprovado' || a.status === 'registrado')).reduce((t, a) => t + a.deltaCents, 0);
         const consumed = rs.reduce((t, r) => t + r.f.consumption, 0) + unlinked.filter((e) => e.cc === c.id).reduce((t, e) => t + e.amount, 0);
         const a = ccAccess(auth, c);
-        return { id: c.id, code: c.code, name: c.name, kind: c.kind, parentId: c.parentId, authorized, consumed, alert: costCenterAlert(authorized, consumed, { alertPct: c.alertPct ?? policy.alertPct, blockPct: c.blockPct ?? policy.blockPct }), canPlan: a.plan, canExecute: a.execute };
+        const reserved = rs.reduce((t, r) => t + r.f.reserved, 0);
+        const projection = rs.reduce((t, r) => t + (r.l.executionState === 'encerrado' ? r.f.consumption : Math.max(r.f.approved, r.f.consumption)), 0) + unlinked.filter((e) => e.cc === c.id).reduce((t, e) => t + e.amount, 0);
+        return { id: c.id, code: c.code, name: c.name, kind: c.kind, parentId: c.parentId, authorized, consumed, reserved, available: authorized - consumed - reserved, projection, alert: costCenterAlert(authorized, consumed, { alertPct: c.alertPct ?? policy.alertPct, blockPct: c.blockPct ?? policy.blockPct }), canPlan: a.plan, canExecute: a.execute };
       });
       const users = await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(eq(s.users.tenantId, auth.tenantId)).orderBy(s.users.name);
       const suppliers = await app.db.select({ id: s.suppliers.id, name: s.suppliers.name }).from(s.suppliers).where(eq(s.suppliers.tenantId, auth.tenantId)).orderBy(s.suppliers.name);
       const projects = await app.db.select({ id: s.projects.id, name: s.projects.name }).from(s.projects).where(eq(s.projects.tenantId, auth.tenantId)).orderBy(s.projects.name);
       const campaigns = await app.db.select({ id: s.campaigns.id, name: s.campaigns.name }).from(s.campaigns).where(eq(s.campaigns.tenantId, auth.tenantId)).orderBy(s.campaigns.name);
       const nameOf = new Map(users.map((u) => [u.id, u.name]));
+      // Metadados somente dos lançamentos já autorizados pelo escopo. Não carregar os arquivos.
+      const rowIds = rows.map((r) => r.l.id);
+      const docs = rowIds.length ? await app.db.select({ lineId: s.budgetDocuments.lineId, kind: s.budgetDocuments.kind }).from(s.budgetDocuments).where(and(eq(s.budgetDocuments.tenantId, auth.tenantId), inArray(s.budgetDocuments.lineId, rowIds), isNull(s.budgetDocuments.deletedAt))) : [];
+      const docsByLine = groupBy(docs, (doc) => doc.lineId);
       return {
         period: { from, to }, kpis, series, centers, policy: { alertPct: policy.alertPct, blockPct: policy.blockPct, reserveMode: policy.reserveMode },
         rows: rows.map((r) => ({
           id: r.l.id, code: r.l.code, what: r.l.what, costCenterId: r.l.costCenterId, accountId: r.l.accountId, month: r.l.month, ownerId: r.l.ownerId, owner: r.l.ownerId ? nameOf.get(r.l.ownerId) ?? null : null,
           qty: milliToQty(r.l.qtyMilli), unit: r.l.unit, unitCents: r.l.unitCents, approvalState: r.l.approvalState, approvalStage: r.l.approvalStage, executionState: r.l.executionState, financial: r.financial,
           priority: r.l.priority, expenseType: r.l.expenseType, hasJustification: !!r.l.justification?.trim(), recurrenceGroupId: r.l.recurrenceGroupId, projectId: r.l.projectId, campaignId: r.l.campaignId, supplierId: r.l.supplierId, openQuestions: r.openQuestions, limitCents: r.l.limitCents, targetUnitCents: r.l.targetUnitCents,
-          ...r.f, canDecide: decidableNow(auth, r.l) && canDecide(auth, r.l), proposal: r.l.approvalState === 'planejado',
+          ...r.f, documentKinds: (docsByLine.get(r.l.id) ?? []).map((doc) => doc.kind), canDecide: decidableNow(auth, r.l) && canDecide(auth, r.l), proposal: r.l.approvalState === 'planejado',
         })),
         accounts: accounts.map((a) => ({ id: a.id, parentId: a.parentId, code: a.code, name: a.name, leaf: a.leaf, level: a.level, nature: a.nature, active: a.active })),
         options: { costCenters: ccs.map((c) => ({ id: c.id, code: c.code, name: c.name })), users, suppliers, projects, campaigns },
@@ -348,7 +359,7 @@ export const budgetCentralRoutes = [
       await tx.update(s.budgetLines).set({ approvalState: 'enviado', status: 'em_aprovacao', approvalStage: stage, updatedAt: new Date(), rowVersion: l.rowVersion + 1 }).where(eq(s.budgetLines.id, l.id));
       await syncPlan(tx, l.planId);
       await logLine(tx, auth, l, 'enviado', `enviado à ${stage === 'gerencia' ? 'Gerência' : 'Diretoria'} (${brl(l.amountCents)})${body.note ? `: ${body.note}` : ''}.`, { requested: l.amountCents });
-      await notifyBudget(tx, auth.tenantId, await deciders(tx, auth.tenantId, stage), { event: 'aprovacao_pedida', title: `Nova solicitação de orçamento: ${l.code} ${l.what} (${brl(l.amountCents)})`, link: '/orcamento?t=central', key: `pedido:${l.id}:${l.rowVersion}`, actorId: auth.userId });
+      await notifyBudget(tx, auth.tenantId, await deciders(tx, auth.tenantId, stage, [l.costCenterId]), { event: 'aprovacao_pedida', title: `Nova solicitação de orçamento: ${l.code} ${l.what} (${brl(l.amountCents)})`, link: '/orcamento?t=central', key: `pedido:${l.id}:${l.rowVersion}`, actorId: auth.userId });
       return { ok: true, stage };
     }),
   }),
@@ -369,7 +380,7 @@ export const budgetCentralRoutes = [
       }
       for (const planId of new Set(ready.map((l) => l.planId))) await syncPlan(tx, planId);
       const total = ready.reduce((a, l) => a + l.amountCents, 0);
-      await notifyBudget(tx, auth.tenantId, await deciders(tx, auth.tenantId, stage), { event: 'aprovacao_pedida', title: `Planejamento ${body.year} de ${cc.name} para aprovar: ${ready.length} lançamento(s), ${brl(total)}`, link: '/orcamento?t=central', key: `ano:${cc.id}:${body.year}:${Date.now()}`, actorId: auth.userId });
+      await notifyBudget(tx, auth.tenantId, await deciders(tx, auth.tenantId, stage, [cc.id]), { event: 'aprovacao_pedida', title: `Planejamento ${body.year} de ${cc.name} para aprovar: ${ready.length} lançamento(s), ${brl(total)}`, link: '/orcamento?t=central', key: `ano:${cc.id}:${body.year}:${Date.now()}`, actorId: auth.userId });
       return { sent: ready.length, totalCents: total, stage, missing: missing.map((l) => ({ id: l.id, code: l.code, what: l.what, month: l.month })) };
     }),
   }),
@@ -736,7 +747,7 @@ export const budgetCentralRoutes = [
     handler: async ({ app, auth }) => {
       const p = await policyOf(app.db, auth.tenantId);
       const ccs = await visibleCostCenters(app.db, auth);
-      return { ...p, centers: ccs.map((c) => ({ id: c.id, code: c.code, name: c.name, alertPct: c.alertPct, blockPct: c.blockPct, guardianReserveCents: c.guardianReserveCents })), canEdit: auth.profiles.includes('diretoria') || auth.profiles.includes('administrador') };
+      return { ...p, globalReserveCents: canManageBudgetStructure(auth) ? p.globalReserveCents : null, centers: ccs.map((c) => ({ id: c.id, code: c.code, name: c.name, alertPct: c.alertPct, blockPct: c.blockPct, guardianReserveCents: c.guardianReserveCents })), canEdit: auth.profiles.includes('diretoria') || auth.profiles.includes('administrador') };
     },
   }),
 ];
