@@ -19,6 +19,7 @@ import { decryptSecret, sendAlert } from './email';
 import { publicLink } from './alerts';
 import { integrationRow } from './integrations';
 import { sendZapiText, waPhone } from './whatsapp';
+import { brandMailHtml, type EmailAudience } from './emailBrand';
 import { waTemplateOn } from './waTemplateOn';
 import { contractCommOf } from './contracts';
 
@@ -92,19 +93,10 @@ async function recipientsFor(db: DbOrTx, task: Task, letters: readonly RaciLette
 }
 
 const fmtDay = (d: Date | null) => (d ? d.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : 'sem prazo');
-const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-
-/** E-mail institucional do aviso: abertura rastreada por pixel; quem está fora do sistema recebe o link para responder. */
-export function noticeHtml(o: { title: string; lines: string[]; pixel: string | null; reply: string | null }) {
-  const rows = o.lines.map((l) => `<p style="margin:0 0 8px;color:#334155;font-size:14px;line-height:1.5">${esc(l)}</p>`).join('');
-  return `<!doctype html><html><body style="margin:0;background:#F1F5F9;font-family:Arial,Helvetica,sans-serif">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F1F5F9;padding:24px 0"><tr><td align="center">
-<table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #E2E8F0">
-<tr><td style="background:#1F3A5F;padding:16px 24px;color:#ffffff;font-size:16px;font-weight:bold">Gestão de Contratos</td></tr>
-<tr><td style="padding:24px">
-<h1 style="margin:0 0 16px;font-size:18px;color:#0F172A">${esc(o.title)}</h1>${rows}
-${o.reply ? `<p style="margin:20px 0 0;font-size:13px"><a href="${esc(o.reply)}" style="color:#2F5986;font-weight:bold">Responder (aceite, dúvida ou impedimento)</a></p>` : ''}
-</td></tr></table></td></tr></table>${o.pixel ? `<img src="${esc(o.pixel)}" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px;opacity:0" />` : ''}</body></html>`;
+/** Notificação transacional com rastreio de abertura e resposta preservados. */
+export function noticeHtml(o: { title: string; lines: string[]; pixel: string | null; reply: string | null; audience?: EmailAudience }) {
+  return brandMailHtml({ audience: o.audience ?? 'interno', module: 'Gestão de Contratos', subject: o.title, text: o.lines.join('\n'), pixel: o.pixel,
+    cta: o.reply ? { label: 'Responder (aceite, dúvida ou impedimento)', href: o.reply } : undefined });
 }
 
 export async function zapiCfg(db: DbOrTx, tenantId: string) {
@@ -171,7 +163,7 @@ export async function notifyTask(db: DbOrTx, config: Config, taskId: string, eve
         let error: string | null = null;
         if (to && channel === 'email') {
           const reply = r.kind === 'actor' ? link : null;
-          const res = await sendAlert(db, { tenantId: task.tenantId, kind: 'contrato_atividade', to, subject: title, text: reply ? `${lines.join('\n')}\n\nResponder: ${reply}` : lines.join('\n'), html: noticeHtml({ title, lines, pixel: publicLink(config, `/api/v1/public/open/${token}`), reply }), contractId: task.contractId });
+          const res = await sendAlert(db, { tenantId: task.tenantId, kind: 'contrato_atividade', to, subject: title, text: reply ? `${lines.join('\n')}\n\nResponder: ${reply}` : lines.join('\n'), html: noticeHtml({ title, lines, pixel: publicLink(config, `/api/v1/public/open/${token}`), reply, audience: r.kind === 'actor' ? 'externo' : 'interno' }), contractId: task.contractId });
           status = res && 'ok' in res && res.ok ? 'enviado' : res && 'notConfigured' in res && res.notConfigured ? 'nao_configurado' : 'falhou';
           error = res && !res.ok ? res.error ?? null : null;
         } else if (to && channel === 'whatsapp') {

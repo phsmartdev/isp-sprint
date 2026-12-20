@@ -26,6 +26,7 @@ import { syncInterventions } from '../services/interventions';
 import { applyJourneys, exportable, getActiveInstruction, journeyBlockers, pipelinesOf } from '../services/instructions';
 import { encryptSecret, notificationsOf, sendEmail, smtpConfig } from '../services/email';
 import { publicLink, sendActivityDigests } from '../services/alerts';
+import { brandForKind, brandMailHtml, emailMetrics } from '../services/emailBrand';
 import { accessEmailHtml } from '../services/accessEmail';
 import { brandLogoDataUri } from '../services/brandLogo';
 import { signatureHtml, signatureOf } from '../services/mailSignature';
@@ -150,6 +151,24 @@ export const settingsRoutes = [
 
   // ------------------------------------------------------------------ modelos de e-mail do sistema (edição na tela)
   defineRoute({
+    method: 'GET', url: '/admin/email-brand/preview',
+    summary: 'Prévia das identidades interna e externa, sem enviar mensagens', tag: 'Modelo de instrução', ...ADMIN,
+    handler: async ({ app }) => ({
+      internal: { subject: 'Dados Planejados · Suas prioridades de hoje', html: brandMailHtml({
+        audience: 'interno', module: 'Dados Planejados', subject: 'Dados Planejados · Suas prioridades de hoje', title: 'Suas prioridades de hoje', inline: true,
+        bodyHtml: '<p>Bom dia, Mariana.</p><p>Confira suas pendências para hoje.</p>' + emailMetrics([{ label: 'Em atraso', value: 3, tone: 'danger' }, { label: 'A vencer', value: 4, tone: 'warning' }, { label: 'Sem responsável', value: 2 }, { label: 'Menções sem resposta', value: 1 }, { label: 'Aprovações pendentes', value: 2 }]),
+        cta: { label: 'Acessar minhas pendências', href: publicLink(app.config, '/dados-planejados') },
+      }) },
+      external: { subject: 'Queremos ouvir você', html: brandMailHtml({
+        audience: 'externo', module: 'Sucesso do Cliente', subject: 'Queremos ouvir você', title: 'Sua experiência importa para nós.', inline: true,
+        text: 'Olá, Ana.\n\nQueremos entender como está sendo sua experiência com as nossas soluções e com o nosso atendimento. Seu feedback nos ajuda a melhorar nossos serviços.\n\nObrigado pela confiança.\nTime de Sucesso do Cliente | BKT',
+        cta: { label: 'Responder à pesquisa', href: 'https://example.invalid/pesquisa' },
+      }) },
+    }),
+  }),
+
+
+  defineRoute({
     method: 'GET',
     url: '/admin/email-templates',
     summary: 'Modelos de e-mail do sistema (assunto e texto), com as variáveis de cada um e o texto padrão',
@@ -211,7 +230,11 @@ export const settingsRoutes = [
         quantidade: '3', lista: '• Ligar para Cliente Exemplo (hoje, 10:00)\n• Enviar proposta (vencida)', 'lead.nome': 'Lead Exemplo', 'lead.telefone': '79 90000-0000', atribuido_por: auth.name,
       };
       const subject = renderTemplate(body.assunto, sample), text = renderTemplate(body.corpo, sample);
-      if (!(params.key in ACCESS_EMAIL_BODIES)) return { subject, text, html: null };
+      if (!(params.key in ACCESS_EMAIL_BODIES)) {
+        const brand = brandForKind(params.key);
+        const actions = { alerta_atividades: { label: 'Acessar minhas atividades', href: publicLink(app.config, '/activities') }, alerta_lead_atribuido: { label: 'Acessar leads', href: publicLink(app.config, '/leads') }, alerta_venda_fechada: { label: 'Ver oportunidade', href: publicLink(app.config, '/opportunities') } } as Record<string, { label: string; href: string }>;
+        return { subject, text, html: brand ? brandMailHtml({ ...brand, subject, text, cta: actions[params.key], inline: true }) : null };
+      }
       const sig = await signatureOf(app.db, auth.userId);
       const sigImg = sig.image ? `<img src="data:${sig.image.mime};base64,${sig.image.data.toString('base64')}" width="${sig.image.width}" alt="Assinatura" style="display:block;border:0;max-width:100%">` : '';
       const html = accessEmailHtml({ kind: params.key as Extract<EmailTemplateKey, 'convite_usuario' | 'nova_senha'>, name: sample['usuario.nome']!, email: sample['usuario.email']!, password: sample.senha_temporaria!, loginUrl, wikiUrl, logoUrl: brandLogoDataUri(), company: sample['empresa.nome']!, message: text, signatureHtml: sigImg || signatureHtml({ ...sig, image: null }) || undefined });

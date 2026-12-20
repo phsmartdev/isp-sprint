@@ -114,7 +114,7 @@ async function execute(ctx: Ctx, automationName: string, opportunityId: string, 
     if (!to.length) return { skipped: 'sem destinatário com e-mail' };
     const sent = [];
     for (const addr of to) {
-      const r = await sendEmail(db, { tenantId, kind: 'automacao', to: addr, subject: renderTemplate(action.assunto, vars), text: renderTemplate(action.corpo, vars), opportunityId, createdBy: ctx.actorId });
+      const r = await sendEmail(db, { tenantId, kind: 'automacao', brand: { audience: action.para === 'cliente' ? 'externo' : 'interno', module: 'Comercial' }, to: addr, subject: renderTemplate(action.assunto, vars), text: renderTemplate(action.corpo, vars), opportunityId, createdBy: ctx.actorId });
       if (!r.ok) throw new Error(r.error);
       sent.push(addr);
     }
@@ -176,7 +176,7 @@ async function execute(ctx: Ctx, automationName: string, opportunityId: string, 
       await db.insert(s.surveyInvites).values({ tenantId, surveyId: sv.id, version: sv.version, contactId: o.opp.contactId, stakeholderId: p.stakeholderId ?? null, respondentName: p.name, respondentEmail: p.email ?? null, tokenHash: createHash('sha256').update(token).digest('hex'), expiresAt, createdBy: ctx.actorId ?? o.opp.ownerId });
       const url = `${ctx.config.publicUrl}/p/${token}`;
       const msg = `Olá, ${p.name.split(' ')[0]}!\n\n${def.intro || 'Gostaríamos de ouvir sua opinião.'}\n\nResponda aqui: ${url}\n\nO link é pessoal e vale até ${expiresAt.toLocaleDateString('pt-BR')}.`;
-      if (action.canal === 'email') await sendEmail(db, { tenantId, kind: 'pesquisa', to: p.email!, subject: def.title || 'Pesquisa de satisfação', text: msg, opportunityId, createdBy: ctx.actorId });
+      if (action.canal === 'email') await sendEmail(db, { tenantId, kind: 'pesquisa', brand: { audience: 'externo', module: 'Sucesso do Cliente', title: 'Sua experiência importa para nós.', cta: { label: 'Responder à pesquisa', href: url } }, to: p.email!, subject: def.title || 'Pesquisa de satisfação', text: msg, opportunityId, createdBy: ctx.actorId });
       else await sendZapiText(zapi!, waPhone(p.phone)!, msg);
       invited.push(p.name);
     }
