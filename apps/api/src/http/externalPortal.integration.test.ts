@@ -8,7 +8,8 @@ describe('isolamento de verdade no roteador Fastify',()=>{
  let app: Awaited<ReturnType<typeof buildApp>>;
  let dbCalls=0;
  beforeAll(async()=>{
-  const db = new Proxy({}, {get(){dbCalls++;throw new Error('banco indisponível no teste de fronteira');}}) as DB;
+  const fail = () => { dbCalls++; throw new Error('banco indisponível no teste de fronteira'); };
+  const db = { select: fail, update: fail, insert: fail, execute: fail, transaction: fail } as unknown as DB;
   app=await buildApp({db,logger:false,config:loadConfig({DATABASE_URL:'postgres://test:test@localhost/test',EXTERNAL_PUBLIC_URL:origin,EXTERNAL_GATEWAY_SECRET:secret})});
  });
  afterAll(async()=>{await app?.close();});
