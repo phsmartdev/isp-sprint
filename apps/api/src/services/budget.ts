@@ -10,7 +10,7 @@ import { level } from './scope';
 /** Diretoria/gestão: nível Total no módulo (aprova, vê todos os centros, mantém a estrutura). */
 export const isBudgetAdmin = (auth: AuthContext) => level(auth, 'orcamento') === 'total';
 /** Cadastro global é distinto de autonomia Total no próprio centro. */
-export const canManageBudgetStructure = (auth: AuthContext) => isBudgetAdmin(auth) && auth.profiles.some((p) => p === 'diretoria' || p === 'administrador');
+export const canManageBudgetStructure = (auth: AuthContext) => isBudgetAdmin(auth) && auth.profiles.some((p) => p === 'diretoria' || p === 'administrador' || p === 'gerencia');
 
 /**
  * Alçadas do orçamento pelo perfil: a liderança planeja e executa o próprio centro; a Gerência aprova o que a liderança lança

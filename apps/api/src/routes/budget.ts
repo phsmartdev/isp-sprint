@@ -31,7 +31,7 @@ const M = { module: 'orcamento' as const };
 const ADMIN = { module: 'orcamento' as const, min: 'total' as const };
 
 const SUPERVISION = 'A supervisão lança e dá baixa, mas não exclui nem altera valores. Peça à gestão.';
-function requireAdmin(auth: AuthContext) { if (!canManageBudgetStructure(auth)) throw forbidden('Só Diretoria ou Administração com nível Total pode configurar a estrutura do orçamento.'); }
+function requireAdmin(auth: AuthContext) { if (!canManageBudgetStructure(auth)) throw forbidden('Só Diretoria, Gerência ou Administração com nível Total pode configurar a estrutura do orçamento.'); }
 
 async function leafAccount(db: DbOrTx, tenantId: string, id: string) {
   const all = await accountsOf(db, tenantId);

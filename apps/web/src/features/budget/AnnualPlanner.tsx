@@ -4,6 +4,7 @@
  * 3) envia o ano para aprovação (liderança → Gestão → Diretoria). A grade mostra o ano mês a mês por categoria.
  */
 import { Fragment, useMemo, useState } from 'react';
+import { BatchPlanner } from './BatchPlanner';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { CalendarRange, CircleAlert, Package, Plus, Repeat, Send, Zap } from 'lucide-react';
@@ -41,6 +42,7 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
     return ccTree(asCc).map(({ c }) => c);
   }, [q.data]);
   const [ccId, setCcId] = useState('');
+  const [grid, setGrid] = useState(false);
   const cc = centers.find((c) => c.id === ccId) ?? centers[0];
   const [adding, setAdding] = useState<{ accountId: string; month?: string } | null>(null);
   const all = (st.allCostCenters ?? st.costCenters) as CostCenter[];
@@ -83,10 +85,11 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
           <section className="card space-y-4" aria-label={`Planejamento ${year}`}>
             <div className="flex flex-wrap items-end justify-between gap-3">
               <FormField label="1. Setor" htmlFor="ap-cc" className="w-full max-w-md">
-                <Select id="ap-cc" value={cc?.id ?? ''} onChange={(e) => setCcId(e.target.value)}>{centers.map((c) => <option key={c.id} value={c.id}>{ccLabel(c, all)}</option>)}</Select>
+                <Select id="ap-cc" value={cc?.id ?? ''} onChange={(e) => { setGrid(false); setCcId(e.target.value); }}>{centers.map((c) => <option key={c.id} value={c.id}>{ccLabel(c, all)}</option>)}</Select>
               </FormField>
               <div className="flex flex-wrap gap-2">
-                <Button variant="primary" size="lg" icon={<Plus className="h-5 w-5" />} onClick={() => setAdding({ accountId: '' })}>2. Lançar custo ou investimento</Button>
+                <Button variant="primary" size="lg" icon={<Plus className="h-5 w-5" />} onClick={() => setAdding({ accountId: '' })}>Lançar custo ou investimento</Button>
+                <Button variant="outline" onClick={() => setGrid(true)}>Planejar em grade / Excel</Button>
                 <Button variant="outline" size="lg" icon={<Send className="h-5 w-5" />} disabled={!draft.length || draft.length === noJust.length} loading={send.isPending} onClick={() => send.mutate()}>3. Enviar o ano ({draft.length - noJust.length})</Button>
               </div>
             </div>
@@ -98,6 +101,7 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
             {noJust.length > 0 && <p className="flex items-start gap-2 text-sm text-[#9A4B07]"><CircleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />{noJust.length} lançamento(s) sem justificativa não vão no envio. Abra o item na Central do orçamento e escreva o porquê.</p>}
           </section>
 
+          {grid && cc && <BatchPlanner key={`${cc.id}:${year}`} st={st} year={year} ccId={cc.id} onClose={() => setGrid(false)} />}
           <section className="card overflow-x-auto p-0" aria-label={`Ano ${year} mês a mês`}>
             <header className="flex items-center gap-2 border-b border-line px-4 py-3"><CalendarRange className="h-4 w-4 text-primary" aria-hidden /><h2 className="text-md font-bold text-ink">{cc?.name}: {year} mês a mês</h2></header>
             {!rows.length ? <p className="px-4 py-8 text-center text-sm text-muted">Nada planejado ainda. Clique em <b>Lançar custo ou investimento</b>.</p> : (

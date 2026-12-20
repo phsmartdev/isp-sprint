@@ -24,7 +24,7 @@ import { GlpiTicketsPanel } from '../../features/GlpiTickets';
 // ------------------------------------------------------------------ tipos da API
 type Figures = { planned: number; original: number; approved: number; reserved: number; committed: number; realized: number; paid: number; charges: number; consumption: number; balance: number; deviation: number | null; deviationPct: number | null; economy: number; excess: number; pending: number };
 type Row = Figures & {
-  documentKinds: string[];
+  documentKinds: string[]; requiredDocuments?: string[];
   id: string; code: string | null; what: string; costCenterId: string; accountId: string; month: string; ownerId: string | null; owner: string | null; qty: string; unit: string; unitCents: number | null;
   approvalState: ApprovalState; approvalStage: string | null; executionState: ExecutionState; financial: PaymentFlag; priority: string; expenseType: string; openQuestions: number; limitCents: number | null; targetUnitCents: number | null; canDecide: boolean; proposal?: boolean;
 };
@@ -33,7 +33,7 @@ type SeriesPoint = { month: string; original: number; revised: number; approved:
 type Opt = { id: string; name: string };
 type CentralData = {
   period: { from: string; to: string }; kpis: Kpis; series: SeriesPoint[]; rows: Row[];
-  centers: { id: string; code: string; name: string; authorized: number; consumed: number; reserved: number; available: number; projection: number; kind?: string; alert: 'alerta' | 'bloqueio' | null; canPlan: boolean; canExecute: boolean }[];
+  centers: { id: string; code: string; name: string; authorized: number; consumed: number; reserved: number; available: number; projection: number; kind?: string; result?: { label: string; count: number; valueCents: number | null } | null; alert: 'alerta' | 'bloqueio' | null; canPlan: boolean; canExecute: boolean }[];
   accounts: { id: string; parentId: string | null; code: string; name: string; leaf: boolean; level: number }[];
   options: { costCenters: { id: string; code: string; name: string }[]; users: Opt[]; suppliers: Opt[]; projects: Opt[]; campaigns: Opt[] };
   policy: { alertPct: number | null; blockPct: number | null; reserveMode: string };
@@ -109,7 +109,7 @@ export function BudgetCentral({ st, year, mode = 'consumos', onPlan, onConsume, 
           </div>
         )}
       </section>
-      {mode === 'dashboard' ? <ExecutiveDashboard d={d} onPickCenter={(id) => set({ costCenterId: id })} onPickMonth={(m) => set({ from: m, to: m })} onOpen={(id, tab) => setOpen({ id, tab })} onPlan={onPlan} onConsume={onConsume} onAudit={onAudit} /> : mode === 'consumos' ? <KpiStrip k={d.kpis} /> : <EvidenceQueue d={d} onOpen={(id, tab) => setOpen({ id, tab })} />}
+      {mode === 'dashboard' ? <ExecutiveDashboard d={d} year={year} centerId={f.costCenterId} onPickCenter={(id) => set({ costCenterId: id })} onPickMonth={(m) => set({ from: m, to: m })} onOpen={(id, tab) => setOpen({ id, tab })} onPlan={onPlan} onConsume={onConsume} onAudit={onAudit} /> : mode === 'consumos' ? <KpiStrip k={d.kpis} /> : <><EvidenceQueue d={d} onOpen={(id, tab) => setOpen({ id, tab })} /><EvidencePolicyEditor /></>}
       {mode === 'consumos' && <>
       {d.centers.some((c) => c.alert) && (
         <div className="flex flex-wrap gap-2" aria-label="Alertas dos centros de custo">
@@ -134,7 +134,9 @@ export function BudgetCentral({ st, year, mode = 'consumos', onPlan, onConsume, 
 /** Triagem documental: ausência de metadado é um alerta, não uma certificação da despesa. */
 function evidenceIssues(r: Row) {
   const docs = r.documentKinds ?? [];
+  const required = (r.requiredDocuments ?? []).filter((k) => k === 'comprovante' ? r.paid > 0 : r.realized > 0 || r.executionState === 'encerrado');
   return [
+    ...required.filter((k) => !docs.includes(k)).map((k) => `Obrigatório: ${k.replace(/_/g, ' ')}`),
     ...(r.realized > 0 && !docs.some((d) => d === 'nota_fiscal' || d === 'entrega') ? ['Sem nota fiscal ou evidência de entrega no dossiê'] : []),
     ...(r.paid > 0 && !docs.includes('comprovante') ? ['Sem comprovante de pagamento no dossiê'] : []),
   ];
@@ -150,7 +152,7 @@ function EvidenceQueue({ d, onOpen }: { d: CentralData; onOpen: (id: string, tab
   </section>;
 }
 
-function ExecutiveDashboard({ d, onPickCenter, onPickMonth, onOpen, onPlan, onConsume, onAudit }: { d: CentralData; onPickCenter: (id: string) => void; onPickMonth: (m: string) => void; onOpen: (id: string, tab: PanelTab) => void; onPlan?: () => void; onConsume?: () => void; onAudit?: () => void }) {
+function ExecutiveDashboard({ d, year, centerId, onPickCenter, onPickMonth, onOpen, onPlan, onConsume, onAudit }: { d: CentralData; year: number; centerId: string; onPickCenter: (id: string) => void; onPickMonth: (m: string) => void; onOpen: (id: string, tab: PanelTab) => void; onPlan?: () => void; onConsume?: () => void; onAudit?: () => void }) {
   const k = d.kpis;
   const consumed = k.revised - k.available - k.reserved;
   const evidence = d.rows.filter((r) => evidenceIssues(r).length);
@@ -168,6 +170,7 @@ function ExecutiveDashboard({ d, onPickCenter, onPickMonth, onOpen, onPlan, onCo
     <dl className="grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-3 xl:grid-cols-5">
       {metrics.map((m) => <div key={m.label} className="min-w-0 bg-surface px-4 py-4"><dt className="text-xs font-semibold text-muted">{m.label}</dt><dd className={clsx('num mt-1 text-xl font-bold', m.danger ? 'text-danger' : 'text-ink')}>{fmtBRL(m.value)}</dd><dd className="mt-1 text-xs text-muted">{m.detail}</dd></div>)}
     </dl>
+    <AnnualForecast year={year} centerId={centerId} />
     <Evolution series={d.series} onPick={onPickMonth} />
     <section className="card overflow-x-auto p-0" aria-label="Orçamento por centro de custo">
       <header className="flex items-center justify-between border-b border-line px-4 py-3"><h2 className="font-bold text-ink">Desempenho por centro de custo</h2><button type="button" className="text-xs font-semibold text-primary" onClick={() => onPickCenter('')}>Visão autorizada</button></header>
@@ -179,10 +182,29 @@ function ExecutiveDashboard({ d, onPickCenter, onPickMonth, onOpen, onPlan, onCo
       <section className="card p-0"><header className="border-b border-line px-4 py-3"><h2 className="font-bold text-ink">Decisões pendentes ({pending.length})</h2></header>{pending.length ? <ul className="divide-y divide-line">{pending.slice(0,5).map((r) => <li key={r.id}><button className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm hover:bg-surface-2" onClick={() => onOpen(r.id,'aprovacao')}><span>{r.what}<span className="block text-xs text-muted">{r.code}</span></span><b className="num shrink-0">{fmtBRL(r.planned)}</b></button></li>)}</ul> : <p className="px-4 py-5 text-sm text-muted">Nenhuma decisão atribuída a você.</p>}{onConsume && pending.length > 5 && <Button variant="ghost" onClick={onConsume}>Ver todos</Button>}</section>
       <section className="card p-0"><header className="border-b border-line px-4 py-3"><h2 className="font-bold text-ink">Riscos e governança</h2></header><ul className="divide-y divide-line text-sm"><li><button onClick={onAudit} className="flex w-full justify-between px-4 py-3 text-left hover:bg-surface-2"><span>Comprovações a conferir</span><b className={evidence.length ? 'text-warning' : 'text-ink'}>{evidence.length}</b></button></li><li className="flex justify-between px-4 py-3"><span>Lançamentos com títulos vencidos</span><b className={overdue.length ? 'text-danger' : 'text-ink'}>{overdue.length}</b></li><li className="flex justify-between px-4 py-3"><span>Centros com alerta da política</span><b>{d.centers.filter((c) => c.alert).length}</b></li><li className="flex justify-between px-4 py-3"><span>Valor aguardando aprovação</span><b className="num">{fmtBRL(k.awaiting)}</b></li></ul></section>
     </div>
+    <section className="card"><h2 className="mb-3 font-bold text-ink">Investimentos e resultados por setor</h2><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{d.centers.filter((c)=>c.kind!=='area').map((c)=><div key={c.id} className="border border-line p-3"><p className="font-semibold text-ink">{c.name}</p><p className="text-xs text-muted">Consumido no período</p><p className="num font-bold">{fmtBRL(c.consumed)}</p>{c.result ? <><p className="mt-2 text-xs text-muted">{c.result.label}</p><p className="num font-bold">{c.result.count}{c.result.valueCents!==null ? ` · ${fmtBRL(c.result.valueCents)}` : ''}</p></> : <p className="mt-2 text-xs text-muted">Sem fonte de resultado atribuível vinculada.</p>}</div>)}</div><p className="mt-2 text-xs text-muted">Carteiras ABM e CSM são a posição atual; não representam retorno causal dos gastos. Tráfego, newsletter, retenção e produto precisam de fontes próprias.</p></section>
     <section className="card"><h2 className="mb-3 font-bold text-ink">Execução financeira</h2><dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">{[['Comprometido',k.committed],['Realizado',k.realized],['Pago',k.paid],['Encargos',k.charges]].map(([l,v]) => <div key={String(l)}><dt className="text-xs text-muted">{l}</dt><dd className="num font-semibold text-ink">{fmtBRL(Number(v))}</dd></div>)}</dl><p className="mt-3 text-xs text-muted">Etapas do mesmo recurso; os valores não devem ser somados entre si. A projeção considera lançamentos autorizados, não despesas futuras ainda não planejadas.</p></section>
   </div>;
 }
 
+type Rules = Record<'recorrente'|'pontual'|'investimento',string[]>;
+const docLabels = { cotacao: 'Cotação', pedido: 'Pedido', nota_fiscal: 'Nota fiscal', entrega: 'Evidência de entrega', comprovante: 'Comprovante de pagamento' };
+function EvidencePolicyEditor() {
+  const q=useQuery({queryKey:['budget','evidence-policy'],queryFn:()=>api<{rules:Rules;canEdit:boolean}>('/budget/evidence-policy')});
+  const [draft,setDraft]=useState<Rules|null>(null), qc=useQueryClient(), toast=useToast();
+  const value=draft??q.data?.rules;
+  const m=useMutation({mutationFn:()=>api('/budget/evidence-policy',{method:'PUT',body:value}),onSuccess:()=>{void qc.invalidateQueries({queryKey:['budget']});setDraft(null);toast({tone:'success',message:'Política publicada'});},onError:(err)=>toast({tone:'error',message:errMsg(err)})});
+  if(!q.data?.canEdit || !value)return null;
+  return <section className="card space-y-3"><h2 className="font-bold text-ink">Política de comprovação por natureza</h2><p className="text-xs text-muted">Quando marcada, a evidência é necessária para encerrar a execução; o comprovante é exigido no registro de pagamento. A existência do arquivo não substitui a conferência.</p><div className="grid gap-3 md:grid-cols-3">{(['recorrente','pontual','investimento'] as const).map((k)=><fieldset key={k} className="border border-line p-3"><legend className="font-semibold capitalize text-ink">{k}</legend>{Object.entries(docLabels).map(([key,label])=><label key={key} className="flex gap-2 py-1 text-sm"><input type="checkbox" checked={value[k].includes(key)} disabled={m.isPending} onChange={(ev)=>setDraft({...value,[k]:ev.target.checked?[...value[k],key]:value[k].filter((x)=>x!==key)})}/>{label}</label>)}</fieldset>)}</div><Button variant="primary" disabled={!draft} loading={m.isPending} onClick={()=>m.mutate()}>Publicar política</Button></section>;
+}
+type AnnualProjection={months:{month:string;approved:number;realized:number;projected:number;unplanned:number;future:boolean}[];totals:{approved:number;projected:number;unplannedRecurring:number;risk:number;futureCommitments:number}};
+function AnnualForecast({year,centerId}:{year:number;centerId:string}){
+  const q=useQuery({queryKey:['budget','projection',year,centerId],queryFn:()=>api<AnnualProjection>(`/budget/projection${qs({year,costCenterId:centerId||undefined})}`)});
+  if(q.isLoading)return <div className="card"><LoadingRows rows={2}/></div>;
+  if(q.isError||!q.data)return <ErrorState error={q.error} onRetry={()=>q.refetch()}/>;
+  const d=q.data, months=d.months, past=months.filter((m)=>m.month < new Date().toISOString().slice(0,7)), plannedToDate=past.reduce((a,m)=>a+m.approved,0), spentToDate=past.reduce((a,m)=>a+m.realized,0);
+  return <section className="card space-y-3"><header><h2 className="font-bold text-ink">Previsão de encerramento · {year}</h2><p className="text-xs text-muted">Exercício inteiro, independente do filtro de meses. Inclui contratos recorrentes ainda não lançados.</p></header><dl className="grid gap-3 sm:grid-cols-4">{[['Previsão anual',d.totals.projected],['Recorrências não planejadas',d.totals.unplannedRecurring],['Risco previsto de excedente',d.totals.risk],['Desvio frente ao planejado até o mês anterior',spentToDate-plannedToDate]].map(([label,v])=><div key={String(label)}><dt className="text-xs text-muted">{label}</dt><dd className="num font-bold text-ink">{fmtBRL(Number(v))}</dd></div>)}</dl><LineChart categories={months.map((m)=>monthShort(m.month))} series={[{key:'approved',label:'Vigente',color:'#2A78D6',values:months.map((m)=>m.approved)},{key:'projected',label:'Previsão',color:'#EB6834',values:months.map((m)=>m.projected)}]} format={(v)=>fmtBRL(Math.round(v))} axisFormat={compactBRL} ariaLabel="Previsão mensal frente ao orçamento" height={180} width={1280}/></section>;
+}
 /** Indicadores em duas camadas: os seis que movem a decisão em destaque discreto; o resto numa linha de apoio. */
 function KpiStrip({ k }: { k: Kpis }) {
   type K = { label: string; v: number | null; hint: string; tone?: 'danger' | 'warning' };
