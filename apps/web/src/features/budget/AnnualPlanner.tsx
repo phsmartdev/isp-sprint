@@ -42,7 +42,7 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
   }, [q.data]);
   const [ccId, setCcId] = useState('');
   const cc = centers.find((c) => c.id === ccId) ?? centers[0];
-  const [adding, setAdding] = useState<{ accountId: string } | null>(null);
+  const [adding, setAdding] = useState<{ accountId: string; month?: string } | null>(null);
   const all = (st.allCostCenters ?? st.costCenters) as CostCenter[];
   const send = useMutation({
     mutationFn: () => api<{ sent: number; totalCents: number; stage: string; missing: unknown[] }>('/budget/central/submit-year', { method: 'POST', body: { costCenterId: cc!.id, year } }),
@@ -112,7 +112,7 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
                         {leafs.map((a) => (
                           <tr key={a.id} className="border-t border-line/60">
                             <td className="px-4 py-1.5 pl-7"><button type="button" className="text-left text-ink hover:text-primary" title="Lançar nesta conta" onClick={() => setAdding({ accountId: a.id })}>{a.name}</button></td>
-                            {months.map((m) => { const v = cell(a.id, m); return <td key={m} className={clsx('num px-2 py-1.5 text-right', v ? 'text-ink' : 'text-faint')}>{v ? compact(v) : '·'}</td>; })}
+                            {months.map((m) => { const v = cell(a.id, m); return <td key={m} className={clsx('num px-2 py-1.5 text-right', v ? 'text-ink' : 'text-faint')}><button type="button" className="w-full py-1 text-right hover:text-primary hover:underline" title={`Planejar ${a.name} em ${mShort(m)}`} onClick={() => setAdding({ accountId: a.id, month: m })}>{v ? compact(v) : '＋'}</button></td>; })}
                             <td className="num px-4 py-1.5 text-right font-semibold text-ink">{fmtBRL(months.reduce((t, m) => t + cell(a.id, m), 0))}</td>
                           </tr>
                         ))}
@@ -146,16 +146,16 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
           )}
         </>
       )}
-      {adding && cc && <AddModal st={st} year={year} cc={cc} label={ccLabel(cc, all)} initialAccount={adding.accountId} onClose={() => setAdding(null)} />}
+      {adding && cc && <AddModal st={st} year={year} cc={cc} label={ccLabel(cc, all)} initialAccount={adding.accountId} initialMonth={adding.month} onClose={() => setAdding(null)} />}
     </div>
   );
 }
 
-function AddModal({ st, year, cc, label, initialAccount, onClose }: { st: Structure; year: number; cc: CostCenter; label: string; initialAccount: string; onClose: () => void }) {
+function AddModal({ st, year, cc, label, initialAccount, initialMonth, onClose }: { st: Structure; year: number; cc: CostCenter; label: string; initialAccount: string; initialMonth?: string; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const now = new Date();
-  const first = now.getFullYear() === year ? now.getMonth() : now.getFullYear() > year ? 11 : 0;
+  const first = initialMonth ? Number(initialMonth.slice(5)) - 1 : now.getFullYear() === year ? now.getMonth() : now.getFullYear() > year ? 11 : 0;
   const months = MONTHS(year);
   const [kind, setKind] = useState<Kind | null>(null);
   const [v, setV] = useState({ what: '', accountId: initialAccount, value: '', justification: '', supplierId: '' });
