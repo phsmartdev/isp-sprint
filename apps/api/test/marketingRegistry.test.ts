@@ -53,4 +53,16 @@ describe('Marketing digital registry',()=>{
   expect((await manager.put(base+'/entities/'+id,{...entity,active:false})).statusCode).toBe(200);
   expect((await manager.post(base+'/entities/'+id+'/profiles',{...profile,profileUrl:'https://instagram.com/reg_test_three'})).statusCode).toBe(422);
  });
+ it('prepares public benchmark references idempotently without tokens or fabricated observations',async()=>{
+  const before=await manager.get(base);expect(before.statusCode,before.body).toBe(200);
+  const known=new Set(before.json().entities.map((e:{id:string})=>e.id));
+  const first=await manager.post(base+'/benchmark-bkt');expect(first.statusCode,first.body).toBe(200);
+  const after=await manager.get(base);expect(after.statusCode,after.body).toBe(200);
+  for(const entity of after.json().entities as {id:string;scope:string;name:string}[])if(!known.has(entity.id)){ids.push(entity.id);expect(entity.scope).toBe('concorrente');}
+  const again=await manager.post(base+'/benchmark-bkt');expect(again.statusCode,again.body).toBe(200);expect(again.json()).toEqual({entities:0,profiles:0});
+  const benchmarks=after.json().profiles.filter((p:{entityId:string;profileUrl:string})=>!known.has(p.entityId)&&p.profileUrl.startsWith('https://linkedin.com/'));
+  expect(after.json().profiles.some((p:{profileUrl:string})=>p.profileUrl==='https://linkedin.com/company/marvitel')).toBe(true);
+  expect(benchmarks.every((p:{profileId:string|null})=>p.profileId===null)).toBe(true);
+ });
+
 });

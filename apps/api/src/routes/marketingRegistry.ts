@@ -35,6 +35,27 @@ async function connected(db:DbOrTx,tenantId:string,channel:string,profileId:stri
  return !!row;
 }
 
+// Public positioning references. No credentials or metric observations are inferred from these links.
+const bktBenchmark=[
+ {name:'Marvitel',region:'Sergipe',segment:'Conectividade e infraestrutura B2B · referência local',website:null,profileUrl:'https://linkedin.com/company/marvitel'},
+ {name:'Infonet',region:'Sergipe',segment:'Telecom e datacenter · referência local',website:'https://infonet.com.br',profileUrl:'https://linkedin.com/company/infonetse'},
+ {name:'ITS Brasil',region:'Nordeste',segment:'Telecom B2B/B2G · referência regional',website:'https://www.itsbrasil.net',profileUrl:'https://linkedin.com/company/itsbrasil'},
+ {name:'Claro empresas Brasil',region:'Brasil',segment:'Grandes empresas e governo · benchmark nacional, não comparação direta de escala',website:'https://www.claro.com.br/empresas/grandes-empresas-e-governo',profileUrl:'https://linkedin.com/showcase/claro-empresas-brasil'},
+] as const;
+async function setupBenchmark(db:DbOrTx,tenantId:string){
+ let entities=0,profiles=0;
+ for(const item of bktBenchmark){
+  const {profileUrl,...data}=item;
+  const [created]=await db.insert(e).values({...data,tenantId,scope:'concorrente'}).onConflictDoNothing().returning();
+  if(created)entities++;
+  const [existing]=created?[created]:await db.select().from(e).where(and(eq(e.tenantId,tenantId),eq(e.scope,'concorrente'),sql`lower(${e.name})=lower(${item.name})`)).limit(1);
+  if(!existing?.active||await connected(db,tenantId,'linkedin',null,profileUrl))continue;
+  const [row]=await db.insert(p).values({tenantId,entityId:existing.id,channel:'linkedin',name:item.name+' · LinkedIn',profileUrl}).onConflictDoNothing().returning();
+  if(row)profiles++;
+ }
+ return {entities,profiles};
+}
+
 export const marketingRegistryRoutes=[
  defineRoute({method:'GET',url:'/marketing/studio/registry',summary:'Cadastro de marcas, concorrentes e canais',...access,handler:async({app,auth})=>{
   const [entities,profiles]=await Promise.all([
@@ -45,8 +66,13 @@ export const marketingRegistryRoutes=[
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/registry/default-brand',summary:'Preparar marca própria a partir do nome do tenant',...access,min:'equipe',handler:async({app,auth,req})=>{
   human(auth);return app.db.transaction(async tx=>{
-   const [tenant]=await tx.select({name:tenants.name}).from(tenants).where(eq(tenants.id,auth.tenantId)).for('update');
+   const [tenant]=await tx.select({name:tenants.name,slug:tenants.slug}).from(tenants).where(eq(tenants.id,auth.tenantId)).for('update');
    if(!tenant)throw notFound('Organização não encontrada.');
+   if(/(?:^|[^a-z0-9])(?:bkt|bk[- ]?telecom|bktele)(?:[^a-z0-9]|$)/i.test(tenant.name+' '+tenant.slug)){
+    const [prior]=await tx.select({id:e.id}).from(e).where(and(eq(e.tenantId,auth.tenantId),eq(e.scope,'concorrente'))).limit(1);
+    if(!prior){const seeded=await setupBenchmark(tx,auth.tenantId);await audit(tx,req,{action:'marketing.registry.preparar_benchmark',metadata:seeded});}
+   }
+
    const [current]=await tx.select().from(e).where(and(eq(e.tenantId,auth.tenantId),eq(e.scope,'proprio'),eq(e.active,true))).orderBy(asc(e.createdAt)).limit(1);
    if(current)return current;
    const name=tenant.name.trim().slice(0,120);
@@ -55,6 +81,9 @@ export const marketingRegistryRoutes=[
    await audit(tx,req,{action:'marketing.registry.criar_marca',entityType:'marketing_digital_entity',entityId:row.id,metadata:{scope:row.scope,default:true}});
    return row;
   });
+ }}),
+ defineRoute({method:'POST',url:'/marketing/studio/registry/benchmark-bkt',summary:'Preparar referências públicas BKT sem substituir cadastros',...access,min:'equipe',handler:async({app,auth,req})=>{
+  human(auth);return app.db.transaction(async tx=>{const result=await setupBenchmark(tx,auth.tenantId);await audit(tx,req,{action:'marketing.registry.preparar_benchmark',metadata:result});return result;});
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/registry/entities',summary:'Cadastrar marca própria ou concorrente',...access,min:'equipe',body:entityCreate,handler:async({app,auth,req,body})=>{
   human(auth);return app.db.transaction(async tx=>{
