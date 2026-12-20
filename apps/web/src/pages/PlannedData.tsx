@@ -171,6 +171,9 @@ export function PlannedDataPage() {
           <p className="-mt-2 text-xs text-muted">SLA {d.sla.source === 'universal' ? 'universal' : 'do GLPI (sem SLA lá, o universal)'}: {d.sla.solveHours} h {d.sla.businessHoursOnly ? 'úteis' : 'corridas'} para solucionar, {d.sla.ownHours} h para assumir.</p>
           {tv.active && lateAlert}
 
+          <ApprovalsList items={d.approvals} />
+          <MentionsList items={d.mentions} />
+
           <section id="pendencias" aria-label="Pendências" className="card">
             <div className="flex flex-wrap items-end justify-between gap-2 p-4 pb-2">
               <div><h2 className="text-lg font-bold text-ink">{view === 'requisitados' ? 'Requisitados pelo Comercial' : 'Pendências'}</h2><p className="text-sm text-muted">{view === 'requisitados' ? 'Chamados que o Comercial abriu no GLPI: quem está atendendo e até quando. Atrasados primeiro.' : 'Quem precisa agir, em qual chamado e até quando. Atrasados primeiro.'}</p></div>
@@ -194,9 +197,6 @@ export function PlannedDataPage() {
               </div>
             )}
           </section>
-
-          <ApprovalsList items={d.approvals} />
-          <MentionsList items={d.mentions} />
 
           <div className="flex flex-wrap gap-5">
             <DaysChart days={d.days} />
