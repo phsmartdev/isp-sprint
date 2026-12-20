@@ -49,6 +49,7 @@ import { mymindRoutes } from './routes/mymind';
 import { bekaRoutes } from './routes/beka';
 import { certificateRoutes } from './routes/certificates';
 import { trainingExamRoutes } from './routes/trainingExams';
+import { marketingStudioRoutes } from './routes/marketingStudio';
 import { marketingBoardRoutes } from './routes/marketingBoard';
 import { contractErpRoutes } from './routes/contractErp';
 import { publicNoticeRoutes } from './routes/publicNotices';
@@ -319,6 +320,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...bekaRoutes,
     ...certificateRoutes,
     ...trainingExamRoutes,
+    ...marketingStudioRoutes,
     ...marketingBoardRoutes,
     ...contractErpRoutes,
     ...publicNoticeRoutes,

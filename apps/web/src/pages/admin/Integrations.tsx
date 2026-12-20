@@ -53,12 +53,12 @@ function IntegrationCard({ item }: { item: Item }) {
   const [lastTest, setLastTest] = useState<{ ok: boolean; message: string; ip?: string | null; at: Date } | null>(null);
   const test = useMutation({
     mutationFn: () => api<{ ok: boolean; message: string; ip?: string | null }>(`/admin/integrations/${item.kind}/test`, { method: 'POST' }),
-    onSuccess: (r) => { setLastTest({ ...r, at: new Date() }); qc.invalidateQueries({ queryKey: ['admin', 'integrations'] }); toast({ tone: r.ok ? 'success' : 'error', message: `${KIND_NAME[item.kind] ?? item.name}: ${r.ok ? 'conectado' : 'falhou'} (detalhes no cartão)` }); },
+    onSuccess: (r) => { setLastTest({ ...r, at: new Date() }); qc.invalidateQueries({queryKey:['marketing','digital']}); qc.invalidateQueries({ queryKey: ['admin', 'integrations'] }); toast({ tone: r.ok ? 'success' : 'error', message: `${KIND_NAME[item.kind] ?? item.name}: ${r.ok ? 'conectado' : 'falhou'} (detalhes no cartão)` }); },
     onError: (e) => toast({ tone: 'error', message: e instanceof ApiError ? e.problem.detail ?? e.message : (e as Error).message }),
   });
   const save = useMutation({
     mutationFn: () => api(`/admin/integrations/${item.kind}`, { method: 'PUT', body: { enabled, config, secrets: Object.fromEntries(Object.entries(secrets).filter(([, v]) => v !== '')) } }),
-    onSuccess: () => { setSecrets({}); qc.invalidateQueries({ queryKey: ['admin', 'integrations'] }); qc.invalidateQueries({queryKey:['home-digital']}); toast({ tone: 'success', message: `${item.name}: salvo` }); },
+    onSuccess: () => { setSecrets({}); qc.invalidateQueries({ queryKey: ['admin', 'integrations'] }); qc.invalidateQueries({queryKey:['home-digital']}); qc.invalidateQueries({queryKey:['marketing','digital']}); toast({ tone: 'success', message: `${item.name}: salvo` }); },
     onError: (e) => toast({ tone: 'error', message: e instanceof ApiError ? e.problem.detail ?? e.message : (e as Error).message }),
   });
   const rotate = useMutation({
@@ -154,6 +154,7 @@ function IntegrationCard({ item }: { item: Item }) {
         </div>
       )}
       <div className="mt-4 flex flex-wrap justify-end gap-2">
+        {(item.kind==='wordpress'||item.kind==='ga4')&&<span className="text-xs text-muted">Salve a configuração antes de testar.</span>}
         {(item.kind === 'zapi' || item.kind === 'glpi' || item.kind === 'ixc' || item.kind === 'zenith' || item.kind === 'ga4' || item.kind === 'wordpress') && <Button icon={<PlugZap className="h-4 w-4" />} loading={test.isPending} onClick={() => test.mutate()}>Testar conexão</Button>}
         <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar</Button>
       </div>

@@ -1618,6 +1618,55 @@
       "when": 1797770002001,
       "tag": "0230_smtp_por_area",
       "breakpoints": true
+    },
+    {
+      "idx": 231,
+      "version": "7",
+      "when": 1797770002002,
+      "tag": "0231_marketing_studio",
+      "breakpoints": true
+    },
+    {
+      "idx": 232,
+      "version": "7",
+      "when": 1797770002003,
+      "tag": "0232_marketing_social",
+      "breakpoints": true
+    },
+    {
+      "idx": 233,
+      "version": "7",
+      "when": 1797770002004,
+      "tag": "0233_marketing_aprovacao_trafego",
+      "breakpoints": true
+    },
+    {
+      "idx": 234,
+      "version": "7",
+      "when": 1797770002005,
+      "tag": "0234_marketing_hardening",
+      "breakpoints": true
+    },
+    {
+      "idx": 235,
+      "version": "7",
+      "when": 1797770002006,
+      "tag": "0235_marketing_collection",
+      "breakpoints": true
+    },
+    {
+      "idx": 236,
+      "version": "7",
+      "when": 1797770002007,
+      "tag": "0236_marketing_publication_queue",
+      "breakpoints": true
+    },
+    {
+      "idx": 237,
+      "version": "7",
+      "when": 1797770002008,
+      "tag": "0237_marketing_metric_basis",
+      "breakpoints": true
     }
   ]
 }

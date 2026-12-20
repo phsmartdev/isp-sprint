@@ -7,7 +7,15 @@ on:
 permissions:
   contents: read
 jobs:
+  publication-boundary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 deploy/vm/test-marketing-publication.py
+      - run: bash -n deploy/vm/install-marketing-host.sh && bash -n deploy/vm/prepare-marketing-keys.sh
   build-and-test:
+    needs: publication-boundary
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -37,6 +45,6 @@ jobs:
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm --filter @isp/web test
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm --filter @isp/api exec vitest run test/budget.test.ts test/budgetCentral.test.ts test/budgetClosing.test.ts test/budgetDirector.test.ts test/budgetEfficiency.test.ts test/budgetGifts.test.ts test/budgetGovernance.test.ts test/budgetHierarchy.test.ts test/budgetRevisions.test.ts src/services/budgetScope.test.ts
+        run: pnpm --filter @isp/api exec vitest run test/budget.test.ts test/budgetCentral.test.ts test/budgetClosing.test.ts test/budgetDirector.test.ts test/budgetEfficiency.test.ts test/budgetGifts.test.ts test/budgetGovernance.test.ts test/budgetHierarchy.test.ts test/budgetRevisions.test.ts src/services/budgetScope.test.ts test/digitalMarketing.test.ts test/marketingStudio.test.ts test/marketingStudioSecurity.test.ts test/marketingPublicationQueue.test.ts test/marketingStudioScope.test.ts test/marketingSocial.test.ts
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm build

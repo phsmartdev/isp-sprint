@@ -66,6 +66,9 @@ const CustomerDetailPage = lazy(() => import('./pages/CustomerDetail').then((m) 
 const ActivitiesPage = lazy(() => import('./pages/Activities').then((m) => ({ default: m.ActivitiesPage })));
 const ProjectsPage = lazy(() => import('./pages/projects/Projects').then((m) => ({ default: m.ProjectsPage })));
 const TasksPage = lazy(() => import('./pages/tasks/Tasks').then((m) => ({ default: m.TasksPage })));
+const MarketingStudioPage = lazy(() => import('./pages/marketing/MarketingStudio').then(m => ({default:m.MarketingStudioPage})));
+const DigitalMarketingPage = lazy(() => import('./pages/marketing/MarketingDigital').then(m => ({default:m.DigitalMarketingPage})));
+const EditorialCalendarPage = lazy(() => import('./pages/marketing/MarketingDigital').then(m => ({default:m.EditorialCalendarPage})));
 const MarketingBoardPage = lazy(() => import('./pages/marketing/MarketingBoard').then((m) => ({ default: m.MarketingBoardPage })));
 const BidPlanningPage = lazy(() => import('./pages/bids/BidPlanning').then((m) => ({ default: m.BidPlanningPage })));
 const MyMindPage = lazy(() => import('./pages/MyMind').then((m) => ({ default: m.MyMindPage })));
@@ -276,6 +279,10 @@ export function App() {
         <Route path="quadro/sucesso_cliente" element={<Gate module="atividades" feature="crm.quadro_sucesso"><WorkBoardPage /></Gate>} />
         <Route path="quadro/produto" element={<Gate module="atividades" feature="produto.quadro_tarefas"><WorkBoardPage /></Gate>} />
         <Route path="quadro/gestao" element={<Gate module="atividades"><ManagementViewPage /></Gate>} />
+        <Route path="marketing/trafego" element={<Gate module="campanhas" feature="marketing.studio"><Gate module="campanhas" feature="marketing.trafego"><MarketingStudioPage /></Gate></Gate>} />
+        <Route path="marketing/studio" element={<Gate module="campanhas" feature="marketing.studio"><MarketingStudioPage /></Gate>} />
+        <Route path="marketing/digital" element={<Gate module="campanhas" feature="marketing.digital"><DigitalMarketingPage /></Gate>} />
+        <Route path="marketing/calendario" element={<Gate module="campanhas" feature="marketing.quadro"><EditorialCalendarPage /></Gate>} />
         <Route path="marketing/quadro" element={<Gate module="campanhas" feature="marketing.quadro"><MarketingBoardPage /></Gate>} />
         <Route path="times/ferias" element={<GoTo to="/times/pessoas" aba="ferias" />} />
         <Route path="times/gamificacao" element={<GoTo to="/times/pessoas" aba="gamificacao" />} />

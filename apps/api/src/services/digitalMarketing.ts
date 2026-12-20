@@ -70,12 +70,12 @@ export function summarizeGa4(payload: unknown) {
   };
 }
 
-async function getToken(row: Row) {
+export async function getToken(row: Row, scope: string = READ_SCOPE) {
   const email = serviceEmail(row.config.serviceAccountEmail ?? '');
   const key = privateKey(decryptSecret(row.secrets.privateKey ?? '') ?? '');
   const now = Math.floor(Date.now()/1000);
   const enc = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const unsigned = `${enc({alg:'RS256',typ:'JWT'})}.${enc({iss:email,scope:READ_SCOPE,aud:TOKEN_URL,iat:now,exp:now+3600})}`;
+  const unsigned = `${enc({alg:'RS256',typ:'JWT'})}.${enc({iss:email,scope,aud:TOKEN_URL,iat:now,exp:now+3600})}`;
   const jwt = `${unsigned}.${sign('RSA-SHA256',Buffer.from(unsigned),key).toString('base64url')}`;
   const res = await fetch(TOKEN_URL, { method:'POST', redirect:'error', signal:AbortSignal.timeout(8000), headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion:jwt}) });
   if (!res.ok) throw new Error('Não foi possível autenticar a conta de serviço.');
@@ -91,12 +91,11 @@ async function readGa4(row: Row) {
   return summarizeGa4(await res.json());
 }
 
-const postsSchema = z.array(z.object({id:z.number(),date:z.string(),link:z.string(),title:z.object({rendered:z.string()})})).max(5);
-async function readWordpress(row: Row) {
-  const origin = wordpressOrigin(row.config.siteUrl ?? '');
-  const url = new URL('/wp-json/wp/v2/posts',origin);
-  url.search = new URLSearchParams({per_page:'5',status:'publish',orderby:'date',order:'desc',_fields:'id,date,link,title'}).toString();
-  const res = await fetch(url, {redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/json'}});
+const postsSchema = z.array(z.object({id:z.number(),date:z.string(),link:z.string(),title:z.object({rendered:z.string()})})).max(20);
+async function readCollection(origin: string, collection: 'posts'|'bkt_case', request: typeof fetch) {
+  const url = new URL('/wp-json/wp/v2/'+collection,origin);
+  url.search = new URLSearchParams({per_page:'20',status:'publish',orderby:'date',order:'desc',_fields:'id,date,link,title'}).toString();
+  const res = await request(url, {redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/json'}});
   if (!res.ok) throw new Error('A API REST pública do WordPress não respondeu.');
   const rawTotal = res.headers.get('x-wp-total');
   const total = rawTotal !== null && /^\d+$/.test(rawTotal) && Number.isSafeInteger(Number(rawTotal)) ? Number(rawTotal) : null;
@@ -104,8 +103,24 @@ async function readWordpress(row: Row) {
     try { const link = new URL(p.link); if (link.protocol !== 'https:' || !BKT_HOSTS.includes(link.hostname) || link.username || link.password || link.port) return []; } catch { return []; }
     return [{id:p.id,title:p.title.rendered.replace(/<[^>]*>/g,'').slice(0,250),date:p.date.slice(0,10),link:p.link}];
   });
-  return {status:'ready' as const,total,posts,updatedAt:new Date().toISOString()};
+  return {total,posts};
 }
+export async function readWordpressCollections(site: string, request: typeof fetch = fetch) {
+  const origin = wordpressOrigin(site);
+  const [articles,cases] = await Promise.allSettled([readCollection(origin,'posts',request),readCollection(origin,'bkt_case',request)]);
+  if (articles.status==='rejected' && cases.status==='rejected') throw new Error('WordPress indisponível.');
+  return {
+    status:'ready' as const,
+    total:articles.status==='fulfilled'?articles.value.total:null,
+    posts:articles.status==='fulfilled'?articles.value.posts:[],
+    articlesStatus:articles.status==='fulfilled'?'ready' as const:'error' as const,
+    caseTotal:cases.status==='fulfilled'?cases.value.total:null,
+    cases:cases.status==='fulfilled'?cases.value.posts:[],
+    casesStatus:cases.status==='fulfilled'?'ready' as const:'error' as const,
+    updatedAt:new Date().toISOString()
+  };
+}
+async function readWordpress(row: Row) { return readWordpressCollections(row.config.siteUrl ?? ''); }
 
 type Traffic = Awaited<ReturnType<typeof readGa4>>;
 type Wordpress = Awaited<ReturnType<typeof readWordpress>>;
@@ -133,6 +148,6 @@ export async function marketingDigital(db: DbOrTx, tenantId: string) {
 export async function testDigital(row: Row, kind: DigitalKind) {
   try {
     if(kind==='ga4'){const data=await readGa4(row);return {ok:true,message:data.status==='waiting'?'Propriedade autorizada. Aguardando coleta de dados do site.':'Propriedade autorizada; métricas recebidas.'};}
-    const data=await readWordpress(row);return {ok:true,message:`WordPress respondeu; ${data.total??data.posts.length} publicação(ões).`};
+    const data=await readWordpress(row);return {ok:true,message:`WordPress respondeu. Artigos: ${data.articlesStatus==='error'?'indisponíveis':data.total??`${data.posts.length} recentes`}; cases: ${data.casesStatus==='error'?'indisponíveis':data.caseTotal??`${data.cases.length} recentes`}.`};
   } catch { return {ok:false,message:kind==='ga4'?'Não foi possível consultar a propriedade. Confira ID, chave, leitor na propriedade e Data API habilitada.':'Não foi possível consultar a REST API pública; confira o endereço e o acesso a /wp-json/wp/v2/posts.'}; }
 }
