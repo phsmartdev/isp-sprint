@@ -22,7 +22,7 @@ export async function collectMarketingDaily(db:DB,tenantId:string){
    await db.transaction(async tx=>{
     const [live]=await tx.select({id:c.configuredBy}).from(c).where(and(eq(c.tenantId,tenantId),eq(c.channel,channel),eq(c.updatedAt,row.updatedAt))).for('update');
     if(!live)return;
-    for(const metric of data)await tx.insert(m).values({...metric,tenantId,actorId,method:'api'}).onConflictDoUpdate({target:[m.tenantId,m.channel,m.profile,m.scope,m.startOn,m.endOn,m.metric,m.method],set:{value:metric.value,source:metric.source,updatedAt:new Date(),actorId}});
+    for(const metric of data)await tx.insert(m).values({...metric,tenantId,actorId,method:'api'}).onConflictDoUpdate({target:[m.tenantId,m.channel,m.profile,m.scope,m.startOn,m.endOn,m.metric,m.method,m.basis],set:{value:metric.value,source:metric.source,updatedAt:new Date(),actorId}});
     await tx.update(c).set({lastSuccessAt:data.length?new Date():undefined,lastError:data.length?null:'Nenhum indicador retornado'}).where(and(eq(c.tenantId,tenantId),eq(c.channel,channel)));
     received+=data.length;
    });

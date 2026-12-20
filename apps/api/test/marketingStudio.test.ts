@@ -24,8 +24,12 @@ describe('Marketing Studio',()=>{
   expect(nextState('liberado','revogar',true,false,false)).toBe('revogado');
  });
  it('disallows private competitor metrics and invalid date ranges',()=>{
-  const base={channel:'instagram',profile:'Teste',scope:'concorrente',startOn:'2026-12-01',endOn:'2026-12-07',source:'https://www.instagram.com/teste/',metric:'seguidores',value:0};
+  const base={channel:'instagram',profile:'Teste',scope:'concorrente',startOn:'2026-12-01',endOn:'2026-12-01',source:'https://www.instagram.com/teste/',metric:'seguidores',value:0};
   expect(metricInput.safeParse(base).success).toBe(true);
+  expect(metricInput.safeParse({...base,endOn:'2026-12-07'}).success).toBe(false);
+  expect(metricInput.safeParse({...base,basis:'periodo'}).success).toBe(false);
+  expect(metricInput.safeParse({...base,metric:'visualizacoes',basis:'acumulado'}).success).toBe(true);
+  expect(metricInput.safeParse({...base,metric:'visualizacoes',basis:'periodo',endOn:'2026-12-07'}).success).toBe(true);
   expect(metricInput.safeParse({...base,metric:'alcance'}).success).toBe(false);
   expect(metricInput.safeParse({...base,endOn:'2026-11-01'}).success).toBe(false);
   expect(metricInput.safeParse({...base,source:'err'}).success).toBe(false);

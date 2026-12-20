@@ -1,0 +1,12 @@
+[Unit]
+Description=BKT expired publication cleanup
+[Service]
+Type=oneshot
+User=bkt-publish
+Group=bkt-publish
+ExecStart=/usr/bin/python3 /usr/local/lib/bkt-marketing/expire-marketing.py
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/bkt-marketing

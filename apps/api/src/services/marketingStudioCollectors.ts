@@ -22,7 +22,7 @@ export async function collectStudioMetrics(db:DbOrTx,tenantId:string,opts:{chann
    const item=data.items[0];if(!item||item.id!==id)return [];
    const stats=item.statistics,date=daysAgo(0),base={channel:'youtube' as const,profile:id,scope:opts.scope,startOn:date,endOn:date,source:'https://www.youtube.com/channel/'+id};
    const pairs=[['inscritos',stats.hiddenSubscriberCount?undefined:stats.subscriberCount],['visualizacoes',stats.viewCount],['publicacoes',stats.videoCount]] as const;
-   return pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({...base,metric,value})]);
+   return pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({...base,metric,basis:metric==='inscritos'?'estoque':'acumulado',value})]);
  }
  if(opts.scope!=='proprio')throw unprocessable('O Search Console consulta somente a propriedade autorizada da BKT.');
  const startOn=daysAgo(32),endOn=daysAgo(3);let data;

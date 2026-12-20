@@ -1653,6 +1653,20 @@
       "when": 1797770002006,
       "tag": "0235_marketing_collection",
       "breakpoints": true
+    },
+    {
+      "idx": 236,
+      "version": "7",
+      "when": 1797770002007,
+      "tag": "0236_marketing_publication_queue",
+      "breakpoints": true
+    },
+    {
+      "idx": 237,
+      "version": "7",
+      "when": 1797770002008,
+      "tag": "0237_marketing_metric_basis",
+      "breakpoints": true
     }
   ]
 }

@@ -31,12 +31,14 @@ jobs:
       - run: corepack enable
       - id: install
         run: pnpm install --frozen-lockfile
+      - run: python3 deploy/vm/test-marketing-publication.py
+      - run: bash -n deploy/vm/install-marketing-host.sh
       - run: pnpm typecheck
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm --filter @isp/domain test
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm --filter @isp/web test
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm --filter @isp/api exec vitest run test/budget.test.ts test/budgetCentral.test.ts test/budgetClosing.test.ts test/budgetDirector.test.ts test/budgetEfficiency.test.ts test/budgetGifts.test.ts test/budgetGovernance.test.ts test/budgetHierarchy.test.ts test/budgetRevisions.test.ts src/services/budgetScope.test.ts test/digitalMarketing.test.ts test/marketingStudio.test.ts
+        run: pnpm --filter @isp/api exec vitest run test/budget.test.ts test/budgetCentral.test.ts test/budgetClosing.test.ts test/budgetDirector.test.ts test/budgetEfficiency.test.ts test/budgetGifts.test.ts test/budgetGovernance.test.ts test/budgetHierarchy.test.ts test/budgetRevisions.test.ts src/services/budgetScope.test.ts test/digitalMarketing.test.ts test/marketingStudio.test.ts test/marketingStudioSecurity.test.ts test/marketingPublicationQueue.test.ts test/marketingStudioScope.test.ts
       - if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm build

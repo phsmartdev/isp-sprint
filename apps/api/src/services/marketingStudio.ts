@@ -35,15 +35,20 @@ export function validFile(f:FileInput) {
  (f.mime==='image/webp'&&/\.webp$/i.test(f.name)&&b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP')||
  (f.mime==='application/pdf'&&/\.pdf$/i.test(f.name)&&b.toString('ascii',0,5)==='%PDF-');
 }
+export const metricBasis=['estoque','acumulado','periodo'] as const;
 export const metricInput=z.object({
+ basis:z.enum(metricBasis).optional(),
  channel:z.enum(channels),profile:z.string().trim().min(1).max(100),scope:z.enum(['proprio','concorrente']),
  startOn:z.string().date(),endOn:z.string().date(),metric:z.enum(metricNames),value:z.number().int().min(0).max(2147483647),
  source:z.string().url().max(1000).refine(x=>{try{const u=new URL(x);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash;}catch{return false;}})
 }).superRefine((v,ctx)=>{
+ const basis=v.basis??(['seguidores','inscritos'].includes(v.metric)?'estoque':'periodo');
+ if(basis!=='periodo'&&v.startOn!==v.endOn)ctx.addIssue({code:'custom',path:['endOn'],message:'Indicadores de estoque e acumulados são fotografias de uma data.'});
+ if(['seguidores','inscritos'].includes(v.metric)&&basis!=='estoque')ctx.addIssue({code:'custom',path:['basis'],message:'Seguidores e inscritos são indicadores de estoque.'});
  if(v.startOn>v.endOn)ctx.addIssue({code:'custom',path:['endOn'],message:'Período inválido.'});
  if(v.scope==='concorrente'&&!publicMetrics.has(v.metric))ctx.addIssue({code:'custom',path:['metric'],message:'Somente indicadores públicos verificáveis de concorrentes.'});
 
-});
+}).transform(v=>({...v,basis:v.basis??(['seguidores','inscritos'].includes(v.metric)?'estoque' as const:'periodo' as const)}));
 export const transitions:Record<string,Record<string,string>>={
  rascunho:{enviar:'revisao'},ajustes:{},revisao:{devolver:'ajustes'},aprovado:{liberar:'liberado',devolver:'ajustes'},liberado:{registrar:'publicado',revogar:'revogado'},publicado:{revogar:'revogado'},revogado:{reabrir:'rascunho'}
 };

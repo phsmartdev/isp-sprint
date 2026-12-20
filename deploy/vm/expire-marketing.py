@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Run every minute on the isolated host. Remove public pointer on missing/expired lease."""
-import fcntl, json, pathlib, time
+"""Noncritical cleanup; requests are independently blocked by the lease access gate."""
+import fcntl,json,pathlib,time
 ROOT=pathlib.Path("/srv/bkt-marketing")
 for target in ("brand-public","brand-staff","bio-public"):
     d=ROOT/target
@@ -9,8 +9,7 @@ for target in ("brand-public","brand-staff","bio-public"):
         fcntl.flock(lock,fcntl.LOCK_EX)
         current=d/"current"
         try:
-            meta=json.loads((d/".lease.json").read_text())
-            valid=current.is_symlink() and current.readlink()==pathlib.Path("releases")/meta["release"] and int(time.time()*1000)<meta["expiresAt"]
-        except (OSError, ValueError, KeyError, TypeError):
-            valid=False
+            m=json.loads((d/".lease.json").read_text())
+            valid=m.get("format")==3 and m.get("target")==target and m.get("kind") in ("publish","renew") and current.is_symlink() and current.readlink()==pathlib.Path("releases")/m["release"] and int(time.time()*1000)<m["expiresAt"]
+        except (OSError,ValueError,KeyError,TypeError): valid=False
         if not valid and current.is_symlink(): current.unlink()

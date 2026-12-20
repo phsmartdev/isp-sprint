@@ -40,5 +40,5 @@ export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChan
   if(channel==='tiktok'){const x=z.object({error:z.object({code:z.literal('ok')}),data:z.object({user:z.object({open_id:z.string(),follower_count:count.optional(),likes_count:count.optional(),video_count:count.optional()})})}).parse(data).data.user;if(x.open_id!==c.profileId)throw Error('identity');pairs=[['seguidores',x.follower_count],['curtidas',x.likes_count],['publicacoes',x.video_count]];}
   if(channel==='spotify'){const x=z.object({id:z.string(),total_episodes:count}).parse(data);if(x.id!==c.profileId)throw Error('identity');pairs=[['episodios',x.total_episodes]];}
  }catch{throw unprocessable('O canal não respondeu com dados autorizados. Confira token, versão, escopos e ID da conta.');}
- return pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({channel,profile:c.profileId,scope:'proprio',startOn:date,endOn:date,metric,value,source:c.profileUrl})]);
+ return pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({channel,profile:c.profileId,scope:'proprio',startOn:date,endOn:date,metric,basis:['seguidores','inscritos'].includes(metric)?'estoque':'acumulado',value,source:c.profileUrl})]);
 }
