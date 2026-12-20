@@ -576,3 +576,5 @@ export const CampaignCostCreate = z.object({
   description: z.string().trim().min(2).max(300),
   amountCents: z.number().int().min(1).max(1_000_000_000_00),
 });
+
+export * from './releaseHistory';
