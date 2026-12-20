@@ -58,7 +58,7 @@ describe('pesquisas por link', () => {
     expect((await pub('GET', `/public/survey/${token}`)).statusCode).toBe(409);
 
     const nps = (await ctx.db.execute(sql`select kind, score, scale from cs_surveys where contact_id = ${contactId}`)).rows;
-    expect(nps).toEqual([{ kind: 'NPS', score: 9, scale: 10 }]);
+    expect(nps).toEqual([{ kind: 'nps', score: 9, scale: 10 }]);
     let st = ok(await lucas.get(`/stakeholders/${stId}`)).json();
     expect(st).toMatchObject({ interest: 'alto', stance: 'desconhecido', influence: 'alto' });
     expect(st.influenceHistory).toHaveLength(1); // só a avaliação manual
@@ -87,5 +87,16 @@ describe('pesquisas por link', () => {
     await syncBusinessEvents(ctx.db, lucas.me.tenant.id);
     const ev = (await ctx.db.execute(sql`select quantity, outcome from business_events where type = 'pesquisa_respondida' and context->>'contactId' = ${contactId}`)).rows;
     expect(ev).toEqual([{ quantity: 9, outcome: 'promotor' }]);
+  });
+  it('reemitir invalida o link anterior sem duplicar convite e respeita a carteira',async()=>{
+    const first=ok(await lucas.post(`/surveys/${surveyId}/invites`,{contactId,stakeholderId:stId}),201).json();
+    expect((await rafael.post(`/survey-invites/${first.id}/reissue`,{})).statusCode).toBe(404);
+    const next=ok(await lucas.post(`/survey-invites/${first.id}/reissue`,{})).json();
+    expect(next.url).not.toBe(first.url);
+    expect((await pub('GET',`/public/survey/${first.url.split('/p/')[1]}`)).statusCode).toBe(404);
+    ok(await pub('GET',`/public/survey/${next.url.split('/p/')[1]}`));
+    const rows=ok(await lucas.get(`/accounts/${contactId}/surveys`)).json().items.filter((x:{id:string})=>x.id===first.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({delivery:'nao_enviado',status:'aberto'});
   });
 });

@@ -15,6 +15,7 @@ import * as s from '../db/schema';
 import { ipcDepth, ipcFollowers, ipcLinks } from './ipcInheritance';
 import { sendEmail } from './email';
 import { publicLink } from './alerts';
+import { satisfactionOf } from './satisfaction';
 
 export const todayIso = () => new Date().toISOString().slice(0, 10);
 export const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -80,7 +81,7 @@ export type Snapshot = {
     inherited?: { fromId: string; fromName: string; via: 'conta' | 'estrutura'; structureName: string | null; rootId: string; rootName: string } | null;
     own?: { total: number | null; partial: number } | null;
   };
-  satisfaction: { last: number | null; previous: number | null; lastAt: string | null; kind: string | null };
+  satisfaction: Pick<ReturnType<typeof satisfactionOf>, 'last' | 'previous' | 'lastAt' | 'kind'> & Partial<ReturnType<typeof satisfactionOf>>;
   financial: { available: false; reason: string };
   occurrences: number; highOccurrences: number;
   deliveries: { due: number; late: number };
@@ -243,9 +244,8 @@ export async function recomputeAccounts(db: DbOrTx, tenantId: string, only?: str
     const ipc = ipcView;
 
     const sv = surveys.filter((x) => x.contactId === cid);
-    const norm = (x: (typeof sv)[number]) => (x.scale <= 5 ? Math.round(((x.score - 1) / Math.max(1, x.scale - 1)) * 100) : Math.round((x.score / x.scale) * 100));
-    const satLast = sv[0] ? norm(sv[0]) : null;
-    const satPrev = sv[1] ? norm(sv[1]) : null;
+    const satisfaction = satisfactionOf(sv,today);
+    const satLast = satisfaction.last;
 
     const occ = plans.filter((p) => p.contactId === cid);
     const ms = miles.filter((m) => m.contactId === cid && m.plannedAt && m.plannedAt <= today);
@@ -284,7 +284,7 @@ export async function recomputeAccounts(db: DbOrTx, tenantId: string, only?: str
       computedAt: new Date().toISOString(), ruleVersion: version,
       acvCents: acv, groupAcvCents: groupAcv, provisioned: (() => { const ls = own.map((x) => linesOf.get(x.c.id)).filter((x): x is { total: number; consumed: number } => !!x && x.total > 0); return ls.length ? { totalCents: ls.reduce((a, x) => a + x.total, 0), consumedCents: ls.reduce((a, x) => a + x.consumed, 0) } : null; })(), committed: (() => { const xs = own.filter((x) => committedOf.get(x.c.id)); return xs.length ? { year: fyNow, cents: xs.reduce((a, x) => a + committedOf.get(x.c.id)!, 0), consumedCents: xs.reduce((a, x) => a + (linesOf.get(x.c.id)?.consumed ?? 0), 0) } : null; })(), objects: own.map((x) => x.v.object).filter(Boolean) as string[], acvParts: groupCalc.parts, acvExcluded: groupCalc.excluded, groupContacts: group.size, tier, contracts: contractsView, relationshipMonths: months, classKey: classOf.get(cid) ?? null,
       ipc: ipcView,
-      satisfaction: { last: satLast, previous: satPrev, lastAt: sv[0]?.respondedAt ?? null, kind: sv[0]?.kind ?? null },
+      satisfaction,
       financial: { available: false, reason: 'Aguardando integração de faturas do IXC/ERP' },
       occurrences: occ.length, highOccurrences: occ.filter((o) => o.severity === 'alta').length,
       deliveries: { due: ms.length, late }, churnRisk, lastContactAt: lastContact, nextContactAt: nextContact, overdueFollowUpDays: overdueDays, daysToEnd,

@@ -250,7 +250,7 @@ export function SurveyPage() {
 }
 
 /** Convite pessoal: conta (busca), pessoa da conta (opcional ou obrigatória), prazo e envio por e-mail. */
-export function InviteDialog({ surveyId, needsPerson, onClose, preset }: { surveyId?: string; needsPerson?: boolean; onClose: () => void; preset?: { contactId: string; account: string; stakeholderId: string } }) {
+export function InviteDialog({ surveyId, needsPerson, onClose, preset }: { surveyId?: string; needsPerson?: boolean; onClose: () => void; preset?: { contactId: string; account: string; stakeholderId?: string } }) {
   const toast = useToast();
   const qc = useQueryClient();
   const list = useQuery({ queryKey: ['surveys'], enabled: !surveyId, queryFn: () => api<{ items: ListItem[] }>('/surveys') });
@@ -259,14 +259,14 @@ export function InviteDialog({ surveyId, needsPerson, onClose, preset }: { surve
   const term = useDebounced(search, 250);
   const found = useQuery({ queryKey: ['contacts-search', term], enabled: !preset && term.trim().length >= 2, queryFn: () => api<{ items: { id: string; name: string }[] }>(`/contacts?q=${encodeURIComponent(term)}`) });
   const [acc, setAcc] = useState<{ id: string; name: string } | null>(preset ? { id: preset.contactId, name: preset.account } : null);
-  const people = useQuery({ queryKey: ['stakeholders', acc?.id], enabled: !!acc, queryFn: () => api<{ items: { id: string; name: string; email: string | null; active: boolean }[] }>(`/accounts/${acc!.id}/stakeholders`) });
+  const people = useQuery({ queryKey: ['survey-recipients', acc?.id], enabled: !!acc, queryFn: () => api<{ items: { id: string; name: string; email: string | null; active: boolean }[] }>(`/accounts/${acc!.id}/surveys/recipients`) });
   const [f, setF] = useState({ stakeholderId: preset?.stakeholderId ?? '', respondentName: '', respondentEmail: '', days: 15, sendEmail: false });
   const [made, setMade] = useState<{ url: string; emailed: { ok: boolean; error?: string } | null } | null>(null);
   useEffect(() => { if (!surveyId && list.data && !sid) setSid(list.data.items.find((x) => x.active)?.id ?? ''); }, [list.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const person = people.data?.items.find((p) => p.id === f.stakeholderId);
   const m = useMutation({
-    mutationFn: () => api<{ url: string; emailed: { ok: boolean; error?: string } | null }>(`/surveys/${sid}/invites`, { method: 'POST', body: { contactId: acc!.id, stakeholderId: f.stakeholderId || null, respondentName: f.stakeholderId ? null : f.respondentName || null, respondentEmail: f.respondentEmail || null, days: f.days, sendEmail: f.sendEmail } }),
-    onSuccess: (r) => { setMade({ ...r, url: `${window.location.origin}${r.url}` }); void qc.invalidateQueries({ queryKey: ['survey'] }); void qc.invalidateQueries({ queryKey: ['surveys'] }); },
+    mutationFn: () => api<{ url: string; emailed: { ok: boolean; error?: string } | null }>(`/surveys/${sid}/invites`, { method: 'POST', body: { contactId: acc!.id, stakeholderId: f.stakeholderId || null, respondentName: f.stakeholderId ? null : f.respondentName || null, respondentEmail: f.stakeholderId ? null : f.respondentEmail || null, days: f.days, sendEmail: f.sendEmail } }),
+    onSuccess: (r) => { setMade({ ...r, url: `${window.location.origin}${r.url}` }); void qc.invalidateQueries({ queryKey: ['survey'] }); void qc.invalidateQueries({ queryKey: ['surveys'] }); void qc.invalidateQueries({queryKey:['account-surveys']}); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   return (
@@ -274,8 +274,8 @@ export function InviteDialog({ surveyId, needsPerson, onClose, preset }: { surve
       {made ? (
         <div className="space-y-3">
           <FormField label="Link pessoal" htmlFor="iv-url"><div className="flex gap-2"><Input id="iv-url" readOnly value={made.url} /><Button variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => void navigator.clipboard.writeText(made.url).then(() => toast({ tone: 'success', message: 'Link copiado' }))}>Copiar</Button></div></FormField>
-          {made.emailed && (made.emailed.ok ? <Notice tone="info">Convite enviado por e-mail.</Notice> : <Notice tone="warning">Não foi possível enviar por e-mail: {made.emailed.error} Copie o link e envie por outro canal.</Notice>)}
-          <p className="text-sm text-muted">O link é pessoal e vale para uma resposta.</p>
+          {made.emailed && (made.emailed.ok ? <Notice tone="info">Convite aceito pelo servidor SMTP. Isso não comprova entrega na caixa de entrada.</Notice> : <Notice tone="warning">Não foi possível enviar por e-mail: {made.emailed.error} Copie o link e envie por outro canal.</Notice>)}
+          <p className="text-sm text-muted">O link é pessoal e vale para uma resposta. Não é uma pesquisa anônima.</p>
         </div>
       ) : (
         <div className="space-y-3">

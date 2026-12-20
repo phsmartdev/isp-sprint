@@ -60,20 +60,16 @@ export async function areaHome(db: DbOrTx, a: AuthContext, model: 'marketing' | 
     const owners = ownerIds(a, 'clientes');
     const rows = await db.select({ id: s.csAccounts.contactId, name: s.contacts.name, csmId: s.csAccounts.csmId, snapshot: s.csAccounts.snapshot }).from(s.csAccounts).innerJoin(s.contacts, eq(s.contacts.id, s.csAccounts.contactId)).where(and(eq(s.csAccounts.tenantId, a.tenantId), eq(s.contacts.tenantId, a.tenantId), isNull(s.contacts.deletedAt), owners ? inArray(s.csAccounts.csmId, owners) : undefined));
     const ids = rows.map(r => r.id);
-    const [stakeholders, surveys] = await Promise.all([
-      ids.length ? db.select({ id: s.accountStakeholders.contactId, stance: s.accountStakeholders.stance, strength: s.accountStakeholders.relationshipStrength }).from(s.accountStakeholders).where(and(eq(s.accountStakeholders.tenantId, a.tenantId), inArray(s.accountStakeholders.contactId, ids), eq(s.accountStakeholders.active, true))) : Promise.resolve([]),
-      ids.length ? db.selectDistinctOn([s.csSurveys.contactId], { id: s.csSurveys.contactId, score: s.csSurveys.score, scale: s.csSurveys.scale }).from(s.csSurveys).where(and(eq(s.csSurveys.tenantId, a.tenantId), inArray(s.csSurveys.contactId, ids), eq(s.csSurveys.kind, 'nps'))).orderBy(asc(s.csSurveys.contactId), desc(s.csSurveys.respondedAt), desc(s.csSurveys.createdAt)) : Promise.resolve([]),
-    ]);
+    const stakeholders = await (ids.length ? db.select({ id: s.accountStakeholders.contactId, stance: s.accountStakeholders.stance, strength: s.accountStakeholders.relationshipStrength }).from(s.accountStakeholders).where(and(eq(s.accountStakeholders.tenantId, a.tenantId), inArray(s.accountStakeholders.contactId, ids), eq(s.accountStakeholders.active, true))) : Promise.resolve([]));
     const stake = new Map<string, { id: string; stance: string; strength: string }[]>();
     for (const x of stakeholders) { const list = stake.get(x.id) ?? []; list.push(x); stake.set(x.id, list); }
-    const nps = new Map<string, number | null>(surveys.map(x => [x.id, x.scale === 10 ? x.score : null] as const));
     const dto = rows.map(r => {
       const snap = r.snapshot as Snapshot | null;
       const contracts = snap?.contracts?.filter(c => ['implantacao','vigente','renovacao','reajuste'].includes(c.stage)) ?? [];
       const consumption = snap?.provisioned;
       const people = stake.get(r.id) ?? [];
       const stakeholderStatus = people.some(x => ['resistente','opositor'].includes(x.stance)) ? 'Em risco' : people.some(x => ['fraco','inexistente'].includes(x.strength)) ? 'Em atenção' : people.some(x => ['defensor','favoravel'].includes(x.stance)) ? 'Alinhados' : people.length ? 'Acompanhar' : 'Sem avaliação';
-      return { id: r.id, name: r.name, csmId: r.csmId, contracts: contracts.length, health: snap?.health?.score ?? null, risk: snap?.effective?.level ?? null, renewal: snap?.daysToEnd ?? null, next: snap?.nextContactAt ?? null, late: snap?.overdueFollowUpDays ?? 0, consumption: consumption?.totalCents && a.actions.ver_financeiro ? 100 * consumption.consumedCents / consumption.totalCents : null, stakeholderStatus, nps: nps.get(r.id) ?? null, acvCents: a.actions.ver_financeiro && snap ? contracts.reduce((sum, c) => sum + c.acvCents, 0) : null };
+      return { id: r.id, name: r.name, csmId: r.csmId, contracts: contracts.length, health: snap?.health?.score ?? null, risk: snap?.effective?.level ?? null, renewal: snap?.daysToEnd ?? null, next: snap?.nextContactAt ?? null, late: snap?.overdueFollowUpDays ?? 0, consumption: consumption?.totalCents && a.actions.ver_financeiro ? 100 * consumption.consumedCents / consumption.totalCents : null, stakeholderStatus, nps: snap?.satisfaction?.nps ?? null, acvCents: a.actions.ver_financeiro && snap ? contracts.reduce((sum, c) => sum + c.acvCents, 0) : null };
     });
     const mine = ctx.isCsm ? dto.filter(r => r.csmId === a.userId) : dto;
     const summarize = (list: typeof dto) => ({ accounts: list.length, contracts: list.reduce((sum,r) => sum + r.contracts, 0), health: list.some(r => r.health !== null) ? Math.round(list.reduce((sum,r) => sum + (r.health ?? 0), 0) / list.filter(r => r.health !== null).length) : null, critical: list.filter(r => r.risk === 'critica' || (r.health !== null && r.health < 50)).length, renewals: list.filter(r => r.renewal !== null && r.renewal >= 0 && r.renewal <= 30).length, late: list.filter(r => r.late > 0).length, acvCents: a.actions.ver_financeiro && list.every(r => r.acvCents !== null) ? list.reduce((sum, r) => sum + (r.acvCents ?? 0), 0) : null });
