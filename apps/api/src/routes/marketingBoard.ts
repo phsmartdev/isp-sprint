@@ -19,6 +19,7 @@ import { level } from '../services/scope';
 import { audit } from '../services/audit';
 import { todayIn } from '../services/vacations';
 import { sendEmail } from '../services/email';
+import { marketingDigital } from '../services/digitalMarketing';
 import { costCentersOf } from '../services/budget';
 
 const M = { tag: 'Marketing', module: 'campanhas' as const };
@@ -186,6 +187,20 @@ async function linkLabel(db: DbOrTx, tenantId: string, type: MktLinkType, id: st
 const linkUrl = (t: string, id: string) => ({ oportunidade: `/opportunities/${id}`, conta: `/customers/${id}`, lead: `/leads?lead=${id}`, campanha: `/campaigns?c=${id}`, contrato: `/contracts/${id}`, tarefa: `/tarefas?tarefa=${id}` } as Record<string, string>)[t] ?? '#';
 
 export const marketingBoardRoutes = [
+  defineRoute({ method:'GET', url:'/marketing/digital', summary:'Inteligência Digital: canais e conteúdos do site', ...M,
+    handler:async ({app,auth})=>marketingDigital(app.db,auth.tenantId) }),
+  defineRoute({ method:'GET', url:'/marketing/quadro/calendario', summary:'Prazos das tarefas de Marketing no mês', ...M,
+    query:z.object({month:z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/)}),
+    handler:async ({app,auth,query})=>{
+      const first=query.month+'-01';
+      const rows=await app.db.select({id:s.mktCards.id,title:s.mktCards.title,dueOn:s.mktCards.dueOn,column:s.mktCards.column,code:s.mktCards.code})
+        .from(s.mktCards).where(and(eq(s.mktCards.tenantId,auth.tenantId),isNull(s.mktCards.archivedAt),
+          sql`${s.mktCards.dueOn} >= ${first}::date and ${s.mktCards.dueOn} < (${first}::date + interval '1 month')`,
+          isLead(auth)?undefined:sql`(${s.mktCards.ownerId} = ${auth.userId} or ${s.mktCards.createdBy} = ${auth.userId} or ${auth.userId} = any(${s.mktCards.observerIds}))`))
+        .orderBy(asc(s.mktCards.dueOn),asc(s.mktCards.code)).limit(501);
+      return {tasks:rows.slice(0,500),truncated:rows.length>500};
+    } }),
+
   defineRoute({
     method: 'GET', url: '/marketing/quadro', summary: 'Quadro de tarefas do Marketing: Sprint, colunas, cartões com prazos e resumo', ...M,
     query: z.object({ sprintId: uuid.optional() }),
