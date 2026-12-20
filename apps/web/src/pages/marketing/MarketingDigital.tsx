@@ -1,36 +1,89 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3, CalendarDays, Globe, ChevronLeft, ChevronRight } from 'lucide-react';
+import { BarChart3, CalendarDays, Globe, ChevronLeft, ChevronRight, Users, Eye, MousePointerClick, Layers, MessageSquare, RefreshCw, Radar } from 'lucide-react';
 import { MKT_COLUMN_LABELS } from '@isp/domain';
 import { useAuth } from '../../auth/AuthProvider';
 import { api } from '../../lib/api';
 import { PageHeader } from '../../components/layout/PageHeader';
-import { Button } from '../../components/ui/primitives';
-import { TrafficPanel, WordpressPanel, type Traffic, type Wordpress } from '../ContextualHome';
+import { Button, Chip } from '../../components/ui/primitives';
+import { WordpressPanel, type Traffic, type Wordpress } from '../ContextualHome';
+
+import type { DigitalRegistry } from './MarketingRegistry';
 
 type DigitalData = {traffic:Traffic;wordpress:Wordpress};
 const labels:Record<string,string>={ready:'Dados recebidos',waiting:'Aguardando coleta',error:'Coleta indisponível',not_configured:'Não conectado',loading:'Consultando'};
 const number=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('pt-BR');
+type MetricRow={channel:string;profile:string;scope:string;metric:string;basis:string;startOn:string;endOn:string;value:number;method:string};
+const channels:Record<string,string>={instagram:'Instagram',facebook:'Facebook',linkedin:'LinkedIn',youtube:'YouTube',tiktok:'TikTok',spotify:'Spotify',wordpress:'WordPress',ga4:'GA4',search_console:'Search Console',newsletter:'Newsletter'};
+const dateLabel=(s:string)=>s.slice(0,10).split('-').reverse().join('/');
+function DailyEvolution({traffic}:{traffic:Traffic}){
+ const rows=traffic.status==='ready'?traffic.daily:[];
+ const max=Math.max(1,...rows.map(r=>r.sessions));
+ const x=(i:number)=>48+i*620/Math.max(1,rows.length-1), y=(n:number)=>170-140*n/max;
+ return <section className="card p-4 min-w-0"><h2 className="font-bold flex gap-2 items-center text-ink"><BarChart3 size={17}/> Evolução digital</h2><p className="text-xs text-muted mt-1">Sessões diárias no site · Google Analytics 4</p>
+ {rows.length?<><div className="mt-3 overflow-hidden"><svg viewBox="0 0 690 205" className="w-full h-auto" role="img" aria-label="Evolução das sessões no site">
+ {[0,1,2,3,4].map(i=><g key={i}><line x1={48} x2={668} y1={y(max*i/4)} y2={y(max*i/4)} stroke="currentColor" opacity=".12"/><text x={41} y={y(max*i/4)+4} textAnchor="end" fill="currentColor" fontSize="11">{number(Math.round(max*i/4))}</text></g>)}
+ <polyline points={rows.map((r,i)=>x(i)+','+y(r.sessions)).join(' ')} fill="none" stroke="#477cab" strokeWidth="2.5" strokeLinejoin="round"/>
+ {rows.map((r,i)=><circle key={r.date} cx={x(i)} cy={y(r.sessions)} r="2.5" fill="#477cab"><title>{dateLabel(r.date)}: {number(r.sessions)}</title></circle>)}
+ {rows.map((r,i)=>(i===0||i===rows.length-1||i%7===0&&i<rows.length-3)&&<text key={r.date} x={x(i)} y="191" textAnchor="middle" fill="currentColor" fontSize="10">{dateLabel(r.date).slice(0,5)}</text>)}
+ </svg></div><div className="text-xs text-muted text-center">● Sessões no site{traffic.status==='ready'&&traffic.partial?' · dados sujeitos a limitação da fonte':''}</div></>:<div className="min-h-[180px] flex items-center justify-center text-sm text-muted border border-dashed border-line mt-4">{traffic.status==='ready'?'Sem série diária disponível':labels[traffic.status]}</div>}</section>;
+}
 export function DigitalMarketingPage() {
   const {me,feature}=useAuth();
-  const [tab,setTab]=useState<'overview'|'channels'|'content'>('overview');
+  const [params,setParams]=useSearchParams();const tab=params.get('tab')==='content'?'content':'overview';const setTab=(id:'overview'|'content')=>setParams(id==='content'?{tab:id}:{});
+  const studio=feature('marketing.studio'),key=['marketing','studio',me?.user.id];
   const query=useQuery({queryKey:['marketing','digital',me?.user.id],queryFn:()=>api<DigitalData>('/marketing/digital'),staleTime:5*60_000,retry:false});
-  const sources=useQuery({queryKey:['marketing','channel-status',me?.user.id],queryFn:()=>api<{channel:string;status:string;last:string|null}[]>('/marketing/studio/channel-status'),enabled:tab==='channels'&&feature('marketing.studio'),retry:false,staleTime:60000});
+  const sources=useQuery({queryKey:['marketing','channel-status',me?.user.id],queryFn:()=>api<{channel:string;status:string;last:string|null}[]>('/marketing/studio/channel-status'),enabled:studio,retry:false,staleTime:60000});
+  const metrics=useQuery({queryKey:[...key,'metrics'],queryFn:()=>api<MetricRow[]>('/marketing/studio/metrics'),enabled:studio,retry:false});
+  const registry=useQuery({queryKey:[...key,'registry'],queryFn:()=>api<DigitalRegistry>('/marketing/studio/registry'),enabled:studio,retry:false});
   const fallback={status:query.isError?'error' as const:'loading' as const};
   const traffic:Traffic=query.data?.traffic??fallback, wordpress:Wordpress=query.data?.wordpress??fallback;
-  return <div>
-    <PageHeader icon={<BarChart3/>} title="Inteligência Digital" subtitle="Presença digital e desempenho dos conteúdos da BKT" actions={<Button loading={query.isFetching} onClick={()=>void query.refetch()}>Consultar dados</Button>}/>
-    <div className="mb-4 flex flex-wrap gap-2 border-b border-line" role="tablist" aria-label="Inteligência Digital">
-      {([['overview','Visão geral'],['channels','Canais'],['content','Conteúdos']] as const).map(([id,label])=><button key={id} role="tab" aria-selected={tab===id} onClick={()=>setTab(id)} className={'px-4 py-3 border-b-2 text-sm font-semibold '+(tab===id?'border-primary text-primary':'border-transparent text-muted')}>{label}</button>)}
+  const own=(metrics.data??[]).filter(r=>r.scope==='proprio').map(r=>{const profile=registry.data?.profiles.find(p=>p.channel===r.channel&&(p.id===r.profile||p.profileId===r.profile));return profile?{...r,profile:profile.id}:r;});
+  // Do not sum stock from different dates, period totals from different windows, or alternate reports of the same observation.
+  const latest=(names:string[],basis:string,channel?:string)=>{
+    const rows=own.filter(r=>names.includes(r.metric)&&r.basis===basis&&(!channel||r.channel===channel)).sort((a,b)=>b.endOn.localeCompare(a.endOn)||a.startOn.localeCompare(b.startOn)||Number(b.method==='api')-Number(a.method==='api'));
+    const first=rows[0];if(!first)return {value:null,note:'Sem dados'};
+    const observations=new Map<string,MetricRow>();
+    rows.filter(r=>r.startOn===first.startOn&&r.endOn===first.endOn).forEach(r=>{const k=r.channel+'|'+r.profile+'|'+r.metric;if(!observations.has(k))observations.set(k,r);});
+    return {value:[...observations.values()].reduce((n,r)=>n+r.value,0),note:(first.startOn===first.endOn?dateLabel(first.endOn):dateLabel(first.startOn)+'–'+dateLabel(first.endOn))+' · dados disponíveis'};
+  };
+  const audience=latest(['seguidores','inscritos'],'estoque'), impressions=latest(['impressoes'],'periodo'), posts=latest(['publicacoes'],'periodo'), clicks=latest(['cliques'],'periodo');
+  const cards=[
+    {label:'Audiência',value:number(audience.value),note:audience.note,Icon:Users},
+    {label:'Impressões',value:number(impressions.value),note:impressions.note,Icon:Eye},
+    {label:'Engajamento · site',value:traffic.status==='ready'&&traffic.engagementRate!==null?number(traffic.engagementRate)+'%':'—',note:'GA4 · últimos 30 dias',Icon:MessageSquare},
+    {label:'Sessões no site',value:traffic.status==='ready'?number(traffic.sessions):'—',note:'GA4 · últimos 30 dias',Icon:Globe},
+    {label:'Publicações',value:number(posts.value),note:posts.note,Icon:Layers},
+    {label:'Cliques de interesse',value:number(clicks.value),note:clicks.note,Icon:MousePointerClick},
+  ];
+  const syncing=query.isFetching||sources.isFetching||metrics.isFetching||registry.isFetching;
+  const refresh=()=>{void query.refetch();if(studio){void sources.refetch();void metrics.refetch();void registry.refetch();}};
+  const configured=sources.data?.filter(x=>x.status!=='not_configured')??[];
+  const attention=configured.filter(x=>x.status!=='ready');
+  return <div className="space-y-4">
+    <PageHeader icon={<BarChart3/>} title="Inteligência Digital" subtitle="Desempenho dos canais, conteúdos e presença digital" actions={<div className="flex flex-wrap items-center gap-2"><span className="text-xs text-muted">Últimos 30 dias completos · GA4</span><Button variant="primary" icon={<RefreshCw size={16}/>} loading={syncing} onClick={refresh}>Atualizar dados</Button></div>}/>
+    <div className="flex flex-wrap gap-1 border-b border-line" aria-label="Inteligência Digital">
+      <button onClick={()=>setTab('overview')} aria-pressed={tab==='overview'} className={'px-4 py-3 border-b-2 text-sm font-semibold '+(tab==='overview'?'border-primary text-primary':'border-transparent text-muted')}>Visão geral</button>
+      {studio&&<Link className="px-4 py-3 text-sm font-semibold text-muted hover:text-primary" to="/marketing/studio?tab=metrics">Canais</Link>}
+      <button onClick={()=>setTab('content')} aria-pressed={tab==='content'} className={'px-4 py-3 border-b-2 text-sm font-semibold '+(tab==='content'?'border-primary text-primary':'border-transparent text-muted')}>Conteúdos</button>
+      {studio&&<><Link className="px-4 py-3 text-sm font-semibold text-muted hover:text-primary" to="/marketing/studio?tab=competitors">Concorrentes</Link><Link className="px-4 py-3 text-sm font-semibold text-muted hover:text-primary" to="/marketing/studio?tab=bio">Link na Bio</Link></>}
     </div>
-    {tab==='overview'&&<div className="space-y-4"><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      {[['Sessões · 30 dias',traffic.status==='ready'?number(traffic.sessions):'—'],['Usuários ativos · 30 dias',traffic.status==='ready'?number(traffic.users):'—'],['Artigos no site',wordpress.status==='ready'?number(wordpress.total):'—'],['Cases no site',wordpress.status==='ready'?number(wordpress.caseTotal):'—']].map(([label,value])=><section key={label} className="card p-4"><div className="text-sm text-muted">{label}</div><div className="num mt-2 text-2xl font-bold text-ink">{value}</div></section>)}
-    </div><div className="grid gap-4 xl:grid-cols-2"><TrafficPanel traffic={traffic}/><WordpressPanel wordpress={wordpress} compact/></div></div>}
-    {tab==='channels'&&<section className="card p-4"><h2 className="mb-4 text-lg font-bold text-ink">Fontes de dados</h2><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="border-b border-line text-muted"><tr><th className="p-3">Canal</th><th className="p-3">Situação</th><th className="p-3">Última consulta</th></tr></thead><tbody className="divide-y divide-line">
-      {([{name:'WordPress',data:wordpress},{name:'Google Analytics 4',data:traffic}]).map(({name,data})=><tr key={name}><td className="p-3 font-semibold text-ink"><Globe size={16} className="mr-2 inline"/>{name}</td><td className="p-3">{labels[data.status]}</td><td className="p-3">{'updatedAt' in data&&data.updatedAt?new Date(data.updatedAt).toLocaleString('pt-BR',{timeZone:'America/Maceio'}):'—'}</td></tr>)}
-      {Object.entries({search_console:'Search Console',instagram:'Instagram',linkedin:'LinkedIn',youtube:'YouTube',tiktok:'TikTok',spotify:'Spotify',newsletter:'Newsletter'}).map(([channel,name])=>{const source=sources.data?.find(x=>x.channel===channel);return <tr key={channel}><td className="p-3 text-ink">{name}</td><td className="p-3 text-muted">{source?(source.status==='stale'?'Dados desatualizados':labels[source.status]??'Indisponível'):sources.isLoading?'Consultando':'Status indisponível'}</td><td className="p-3">{source?.last?new Date(source.last).toLocaleString('pt-BR',{timeZone:'America/Maceio'}):'—'}</td></tr>})}
-    </tbody></table></div><p className="mt-4 text-xs text-muted">As consultas usam cache de até 15 minutos. Métricas ausentes não são tratadas como zero.</p></section>}
+    {tab==='overview'&&<>
+      {(query.isError||metrics.isError||sources.isError)&&<p role="alert" className="text-sm text-danger">Algumas fontes não puderam ser consultadas. Dados ausentes não são considerados zero.</p>}
+      <div className="grid gap-3 grid-cols-2 md:grid-cols-3 2xl:grid-cols-6">{cards.map(({label,value,note,Icon})=><section key={label} className="card p-3 min-w-0"><div className="flex items-center gap-2 text-sm text-muted"><Icon size={17} className="text-primary shrink-0"/>{label}</div><div className="num mt-2 text-2xl font-bold text-ink">{value}</div><div className="mt-1 text-[11px] text-muted">{note}</div></section>)}</div>
+      <div className="grid gap-3 xl:grid-cols-[2fr_1fr]"><DailyEvolution traffic={traffic}/><section className="card p-4 flex flex-col gap-4"><h2 className="font-bold text-ink flex items-center gap-2"><Radar size={18}/> Radar BKT</h2>
+      <ul className="space-y-3 text-sm">{traffic.status==='ready'&&traffic.delta!==null&&<li className="border-l-2 border-primary pl-3">Sessões no site: <b>{traffic.delta>0?'+':''}{number(traffic.delta)}%</b> em relação aos 30 dias anteriores.</li>}{studio&&sources.isSuccess&&<li className="border-l-2 border-primary pl-3">{configured.length} fontes sociais ou de busca configuradas; {attention.length} precisam de atenção ou primeira coleta.</li>}{wordpress.status==='ready'&&<li className="border-l-2 border-primary pl-3">{number(wordpress.total)} artigos e {number(wordpress.caseTotal)} cases no site.</li>}{!own.length&&<li className="text-muted">Cadastre os canais e registre ou colete indicadores para acompanhar a presença digital.</li>}</ul>
+      {studio&&<Link to="/marketing/studio?tab=metrics" className="mt-auto text-sm font-semibold text-primary">Gerenciar canais e recomendações →</Link>}{feature('marketing.quadro')&&<Link to="/marketing/quadro" className="text-sm font-semibold text-primary">Abrir quadro de marketing →</Link>}</section></div>
+      <section className="card p-4"><div className="flex justify-between items-center gap-2 mb-3"><h2 className="font-bold text-ink">Desempenho por canal</h2>{studio&&<Link to="/marketing/studio?tab=metrics" className="text-sm font-semibold text-primary">Cadastrar canais</Link>}</div><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-2 text-muted"><tr>{['Canal','Publicações · período','Audiência · última data','Impressões · período','Última coleta','Situação'].map(n=><th key={n} className="px-3 py-2 whitespace-nowrap">{n}</th>)}</tr></thead><tbody className="divide-y divide-line">{Object.entries(channels).map(([channel,name])=>{
+      const source=sources.data?.find(x=>x.channel===channel);
+      const data=channel==='ga4'?traffic:channel==='wordpress'?wordpress:null;
+      const status=data?.status??source?.status??(sources.isLoading?'loading':'not_configured');
+      const last=data&&'updatedAt'in data?data.updatedAt:source?.last;
+      const pub=latest(['publicacoes'],'periodo',channel),aud=latest(['seguidores','inscritos'],'estoque',channel),imp=latest(['impressoes'],'periodo',channel);
+      return <tr key={channel}><td className="px-3 py-2 font-semibold text-ink">{name}</td>{[pub,aud,imp].map((r,i)=><td key={i} className="px-3 py-2 num" title={r.note}>{number(r.value)}</td>)}<td className="px-3 py-2 whitespace-nowrap text-muted text-xs">{last?new Date(last).toLocaleString('pt-BR',{timeZone:'America/Maceio'}):'—'}</td><td className="px-3 py-2 whitespace-nowrap"><Chip tone={status==='ready'?'green':status==='error'||status==='stale'?'orange':'neutral'}>{status==='stale'?'Desatualizado':labels[status]??'Indisponível'}</Chip></td></tr>;
+      })}</tbody></table></div><p className="text-xs text-muted mt-3">Cada indicador usa a última data ou janela disponível da fonte; datas diferentes não são somadas. Valores ausentes: —.</p></section>
+    </>}
     {tab==='content'&&<WordpressPanel wordpress={wordpress}/>}
   </div>;
 }

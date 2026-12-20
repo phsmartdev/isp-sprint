@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import PizZip from 'pizzip';
-export const channels=['wordpress','ga4','search_console','instagram','linkedin','youtube','tiktok','spotify','newsletter','institucional'] as const;
+export const channels=['wordpress','ga4','search_console','instagram','facebook','linkedin','youtube','tiktok','spotify','newsletter','institucional'] as const;
 export const metricNames=['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','cliques','impressoes','sessoes','usuarios','alcance','ouvintes','episodios'] as const;
 const publicMetrics=new Set(['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','episodios']);
 const allowLinkHosts=['grupobkt.com.br','www.grupobkt.com.br','instagram.com','www.instagram.com','linkedin.com','www.linkedin.com','youtube.com','www.youtube.com','youtu.be','tiktok.com','www.tiktok.com','open.spotify.com','spotify.com','www.spotify.com'];

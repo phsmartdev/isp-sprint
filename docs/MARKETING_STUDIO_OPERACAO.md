@@ -52,3 +52,10 @@ Campanha com plataforma (Meta Ads, Google Ads, LinkedIn Ads, TikTok Ads ou outro
 - Liberação em produção somente após evidências. Não há VM nem credenciais autorizadas ainda; implantação real foi deliberadamente deixada desligada.
 
 O script prepare-marketing-keys.sh gera as duas chaves na VM interna sob a identidade do serviço e recusa sobrescrever chaves existentes. A suíte marketingSocial.test.ts usa respostas simuladas das quatro APIs e confirma identificação do perfil, base dos indicadores, falha de autenticação e não exposição do token. Não equivale à homologação OAuth real.
+
+### Cadastro e inteligência digital
+- Em **Inteligência Digital → Canais**, cadastre uma marca própria e adicione um ou mais perfis (Instagram, Facebook, LinkedIn, YouTube, TikTok ou Spotify). O endereço público HTTPS basta para iniciar; o ID oficial pode ser informado posteriormente.
+- Em **Concorrentes**, cadastre a empresa, região/segmento e seus perfis. Registre apenas indicadores públicos verificáveis, com período, base e fonte. Compare registros com o mesmo canal, indicador, período, base e método.
+- A visão geral usa dados efetivamente recebidos e identifica a data/período de cada indicador. O Radar BKT mostra sinais disponíveis e fontes que precisam de atenção. Ausência de dados é indicada por travessão, não por zero.
+- Credenciais de leitura são independentes dos cadastros. Conexões oficiais existentes são preservadas e podem coexistir por perfil na mesma rede. A coleta pública do YouTube depende da integração oficial; Facebook e outros indicadores não retornados pelos conectores disponíveis são registrados manualmente. Nenhuma credencial de concorrente deve ser cadastrada.
+- A atualização da aplicação continua usando a VM atual; os portais públicos/autenticados permanecem desativados até homologação isolada. Não é necessário criar nova VM para utilizar os cadastros internos.

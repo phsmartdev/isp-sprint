@@ -1667,6 +1667,13 @@
       "when": 1797770002008,
       "tag": "0237_marketing_metric_basis",
       "breakpoints": true
+    },
+    {
+      "idx": 238,
+      "version": "7",
+      "when": 1797770002009,
+      "tag": "0238_marketing_channel_registry",
+      "breakpoints": true
     }
   ]
 }

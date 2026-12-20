@@ -18,9 +18,14 @@ export const socialConfig=z.object({channel:z.enum(socialChannels),profileId:z.s
 });
 const count=z.number().int().nonnegative().max(2147483647);
 type Metric=z.infer<typeof metricInput>;
-export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChannel):Promise<Metric[]>{
- const [c]=await db.select().from(socialConnections).where(and(eq(socialConnections.tenantId,tenantId),eq(socialConnections.channel,channel))).limit(1);
- if(!c)throw unprocessable('Configure a conexão oficial deste canal com um token de leitura.');
+export async function resolveSocialConnection(db:DbOrTx,tenantId:string,channel:SocialChannel,profileId?:string){
+ const rows=await db.select().from(socialConnections).where(and(eq(socialConnections.tenantId,tenantId),eq(socialConnections.channel,channel),profileId?eq(socialConnections.profileId,profileId):undefined)).limit(2);
+ if(!rows.length)throw unprocessable('Configure a conexão oficial deste canal com um token de leitura.');
+ if(rows.length!==1)throw unprocessable('Selecione o perfil específico desta plataforma.');
+ return rows[0]!;
+}
+export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChannel,profileId?:string):Promise<Metric[]>{
+ const c=await resolveSocialConnection(db,tenantId,channel,profileId);
  const token=decryptSecret(c.encryptedToken);if(!token)throw unprocessable('Token indisponível. Reconfigure a conexão.');
  const checked=socialConfig.safeParse({...c,token});if(!checked.success)throw unprocessable('Revise os parâmetros da conexão.');
  const headers:Record<string,string>={Authorization:'Bearer '+token,Accept:'application/json'};const date=new Date().toISOString().slice(0,10);

@@ -18,7 +18,7 @@ describe('Authorized social connector fixtures (no real credentials)',()=>{
  it.each(examples)('validates and parses $channel without leaking the token',async x=>{
   const token='fixture-read-only-token';
   const config=socialConfig.parse({channel:x.channel,profileId:x.profileId,profileUrl:x.profileUrl,apiVersion:x.apiVersion,token});
-  const {token:raw,...fields}=config;await ctx.db.insert(socialConnections).values({...fields,tenantId,encryptedToken:encryptSecret(raw)}).onConflictDoUpdate({target:[socialConnections.tenantId,socialConnections.channel],set:{...fields,encryptedToken:encryptSecret(raw)}});
+  const {token:raw,...fields}=config;await ctx.db.insert(socialConnections).values({...fields,tenantId,encryptedToken:encryptSecret(raw)}).onConflictDoUpdate({target:[socialConnections.tenantId,socialConnections.channel,socialConnections.profileId],set:{...fields,encryptedToken:encryptSecret(raw)}});
   vi.stubGlobal('fetch',vi.fn(async (url:URL,init:RequestInit)=>{expect(url.hostname).toBe(x.host);expect(init.redirect).toBe('error');expect((init.headers as Record<string,string>).Authorization).toBe('Bearer '+token);return new Response(JSON.stringify(x.payload),{status:200});}));
   const values=await collectSocial(ctx.db,tenantId,x.channel);
   expect(values.map(v=>[v.metric,v.basis,v.value])).toEqual(x.expected);expect(JSON.stringify(values)).not.toContain(token);
@@ -30,4 +30,12 @@ describe('Authorized social connector fixtures (no real credentials)',()=>{
   await expect(collectSocial(ctx.db,tenantId,'instagram')).rejects.toThrow();
   expect(socialConfig.safeParse({channel:'instagram',profileId:'123',profileUrl:'https://evil.test/',apiVersion:'v27.0',token:'fixture-read-only-token'}).success).toBe(false);
  });
+ it('selects multiple profiles independently and rejects ambiguous legacy collection',async()=>{
+  const config=socialConfig.parse({channel:'instagram',profileId:'56789',profileUrl:'https://instagram.com/second-profile',apiVersion:'v27.0',token:'fixture-second-profile'});
+  const {token,...fields}=config;await ctx.db.insert(socialConnections).values({...fields,tenantId,encryptedToken:encryptSecret(token)});
+  await expect(collectSocial(ctx.db,tenantId,'instagram')).rejects.toThrow('Selecione o perfil');
+  vi.stubGlobal('fetch',vi.fn(async(url:URL,init:RequestInit)=>{expect(url.pathname).toContain('56789');expect((init.headers as Record<string,string>).Authorization).toBe('Bearer '+token);return new Response(JSON.stringify({id:'56789',followers_count:20}));}));
+  const values=await collectSocial(ctx.db,tenantId,'instagram','56789');expect(values.map(v=>[v.profile,v.value])).toEqual([['56789',20]]);
+ });
+
 });

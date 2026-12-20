@@ -1,0 +1,88 @@
+import { and, asc, eq, or, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { defineRoute, IdParams } from '../http/route';
+import { AppError, forbidden, notFound, unprocessable } from '../http/errors';
+import type { AuthContext } from '../http/context';
+import type { DbOrTx } from '../db/client';
+import { digitalEntities as e, digitalProfiles as p } from '../db/marketingRegistry';
+import { socialConnections as c } from '../db/marketingSocial';
+import { entityCreate, entityUpdate, profileInput } from '../services/marketingRegistry';
+import { audit } from '../services/audit';
+
+const conflict=(message:string)=>new AppError(409,'Conflito',message);
+const access={tag:'Marketing Studio',module:'campanhas' as const};
+const human=(a:AuthContext)=>{if(a.sessionId.startsWith('api:')||a.sessionId.startsWith('mcp:'))throw forbidden('Esta ação exige sessão humana.');};
+async function entity(db:DbOrTx,tenantId:string,id:string,lock=false){
+ const q=db.select().from(e).where(and(eq(e.tenantId,tenantId),eq(e.id,id)));
+ const [row]=await (lock?q.for('update'):q);
+ if(!row)throw notFound('Marca ou concorrente não encontrado.');
+ return row;
+}
+async function profile(db:DbOrTx,tenantId:string,id:string,lock=false){
+ const q=db.select().from(p).where(and(eq(p.tenantId,tenantId),eq(p.id,id)));
+ const [row]=await (lock?q.for('update'):q);
+ if(!row)throw notFound('Canal não encontrado.');
+ return row;
+}
+function duplicate(err:unknown):never{
+ const cause=err as {code?:string;cause?:{code?:string}}|null;
+ if(cause?.code==='23505'||cause?.cause?.code==='23505')throw conflict('Já existe um cadastro com este nome, URL ou ID.');
+ throw err;
+}
+async function connected(db:DbOrTx,tenantId:string,channel:string,profileId:string|null,profileUrl:string){
+ const [row]=await db.select({profileId:c.profileId}).from(c).where(and(eq(c.tenantId,tenantId),eq(c.channel,channel),or(profileId?eq(c.profileId,profileId):undefined,sql`regexp_replace(regexp_replace(${c.profileUrl}, '^https://www\\.', 'https://'), '/+$', '') = ${profileUrl}`)));
+ return !!row;
+}
+
+export const marketingRegistryRoutes=[
+ defineRoute({method:'GET',url:'/marketing/studio/registry',summary:'Cadastro de marcas, concorrentes e canais',...access,handler:async({app,auth})=>{
+  const [entities,profiles]=await Promise.all([
+   app.db.select().from(e).where(eq(e.tenantId,auth.tenantId)).orderBy(asc(e.name)),
+   app.db.select().from(p).where(eq(p.tenantId,auth.tenantId)).orderBy(asc(p.name)),
+  ]);
+  return {entities,profiles};
+ }}),
+ defineRoute({method:'POST',url:'/marketing/studio/registry/entities',summary:'Cadastrar marca própria ou concorrente',...access,min:'equipe',body:entityCreate,handler:async({app,auth,req,body})=>{
+  human(auth);return app.db.transaction(async tx=>{
+   const [row]=await tx.insert(e).values({...body,tenantId:auth.tenantId}).onConflictDoNothing().returning();
+   if(!row)throw conflict('Já existe uma marca ou concorrente com este nome.');
+   await audit(tx,req,{action:'marketing.registry.criar_marca',entityType:'marketing_digital_entity',entityId:row.id,metadata:{scope:row.scope}});
+   return row;
+  });
+ }}),
+ defineRoute({method:'PUT',url:'/marketing/studio/registry/entities/:id',summary:'Editar ou inativar marca ou concorrente',...access,min:'equipe',params:IdParams,body:entityUpdate,handler:async({app,auth,req,params,body})=>{
+  human(auth);return app.db.transaction(async tx=>{
+   const old=await entity(tx,auth.tenantId,params.id,true);
+   if(!body.active&&old.scope==='proprio'){
+    const channels=await tx.select().from(p).where(and(eq(p.tenantId,auth.tenantId),eq(p.entityId,old.id)));
+    for(const item of channels)if(await connected(tx,auth.tenantId,item.channel,item.profileId,item.profileUrl))throw conflict('Desconecte as integrações oficiais desta marca antes de inativá-la.');
+   }
+   const [row]=await tx.update(e).set({...body,updatedAt:new Date()}).where(and(eq(e.tenantId,auth.tenantId),eq(e.id,old.id))).returning().catch(duplicate);
+   await audit(tx,req,{action:'marketing.registry.editar_marca',entityType:'marketing_digital_entity',entityId:old.id,metadata:{active:body.active}});
+   return row;
+  });
+ }}),
+ defineRoute({method:'POST',url:'/marketing/studio/registry/entities/:id/profiles',summary:'Cadastrar perfil digital sem exigir credenciais',...access,min:'equipe',params:IdParams,body:profileInput,handler:async({app,auth,req,params,body})=>{
+  human(auth);return app.db.transaction(async tx=>{
+   const parent=await entity(tx,auth.tenantId,params.id,true);
+   if(!parent.active)throw unprocessable('Reative a marca ou concorrente antes de cadastrar canais.');
+   if(parent.scope==='concorrente'&&await connected(tx,auth.tenantId,body.channel,body.profileId,body.profileUrl))throw conflict('Este ID pertence a uma conexão própria existente.');
+   const [row]=await tx.insert(p).values({...body,tenantId:auth.tenantId,entityId:parent.id}).onConflictDoNothing().returning();
+   if(!row)throw conflict('Este perfil ou ID já está cadastrado.');
+   await audit(tx,req,{action:'marketing.registry.criar_perfil',entityType:'marketing_digital_profile',entityId:row.id,metadata:{entityId:parent.id,channel:row.channel}});
+   return row;
+  });
+ }}),
+ defineRoute({method:'PUT',url:'/marketing/studio/registry/profiles/:id',summary:'Editar, ativar ou inativar um perfil',...access,min:'equipe',params:IdParams,body:profileInput,handler:async({app,auth,req,params,body})=>{
+  human(auth);return app.db.transaction(async tx=>{
+   const old=await profile(tx,auth.tenantId,params.id,true);
+   const parent=await entity(tx,auth.tenantId,old.entityId);
+   if(body.active&&!parent.active)throw unprocessable('Reative a marca ou concorrente primeiro.');
+   if(old.channel!==body.channel||(old.profileId&&old.profileId!==body.profileId))throw unprocessable('A plataforma e o ID oficial já definido são imutáveis para preservar o histórico. Cadastre outro perfil se necessário.');
+   if((!body.active||parent.scope==='concorrente')&&await connected(tx,auth.tenantId,body.channel,body.profileId,body.profileUrl))throw conflict('Desconecte a integração oficial deste perfil antes de inativá-lo.');
+   const [row]=await tx.update(p).set({...body,updatedAt:new Date()}).where(and(eq(p.tenantId,auth.tenantId),eq(p.id,old.id))).returning().catch(duplicate);
+   await audit(tx,req,{action:'marketing.registry.editar_perfil',entityType:'marketing_digital_profile',entityId:old.id,metadata:{active:body.active}});
+   return row;
+  });
+ }}),
+];
