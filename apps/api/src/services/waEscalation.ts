@@ -117,7 +117,8 @@ const MAX_PER_RUN = 300;
 /** Uma passada do escalonamento numa empresa. Devolve quantos envios foram tentados por status. */
 export async function runWaEscalations(db: DbOrTx, config: Config, tenantId: string, now = new Date()) {
   const tpls = await waTemplatesOf(db, tenantId);
-  const on = WA_EVENTS.filter((e) => tpls[e].enabled);
+  // GLPI possui uma única régua em Dados Planejados (inclui resumo diário).
+  const on = WA_EVENTS.filter((e) => e !== 'glpi_chamado' && tpls[e].enabled);
   const out: Record<string, number> = {};
   if (!on.length) return out;
   const urows = await db.select({ id: s.users.id, name: s.users.name, phone: s.users.phone, sectors: s.users.sectors, sectorRole: s.users.sectorRole, active: s.users.active, sectorViewer: s.users.sectorViewer, glpiGroupIds: s.users.glpiGroupIds })

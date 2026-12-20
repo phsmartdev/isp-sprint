@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SLA_SETTINGS as BASE, addSlaHours, slaDueAlerts, dueText, inBusinessHours, serviceLevel, ticketDue, ticketSituation, type SlaTicket, localParts } from './glpiSla';
+import { DEFAULT_SLA_SETTINGS as BASE, addSlaHours, slaDueAlerts, slaOutboundChannels, DEFAULT_SLA_NOTIFICATION_POLICY, dueText, inBusinessHours, serviceLevel, ticketDue, ticketSituation, type SlaTicket, localParts } from './glpiSla';
 
 const TZ = 'America/Sao_Paulo';
 // quarta-feira 25/11/2026, 14:00 em Brasília (17:00 UTC)
@@ -67,5 +67,25 @@ describe('régua de avisos', () => {
     const night = new Date('2026-11-25T23:30:00Z');
     expect(slaDueAlerts(t({ dueSolveAt: new Date(night.getTime() - 5 * 3_600_000) }), night, S, TZ, true).map((a) => a.key)).toEqual(['escalado']);
     expect(slaDueAlerts(t({ status: 5, dueSolveAt: h(-5) }), NOW, S, TZ, true)).toEqual([]);
+  });
+});
+
+describe('régua consolidada por canal', () => {
+  it('aplica o mesmo resumo e menções a e-mail e WhatsApp, com janela independente do SLA', () => {
+    const legacy = { ...S, businessDays: [0,1,2,3,4,5,6], businessStart: 0, businessEnd: 23 };
+    expect(slaOutboundChannels(legacy, 'digest', NOW, TZ)).toEqual(['email', 'whatsapp']);
+    const sunday = new Date('2026-11-29T17:00:00Z');
+    expect(slaOutboundChannels(legacy, 'digest', sunday, TZ)).toEqual([]);
+    expect(slaOutboundChannels(legacy, 'mention', sunday, TZ)).toEqual([]);
+    expect(slaOutboundChannels(legacy, 'critical', sunday, TZ)).toEqual(['email', 'whatsapp']);
+    expect(slaOutboundChannels(legacy, 'digest', new Date('2026-11-25T10:00:00Z'), TZ)).toEqual([]);
+  });
+  it('respeita escolhas independentes por canal e silêncio inclusive para críticos', () => {
+    const settings = { ...S, notifications: { ...DEFAULT_SLA_NOTIFICATION_POLICY, criticalOutsideHours: false, whatsapp: { digest: true, critical: false, mention: false } } };
+    expect(slaOutboundChannels(settings, 'digest', NOW, TZ)).toEqual(['email', 'whatsapp']);
+    expect(slaOutboundChannels(settings, 'critical', NOW, TZ)).toEqual(['email']);
+    expect(slaOutboundChannels(settings, 'mention', NOW, TZ)).toEqual(['email']);
+    expect(slaOutboundChannels(settings, 'critical', h(10), TZ)).toEqual([]);
+    expect(slaOutboundChannels({ ...settings, email: false }, 'digest', NOW, TZ)).toEqual(['whatsapp']);
   });
 });

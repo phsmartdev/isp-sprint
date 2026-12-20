@@ -43,8 +43,8 @@ export function AdminWaTemplates() {
         {!q.data.zapiReady && <div className="mt-3"><Notice tone="warning">O WhatsApp (Z-API) não está configurado em <Link className="link" to="/settings/integrations">Integrações</Link>: os envios ficam registrados como “Z-API desligada”.</Notice></div>}
       </section>
       <Tabs label="Avisos" value={tab} onChange={setTab}
-        tabs={[...q.data.items.map((i) => ({ key: i.event as WaEvent | 'historico', label: `${i.label}${i.template.enabled ? ' ●' : ''}` })), { key: 'historico', label: 'Histórico de envios' }]} />
-      {tab === 'historico' ? <History /> : item && <Editor key={item.event} item={item} />}
+        tabs={[...q.data.items.map((i) => ({ key: i.event as WaEvent | 'historico', label: `${i.label}${i.template.enabled && i.event !== 'glpi_chamado' ? ' ●' : ''}` })), { key: 'historico', label: 'Histórico de envios' }]} />
+      {tab === 'historico' ? <History /> : item?.event === 'glpi_chamado' ? <Notice>Os alertas de chamados agora seguem uma única régua de e-mail e WhatsApp em <a className="font-semibold underline" href="/dados-planejados">Dados Planejados → Configurar alertas</a>. Os modelos anteriores não disparam mais; o histórico continua disponível.</Notice> : item && <Editor key={item.event} item={item} />}
     </div>
   );
 }
