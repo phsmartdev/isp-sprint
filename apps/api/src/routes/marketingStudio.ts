@@ -71,8 +71,8 @@ async function notifyStage(db:DbOrTx,a:AuthContext,row:typeof e.$inferSelect){
 }
 async function validateBudget(db:DbOrTx,a:AuthContext,traffic:typeof e.$inferSelect['traffic']){
  if(!traffic)return;
- assertModuleOpen(a,'orcamento');
- if(!a.actions.ver_financeiro||!traffic.budgetLineId)throw forbidden('Vincule uma linha de orçamento autorizada.');
+ assertModuleOpen(a,'orcamento',null);
+ if(!atLeast(level(a,'orcamento'),'proprio')||!a.actions.ver_financeiro||!traffic.budgetLineId)throw forbidden('Vincule uma linha de orçamento autorizada.');
  const [line]=await db.select().from(s.budgetLines).where(and(eq(s.budgetLines.tenantId,a.tenantId),eq(s.budgetLines.id,traffic.budgetLineId),eq(s.budgetLines.status,'aprovado')));
  if(!line||traffic.startOn.slice(0,7)!==line.month||traffic.endOn.slice(0,7)!==line.month||traffic.plannedCents>line.amountCents)throw unprocessable('Use uma linha aprovada do mês da campanha e respeite seu valor.');
  await loadCostCenter(db,a,line.costCenterId,'executar');
@@ -80,11 +80,11 @@ async function validateBudget(db:DbOrTx,a:AuthContext,traffic:typeof e.$inferSel
 const decision=z.object({action:z.enum(['enviar','aprovar','devolver','liberar','revogar','reabrir','registrar']),revision:z.number().int().min(1),note:z.string().trim().max(1000).default(''),confirmed:z.boolean().default(false)});
 const batch=z.object({metrics:z.array(metricInput).min(1).max(100)});
 async function saveMetrics(db:DbOrTx,a:AuthContext,rows:z.infer<typeof metricInput>[],method:'importado'|'api'){
- for(const row of rows)await db.insert(m).values({...row,tenantId:a.tenantId,method,actorId:a.userId}).onConflictDoUpdate({target:[m.tenantId,m.channel,m.profile,m.scope,m.startOn,m.endOn,m.metric],set:{value:row.value,source:row.source,method,actorId:a.userId,updatedAt:new Date()},setWhere:method==='importado'?neq(m.method,'api'):undefined});
+ for(const row of rows)await db.insert(m).values({...row,tenantId:a.tenantId,method,actorId:a.userId}).onConflictDoUpdate({target:[m.tenantId,m.channel,m.profile,m.scope,m.startOn,m.endOn,m.metric,m.method],set:{value:row.value,source:row.source,method,actorId:a.userId,updatedAt:new Date()}});
 }
 export const marketingStudioRoutes=[
  defineRoute({method:'GET',url:'/marketing/studio/approvers',summary:'Responsáveis elegíveis para as três etapas',...M,query:z.object({ownerId:z.string().uuid().optional()}),handler:async({app,auth,query})=>approvalCandidates(app.db,auth,query.ownerId??auth.userId)}),
- defineRoute({method:'GET',url:'/marketing/studio/budget-lines',summary:'Linhas aprovadas disponíveis para mídia',...M,handler:async({app,auth})=>{assertModuleOpen(auth,'campanhas','marketing.trafego');assertModuleOpen(auth,'orcamento');if(!auth.actions.ver_financeiro)throw forbidden('Sem acesso financeiro.');const centers=await costCentersOf(app.db,auth);return app.db.select({id:s.budgetLines.id,what:s.budgetLines.what,month:s.budgetLines.month,amountCents:s.budgetLines.amountCents}).from(s.budgetLines).where(and(eq(s.budgetLines.tenantId,auth.tenantId),eq(s.budgetLines.status,'aprovado'),inArray(s.budgetLines.costCenterId,centers.map(c=>c.id)))).orderBy(desc(s.budgetLines.month)).limit(500);}}),
+ defineRoute({method:'GET',url:'/marketing/studio/budget-lines',summary:'Linhas aprovadas disponíveis para mídia',...M,handler:async({app,auth})=>{assertModuleOpen(auth,'campanhas','marketing.trafego');assertModuleOpen(auth,'orcamento',null);if(!atLeast(level(auth,'orcamento'),'proprio')||!auth.actions.ver_financeiro)throw forbidden('Sem acesso financeiro.');const centers=await costCentersOf(app.db,auth);return app.db.select({id:s.budgetLines.id,what:s.budgetLines.what,month:s.budgetLines.month,amountCents:s.budgetLines.amountCents}).from(s.budgetLines).where(and(eq(s.budgetLines.tenantId,auth.tenantId),eq(s.budgetLines.status,'aprovado'),inArray(s.budgetLines.costCenterId,centers.map(c=>c.id)))).orderBy(desc(s.budgetLines.month)).limit(500);}}),
  defineRoute({method:'GET',url:'/marketing/studio/tasks',summary:'Tarefas existentes para vincular à pauta',...M,handler:async({app,auth})=>{
   assertModuleOpen(auth,'campanhas','marketing.quadro');return app.db.select({id:s.mktCards.id,title:s.mktCards.title,code:s.mktCards.code}).from(s.mktCards).where(and(eq(s.mktCards.tenantId,auth.tenantId),isNull(s.mktCards.archivedAt),or(ownerScope(auth,'campanhas',s.mktCards),eq(s.mktCards.createdBy,auth.userId),sql`${auth.userId} = any(${s.mktCards.observerIds})`))).orderBy(desc(s.mktCards.updatedAt)).limit(200);
  }}),
@@ -215,25 +215,39 @@ export const marketingStudioRoutes=[
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/metrics',summary:'Histórico dos indicadores próprios e concorrentes',...M,handler:async({app,auth})=>app.db.select().from(m).where(eq(m.tenantId,auth.tenantId)).orderBy(desc(m.endOn),asc(m.channel)).limit(1000)}),
  defineRoute({method:'POST',url:'/marketing/studio/metrics',summary:'Importar indicadores com fonte e período',...M,min:'equipe',body:batch,handler:async({app,auth,req,body})=>{
-  human(auth);await app.db.transaction(async tx=>{await saveMetrics(tx,auth,body.metrics,'importado');await audit(tx,req,{action:'marketing.studio.importar_metricas',metadata:{count:body.metrics.length}});});return {count:body.metrics.length};
+  human(auth);await app.db.transaction(async tx=>{await saveMetrics(tx,auth,body.metrics,'importado');await audit(tx,req,{action:'marketing.studio.importar_metricas',metadata:{count:body.metrics.length,observations:body.metrics}});});return {count:body.metrics.length};
  }}),
- defineRoute({method:'GET',url:'/marketing/studio/connections',summary:'Conexões sociais (sem credenciais)',...M,min:'equipe',handler:async({app,auth})=>app.db.select({channel:socialConnections.channel,profileId:socialConnections.profileId,profileUrl:socialConnections.profileUrl,apiVersion:socialConnections.apiVersion,updatedAt:socialConnections.updatedAt}).from(socialConnections).where(eq(socialConnections.tenantId,auth.tenantId))}),
+ defineRoute({method:'GET',url:'/marketing/studio/channel-status',summary:'Estado de coleta das fontes de inteligência',...M,handler:async({app,auth})=>{
+  const [connections,metrics,integrations]=await Promise.all([
+   app.db.select({channel:socialConnections.channel,lastAttemptAt:socialConnections.lastAttemptAt,lastSuccessAt:socialConnections.lastSuccessAt,lastError:socialConnections.lastError}).from(socialConnections).where(eq(socialConnections.tenantId,auth.tenantId)),
+   app.db.select({channel:m.channel,last:sql<string>`max(${m.updatedAt})::text`}).from(m).where(and(eq(m.tenantId,auth.tenantId),eq(m.scope,'proprio'),eq(m.method,'api'))).groupBy(m.channel),
+   app.db.select({kind:s.integrations.kind,enabled:s.integrations.enabled}).from(s.integrations).where(eq(s.integrations.tenantId,auth.tenantId))
+  ]);
+  return [...socialChannels,'youtube','search_console','newsletter'].map(channel=>{
+    const c=connections.find(x=>x.channel===channel),last=c?.lastSuccessAt??metrics.find(x=>x.channel===channel)?.last??null;
+    const connected=!!c||integrations.some(x=>x.kind===(channel==='search_console'?'ga4':channel)&&x.enabled);
+    const status=!connected?'not_configured':c?.lastError?'error':!last?'waiting':Date.now()-new Date(last).getTime()>48*3600000?'stale':'ready';
+    return {channel,status,last};
+  });
+ }}),
+ defineRoute({method:'GET',url:'/marketing/studio/connections',summary:'Conexões sociais (sem credenciais)',...M,min:'equipe',handler:async({app,auth})=>app.db.select({channel:socialConnections.channel,profileId:socialConnections.profileId,profileUrl:socialConnections.profileUrl,apiVersion:socialConnections.apiVersion,updatedAt:socialConnections.updatedAt,lastAttemptAt:socialConnections.lastAttemptAt,lastSuccessAt:socialConnections.lastSuccessAt,lastError:socialConnections.lastError}).from(socialConnections).where(eq(socialConnections.tenantId,auth.tenantId))}),
  defineRoute({method:'PUT',url:'/marketing/studio/connections',summary:'Configurar token de leitura cifrado',...M,min:'total',body:socialConfig,handler:async({app,auth,body,req})=>{
   human(auth);if(!atLeast(level(auth,'configuracoes'),'total'))throw forbidden('Somente Administração configura credenciais.');
   const {token,...config}=body;const encryptedToken=encryptSecret(token);
-  await app.db.transaction(async tx=>{await tx.insert(socialConnections).values({...config,tenantId:auth.tenantId,encryptedToken}).onConflictDoUpdate({target:[socialConnections.tenantId,socialConnections.channel],set:{...config,encryptedToken,updatedAt:new Date()}});await audit(tx,req,{action:'marketing.studio.configurar_canal',metadata:{channel:body.channel}});});return {ok:true};
+  await app.db.transaction(async tx=>{await tx.insert(socialConnections).values({...config,tenantId:auth.tenantId,encryptedToken,configuredBy:auth.userId}).onConflictDoUpdate({target:[socialConnections.tenantId,socialConnections.channel],set:{...config,encryptedToken,configuredBy:auth.userId,lastAttemptAt:null,lastSuccessAt:null,lastError:null,updatedAt:new Date()}});await audit(tx,req,{action:'marketing.studio.configurar_canal',metadata:{channel:body.channel}});});return {ok:true};
  }}),
  defineRoute({method:'DELETE',url:'/marketing/studio/connections/:channel',summary:'Desconectar e eliminar token social',...M,min:'total',params:z.object({channel:z.enum(socialChannels)}),handler:async({app,auth,params,req})=>{
   human(auth);if(!atLeast(level(auth,'configuracoes'),'total'))throw forbidden('Somente Administração configura credenciais.');
   await app.db.transaction(async tx=>{await tx.delete(socialConnections).where(and(eq(socialConnections.tenantId,auth.tenantId),eq(socialConnections.channel,params.channel)));await audit(tx,req,{action:'marketing.studio.desconectar_canal',metadata:{channel:params.channel}});});return {ok:true};
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/collect-social',summary:'Coletar indicadores oficiais da conta autorizada',...M,min:'equipe',body:z.object({channel:z.enum(socialChannels)}),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,body,req})=>{
-  human(auth);const rows=await collectSocial(app.db,auth.tenantId,body.channel);
-  if(rows.length)await app.db.transaction(async tx=>{await saveMetrics(tx,auth,rows,'api');await audit(tx,req,{action:'marketing.studio.coletar_canal',metadata:{channel:body.channel,count:rows.length}});});return {count:rows.length,message:rows.length?'Indicadores recebidos.':'A fonte não retornou dados.'};
+  human(auth);const rows=await collectSocial(app.db,auth.tenantId,body.channel).catch(async err=>{await app.db.update(socialConnections).set({lastAttemptAt:new Date(),lastError:'Falha na consulta oficial'}).where(and(eq(socialConnections.tenantId,auth.tenantId),eq(socialConnections.channel,body.channel)));throw err;});
+  await app.db.update(socialConnections).set({lastAttemptAt:new Date(),lastSuccessAt:rows.length?new Date():undefined,lastError:rows.length?null:'Nenhum indicador retornado'}).where(and(eq(socialConnections.tenantId,auth.tenantId),eq(socialConnections.channel,body.channel)));
+  if(rows.length)await app.db.transaction(async tx=>{await saveMetrics(tx,auth,rows,'api');await audit(tx,req,{action:'marketing.studio.coletar_canal',metadata:{channel:body.channel,count:rows.length,observations:rows}});});return {count:rows.length,message:rows.length?'Indicadores recebidos.':'A fonte não retornou dados.'};
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/collect',summary:'Consultar APIs oficiais de YouTube e Search Console',...M,min:'equipe',body:z.object({channel:z.enum(['youtube','search_console']),channelId:z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).optional(),scope:z.enum(['proprio','concorrente']).default('proprio')}),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,req,body})=>{
   human(auth);const result=await collectStudioMetrics(app.db,auth.tenantId,body);
   if(!result.length)return {count:0,message:'A fonte não retornou dados.'};
-  await app.db.transaction(async tx=>{await saveMetrics(tx,auth,result,'api');await audit(tx,req,{action:'marketing.studio.coletar_metricas',metadata:{channel:body.channel,count:result.length}});});return {count:result.length,message:'Indicadores recebidos.'};
+  await app.db.transaction(async tx=>{await saveMetrics(tx,auth,result,'api');await audit(tx,req,{action:'marketing.studio.coletar_metricas',metadata:{channel:body.channel,count:result.length,observations:result}});});return {count:result.length,message:'Indicadores recebidos.'};
  }}),
 ];
