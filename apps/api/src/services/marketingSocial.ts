@@ -24,6 +24,40 @@ export async function resolveSocialConnection(db:DbOrTx,tenantId:string,channel:
  if(rows.length!==1)throw unprocessable('Selecione o perfil específico desta plataforma.');
  return rows[0]!;
 }
+
+// Account insights are period totals, not lifetime counters. A missing/denied
+// metric remains absent; never manufacture a zero or discard a valid snapshot.
+const instagramInsightMetrics=[
+ ['reach','alcance'],['likes','curtidas'],['comments','comentarios'],
+ ['profile_links_taps','cliques'],['views','visualizacoes'],
+] as const;
+async function collectInstagramInsights(c:{apiVersion:string;profileId:string;profileUrl:string},headers:Record<string,string>,date:string):Promise<Metric[]>{
+ const until=Date.parse(date+'T00:00:00Z'),since=until-30*86400000;
+ const startOn=new Date(since).toISOString().slice(0,10),endOn=new Date(until-86400000).toISOString().slice(0,10);
+ const request=async (metrics:readonly (typeof instagramInsightMetrics[number])[])=>{
+  const url=new URL('https://graph.facebook.com/'+c.apiVersion+'/'+c.profileId+'/insights');
+  url.search=new URLSearchParams({metric:metrics.map(([name])=>name).join(','),period:'day',metric_type:'total_value',since:String(since/1000),until:String(until/1000)}).toString();
+  try{
+   const response=await fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(8000)});
+   if(!response.ok)return {retry:response.status===400,rows:[] as Metric[]};
+   const payload=await response.json() as {data?:unknown};
+   if(!Array.isArray(payload?.data))return {retry:false,rows:[] as Metric[]};
+   const rows:Metric[]=[];
+   for(const [name,metric] of metrics){
+    const entry=payload.data.find((r)=>r&&typeof r==='object'&&r.name===name);
+    const value=entry?.total_value?.value;
+    if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>2147483647)continue;
+    rows.push(metricInput.parse({channel:'instagram',profile:c.profileId,scope:'proprio',startOn,endOn,metric,basis:'periodo',value,source:c.profileUrl}));
+   }
+   return {retry:false,rows};
+  }catch{return {retry:false,rows:[] as Metric[]};}
+ };
+ const result=await request(instagramInsightMetrics);
+ // Some versions/accounts reject one metric in a combined query.
+ if(result.retry)return (await Promise.all(instagramInsightMetrics.map(metric=>request([metric])))).flatMap(x=>x.rows);
+ return result.rows;
+}
+
 export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChannel,profileId?:string):Promise<Metric[]>{
  const c=await resolveSocialConnection(db,tenantId,channel,profileId);
  const token=decryptSecret(c.encryptedToken);if(!token)throw unprocessable('Token indisponível. Reconfigure a conexão.');
@@ -47,5 +81,6 @@ export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChan
   if(channel==='tiktok'){const x=z.object({error:z.object({code:z.literal('ok')}),data:z.object({user:z.object({open_id:z.string(),follower_count:count.optional(),likes_count:count.optional(),video_count:count.optional()})})}).parse(data).data.user;if(x.open_id!==c.profileId)throw Error('identity');pairs=[['seguidores',x.follower_count],['curtidas',x.likes_count],['publicacoes',x.video_count]];}
   if(channel==='spotify'){const x=z.object({id:z.string(),total_episodes:count}).parse(data);if(x.id!==c.profileId)throw Error('identity');pairs=[['episodios',x.total_episodes]];}
  }catch{throw unprocessable('O canal não respondeu com dados autorizados. Confira token, versão, escopos e ID da conta.');}
- return pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({channel,profile:c.profileId,scope:'proprio',startOn:date,endOn:date,metric,basis:['seguidores','inscritos'].includes(metric)?'estoque':'acumulado',value,source:c.profileUrl})]);
+ const snapshots=pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({channel,profile:c.profileId,scope:'proprio',startOn:date,endOn:date,metric,basis:['seguidores','inscritos'].includes(metric)?'estoque':'acumulado',value,source:c.profileUrl})]);
+ return channel==='instagram'?[...snapshots,...await collectInstagramInsights(c,headers,date)]:snapshots;
 }
