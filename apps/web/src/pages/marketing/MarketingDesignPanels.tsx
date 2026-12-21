@@ -19,7 +19,7 @@ export function EntryKpis({rows,kind}:{rows:DesignEntry[];kind:string}){
  return <DesignKpis items={[{label:'Blocos',value:all,icon:Layers},{label:'Em revisão',value:review.length,icon:Hourglass},{label:'Liberados',value:rows.filter(r=>r.state==='liberado').length,icon:Globe},{label:'Rascunhos',value:rows.filter(r=>r.state==='rascunho').length,icon:FileText}]}/>;
 }
 const colors=['#3769ae','#7c9abc','#a9b8c8','#3d8f88','#ae824e'];
-export function InsightSummary({rows,registry,publications=[],competitors,channel,metric,method,basis,onManage}:{rows:InsightMetric[];registry?:DigitalRegistry;publications?:DesignEntry[];competitors:boolean;channel:string;metric:string;method:string;basis:string;onManage:()=>void}){
+export function InsightSummary({rows,registry,publications=[],period,competitors,channel,metric,method,basis,onManage}:{rows:InsightMetric[];registry?:DigitalRegistry;publications?:DesignEntry[];period?:{startOn:string;endOn:string};competitors:boolean;channel:string;metric:string;method:string;basis:string;onManage:()=>void}){
  // Same channel, metric, basis and origin only; do not interpolate or combine differently dated observations.
  const relevant=rows.filter(r=>channel&&r.channel===channel&&(!competitors?r.scope==='proprio':true));
  const audienceMetric=channel==='youtube'?'inscritos':'seguidores';
@@ -50,7 +50,7 @@ export function InsightSummary({rows,registry,publications=[],competitors,channe
  const min=normalize?Math.floor(Math.min(100,...allPoints)/5)*5:0;
  const max=Math.max(min+1,...allPoints);const x=(i:number)=>48+620*i/Math.max(1,completeDates.length-1),y=(n:number)=>150-120*(n-min)/(max-min);
  const recent=(name:string,basisName:string)=>{
-  const list=relevant.filter(r=>r.scope==='proprio'&&r.metric===name&&r.basis===basisName).sort((a,b)=>b.endOn.localeCompare(a.endOn)||Number(b.method==='api')-Number(a.method==='api'));
+  const list=relevant.filter(r=>r.scope==='proprio'&&r.metric===name&&r.basis===basisName&&(!period||basisName!=='periodo'||r.startOn===period.startOn&&r.endOn===period.endOn)).sort((a,b)=>b.endOn.localeCompare(a.endOn)||Number(b.method==='api')-Number(a.method==='api'));
   const row=list[0];
   if(!row||new Set(list.map(identity)).size!==1)return {value:null,row:null};
   return {value:row.value,row};
