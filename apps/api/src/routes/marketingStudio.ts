@@ -25,6 +25,7 @@ import { runAi } from '../services/ai/router';
 import { collectStudioMetrics } from '../services/marketingStudioCollectors';
 import { marketingRegistryRoutes } from './marketingRegistry';
 import { digitalEntities, digitalProfiles } from '../db/marketingRegistry';
+import { profileInput } from '../services/marketingRegistry';
 
 const studioConflict=(detail:string)=>new AppError(409,'Conflito',detail);
 const M={tag:'Marketing Studio',module:'campanhas' as const};
@@ -259,7 +260,7 @@ export const marketingStudioRoutes=[
    app.db.select({channel:m.channel,last:sql<string>`max(${m.updatedAt})::text`}).from(m).where(and(eq(m.tenantId,auth.tenantId),eq(m.scope,'proprio'),eq(m.method,'api'))).groupBy(m.channel),
    app.db.select({kind:s.integrations.kind,enabled:s.integrations.enabled}).from(s.integrations).where(eq(s.integrations.tenantId,auth.tenantId))
   ]);
-  return [...socialChannels,'facebook','youtube','search_console','newsletter'].map(channel=>{
+  return [...socialChannels,'youtube','search_console','newsletter'].map(channel=>{
     const profiles=connections.filter(x=>x.channel===channel),last=profiles.map(c=>c.lastSuccessAt).filter((x):x is Date=>!!x).sort((a,b)=>b.getTime()-a.getTime())[0]??metrics.find(x=>x.channel===channel)?.last??null;
     const connected=profiles.length>0||integrations.some(x=>x.kind===(channel==='search_console'?'ga4':channel)&&x.enabled);
     const status=!connected?'not_configured':profiles.some(c=>c.lastError)?'error':profiles.some(c=>!c.lastSuccessAt)||!last?'waiting':profiles.some(c=>c.lastSuccessAt&&Date.now()-c.lastSuccessAt.getTime()>48*3600000)||Date.now()-new Date(last).getTime()>48*3600000?'stale':'ready';
@@ -269,11 +270,29 @@ export const marketingStudioRoutes=[
  defineRoute({method:'GET',url:'/marketing/studio/connections',summary:'Conexões sociais (sem credenciais)',...M,min:'equipe',handler:async({app,auth})=>app.db.select({channel:socialConnections.channel,profileId:socialConnections.profileId,profileUrl:socialConnections.profileUrl,apiVersion:socialConnections.apiVersion,updatedAt:socialConnections.updatedAt,lastAttemptAt:socialConnections.lastAttemptAt,lastSuccessAt:socialConnections.lastSuccessAt,lastError:socialConnections.lastError}).from(socialConnections).where(eq(socialConnections.tenantId,auth.tenantId))}),
  defineRoute({method:'PUT',url:'/marketing/studio/connections',summary:'Configurar token de leitura cifrado',...M,min:'total',body:socialConfig,handler:async({app,auth,body,req})=>{
   human(auth);if(!atLeast(level(auth,'configuracoes'),'total'))throw forbidden('Somente Administração configura credenciais.');
-  const {token,...config}=body;const encryptedToken=encryptSecret(token);
+  const {token,brandId,...config}=body;const encryptedToken=encryptSecret(token);
   await app.db.transaction(async tx=>{
-   const canonicalUrl=new URL(body.profileUrl);canonicalUrl.hostname=canonicalUrl.hostname.replace(/^www\./,'');canonicalUrl.pathname=canonicalUrl.pathname.replace(/\/+$/,'');
-   const registeredProfiles=await tx.select({scope:digitalEntities.scope,entityActive:digitalEntities.active,profileActive:digitalProfiles.active,profileId:digitalProfiles.profileId,profileUrl:digitalProfiles.profileUrl}).from(digitalProfiles).innerJoin(digitalEntities,and(eq(digitalEntities.tenantId,digitalProfiles.tenantId),eq(digitalEntities.id,digitalProfiles.entityId))).where(and(eq(digitalProfiles.tenantId,auth.tenantId),eq(digitalProfiles.channel,body.channel),or(eq(digitalProfiles.profileId,body.profileId),eq(digitalProfiles.profileUrl,canonicalUrl.href)))).for('update');
-   if(registeredProfiles.some(registered=>registered.scope!=='proprio'||!registered.entityActive||!registered.profileActive||registered.profileId!==body.profileId||registered.profileUrl!==canonicalUrl.href))throw unprocessable('Somente perfis próprios ativos podem receber credenciais.');
+   const parsed=profileInput.safeParse({channel:body.channel,profileId:body.profileId,profileUrl:body.profileUrl,name:body.channel+' · '+body.profileId});
+   if(!parsed.success)throw unprocessable('Informe a URL direta do perfil e o ID oficial.');
+   const {profileUrl}=parsed.data;config.profileUrl=profileUrl;
+   const [tenant]=await tx.select({name:s.tenants.name}).from(s.tenants).where(eq(s.tenants.id,auth.tenantId)).for('update');
+   if(!tenant)throw notFound('Organização não encontrada.');
+   const registeredProfiles=await tx.select({id:digitalProfiles.id,entityId:digitalProfiles.entityId,scope:digitalEntities.scope,entityActive:digitalEntities.active,profileActive:digitalProfiles.active,profileId:digitalProfiles.profileId,profileUrl:digitalProfiles.profileUrl}).from(digitalProfiles).innerJoin(digitalEntities,and(eq(digitalEntities.tenantId,digitalProfiles.tenantId),eq(digitalEntities.id,digitalProfiles.entityId))).where(and(eq(digitalProfiles.tenantId,auth.tenantId),eq(digitalProfiles.channel,body.channel),or(eq(digitalProfiles.profileId,body.profileId),eq(digitalProfiles.profileUrl,profileUrl)))).for('update');
+   if(registeredProfiles.length>1||registeredProfiles.some(r=>r.scope!=='proprio'||!r.entityActive||!r.profileActive||(r.profileId!==null&&r.profileId!==body.profileId)||r.profileUrl!==profileUrl||(brandId&&r.entityId!==brandId)))throw unprocessable('Somente perfis próprios ativos e com identificação correspondente podem receber credenciais.');
+   if(registeredProfiles.length){
+     const registered=registeredProfiles[0]!;
+     if(!registered.profileId)await tx.update(digitalProfiles).set({profileId:body.profileId,updatedAt:new Date()}).where(and(eq(digitalProfiles.id,registered.id),eq(digitalProfiles.tenantId,auth.tenantId)));
+   }else{
+     const brands=await tx.select().from(digitalEntities).where(and(eq(digitalEntities.tenantId,auth.tenantId),eq(digitalEntities.scope,'proprio'),eq(digitalEntities.active,true))).orderBy(asc(digitalEntities.createdAt)).for('update');
+     let brand=brandId?brands.find(r=>r.id===brandId):brands.length===1?brands[0]:undefined;
+     if(!brand&& (brandId||brands.length>1))throw unprocessable('Selecione uma marca própria ativa para esta conexão.');
+     if(!brand){
+       const [created]=await tx.insert(digitalEntities).values({tenantId:auth.tenantId,scope:'proprio',name:tenant.name.trim().slice(0,120)}).onConflictDoNothing().returning();
+       if(!created)throw studioConflict('Reative uma marca própria antes de conectar o perfil.');
+       brand=created;
+     }
+     await tx.insert(digitalProfiles).values({...parsed.data,tenantId:auth.tenantId,entityId:brand.id});
+   }
    await tx.insert(socialConnections).values({...config,tenantId:auth.tenantId,encryptedToken,configuredBy:auth.userId}).onConflictDoUpdate({target:[socialConnections.tenantId,socialConnections.channel,socialConnections.profileId],set:{...config,encryptedToken,configuredBy:auth.userId,lastAttemptAt:null,lastSuccessAt:null,lastError:null,updatedAt:new Date()}});await audit(tx,req,{action:'marketing.studio.configurar_canal',metadata:{channel:body.channel}});});return {ok:true};
  }}),
  defineRoute({method:'DELETE',url:'/marketing/studio/connections/:channel/:profileId',summary:'Desconectar um perfil e eliminar seu token social',...M,min:'total',params:z.object({channel:z.enum(socialChannels),profileId:z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/)}),handler:async({app,auth,params,req})=>{
@@ -295,9 +314,26 @@ export const marketingStudioRoutes=[
    if(rows.length){await saveMetrics(tx,auth,rows,'api');await audit(tx,req,{action:'marketing.studio.coletar_canal',metadata:{channel:body.channel,profileId:row.profileId,count:rows.length,observations:rows}});}
   });return {count:rows.length,message:rows.length?'Indicadores recebidos.':'A fonte não retornou dados.'};
  }}),
- defineRoute({method:'POST',url:'/marketing/studio/collect',summary:'Consultar APIs oficiais de YouTube e Search Console',...M,min:'equipe',body:z.object({channel:z.enum(['youtube','search_console']),channelId:z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).optional(),scope:z.enum(['proprio','concorrente']).default('proprio')}),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,req,body})=>{
-  human(auth);const result=await collectStudioMetrics(app.db,auth.tenantId,body);
+ defineRoute({method:'POST',url:'/marketing/studio/collect',summary:'Consultar APIs oficiais de YouTube e Search Console',...M,min:'equipe',body:z.object({channel:z.enum(['youtube','search_console']),channelId:z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).optional(),scope:z.enum(['proprio','concorrente']).default('proprio'),register:z.boolean().optional(),brandId:z.string().uuid().optional()}),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,req,body})=>{
+  human(auth);if(body.register&&(!publisher(auth)||!atLeast(level(auth,'configuracoes'),'total')||body.channel!=='youtube'||body.scope!=='proprio'||!body.channelId))throw forbidden('Apenas a administração pode cadastrar um canal próprio pela integração.');const result=await collectStudioMetrics(app.db,auth.tenantId,body);
   if(!result.length)return {count:0,message:'A fonte não retornou dados.'};
-  await app.db.transaction(async tx=>{await saveMetrics(tx,auth,result,'api');await audit(tx,req,{action:'marketing.studio.coletar_metricas',metadata:{channel:body.channel,count:result.length,observations:result}});});return {count:result.length,message:'Indicadores recebidos.'};
+  await app.db.transaction(async tx=>{
+   if(body.register&&body.channelId){
+    const [tenant]=await tx.select({name:s.tenants.name}).from(s.tenants).where(eq(s.tenants.id,auth.tenantId)).for('update');
+    if(!tenant)throw notFound('Organização não encontrada.');
+    const url='https://youtube.com/channel/'+body.channelId;
+    const [prior]=await tx.select({id:digitalProfiles.id,profileId:digitalProfiles.profileId,scope:digitalEntities.scope,active:digitalProfiles.active,entityActive:digitalEntities.active,entityId:digitalProfiles.entityId}).from(digitalProfiles).innerJoin(digitalEntities,and(eq(digitalEntities.id,digitalProfiles.entityId),eq(digitalEntities.tenantId,digitalProfiles.tenantId))).where(and(eq(digitalProfiles.tenantId,auth.tenantId),eq(digitalProfiles.channel,'youtube'),or(eq(digitalProfiles.profileId,body.channelId),eq(digitalProfiles.profileUrl,url)))).for('update');
+    if(prior){
+     if(prior.scope!=='proprio'||!prior.active||!prior.entityActive||(prior.profileId!==null&&prior.profileId!==body.channelId)||(body.brandId&&prior.entityId!==body.brandId))throw unprocessable('O canal deve pertencer a uma marca própria ativa.');
+     if(!prior.profileId)await tx.update(digitalProfiles).set({profileId:body.channelId,updatedAt:new Date()}).where(and(eq(digitalProfiles.tenantId,auth.tenantId),eq(digitalProfiles.id,prior.id)));
+    }else{
+     const brands=await tx.select().from(digitalEntities).where(and(eq(digitalEntities.tenantId,auth.tenantId),eq(digitalEntities.scope,'proprio'),eq(digitalEntities.active,true))).orderBy(asc(digitalEntities.createdAt)).for('update');
+     let brand=body.brandId?brands.find(x=>x.id===body.brandId):brands.length===1?brands[0]:undefined;
+     if(!brand&&(body.brandId||brands.length>1))throw unprocessable('Selecione uma marca própria ativa.');
+     if(!brand){const [created]=await tx.insert(digitalEntities).values({tenantId:auth.tenantId,scope:'proprio',name:tenant.name.trim().slice(0,120)}).onConflictDoNothing().returning();if(!created)throw studioConflict('Reative uma marca própria antes de conectar.');brand=created;}
+     await tx.insert(digitalProfiles).values({tenantId:auth.tenantId,entityId:brand.id,channel:'youtube',name:'YouTube · '+body.channelId,profileId:body.channelId,profileUrl:url});
+    }
+   }
+   await saveMetrics(tx,auth,result,'api');await audit(tx,req,{action:'marketing.studio.coletar_metricas',metadata:{channel:body.channel,count:result.length,observations:result}});});return {count:result.length,message:'Indicadores recebidos.'};
  }}),
 ];

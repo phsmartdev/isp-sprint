@@ -1,14 +1,16 @@
-import { and, eq, isNull, lt, or } from 'drizzle-orm';
+import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import type { DB } from '../db/client';
 import { socialConnections as c } from '../db/marketingSocial';
 import { studioMetrics as m } from '../db/marketingStudio';
 import { collectSocial, socialChannels } from './marketingSocial';
 import { usersWithModule } from './moduleAccess';
+import { digitalEntities, digitalProfiles } from '../db/marketingRegistry';
+import { integrations } from '../db/schema';
+import { collectStudioMetrics } from './marketingStudioCollectors';
 /** Once per UTC day per authorized connection; claim before network requests, no overlapping collection. */
 export async function collectMarketingDaily(db:DB,tenantId:string){
  const cutoff=new Date();cutoff.setUTCHours(0,0,0,0);
  const rows=await db.select({channel:c.channel,profileId:c.profileId,configuredBy:c.configuredBy,updatedAt:c.updatedAt}).from(c).where(and(eq(c.tenantId,tenantId),or(isNull(c.lastAttemptAt),lt(c.lastAttemptAt,cutoff)))).limit(16);
- if(!rows.length)return {attempted:0,received:0};
  const allowed=await usersWithModule(db,tenantId,'marketing','campanhas');
  let attempted=0,received=0;
  for(const row of rows){
@@ -27,6 +29,33 @@ export async function collectMarketingDaily(db:DB,tenantId:string){
     received+=data.length;
    });
   }catch{await db.update(c).set({lastError:'Falha na consulta oficial'}).where(and(eq(c.tenantId,tenantId),eq(c.channel,channel),eq(c.profileId,row.profileId),eq(c.updatedAt,row.updatedAt)));}
+ }
+ const youtube=await collectYoutubeDaily(db,tenantId,[...allowed].sort()[0]);
+ return {attempted:attempted+youtube.attempted,received:received+youtube.received};
+}
+
+/** Own YouTube channels use the key in Settings; do not copy it into the social token table. */
+async function collectYoutubeDaily(db:DB,tenantId:string,actorId:string|undefined){
+ if(!actorId)return {attempted:0,received:0};
+ const [connection]=await db.select({enabled:integrations.enabled}).from(integrations).where(and(eq(integrations.tenantId,tenantId),eq(integrations.kind,'youtube'),eq(integrations.enabled,true))).limit(1);
+ if(!connection)return {attempted:0,received:0};
+ const today=new Date().toISOString().slice(0,10);
+ const profiles=await db.select({id:digitalProfiles.id,profileId:digitalProfiles.profileId}).from(digitalProfiles).innerJoin(digitalEntities,and(eq(digitalEntities.id,digitalProfiles.entityId),eq(digitalEntities.tenantId,digitalProfiles.tenantId))).where(and(eq(digitalProfiles.tenantId,tenantId),eq(digitalProfiles.channel,'youtube'),eq(digitalProfiles.active,true),eq(digitalEntities.scope,'proprio'),eq(digitalEntities.active,true),sql`not exists (select 1 from ${m} where ${m.tenantId}=${digitalProfiles.tenantId} and ${m.channel}='youtube' and ${m.scope}='proprio' and ${m.method}='api' and ${m.endOn}=${today} and ${m.profile}=${digitalProfiles.profileId})`)).limit(8);
+ let attempted=0,received=0;
+ for(const profile of profiles){
+  if(!profile.profileId||!/^UC[A-Za-z0-9_-]{22}$/.test(profile.profileId))continue;
+  try{
+   await db.transaction(async tx=>{
+    const lock=await tx.execute<{locked:boolean}>(sql`select pg_try_advisory_xact_lock(hashtext(${tenantId+':marketing-youtube:'+profile.id})) as locked`);
+    if(!lock.rows[0]?.locked)return;
+    const [existing]=await tx.select({id:m.id}).from(m).where(and(eq(m.tenantId,tenantId),eq(m.channel,'youtube'),eq(m.scope,'proprio'),eq(m.method,'api'),eq(m.endOn,today),eq(m.profile,profile.profileId!))).limit(1);
+    if(existing)return;
+    attempted++;
+    const data=await collectStudioMetrics(tx,tenantId,{channel:'youtube',channelId:profile.profileId!,scope:'proprio'});
+    for(const metric of data)await tx.insert(m).values({...metric,tenantId,actorId,method:'api'}).onConflictDoUpdate({target:[m.tenantId,m.channel,m.profile,m.scope,m.startOn,m.endOn,m.metric,m.method,m.basis],set:{value:metric.value,source:metric.source,updatedAt:new Date(),actorId}});
+    received+=data.length;
+   });
+  }catch{/* preserve last valid observation; do not expose credentials/provider responses */}
  }
  return {attempted,received};
 }

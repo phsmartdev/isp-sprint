@@ -11,6 +11,7 @@ import { WordpressPanel, type Traffic, type Wordpress } from '../ContextualHome'
 
 import { MarketingPageHeader } from './MarketingPageHeader';
 import { DesignKpis, type DesignEntry } from './MarketingDesignPanels';
+import { latestObservation } from './digitalOverviewMetrics';
 import type { DigitalRegistry } from './MarketingRegistry';
 
 function DigitalContent({entries,wordpress,loading,failed,studio}:{entries:DesignEntry[];wordpress:Wordpress;loading:boolean;failed:boolean;studio:boolean}){
@@ -44,7 +45,7 @@ function DailyEvolution({traffic}:{traffic:Traffic}){
  </svg></div><div className="text-xs text-muted text-center">● Sessões no site{traffic.status==='ready'&&traffic.partial?' · dados sujeitos a limitação da fonte':''}</div></>:<div className="min-h-[160px] flex items-center justify-center text-sm text-muted border border-dashed border-line mt-4">{traffic.status==='ready'?'Sem série diária disponível':labels[traffic.status]}</div>}</section>;
 }
 export function DigitalMarketingPage() {
-  const {me,feature}=useAuth();
+  const {me,feature,can}=useAuth();
   const [params,setParams]=useSearchParams();const tab=params.get('tab')==='content'?'content':'overview';const setTab=(id:'overview'|'content')=>setParams(id==='content'?{tab:id}:{});
   const studio=feature('marketing.studio'),key=['marketing','studio',me?.user.id];
   const query=useQuery({queryKey:['marketing','digital',me?.user.id],queryFn:()=>api<DigitalData>('/marketing/digital'),staleTime:5*60_000,retry:false});
@@ -55,21 +56,17 @@ export function DigitalMarketingPage() {
   const fallback={status:query.isError?'error' as const:'loading' as const};
   const traffic:Traffic=query.data?.traffic??fallback, wordpress:Wordpress=query.data?.wordpress??fallback;
   const own=(metrics.data??[]).filter(r=>r.scope==='proprio').map(r=>{const profile=registry.data?.profiles.find(p=>p.channel===r.channel&&(p.id===r.profile||p.profileId===r.profile));return profile?{...r,profile:profile.id}:r;});
-  // Do not sum stock from different dates, period totals from different windows, or alternate reports of the same observation.
   const latest=(names:string[],basis:string,channel?:string)=>{
-    const rows=own.filter(r=>names.includes(r.metric)&&r.basis===basis&&(!channel||r.channel===channel)).sort((a,b)=>b.endOn.localeCompare(a.endOn)||a.startOn.localeCompare(b.startOn)||Number(b.method==='api')-Number(a.method==='api'));
-    const first=rows[0];if(!first)return {value:null,note:'Sem dados'};
-    const observations=new Map<string,MetricRow>();
-    rows.filter(r=>r.startOn===first.startOn&&r.endOn===first.endOn).forEach(r=>{const k=r.channel+'|'+r.profile+'|'+r.metric;if(!observations.has(k))observations.set(k,r);});
-    return {value:[...observations.values()].reduce((n,r)=>n+r.value,0),note:(first.startOn===first.endOn?dateLabel(first.endOn):dateLabel(first.startOn)+'–'+dateLabel(first.endOn))+' · coletados'};
+    const obs=latestObservation(own,names,basis,channel);
+    return {...obs,note:obs.endOn?(obs.startOn===obs.endOn?dateLabel(obs.endOn):dateLabel(obs.startOn!)+'–'+dateLabel(obs.endOn))+' · '+obs.profiles+' perfil(is)'+(obs.manual?' · inclui registro manual':' · API'):'Sem dados'};
   };
   const audience=latest(['seguidores','inscritos'],'estoque'), impressions=latest(['impressoes'],'periodo'), posts=latest(['publicacoes'],'periodo'), clicks=latest(['cliques'],'periodo');
   const cards=[
-    {label:'Audiência',value:number(audience.value),note:audience.note,Icon:Users},
+    {label:'Audiência',value:number(audience.value),note:audience.note+' · não são pessoas únicas',Icon:Users},
     {label:'Impressões',value:number(impressions.value),note:impressions.note,Icon:Eye},
     {label:'Engajamento · site',value:traffic.status==='ready'&&traffic.engagementRate!==null?number(traffic.engagementRate)+'%':'—',note:'GA4 · últimos 30 dias',Icon:MessageSquare},
     {label:'Sessões no site',value:traffic.status==='ready'?number(traffic.sessions):'—',note:'GA4 · últimos 30 dias',Icon:Globe},
-    {label:'Publicações',value:number(posts.value),note:posts.note,Icon:Layers},
+    {label:'Publicações no período',value:number(posts.value),note:posts.note,Icon:Layers},
     {label:'Cliques de interesse',value:number(clicks.value),note:clicks.note,Icon:MousePointerClick},
   ];
   const syncing=query.isFetching||sources.isFetching||metrics.isFetching||registry.isFetching;
@@ -77,7 +74,7 @@ export function DigitalMarketingPage() {
   const configured=sources.data?.filter(x=>x.status!=='not_configured')??[];
   const attention=configured.filter(x=>x.status!=='ready');
   return <div className="space-y-3">
-    <MarketingPageHeader title="Inteligência Digital" subtitle="Desempenho dos canais, conteúdos e presença digital" actions={<div className="flex flex-wrap items-center gap-2"><span className="text-xs text-muted">Últimos 30 dias completos · GA4</span><Button variant="primary" icon={<RefreshCw size={16}/>} loading={syncing} onClick={refresh}>Atualizar dados</Button></div>}/>
+    <MarketingPageHeader title="Visão Geral · Inteligência Digital" subtitle="Presença digital em todas as redes sociais, site e canais de busca" actions={<div className="flex flex-wrap items-center gap-2"><span className="text-xs text-muted">Últimos 30 dias completos · GA4</span><Button variant="primary" icon={<RefreshCw size={16}/>} loading={syncing} onClick={refresh}>Atualizar dados</Button></div>}/>
     <div className="flex flex-wrap gap-1 border-b border-line" aria-label="Inteligência Digital">
       <button onClick={()=>setTab('overview')} aria-pressed={tab==='overview'} className={'px-3 py-2 border-b-2 text-sm font-semibold '+(tab==='overview'?'border-primary text-primary':'border-transparent text-muted')}>Visão geral</button>
       {studio&&<Link className="px-3 py-2 text-sm font-semibold text-muted hover:text-primary" to="/marketing/studio?tab=metrics">Canais</Link>}
@@ -87,13 +84,28 @@ export function DigitalMarketingPage() {
     {tab==='overview'&&<>
       {(query.isError||metrics.isError||sources.isError)&&<p role="alert" className="text-sm text-danger">Algumas fontes não puderam ser consultadas. Dados ausentes não são considerados zero.</p>}
       <div className="grid gap-3 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">{cards.map(({label,value,note,Icon})=><section key={label} className="card px-3 py-2 min-w-0"><div className="flex items-center gap-2 text-xs text-muted leading-tight"><Icon size={17} className="text-primary shrink-0"/>{label}</div><div className="num mt-1 text-[1.45rem] leading-tight font-bold text-ink">{value}</div><div className="mt-1 text-[10px] leading-tight text-muted">{note}</div></section>)}</div>
+      <section className="card p-4 space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-bold text-ink">Redes sociais</h2><p className="text-xs text-muted">Indicadores próprios mais recentes de cada plataforma. Cada métrica mantém sua base e data.</p></div>{can('configuracoes','total')&&<Link to="/settings/integrations#social-integrations" className="text-primary text-sm font-semibold">Conectar redes →</Link>}</div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{['instagram','facebook','linkedin','youtube','tiktok','spotify'].map(channel=>{
+        const source=sources.data?.find(x=>x.channel===channel);
+        const status=source?.status??(sources.isError?'error':sources.isLoading?'loading':'not_configured');
+        const audience=latest(['seguidores','inscritos'],'estoque',channel);
+        const content=latest([channel==='spotify'?'episodios':'publicacoes'],'acumulado',channel);
+        const views=latest(['visualizacoes'],'acumulado',channel);
+        const likes=latest(['curtidas'],'acumulado',channel);
+        const impressions=latest(['impressoes'],'periodo',channel);
+        const reach=latest(['alcance'],'periodo',channel);
+        const posts=latest(['publicacoes'],'periodo',channel);
+        const indicators=[{label:channel==='youtube'?'Inscritos':'Seguidores',obs:audience},{label:channel==='spotify'?'Episódios no catálogo':'Publicações acumuladas',obs:content},{label:'Visualizações acumuladas',obs:views},{label:'Curtidas acumuladas',obs:likes},{label:'Impressões no período',obs:impressions},{label:'Alcance no período',obs:reach},{label:'Publicações no período',obs:posts}].filter(x=>x.obs.value!==null);
+        const profileCount=new Set(own.filter(r=>r.channel===channel).map(r=>r.profile)).size;
+        return <article key={channel} className="border border-line rounded p-3 space-y-2"><div className="flex justify-between items-center gap-2"><h3 className="font-bold">{channels[channel]}</h3><Chip tone={status==='ready'?'green':status==='error'||status==='stale'?'orange':'neutral'}>{status==='stale'?'Desatualizado':labels[status]??'Indisponível'}</Chip></div><p className="text-xs text-muted">{profileCount?profileCount+' perfil(is) com indicadores':status==='not_configured'?'Sem conexão oficial ou dados':'Aguardando indicadores'}</p>{indicators.length?<dl className="space-y-2">{indicators.map(({label,obs})=><div key={label} className="flex items-baseline justify-between gap-3"><dt className="text-xs text-muted">{label}<span className="block text-[10px]">{obs.note}</span></dt><dd className="num text-lg font-bold">{number(obs.value)}</dd></div>)}</dl>:<p className="text-sm text-muted py-2">— Sem indicadores disponíveis</p>}{studio&&<Link className="text-sm font-semibold text-primary" to={'/marketing/studio?tab=metrics&channel='+channel}>Ver canal →</Link>}</article>;
+      })}</div></section>
       <div className="grid gap-3 xl:grid-cols-[2fr_1fr]"><DailyEvolution traffic={traffic}/><section className="card p-3 flex flex-col gap-3"><h2 className="font-bold text-ink flex items-center gap-2"><Radar size={18}/> Radar BKT</h2>
-      <ul className="space-y-2 text-xs">{traffic.status==='ready'&&traffic.delta!==null&&<li className="border-l-2 border-primary pl-3">Sessões no site: <b>{traffic.delta>0?'+':''}{number(traffic.delta)}%</b> em relação aos 30 dias anteriores.</li>}{studio&&sources.isSuccess&&<li className="border-l-2 border-primary pl-3">{configured.length} fontes sociais ou de busca configuradas; {attention.length} precisam de atenção ou primeira coleta.</li>}{wordpress.status==='ready'&&<li className="border-l-2 border-primary pl-3">{number(wordpress.total)} artigos e {number(wordpress.caseTotal)} cases no site.</li>}{!own.length&&<li className="text-muted">Cadastre os canais e registre ou colete indicadores para acompanhar a presença digital.</li>}</ul>
-      {studio&&<Link to="/marketing/studio?tab=metrics" className="mt-auto text-sm font-semibold text-primary">Gerenciar canais e recomendações →</Link>}{feature('marketing.quadro')&&<Link to="/marketing/quadro" className="text-sm font-semibold text-primary">Abrir quadro de marketing →</Link>}</section></div>
-      <section className="card p-3"><div className="flex justify-between items-center gap-2 mb-2"><h2 className="font-bold text-ink">Desempenho por canal</h2>{studio&&<Link to="/marketing/studio?tab=metrics" className="text-sm font-semibold text-primary">Cadastrar canais</Link>}</div><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-2 text-muted"><tr>{['Canal','Publicações · período','Audiência · última data','Impressões · período','Última coleta','Situação'].map(n=><th key={n} className="px-3 py-1.5 whitespace-nowrap">{n}</th>)}</tr></thead><tbody className="divide-y divide-line">{Object.entries(channels).map(([channel,name])=>{
+      <ul className="space-y-2 text-xs">{traffic.status==='ready'&&traffic.delta!==null&&<li className="border-l-2 border-primary pl-3">Sessões no site: <b>{traffic.delta>0?'+':''}{number(traffic.delta)}%</b> em relação aos 30 dias anteriores.</li>}{studio&&sources.isSuccess&&<li className="border-l-2 border-primary pl-3">{configured.length} fontes sociais ou de busca configuradas; {attention.length} precisam de atenção ou primeira coleta.</li>}{wordpress.status==='ready'&&<li className="border-l-2 border-primary pl-3">{number(wordpress.total)} artigos e {number(wordpress.caseTotal)} cases no site.</li>}{!own.length&&<li className="text-muted">Conecte as redes em Configurações → Integrações para receber indicadores. Dados manuais também podem ser registrados em Canais.</li>}</ul>
+      {studio&&<Link to="/marketing/studio?tab=metrics" className="mt-auto text-sm font-semibold text-primary">Acompanhar canais e recomendações →</Link>}{feature('marketing.quadro')&&<Link to="/marketing/quadro" className="text-sm font-semibold text-primary">Abrir quadro de marketing →</Link>}</section></div>
+      <section className="card p-3"><div className="flex justify-between items-center gap-2 mb-2"><h2 className="font-bold text-ink">Resumo de todas as fontes</h2>{studio&&<Link to="/marketing/studio?tab=metrics" className="text-sm font-semibold text-primary">Ver canais</Link>}</div><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-2 text-muted"><tr>{['Canal','Publicações · período','Audiência · última data','Impressões · período','Última coleta','Situação'].map(n=><th key={n} className="px-3 py-1.5 whitespace-nowrap">{n}</th>)}</tr></thead><tbody className="divide-y divide-line">{Object.entries(channels).map(([channel,name])=>{
       const source=sources.data?.find(x=>x.channel===channel);
       const data=channel==='ga4'?traffic:channel==='wordpress'?wordpress:null;
-      const status=data?.status??source?.status??(sources.isLoading?'loading':'not_configured');
+      const status=data?.status??source?.status??(sources.isError?'error':sources.isLoading?'loading':'not_configured');
       const last=data&&'updatedAt'in data?data.updatedAt:source?.last;
       const pub=latest(['publicacoes'],'periodo',channel),aud=latest(['seguidores','inscritos'],'estoque',channel),imp=latest(['impressoes'],'periodo',channel);
       return <tr key={channel}><td className="px-3 py-1.5 font-semibold text-ink">{name}</td>{[pub,aud,imp].map((r,i)=><td key={i} className="px-3 py-1.5 num" title={r.note}>{number(r.value)}</td>)}<td className="px-3 py-1.5 whitespace-nowrap text-muted text-xs">{last?new Date(last).toLocaleString('pt-BR',{timeZone:'America/Maceio'}):'—'}</td><td className="px-3 py-1.5 whitespace-nowrap"><Chip tone={status==='ready'?'green':status==='error'||status==='stale'?'orange':'neutral'}>{status==='stale'?'Desatualizado':labels[status]??'Indisponível'}</Chip></td></tr>;

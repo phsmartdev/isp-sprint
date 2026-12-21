@@ -93,9 +93,9 @@ async function fetchMetrics(db:DbOrTx,tenantId:string,profile:Profile,allowed:Se
   return rows.map(row=>({...row,profile:profile.profileId??profile.id,source:profile.profileUrl}));
  }
  if(!supported(profile.channel))throw unprocessable('O TikTok requer autorização do titular. Registre os dados públicos manualmente.');
- const channel=profile.channel==='facebook'?'instagram':profile.channel;
- const connections=await db.select().from(c).where(and(eq(c.tenantId,tenantId),eq(c.channel,channel)));
- const credential=connections.find(x=>x.configuredBy&&allowed.has(x.configuredBy));
+ const channels=profile.channel==='facebook'?['facebook','instagram']:[profile.channel];
+ const connections=await db.select().from(c).where(and(eq(c.tenantId,tenantId),inArray(c.channel,channels)));
+ const credential=channels.flatMap(channel=>connections.filter(x=>x.channel===channel)).find(x=>x.configuredBy&&allowed.has(x.configuredBy));
  if(!credential)throw unprocessable('Conecte o canal oficial da BKT e autorize o acesso aos dados públicos.');
  const token=decryptSecret(credential.encryptedToken);
  if(!token)throw unprocessable('Renove a conexão oficial.');

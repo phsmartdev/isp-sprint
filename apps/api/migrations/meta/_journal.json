@@ -1688,6 +1688,13 @@
       "when": 1797770002011,
       "tag": "0240_marketing_bio_blocks",
       "breakpoints": true
+    },
+    {
+      "idx": 241,
+      "version": "7",
+      "when": 1797770100000,
+      "tag": "0241_marketing_facebook_connection",
+      "breakpoints": true
     }
   ]
 }

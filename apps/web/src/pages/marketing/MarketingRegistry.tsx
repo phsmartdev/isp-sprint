@@ -9,7 +9,7 @@ export type DigitalProfile={id:string;entityId:string;channel:string;name:string
 export type DigitalRegistry={entities:DigitalEntity[];profiles:DigitalProfile[]};
 export type SocialConnection={channel:string;profileId:string;profileUrl:string;apiVersion:string;updatedAt:string;lastAttemptAt:string|null;lastSuccessAt:string|null;lastError:string|null};
 export const registryChannels:Record<string,string>={instagram:'Instagram',facebook:'Facebook',linkedin:'LinkedIn',youtube:'YouTube',tiktok:'TikTok',spotify:'Spotify'};
-const tokenChannels=new Set(['instagram','linkedin','tiktok','spotify']);
+const tokenChannels=new Set(['instagram','facebook','linkedin','tiktok','spotify']);
 type EntityDraft={id?:string;name:string;website:string;segment:string;region:string;active:boolean};
 type ProfileDraft={id?:string;entityId:string;channel:string;name:string;profileUrl:string;profileId:string;active:boolean};
 const emptyEntity=():EntityDraft=>({name:'',website:'',segment:'',region:'',active:true});
@@ -42,7 +42,7 @@ export function MarketingRegistryPanel({registry,scope,editable,canConfigure,con
  const label=scope==='proprio'?'marca':'concorrente';
  return <section className="card p-4 space-y-4">
   <div className="flex flex-wrap items-start justify-between gap-2">
-   <div><h2 className="font-bold text-lg flex gap-2 items-center"><Globe size={18}/>{scope==='proprio'?'Meus canais e marcas':'Cadastro de concorrentes'}</h2><p className="text-sm text-muted">Cadastre os perfis agora. Credenciais e coleta são configuradas separadamente.</p></div>
+   <div><h2 className="font-bold text-lg flex gap-2 items-center"><Globe size={18}/>{scope==='proprio'?'Meus canais e marcas':'Cadastro de concorrentes'}</h2><p className="text-sm text-muted">Cadastre os perfis monitorados. As credenciais são gerenciadas em Configurações → Integrações.</p></div>
    {editable&&<div className="flex gap-2 flex-wrap">{scope==='concorrente'&&<Button loading={benchmark.isPending} onClick={()=>benchmark.mutate()}>Preparar benchmark BKT</Button>}{scope==='proprio'&&!registry.entities.some(e=>e.scope==='proprio')&&<Button variant="primary" loading={defaultBrand.isPending} icon={<Plus size={16}/>} onClick={()=>defaultBrand.mutate()}>Adicionar rede social</Button>}<Button variant={scope==='concorrente'?'primary':'secondary'} icon={<Plus size={16}/>} onClick={()=>{setError('');setProfileForm(null);setEntityForm(emptyEntity());}}>Cadastrar {label}</Button></div>}
   </div>
   <div className="flex flex-wrap items-center gap-3"><label className="text-sm flex items-center gap-2"><input type="checkbox" checked={showInactive} onChange={e=>setShowInactive(e.target.checked)}/> Mostrar inativos</label>{entityFilter&&<Button size="sm" onClick={()=>onFilter('')}>Limpar filtro de indicadores</Button>}</div>
@@ -76,7 +76,7 @@ export function MarketingRegistryPanel({registry,scope,editable,canConfigure,con
       <Button size="sm" onClick={()=>{setError('');setEntityForm(null);setProfileForm({id:profile.id,entityId:profile.entityId,channel:profile.channel,name:profile.name,profileUrl:profile.profileUrl,profileId:profile.profileId??'',active:profile.active});}}>Editar perfil</Button>
       {owner.active&&profile.active&&<><Button size="sm" onClick={()=>onRecord(profile,owner)}>Registrar indicador</Button>
        {(scope==='concorrente'?profile.channel!=='tiktok':profile.channel==='youtube'&&profile.profileId)&&<Button size="sm" onClick={()=>onCollect(profile,owner)}>Coletar</Button>}
-       {scope==='proprio'&&canConfigure&&tokenChannels.has(profile.channel)&&profile.profileId&&<Button size="sm" onClick={()=>onConnect(profile)}>{connection?'Renovar token':'Configurar conexão'}</Button>}
+       {scope==='proprio'&&canConfigure&&tokenChannels.has(profile.channel)&&<Button size="sm" onClick={()=>onConnect(profile)}>{connection?'Gerenciar integração':'Conectar em Configurações'}</Button>}
        {scope==='proprio'&&connection&&<Button size="sm" onClick={()=>onCollect(profile,owner)}>Coletar</Button>}
       </>}
      </div>}

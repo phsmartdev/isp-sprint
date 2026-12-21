@@ -27,6 +27,7 @@ export type NavLeaf = {
   to: string; label: string; icon?: ReactNode; module: Module;
   /** funcionalidade(s) da liberação de módulos: com várias, basta uma ligada; desligada(s) = o item some do menu */ feature?: FeatureKey | readonly FeatureKey[]; badge?: 'approvals'; also?: string[];
   /** aba da Gestão de Contratos que o item abre (segue a permissão da aba por perfil) */ contractTab?: ContractTab;
+  section?: 'digital';
   /** só para quem pode ver o organograma */ orgChart?: true;
 };
 export type NavGroup = { key: string; label: string; icon: ReactNode; children: NavLeaf[] };
@@ -72,11 +73,11 @@ export const NAV: NavEntry[] = [
   { key: 'marketing', label: 'Marketing', icon: <Megaphone className={ICON} />, children: [
     { to: '/leads', label: 'Leads', module: 'leads', feature: 'marketing.leads' },
     { to: '/abm', label: 'ABM', module: 'clientes', feature: 'marketing.abm' },
-    { to: '/marketing/trafego', label: 'Gestão de Tráfego', module: 'campanhas', feature: 'marketing.trafego' },
+    { to: '/marketing/digital', label: 'Visão Geral', module: 'campanhas', feature: 'marketing.digital', section: 'digital' },
+    { to: '/marketing/studio?tab=material', label: 'Brand Hub', module: 'campanhas', feature: 'marketing.studio', section: 'digital' },
+    { to: '/marketing/trafego', label: 'Gestão de Tráfego', module: 'campanhas', feature: 'marketing.trafego', section: 'digital' },
+    { to: '/marketing/studio?tab=review', label: 'Aprovações de Marketing', module: 'campanhas', feature: 'marketing.studio', section: 'digital' },
     { to: '/marketing/studio?tab=editorial', label: 'Calendário editorial', module: 'campanhas', feature: 'marketing.studio' },
-    { to: '/marketing/studio?tab=review', label: 'Aprovações de Marketing', module: 'campanhas', feature: 'marketing.studio' },
-    { to: '/marketing/studio?tab=material', label: 'Brand Hub', module: 'campanhas', feature: 'marketing.studio' },
-    { to: '/marketing/digital', label: 'Inteligência Digital', module: 'campanhas', feature: 'marketing.digital' },
     { to: '/marketing/calendario', label: 'Prazos de tarefas', module: 'campanhas', feature: 'marketing.quadro' },
     { to: '/marketing/quadro', label: 'Quadro de tarefas', module: 'campanhas', feature: 'marketing.quadro' },
     { to: '/campaigns', label: 'Plays/Campanhas', module: 'campanhas', feature: 'marketing.campanhas' },
@@ -202,7 +203,12 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   </button>
                   {open && (
                     <ul className="mb-2 ml-[25px] mt-0.5 space-y-px border-l border-white/10 pl-3">
-                      {kids.map((c) => (
+                      {kids.map((c, index) => c.section === 'digital' ? (kids.findIndex(k => k.section === 'digital') !== index ? null : (() => {
+                        const digital = kids.filter(k => k.section === 'digital');
+                        const selected = digital.some(leafActive);
+                        const expanded = openGroups['marketing-digital'] ?? selected;
+                        return <li key="marketing-digital"><button type="button" aria-expanded={expanded} onClick={() => toggle('marketing-digital', !expanded)} className={clsx('flex w-full items-center gap-2 px-2.5 py-[7px] text-left text-[13px] font-medium', selected ? 'text-white' : 'text-white/60 hover:text-white')}><span className="flex-1">Inteligência Digital</span><ChevronDown className={clsx('h-3.5 w-3.5 shrink-0 transition-transform', expanded && 'rotate-180')} /></button>{expanded && <ul className="ml-3 border-l border-white/10 pl-2">{digital.map(k => <li key={k.to}><Link to={k.to} onClick={onNavigate} aria-current={leafActive(k) ? 'page' : undefined} className={clsx('block px-2.5 py-[7px] text-[13px] leading-snug', leafActive(k) ? 'bg-white/[0.06] font-medium text-white border-l-2 border-lime' : 'text-white/60 hover:text-white')}>{k.label}</Link></li>)}</ul>}</li>;
+                      })()) : (
                         <li key={c.to}>
                           {(() => {
                             const cls = (on: boolean) => clsx('relative flex items-center gap-2 px-2.5 py-[7px] text-[13px] leading-snug transition-colors', on ? 'bg-white/[0.06] font-medium text-white before:absolute before:-left-[13px] before:inset-y-1 before:w-[2px] before:bg-lime' : 'text-white/60 hover:bg-white/[0.04] hover:text-white');
