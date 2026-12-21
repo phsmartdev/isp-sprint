@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { BarChart3, CalendarDays, Globe, ChevronLeft, ChevronRight, Users, Eye, MousePointerClick, Layers, MessageSquare, RefreshCw, Radar } from 'lucide-react';
+import { BarChart3, CalendarDays, Globe, ChevronLeft, ChevronRight, Users, Eye, MousePointerClick, Layers, MessageSquare, RefreshCw, Radar, Instagram, Play, Music2, Mail, ArrowRight } from 'lucide-react';
 import { MKT_COLUMN_LABELS, MARKETING_PILLARS, MARKETING_FORMATS } from '@isp/domain';
 import { useAuth } from '../../auth/AuthProvider';
 import { api } from '../../lib/api';
@@ -31,18 +31,45 @@ const labels:Record<string,string>={ready:'Dados recebidos',waiting:'Aguardando 
 const number=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('pt-BR');
 type MetricRow={channel:string;profile:string;scope:string;metric:string;basis:string;startOn:string;endOn:string;value:number;method:string};
 const channels:Record<string,string>={instagram:'Instagram',facebook:'Facebook',linkedin:'LinkedIn',youtube:'YouTube',tiktok:'TikTok',spotify:'Spotify',wordpress:'WordPress',ga4:'GA4',search_console:'Search Console',newsletter:'Newsletter'};
+
+// Local, vector-like platform marks: no external requests or icon dependencies.
+function ChannelMark({channel,small=false}:{channel:string;small?:boolean}){
+ const size=small?'h-5 w-5 text-xs':'h-8 w-8 text-lg';
+ const base='inline-flex shrink-0 items-center justify-center leading-none '+size;
+ switch(channel){
+  case 'instagram':return <span aria-hidden="true" className={base+' rounded-[9px] text-white'} style={{background:'radial-gradient(circle at 25% 100%, #ffd75a 0%, #f77737 25%, #e1306c 52%, #833ab4 79%, #405de6 100%)'}}><Instagram size={small?15:23} strokeWidth={2.1}/></span>;
+  case 'facebook':return <span aria-hidden="true" className={base+' rounded-full bg-[#0866ff] text-white font-bold font-sans'}><span className={small?'text-[17px] translate-y-[2px]':'text-[29px] translate-y-[3px]'}>f</span></span>;
+  case 'linkedin':return <span aria-hidden="true" className={base+' rounded-[4px] bg-[#0a66c2] font-bold text-white tracking-tight'}>in</span>;
+  case 'youtube':return <span aria-hidden="true" className={'inline-flex shrink-0 items-center justify-center rounded-[6px] bg-[#ff0033] text-white '+(small?'h-4 w-6':'h-6 w-8')}><Play fill="currentColor" strokeWidth={0} size={small?12:17}/></span>;
+  case 'tiktok':return <span aria-hidden="true" className={base+' rounded-md bg-[#111111] text-white'}><Music2 size={small?14:23} strokeWidth={2.8} style={{filter:'drop-shadow(-1px 0 #25f4ee) drop-shadow(1px 1px #fe2c55)'}}/></span>;
+  case 'spotify':return <span aria-hidden="true" className={base+' rounded-full bg-[#1ed760] text-[#102b1d]'}><svg width={small?15:23} height={small?15:23} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round"><path d="M4 8.5c5-2 11-1.3 16 1.4" strokeWidth="2.5"/><path d="M5 12.5c4-1.5 9.4-1 14 1.4" strokeWidth="2"/><path d="M6.5 16.3c3.5-1 7.3-.6 10.6 1.1" strokeWidth="1.7"/></svg></span>;
+  case 'wordpress':return <span aria-hidden="true" className={base+' rounded-full border border-[#21759b] font-serif font-bold text-[#21759b]'}>W</span>;
+  case 'ga4':return <span aria-hidden="true" className={base+' text-[#e37400]'}><BarChart3 size={small?18:25} strokeWidth={3.2}/></span>;
+  case 'search_console':return <span aria-hidden="true" className={base+' font-extrabold'} style={{color:'#4285f4'}}>G</span>;
+  default:return <span aria-hidden="true" className={base+' rounded-md bg-surface-2 text-muted'}><Mail size={small?15:22}/></span>;
+ }
+}
+const sourceTone=(status:string)=>status==='ready'?'green' as const:status==='error'||status==='stale'?'orange' as const:'neutral' as const;
+const sourceLabel=(status:string)=>status==='stale'?'Desatualizado':labels[status]??'Indisponível';
+function RadarCoverage({axes}:{axes:{label:string;available:boolean}[]}){
+ const cx=180,cy=76,radius=53;
+ const point=(i:number,scale=1)=>[cx+Math.sin(i*Math.PI*2/5)*radius*scale,cy-Math.cos(i*Math.PI*2/5)*radius*scale];
+ const labelPoints=[{x:180,y:12,anchor:'middle'},{x:241,y:59,anchor:'start'},{x:227,y:138,anchor:'start'},{x:133,y:138,anchor:'end'},{x:119,y:59,anchor:'end'}] as const;
+ return <div><svg className="mx-auto block h-[160px] w-full max-w-[390px]" viewBox="0 0 360 150" role="img" aria-label={'Disponibilidade de indicadores: '+axes.map(a=>a.label+' '+(a.available?'disponível':'sem dados')).join(', ')}>{[.25,.5,.75,1].map(scale=><polygon key={scale} points={axes.map((_,i)=>point(i,scale).join(',')).join(' ')} fill="none" className="stroke-line" strokeWidth="1"/>)}{axes.map((axis,i)=>{const [x,y]=point(i);const label=labelPoints[i]!;return <g key={axis.label}><line x1={cx} y1={cy} x2={x} y2={y} className="stroke-line"/>{axis.available&&<circle cx={x} cy={y} r="4" fill="#2F5986"/>}<text x={label.x} y={label.y} textAnchor={label.anchor} className={axis.available?'fill-primary font-semibold':'fill-muted'} fontSize="10.5">{axis.label}</text></g>;})}</svg><p className="text-center text-[11px] text-muted">● Indicador disponível · sem nota de desempenho</p></div>;
+}
+
 const dateLabel=(s:string)=>s.slice(0,10).split('-').reverse().join('/');
 function DailyEvolution({traffic}:{traffic:Traffic}){
  const rows=traffic.status==='ready'?traffic.daily:[];
  const max=Math.max(1,...rows.map(r=>r.sessions));
  const x=(i:number)=>48+i*620/Math.max(1,rows.length-1), y=(n:number)=>170-140*n/max;
- return <section className="card p-3 min-w-0"><h2 className="font-bold flex gap-2 items-center text-ink"><BarChart3 size={17}/> Evolução digital</h2><p className="text-xs text-muted mt-1">Sessões diárias no site · Google Analytics 4</p>
+ return <section className="card rounded-lg p-3 min-w-0"><h2 className="font-bold flex gap-2 items-center text-ink"><BarChart3 size={17}/> Evolução digital</h2><p className="text-xs text-muted mt-1">Sessões diárias no site · Google Analytics 4</p>
  {rows.length?<><div className="mt-2 overflow-hidden"><svg viewBox="0 0 690 205" preserveAspectRatio="none" className="w-full h-[182px]" role="img" aria-label="Evolução das sessões no site">
  {[0,1,2,3,4].map(i=><g key={i}><line x1={48} x2={668} y1={y(max*i/4)} y2={y(max*i/4)} stroke="currentColor" opacity=".12"/><text x={41} y={y(max*i/4)+4} textAnchor="end" fill="currentColor" fontSize="11">{number(Math.round(max*i/4))}</text></g>)}
  <polyline points={rows.map((r,i)=>x(i)+','+y(r.sessions)).join(' ')} fill="none" stroke="#477cab" strokeWidth="2.5" strokeLinejoin="round"/>
  {rows.map((r,i)=><circle key={r.date} cx={x(i)} cy={y(r.sessions)} r="2.5" fill="#477cab"><title>{dateLabel(r.date)}: {number(r.sessions)}</title></circle>)}
  {rows.map((r,i)=>(i===0||i===rows.length-1||i%7===0&&i<rows.length-3)&&<text key={r.date} x={x(i)} y="191" textAnchor="middle" fill="currentColor" fontSize="10">{dateLabel(r.date).slice(0,5)}</text>)}
- </svg></div><div className="text-xs text-muted text-center">● Sessões no site{traffic.status==='ready'&&traffic.partial?' · dados sujeitos a limitação da fonte':''}</div></>:<div className="min-h-[160px] flex items-center justify-center text-sm text-muted border border-dashed border-line mt-4">{traffic.status==='ready'?'Sem série diária disponível':labels[traffic.status]}</div>}</section>;
+ </svg></div><div className="text-xs text-muted text-center">● Sessões no site{traffic.status==='ready'&&traffic.partial?' · dados sujeitos a limitação da fonte':''}</div></>:<div className="min-h-[160px] flex flex-col gap-2 items-center justify-center text-sm text-muted border-b border-l border-line mt-4 mx-3"><BarChart3 size={29} className="text-muted opacity-70"/>{traffic.status==='ready'?'Sem série diária disponível':labels[traffic.status]??'Aguardando coleta'}</div>}</section>;
 }
 export function DigitalMarketingPage() {
   const {me,feature,can}=useAuth();
@@ -61,6 +88,8 @@ export function DigitalMarketingPage() {
     return {...obs,note:obs.endOn?(obs.startOn===obs.endOn?dateLabel(obs.endOn):dateLabel(obs.startOn!)+'–'+dateLabel(obs.endOn))+' · '+obs.profiles+' perfil(is)'+(obs.manual?' · inclui registro manual':' · API'):'Sem dados'};
   };
   const audience=latest(['seguidores','inscritos'],'estoque'), impressions=latest(['impressoes'],'periodo'), posts=latest(['publicacoes'],'periodo'), clicks=latest(['cliques'],'periodo');
+  const reach=latest(['alcance'],'periodo');
+  const axes=[{label:'Alcance',available:reach.value!==null},{label:'Engajamento',available:(traffic.status==='ready'&&traffic.engagementRate!==null)||own.some(r=>r.metric==='alcance'&&r.basis==='periodo'&&r.value>0&&['curtidas','comentarios'].every(metric=>own.some(m=>m.metric===metric&&m.channel===r.channel&&m.profile===r.profile&&m.basis===r.basis&&m.startOn===r.startOn&&m.endOn===r.endOn&&m.method===r.method)))},{label:'Tráfego',available:traffic.status==='ready'},{label:'Conteúdo',available:posts.value!==null||own.some(r=>r.metric==='publicacoes'||r.metric==='episodios')||wordpress.status==='ready'},{label:'Presença digital',available:audience.value!==null}];
   const cards=[
     {label:'Audiência',value:number(audience.value),note:audience.note+' · não são pessoas únicas',Icon:Users},
     {label:'Impressões',value:number(impressions.value),note:impressions.note,Icon:Eye},
@@ -83,32 +112,35 @@ export function DigitalMarketingPage() {
     </div>
     {tab==='overview'&&<>
       {(query.isError||metrics.isError||sources.isError)&&<p role="alert" className="text-sm text-danger">Algumas fontes não puderam ser consultadas. Dados ausentes não são considerados zero.</p>}
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">{cards.map(({label,value,note,Icon})=><section key={label} className="card px-3 py-2 min-w-0"><div className="flex items-center gap-2 text-xs text-muted leading-tight"><Icon size={17} className="text-primary shrink-0"/>{label}</div><div className="num mt-1 text-[1.45rem] leading-tight font-bold text-ink">{value}</div><div className="mt-1 text-[10px] leading-tight text-muted">{note}</div></section>)}</div>
-      <section className="card p-4 space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-bold text-ink">Redes sociais</h2><p className="text-xs text-muted">Indicadores próprios mais recentes de cada plataforma. Cada métrica mantém sua base e data.</p></div>{can('configuracoes','total')&&<Link to="/settings/integrations#social-integrations" className="text-primary text-sm font-semibold">Conectar redes →</Link>}</div>
+      <div className="grid gap-3 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">{cards.map(({label,value,note,Icon})=><section key={label} className="card rounded-lg px-3 py-3 min-w-0 min-h-[98px]"><div className="flex items-center gap-2 text-xs font-semibold text-ink leading-tight"><Icon size={17} className="text-muted shrink-0"/>{label}</div><div className="num mt-2 text-[1.55rem] leading-tight font-bold text-ink">{value}</div><div className="mt-1 text-[11px] leading-tight text-muted">{note}</div></section>)}</div>
+      <section className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold text-ink">Redes sociais</h2>{can('configuracoes','total')&&<Link to="/settings/integrations#social-integrations" className="text-primary text-sm font-semibold">Conectar redes →</Link>}</div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{['instagram','facebook','linkedin','youtube','tiktok','spotify'].map(channel=>{
         const source=sources.data?.find(x=>x.channel===channel);
         const status=source?.status??(sources.isError?'error':sources.isLoading?'loading':'not_configured');
         const audience=latest(['seguidores','inscritos'],'estoque',channel);
         const content=latest([channel==='spotify'?'episodios':'publicacoes'],'acumulado',channel);
-        const views=latest(['visualizacoes'],'acumulado',channel);
+        const periodViews=latest(['visualizacoes'],'periodo',channel);
+        const views=periodViews.value!==null?periodViews:latest(['visualizacoes'],'acumulado',channel);
         const likes=latest(['curtidas'],'acumulado',channel);
         const impressions=latest(['impressoes'],'periodo',channel);
         const reach=latest(['alcance'],'periodo',channel);
         const posts=latest(['publicacoes'],'periodo',channel);
-        const indicators=[{label:channel==='youtube'?'Inscritos':'Seguidores',obs:audience},{label:channel==='spotify'?'Episódios no catálogo':'Publicações acumuladas',obs:content},{label:'Visualizações acumuladas',obs:views},{label:'Curtidas acumuladas',obs:likes},{label:'Impressões no período',obs:impressions},{label:'Alcance no período',obs:reach},{label:'Publicações no período',obs:posts}].filter(x=>x.obs.value!==null);
+        const channelClicks=latest(['cliques'],'periodo',channel);
+        const indicators=[{label:channel==='youtube'?'Inscritos':'Seguidores',obs:audience},{label:channel==='spotify'?'Episódios no catálogo':'Publicações acumuladas',obs:content},{label:periodViews.value!==null?'Visualizações no período':'Visualizações acumuladas',obs:views},{label:'Curtidas acumuladas',obs:likes},{label:'Impressões no período',obs:impressions},{label:'Alcance no período',obs:reach},{label:'Publicações no período',obs:posts},{label:channel==='instagram'?'Cliques em links do perfil':'Cliques no período',obs:channelClicks}].filter(x=>x.obs.value!==null);
         const profileCount=new Set(own.filter(r=>r.channel===channel).map(r=>r.profile)).size;
-        return <article key={channel} className="border border-line rounded p-3 space-y-2"><div className="flex justify-between items-center gap-2"><h3 className="font-bold">{channels[channel]}</h3><Chip tone={status==='ready'?'green':status==='error'||status==='stale'?'orange':'neutral'}>{status==='stale'?'Desatualizado':labels[status]??'Indisponível'}</Chip></div><p className="text-xs text-muted">{profileCount?profileCount+' perfil(is) com indicadores':status==='not_configured'?'Sem conexão oficial ou dados':'Aguardando indicadores'}</p>{indicators.length?<dl className="space-y-2">{indicators.map(({label,obs})=><div key={label} className="flex items-baseline justify-between gap-3"><dt className="text-xs text-muted">{label}<span className="block text-[10px]">{obs.note}</span></dt><dd className="num text-lg font-bold">{number(obs.value)}</dd></div>)}</dl>:<p className="text-sm text-muted py-2">— Sem indicadores disponíveis</p>}{studio&&<Link className="text-sm font-semibold text-primary" to={'/marketing/studio?tab=metrics&channel='+channel}>Ver canal →</Link>}</article>;
+        const [primary,...secondary]=indicators;
+        return <article key={channel} className="card rounded-lg p-3 min-w-0 flex flex-col gap-3"><div className="flex items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-2.5"><ChannelMark channel={channel}/><h3 className="font-bold text-ink">{channels[channel]}</h3></div><Chip tone={sourceTone(status)}>{sourceLabel(status)}</Chip></div>{primary?<><div className="flex items-baseline flex-wrap gap-x-2 gap-y-1"><span className="num text-2xl font-bold leading-tight text-ink">{number(primary.obs.value)}</span><span className="text-xs font-medium text-muted">{primary.label}</span></div><p className="-mt-2 text-[11px] leading-tight text-muted">{primary.obs.note}</p>{secondary.length>0&&<dl className="grid grid-cols-2 gap-x-3 gap-y-2 pt-2 border-t border-line">{secondary.map(({label,obs})=><div key={label} className="min-w-0" title={obs.note}><dt className="text-xs leading-tight text-muted">{label}</dt><dd className="num font-semibold text-ink mt-1">{number(obs.value)}</dd><span className="block text-[10px] leading-tight text-muted">{obs.note}</span></div>)}</dl>}</>:<p className="text-sm text-muted">— Sem indicadores disponíveis</p>}<div className="mt-auto flex items-center justify-between gap-2">{profileCount>0&&<span className="text-xs text-muted">{profileCount} {profileCount===1?'perfil':'perfis'}</span>}{studio&&<Link className="ml-auto inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline" to={'/marketing/studio?tab=metrics&channel='+channel}>Ver canal <ArrowRight size={14}/></Link>}</div></article>;
       })}</div></section>
-      <div className="grid gap-3 xl:grid-cols-[2fr_1fr]"><DailyEvolution traffic={traffic}/><section className="card p-3 flex flex-col gap-3"><h2 className="font-bold text-ink flex items-center gap-2"><Radar size={18}/> Radar BKT</h2>
+      <div className="grid gap-3 xl:grid-cols-[2fr_1fr]"><DailyEvolution traffic={traffic}/><section className="card rounded-lg p-3 flex flex-col gap-2"><h2 className="font-bold text-ink flex items-center gap-2"><Radar size={18}/> Radar BKT</h2><RadarCoverage axes={axes}/>
       <ul className="space-y-2 text-xs">{traffic.status==='ready'&&traffic.delta!==null&&<li className="border-l-2 border-primary pl-3">Sessões no site: <b>{traffic.delta>0?'+':''}{number(traffic.delta)}%</b> em relação aos 30 dias anteriores.</li>}{studio&&sources.isSuccess&&<li className="border-l-2 border-primary pl-3">{configured.length} fontes sociais ou de busca configuradas; {attention.length} precisam de atenção ou primeira coleta.</li>}{wordpress.status==='ready'&&<li className="border-l-2 border-primary pl-3">{number(wordpress.total)} artigos e {number(wordpress.caseTotal)} cases no site.</li>}{!own.length&&<li className="text-muted">Conecte as redes em Configurações → Integrações para receber indicadores. Dados manuais também podem ser registrados em Canais.</li>}</ul>
       {studio&&<Link to="/marketing/studio?tab=metrics" className="mt-auto text-sm font-semibold text-primary">Acompanhar canais e recomendações →</Link>}{feature('marketing.quadro')&&<Link to="/marketing/quadro" className="text-sm font-semibold text-primary">Abrir quadro de marketing →</Link>}</section></div>
-      <section className="card p-3"><div className="flex justify-between items-center gap-2 mb-2"><h2 className="font-bold text-ink">Resumo de todas as fontes</h2>{studio&&<Link to="/marketing/studio?tab=metrics" className="text-sm font-semibold text-primary">Ver canais</Link>}</div><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-2 text-muted"><tr>{['Canal','Publicações · período','Audiência · última data','Impressões · período','Última coleta','Situação'].map(n=><th key={n} className="px-3 py-1.5 whitespace-nowrap">{n}</th>)}</tr></thead><tbody className="divide-y divide-line">{Object.entries(channels).map(([channel,name])=>{
+      <section className="card rounded-lg p-3"><div className="flex justify-between items-center gap-2 mb-3"><h2 className="text-lg font-bold text-ink">Resumo de todas as fontes</h2>{studio&&<Link to="/marketing/studio?tab=metrics" className="text-sm font-semibold text-primary">Ver canais</Link>}</div><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-2 text-muted"><tr>{['Fonte','Status de conexão','Última coleta','Audiência','Sessões','Engajamento · site','Publicações · período','Impressões · período'].map(n=><th key={n} className="px-3 py-1.5 whitespace-nowrap">{n}</th>)}</tr></thead><tbody className="divide-y divide-line">{['ga4','wordpress','search_console','newsletter','instagram','facebook','linkedin','youtube','tiktok','spotify'].map(channel=>{const name=channels[channel];
       const source=sources.data?.find(x=>x.channel===channel);
       const data=channel==='ga4'?traffic:channel==='wordpress'?wordpress:null;
       const status=data?.status??source?.status??(sources.isError?'error':sources.isLoading?'loading':'not_configured');
       const last=data&&'updatedAt'in data?data.updatedAt:source?.last;
       const pub=latest(['publicacoes'],'periodo',channel),aud=latest(['seguidores','inscritos'],'estoque',channel),imp=latest(['impressoes'],'periodo',channel);
-      return <tr key={channel}><td className="px-3 py-1.5 font-semibold text-ink">{name}</td>{[pub,aud,imp].map((r,i)=><td key={i} className="px-3 py-1.5 num" title={r.note}>{number(r.value)}</td>)}<td className="px-3 py-1.5 whitespace-nowrap text-muted text-xs">{last?new Date(last).toLocaleString('pt-BR',{timeZone:'America/Maceio'}):'—'}</td><td className="px-3 py-1.5 whitespace-nowrap"><Chip tone={status==='ready'?'green':status==='error'||status==='stale'?'orange':'neutral'}>{status==='stale'?'Desatualizado':labels[status]??'Indisponível'}</Chip></td></tr>;
+      return <tr key={channel}><td className="px-3 py-2 font-semibold text-ink"><span className="inline-flex items-center gap-2"><ChannelMark channel={channel} small/>{name}</span></td><td className="px-3 py-2 whitespace-nowrap"><Chip tone={sourceTone(status)}>{sourceLabel(status)}</Chip></td><td className="px-3 py-2 whitespace-nowrap text-muted text-xs">{last?new Date(last).toLocaleString('pt-BR',{timeZone:'America/Maceio'}):'—'}</td><td className="px-3 py-2 num" title={aud.note}>{number(aud.value)}</td><td className="px-3 py-2 num">{channel==='ga4'&&traffic.status==='ready'?number(traffic.sessions):'—'}</td><td className="px-3 py-2 num">{channel==='ga4'&&traffic.status==='ready'&&traffic.engagementRate!==null?number(traffic.engagementRate)+'%':'—'}</td>{[pub,imp].map((r,i)=><td key={i} className="px-3 py-2 num" title={r.note}>{number(r.value)}</td>)}</tr>;
       })}</tbody></table></div><p className="text-xs text-muted mt-3">Cada indicador usa a última data ou janela disponível da fonte; datas diferentes não são somadas. Valores ausentes: —.</p></section>
     </>}
     {tab==='content'&&<DigitalContent entries={entries.data??[]} wordpress={wordpress} loading={entries.isLoading} failed={entries.isError} studio={studio}/>}
