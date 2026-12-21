@@ -23,6 +23,23 @@ describe('Authorized social connector fixtures (no real credentials)',()=>{
   const values=await collectSocial(ctx.db,tenantId,x.channel);
   expect(values.map(v=>[v.metric,v.basis,v.value])).toEqual(x.expected);expect(JSON.stringify(values)).not.toContain(token);
  });
+ it('collects Instagram period insights without replacing unavailable metrics with zero',async()=>{
+  vi.stubGlobal('fetch',vi.fn(async(url:URL,init:RequestInit)=>{
+   expect(init.redirect).toBe('error');
+   if(!url.pathname.endsWith('/insights'))return new Response(JSON.stringify({id:'12345',followers_count:10,media_count:12}));
+   expect(url.searchParams.get('metric_type')).toBe('total_value');
+   expect(Number(url.searchParams.get('until'))-Number(url.searchParams.get('since'))).toBe(30*86400);
+   return new Response(JSON.stringify({data:[{name:'reach',total_value:{value:500}},{name:'likes',total_value:{value:20}},{name:'comments',total_value:{value:0}},{name:'views',total_value:{value:1200}}]}));
+  }));
+  const rows=await collectSocial(ctx.db,tenantId,'instagram','12345');
+  expect(rows.filter(r=>r.basis==='periodo').map(r=>[r.metric,r.value])).toEqual([['alcance',500],['curtidas',20],['comentarios',0],['visualizacoes',1200]]);
+  expect(rows.some(r=>r.metric==='cliques')).toBe(false);
+  expect(rows.find(r=>r.metric==='seguidores')?.value).toBe(10);
+ });
+ it('preserves Instagram snapshots when insights are denied',async()=>{
+  vi.stubGlobal('fetch',vi.fn(async(url:URL)=>url.pathname.endsWith('/insights')?new Response('{}',{status:403}):new Response(JSON.stringify({id:'12345',followers_count:10}))));
+  expect((await collectSocial(ctx.db,tenantId,'instagram','12345')).map(r=>[r.metric,r.value])).toEqual([['seguidores',10]]);
+ });
  it('does not turn failed or mismatching identity into zero',async()=>{
   vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({id:'unexpected',followers_count:0}),{status:200})));
   await expect(collectSocial(ctx.db,tenantId,'instagram')).rejects.toThrow();
