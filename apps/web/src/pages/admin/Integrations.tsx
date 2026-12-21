@@ -7,7 +7,7 @@ import { fmtDateTime } from '../../lib/format';
 import { useLookups } from '../../lib/hooks';
 import { Button, Chip, ErrorState, FormField, Input, LoadingRows, Select } from '../../components/ui/primitives';
 import { useToast } from '../../components/ui/overlay';
-import { SocialIntegrations, YoutubeCollection } from './SocialIntegrations';
+import { SocialIntegrations } from './SocialIntegrations';
 import { GlpiTemplates } from '../../features/GlpiTemplates';
 import { GlpiCatalogView } from '../../features/GlpiCatalog';
 
@@ -58,8 +58,8 @@ function IntegrationCard({ item }: { item: Item }) {
     onError: (e) => toast({ tone: 'error', message: e instanceof ApiError ? e.problem.detail ?? e.message : (e as Error).message }),
   });
   const save = useMutation({
-    mutationFn: () => api(`/admin/integrations/${item.kind}`, { method: 'PUT', body: { enabled, config, secrets: Object.fromEntries(Object.entries(secrets).filter(([, v]) => v !== '')) } }),
-    onSuccess: () => { setSecrets({}); qc.invalidateQueries({ queryKey: ['admin', 'integrations'] }); qc.invalidateQueries({queryKey:['home-digital']}); qc.invalidateQueries({queryKey:['marketing','digital']}); toast({ tone: 'success', message: `${item.name}: salvo` }); },
+    mutationFn: () => api<{ok:boolean;test?:{ok:boolean;message:string}}>(`/admin/integrations/${item.kind}`, { method: 'PUT', body: { enabled, config, secrets: Object.fromEntries(Object.entries(secrets).filter(([, v]) => v !== '')) } }),
+    onSuccess: (r) => { if(r.test)setLastTest({...r.test,at:new Date()});void qc.invalidateQueries({queryKey:['marketing','studio']});void qc.invalidateQueries({queryKey:['marketing','channel-status']});setSecrets({}); qc.invalidateQueries({ queryKey: ['admin', 'integrations'] }); qc.invalidateQueries({queryKey:['home-digital']}); qc.invalidateQueries({queryKey:['marketing','digital']}); toast({ tone: 'success', message: `${item.name}: salvo` }); },
     onError: (e) => toast({ tone: 'error', message: e instanceof ApiError ? e.problem.detail ?? e.message : (e as Error).message }),
   });
   const rotate = useMutation({
@@ -122,7 +122,7 @@ function IntegrationCard({ item }: { item: Item }) {
           );
         })}
       </div>
-      {['youtube','wordpress','ga4'].includes(item.kind)&&<details className="mt-3 border border-line p-3 rounded"><summary className="cursor-pointer text-sm font-semibold">Guia de conexão</summary><ol className="list-decimal pl-5 mt-2 space-y-1 text-sm text-muted">{(item.kind==='youtube'?['Abra Google Cloud Console e selecione ou crie um projeto.','Em APIs e serviços → Biblioteca, habilite YouTube Data API v3.','Em Credenciais, crie uma chave de API, restrinja à YouTube Data API v3 e, se possível, ao IP de saída do servidor.','Cole a chave acima, ligue a integração e salve. Teste a coleta com o ID do canal abaixo.']:item.kind==='ga4'?['No Google Cloud Console, habilite Google Analytics Data API.','Em IAM e administrador → Contas de serviço, crie uma conta e gere a chave JSON.','Na propriedade GA4 → Administração → Gerenciamento de acesso, adicione o e-mail da conta como Leitor.','Informe o ID numérico da propriedade, o e-mail client_email e a chave private_key do JSON (incluindo delimitadores PEM); salve e teste.']:['Informe a URL HTTPS da página inicial do WordPress, sem /wp-admin.','Confirme que a API REST pública /wp-json/wp/v2/posts está acessível.','Ligue a integração, salve e teste. Não é necessário usuário ou senha.']).map(step=><li key={step}>{step}</li>)}</ol><a href={item.kind==='wordpress'?'https://developer.wordpress.org/rest-api/':'https://console.cloud.google.com/'} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">Abrir portal oficial ↗</a></details>}
+      {['youtube','wordpress','ga4'].includes(item.kind)&&<details className="mt-3 border border-line p-3 rounded"><summary className="cursor-pointer text-sm font-semibold">Guia de conexão</summary><ol className="list-decimal pl-5 mt-2 space-y-1 text-sm text-muted">{(item.kind==='youtube'?['Abra Google Cloud Console e selecione ou crie um projeto.','Em APIs e serviços → Biblioteca, habilite YouTube Data API v3.','Em Credenciais, crie uma chave de API, restrinja à YouTube Data API v3 e, se possível, ao IP de saída do servidor.','Cole a chave e informe a URL do canal ou @perfil. Ao salvar, o RevOps sincroniza os indicadores e programa a coleta diária.']:item.kind==='ga4'?['No Google Cloud Console, habilite Google Analytics Data API.','Em IAM e administrador → Contas de serviço, crie uma conta e gere a chave JSON.','Na propriedade GA4 → Administração → Gerenciamento de acesso, adicione o e-mail da conta como Leitor.','Informe o ID numérico da propriedade, o e-mail client_email e a chave private_key do JSON (incluindo delimitadores PEM); salve e teste.']:['Informe a URL HTTPS da página inicial do WordPress, sem /wp-admin.','Confirme que a API REST pública /wp-json/wp/v2/posts está acessível.','Ligue a integração, salve e teste. Não é necessário usuário ou senha.']).map(step=><li key={step}>{step}</li>)}</ol><a href={item.kind==='wordpress'?'https://developer.wordpress.org/rest-api/':'https://console.cloud.google.com/'} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">Abrir portal oficial ↗</a></details>}
       {item.webhookUrl && (
         <div className="mt-4 rounded-md bg-surface-2 p-3">
           <p className="mb-1 text-sm font-semibold text-ink">Endereço de recebimento (webhook)</p>
@@ -157,10 +157,9 @@ function IntegrationCard({ item }: { item: Item }) {
       )}
       <div className="mt-4 flex flex-wrap justify-end gap-2">
         {(item.kind==='wordpress'||item.kind==='ga4')&&<span className="text-xs text-muted">Salve a configuração antes de testar.</span>}
-        {(item.kind === 'zapi' || item.kind === 'glpi' || item.kind === 'ixc' || item.kind === 'zenith' || item.kind === 'ga4' || item.kind === 'wordpress') && <Button icon={<PlugZap className="h-4 w-4" />} loading={test.isPending} onClick={() => test.mutate()}>Testar conexão</Button>}
+        {(item.kind === 'zapi' || item.kind === 'glpi' || item.kind === 'ixc' || item.kind === 'zenith' || item.kind === 'ga4' || item.kind === 'wordpress' || item.kind === 'youtube') && <Button icon={<PlugZap className="h-4 w-4" />} loading={test.isPending} onClick={() => test.mutate()}>Testar conexão</Button>}
         <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar</Button>
       </div>
-      {item.kind==='youtube'&&<YoutubeCollection enabled={item.enabled}/>}
       {item.kind === 'glpi' && item.enabled && <><GlpiTemplates /><GlpiCatalogView /></>}
     </section>
   );

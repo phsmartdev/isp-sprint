@@ -1,5 +1,7 @@
 import { ga4Property, serviceEmail, privateKey, wordpressOrigin, testDigital } from '../services/digitalMarketing';
 /** Integrações: configuração pela gerência e endereços públicos de recebimento (webhooks) por código secreto. */
+import { syncConfiguredYoutube } from '../services/marketingYoutubeSync';
+import { youtubeReference } from '../services/marketingStudioCollectors';
 import { timingSafeEqual } from 'node:crypto';
 import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -86,11 +88,14 @@ export const integrationRoutes = [
         const current = await integrationRow(app.db,auth.tenantId,'ga4');
         try { const key = body.secrets.privateKey === undefined ? (current.secrets.privateKey ? decryptSecret(current.secrets.privateKey) : '') : body.secrets.privateKey; privateKey(key ?? ''); } catch { throw unprocessable('Informe uma chave privada RSA válida da conta de serviço.'); }
       }
+      if(params.kind==='youtube'&&body.enabled&&body.config.channelRef&&!youtubeReference(body.config.channelRef))throw unprocessable('Informe uma URL oficial do canal ou @perfil válido.');
       await saveIntegration(app.db, auth.tenantId, params.kind, auth.userId, body);
       await audit(app.db, req, { action: 'integration.update', entityType: 'integration', entityId: params.kind, metadata: { enabled: body.enabled, secretsChanged: Object.keys(body.secrets) } });
+      if(params.kind==='youtube'&&body.enabled&&body.config.channelRef){const result=await syncConfiguredYoutube(app.db,auth.tenantId,true);return {ok:true,test:result};}
       return { ok: true };
     },
   }),
+  defineRoute({method:'POST',url:'/admin/integrations/youtube/test',summary:'Valida e sincroniza o canal cadastrado',tag:'Integrações',...ADMIN,rateLimit:()=>({max:5,timeWindow:'1 minute'}),handler:async({app,auth})=>syncConfiguredYoutube(app.db,auth.tenantId,true)}),
   defineRoute({
     method: 'POST',
     url: '/admin/integrations/:kind/rotate',

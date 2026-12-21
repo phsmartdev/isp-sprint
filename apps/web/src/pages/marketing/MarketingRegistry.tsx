@@ -75,7 +75,7 @@ export function MarketingRegistryPanel({registry,scope,editable,canConfigure,con
      {editable&&<div className="flex flex-wrap gap-2">
       <Button size="sm" onClick={()=>{setError('');setEntityForm(null);setProfileForm({id:profile.id,entityId:profile.entityId,channel:profile.channel,name:profile.name,profileUrl:profile.profileUrl,profileId:profile.profileId??'',active:profile.active});}}>Editar perfil</Button>
       {owner.active&&profile.active&&<><Button size="sm" onClick={()=>onRecord(profile,owner)}>Registrar indicador</Button>
-       {(scope==='concorrente'?profile.channel!=='tiktok':profile.channel==='youtube'&&profile.profileId)&&<Button size="sm" onClick={()=>onCollect(profile,owner)}>Coletar</Button>}
+       {(scope==='concorrente'&&profile.channel!=='tiktok'&&profile.channel!=='youtube')&&<Button size="sm" onClick={()=>onCollect(profile,owner)}>Coletar</Button>}
        {scope==='proprio'&&canConfigure&&tokenChannels.has(profile.channel)&&<Button size="sm" onClick={()=>onConnect(profile)}>{connection?'Gerenciar integração':'Conectar em Configurações'}</Button>}
        {scope==='proprio'&&connection&&<Button size="sm" onClick={()=>onCollect(profile,owner)}>Coletar</Button>}
       </>}

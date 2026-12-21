@@ -74,13 +74,3 @@ export function SocialIntegrations(){
  </section>;
 }
 
-export function YoutubeCollection({enabled}:{enabled:boolean}){
- const {me,can,feature}=useAuth(),qc=useQueryClient();
- const permitted=can('campanhas','total')&&feature('marketing.studio');
- const registry=useQuery({queryKey:['marketing','studio',me?.user.id,'registry'],queryFn:()=>api<DigitalRegistry>('/marketing/studio/registry'),enabled:permitted,retry:false});
- const brands=registry.data?.entities.filter(e=>e.scope==='proprio'&&e.active)??[];
- const [brandId,setBrandId]=useState('');
- const [channelId,setChannelId]=useState(''),[feedback,setFeedback]=useState('');
- const collect=useMutation({mutationFn:()=>api<{count:number;message:string}>('/marketing/studio/collect',{method:'POST',body:{channel:'youtube',channelId,scope:'proprio',register:true,brandId:brandId||undefined}}),onSuccess:r=>{setFeedback(r.message);void qc.invalidateQueries({queryKey:['marketing','studio']});void qc.invalidateQueries({queryKey:['marketing','channel-status']});},onError:e=>setFeedback(msg(e))});
- return <div className="mt-3 border-t border-line pt-3 space-y-2"><p className="text-sm font-semibold">Teste a coleta do canal YouTube</p><p className="text-xs text-muted">Salve a chave e ligue a integração primeiro. Em YouTube → Configurações → Configurações avançadas, copie o ID do canal (UC…). Use o ID da conta da empresa, não o @handle.</p>{permitted&&<form className="flex flex-wrap gap-2 items-end" onSubmit={e=>{e.preventDefault();collect.mutate();}}>{brands.length>1&&<FormField htmlFor="youtube-brand" label="Marca própria"><Select id="youtube-brand" required value={brandId} onChange={e=>setBrandId(e.target.value)}><option value="">Selecione a marca</option>{brands.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</Select></FormField>}<FormField htmlFor="youtube-collect-id" label="ID do canal"><Input id="youtube-collect-id" value={channelId} onChange={e=>setChannelId(e.target.value)} required pattern="UC[A-Za-z0-9_-]{22}"/></FormField><Button type="submit" disabled={!enabled} loading={collect.isPending}>Cadastrar e testar canal</Button></form>}{feedback&&<p role="status" className="text-sm">{feedback}</p>}</div>;
-}

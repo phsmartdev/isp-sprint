@@ -6,6 +6,9 @@ import { collectSocial, socialChannels } from './marketingSocial';
 import { usersWithModule } from './moduleAccess';
 import { digitalEntities, digitalProfiles } from '../db/marketingRegistry';
 import { integrations } from '../db/schema';
+import { collectInstagramPosts } from './marketingCompetitivePosts';
+import { decryptSecret } from './email';
+import { syncConfiguredYoutube } from './marketingYoutubeSync';
 import { collectStudioMetrics } from './marketingStudioCollectors';
 /** Once per UTC day per authorized connection; claim before network requests, no overlapping collection. */
 export async function collectMarketingDaily(db:DB,tenantId:string){
@@ -26,12 +29,14 @@ export async function collectMarketingDaily(db:DB,tenantId:string){
     if(!live)return;
     for(const metric of data)await tx.insert(m).values({...metric,tenantId,actorId,method:'api'}).onConflictDoUpdate({target:[m.tenantId,m.channel,m.profile,m.scope,m.startOn,m.endOn,m.metric,m.method,m.basis],set:{value:metric.value,source:metric.source,updatedAt:new Date(),actorId}});
     await tx.update(c).set({lastSuccessAt:data.length?new Date():undefined,lastError:data.length?null:'Nenhum indicador retornado'}).where(and(eq(c.tenantId,tenantId),eq(c.channel,channel),eq(c.profileId,row.profileId)));
+    if(channel==='instagram'){const [profile]=await tx.select({id:digitalProfiles.id}).from(digitalProfiles).where(and(eq(digitalProfiles.tenantId,tenantId),eq(digitalProfiles.channel,'instagram'),eq(digitalProfiles.profileId,row.profileId),eq(digitalProfiles.active,true))).limit(1);const [credential]=await tx.select().from(c).where(and(eq(c.tenantId,tenantId),eq(c.channel,'instagram'),eq(c.profileId,row.profileId),eq(c.updatedAt,row.updatedAt))).limit(1);if(profile&&credential){const token=decryptSecret(credential.encryptedToken);if(token)await collectInstagramPosts(tx,tenantId,profile.id,{...credential,token}).catch(()=>0);}}
     received+=data.length;
    });
   }catch{await db.update(c).set({lastError:'Falha na consulta oficial'}).where(and(eq(c.tenantId,tenantId),eq(c.channel,channel),eq(c.profileId,row.profileId),eq(c.updatedAt,row.updatedAt)));}
  }
+ const configured=await syncConfiguredYoutube(db,tenantId);
  const youtube=await collectYoutubeDaily(db,tenantId,[...allowed].sort()[0]);
- return {attempted:attempted+youtube.attempted,received:received+youtube.received};
+ return {attempted:attempted+youtube.attempted,received:received+youtube.received+configured.count};
 }
 
 /** Own YouTube channels use the key in Settings; do not copy it into the social token table. */

@@ -51,12 +51,13 @@ export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; descript
     ],
   },
   youtube: {
-    name: 'YouTube (Academia)',
+    name: 'YouTube · Inteligência Digital e Academia',
     description: 'Lê título, duração, situação e a ordem dos vídeos das playlists para a Academia, pela YouTube Data API v3 (somente leitura). No Google Cloud Console, ative a "YouTube Data API v3" e crie uma chave de API restrita a essa API. A chave fica cifrada no servidor e nunca vai para a tela. Sem a chave, vídeos avulsos ainda funcionam (título e miniatura pelo oEmbed público e a duração lida pelo player), mas playlists não.',
     receivesLeads: false,
-    status: 'Somente leitura · vídeos e playlists',
+    status: 'Somente leitura · coleta diária automática',
     fields: [
       { key: 'apiKey', label: 'Chave da API (YouTube Data API v3)', secret: true, hint: 'Google Cloud Console → APIs e serviços → Credenciais → Criar chave de API' },
+      { key:'channelRef', label:'Canal próprio (URL ou @perfil)', hint:'Informe a URL do canal ou @arroba; salve para iniciar a coleta automática. Opcional para uso exclusivo na Academia.' },
     ],
   },
   openai: {

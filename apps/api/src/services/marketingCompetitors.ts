@@ -1,3 +1,4 @@
+import { collectInstagramPosts } from './marketingCompetitivePosts';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DB, DbOrTx } from '../db/client';
@@ -99,7 +100,7 @@ async function fetchMetrics(db:DbOrTx,tenantId:string,profile:Profile,allowed:Se
  if(!credential)throw unprocessable('Conecte o canal oficial da BKT e autorize o acesso aos dados públicos.');
  const token=decryptSecret(credential.encryptedToken);
  if(!token)throw unprocessable('Renove a conexão oficial.');
- try{return await publicSocialMetrics(profile,{...credential,token});}catch(err){if(err instanceof AppError)throw err;throw unprocessable('A API não retornou indicadores públicos válidos. Confira a conexão e permissões.');}
+ try{const metrics=await publicSocialMetrics(profile,{...credential,token});if(profile.channel==='instagram'){const [username]=pathOf(profile,['instagram.com','www.instagram.com']);if(username)await collectInstagramPosts(db,tenantId,profile.id,{...credential,token},username).catch(()=>0);}return metrics;}catch(err){if(err instanceof AppError)throw err;throw unprocessable('A API não retornou indicadores públicos válidos. Confira a conexão e permissões.');}
 }
 export async function collectCompetitor(db:DB,tenantId:string,actorId:string,id:string,allowed:Set<string>){
  return db.transaction(async tx=>{

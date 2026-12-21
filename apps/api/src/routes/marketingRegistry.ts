@@ -1,4 +1,5 @@
-import { and, asc, eq, or, sql } from 'drizzle-orm';
+import { competitivePosts } from '../db/marketingCompetitivePosts';
+import { and, asc, desc, eq, gte, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { defineRoute, IdParams } from '../http/route';
 import { AppError, forbidden, notFound, unprocessable } from '../http/errors';
@@ -59,6 +60,13 @@ async function setupBenchmark(db:DbOrTx,tenantId:string){
 }
 
 export const marketingRegistryRoutes=[
+ defineRoute({method:'GET',url:'/marketing/studio/registry/competitive-posts',summary:'Publicações públicas coletadas de marcas e concorrentes',...access,query:z.object({from:z.string().date(),to:z.string().date(),channel:z.enum(['instagram']).default('instagram')}),handler:async({app,auth,query})=>{
+  const from=new Date(query.from+'T00:00:00-03:00'),to=new Date(query.to+'T23:59:59.999-03:00');
+  if(from>to||to.getTime()-from.getTime()>93*86400000)throw unprocessable('Selecione um intervalo de até 93 dias.');
+  const rows=await app.db.select({id:competitivePosts.externalId,profileId:p.id,entityId:e.id,scope:e.scope,brand:e.name,profile:p.name,publishedAt:competitivePosts.publishedAt,caption:competitivePosts.caption,format:competitivePosts.format,permalink:competitivePosts.permalink,likes:competitivePosts.likes,comments:competitivePosts.comments,collectedAt:competitivePosts.collectedAt}).from(competitivePosts).innerJoin(p,and(eq(p.tenantId,competitivePosts.tenantId),eq(p.id,competitivePosts.profileId))).innerJoin(e,and(eq(e.tenantId,p.tenantId),eq(e.id,p.entityId))).where(and(eq(competitivePosts.tenantId,auth.tenantId),eq(p.channel,query.channel),eq(p.active,true),eq(e.active,true),gte(competitivePosts.publishedAt,from),lte(competitivePosts.publishedAt,to))).orderBy(desc(competitivePosts.publishedAt),competitivePosts.externalId).limit(2001);
+  return {rows:rows.slice(0,2000),truncated:rows.length>2000,coverage:'sample'};
+ }}),
+
  defineRoute({method:'GET',url:'/marketing/studio/registry',summary:'Cadastro de marcas, concorrentes e canais',...access,handler:async({app,auth})=>{
   const [entities,profiles]=await Promise.all([
    app.db.select().from(e).where(eq(e.tenantId,auth.tenantId)).orderBy(asc(e.name)),
