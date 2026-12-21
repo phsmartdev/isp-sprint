@@ -5,6 +5,7 @@ import { studioEntries as e,studioVersions as v,studioDecisions as d } from '../
 import { login,makeApp,type Client } from './helpers';
 let ctx:Awaited<ReturnType<typeof makeApp>>,manager:Client,supervisor:Client,operation:Client,other:Client;
 let tenantId:string,opRole:string,teamId:string,foreignId:string,entryId:string;
+let soloId:string;
 let oldPolicy:string='nenhum',oldLead=false,oldModule:typeof s.tenantModules.$inferSelect|undefined;
 const ok=(r:{statusCode:number;body:string})=>expect(r.statusCode,r.body).toBe(200);
 beforeAll(async()=>{
@@ -23,21 +24,21 @@ beforeAll(async()=>{
 });
 afterAll(async()=>{
  if(!ctx)return;
- if(entryId){await ctx.db.delete(s.userNotifications).where(and(eq(s.userNotifications.tenantId,tenantId),like(s.userNotifications.dedupeKey,'mkt:'+entryId+':%')));await ctx.db.delete(d).where(eq(d.entryId,entryId));await ctx.db.delete(v).where(eq(v.entryId,entryId));await ctx.db.delete(e).where(eq(e.id,entryId));}
+ for(const id of [entryId,soloId].filter(Boolean)){await ctx.db.delete(s.userNotifications).where(and(eq(s.userNotifications.tenantId,tenantId),like(s.userNotifications.dedupeKey,'mkt:'+id+':%')));await ctx.db.delete(d).where(eq(d.entryId,id));await ctx.db.delete(v).where(eq(v.entryId,id));await ctx.db.delete(e).where(eq(e.id,id));}
  if(foreignId)await ctx.db.delete(e).where(eq(e.id,foreignId));
  if(opRole)await ctx.db.update(s.accessPolicies).set({level:oldPolicy}).where(and(eq(s.accessPolicies.roleId,opRole),eq(s.accessPolicies.module,'campanhas')));
  if(teamId)await ctx.db.update(s.teamMemberships).set({isLead:oldLead}).where(and(eq(s.teamMemberships.userId,supervisor.me.user.id),eq(s.teamMemberships.teamId,teamId)));
  if(tenantId){if(oldModule)await ctx.db.update(s.tenantModules).set({enabled:oldModule.enabled,mode:oldModule.mode,disabledFeatures:oldModule.disabledFeatures}).where(and(eq(s.tenantModules.tenantId,tenantId),eq(s.tenantModules.module,'marketing')));else await ctx.db.delete(s.tenantModules).where(and(eq(s.tenantModules.tenantId,tenantId),eq(s.tenantModules.module,'marketing')));}
  await ctx.close();
 });
-describe('Marketing studio tenant/team and three approvals',()=>{
+describe('Marketing studio tenant/team and flexible approvals',()=>{
  it('does not expose records, version history or decisions across teams',async()=>{
   const own=await operation.get('/marketing/studio/entries');ok(own);expect(own.json().some((r:{id:string})=>r.id===foreignId)).toBe(false);
   const list=await supervisor.get('/marketing/studio/entries');ok(list);expect(list.json().some((r:{id:string})=>r.id===foreignId)).toBe(false);
   expect((await supervisor.get('/marketing/studio/entries/'+foreignId+'/versions')).statusCode).toBe(404);
   expect((await supervisor.get('/marketing/studio/entries/'+foreignId+'/decisions')).statusCode).toBe(404);
  });
- it('requires distinct assigned identities, in order, with recorded history',async()=>{
+ it('preserves assigned multi-person review in order when configured',async()=>{
   const draft={kind:'editorial',audience:'interno',title:'Pauta teste de aprovação',channel:'institucional',ownerId:operation.me.user.id,supervisorId:supervisor.me.user.id,managerId:manager.me.user.id};
   const bad=await operation.post('/marketing/studio/entries',{...draft,managerId:supervisor.me.user.id});expect(bad.statusCode).toBe(422);
   const created=await operation.post('/marketing/studio/entries',draft);ok(created);entryId=created.json().id;
@@ -52,4 +53,18 @@ describe('Marketing studio tenant/team and three approvals',()=>{
   const history=await manager.get('/marketing/studio/entries/'+entryId+'/decisions');ok(history);
   expect(new Set(history.json().filter((x:{action:string})=>x.action==='aprovar').map((x:{actorId:string})=>x.actorId)).size).toBe(3);
  });
+ it('permits a manager to create, review and release their own content without a supervisor',async()=>{
+  const candidates=await manager.get('/marketing/studio/approvers');ok(candidates);
+  expect(candidates.json().operation.some((u:{id:string})=>u.id===manager.me.user.id)).toBe(true);
+  expect(candidates.json().managers.some((u:{id:string})=>u.id===manager.me.user.id)).toBe(true);
+  const created=await manager.post('/marketing/studio/entries',{kind:'editorial',audience:'interno',title:'Pauta gestor individual',channel:'institucional',ownerId:manager.me.user.id,supervisorId:null,managerId:null});ok(created);soloId=created.json().id;
+  const action=(c:Client,action:string,confirmed=true)=>c.post('/marketing/studio/entries/'+soloId+'/decision',{revision:1,action,confirmed});
+  expect((await action(manager,'liberar')).statusCode).toBe(403);
+  const submitted=await action(manager,'enviar');ok(submitted);expect(submitted.json().approvalStage).toBe('gestor');
+  expect((await action(operation,'aprovar')).statusCode).toBe(404);
+  expect((await action(manager,'aprovar',false)).statusCode).toBe(403);
+  const approved=await action(manager,'aprovar');ok(approved);expect(approved.json().approvalStage).toBe('concluida');
+  ok(await action(manager,'liberar'));
+ });
+
 });

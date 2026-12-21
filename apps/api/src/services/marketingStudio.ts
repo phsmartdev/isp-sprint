@@ -102,13 +102,18 @@ export function buildRelease(rows:ReleaseEntry[],audience:'externo'|'colaborador
  return zip.generate({type:'nodebuffer',compression:'DEFLATE'});
 }
 
-/** Three explicit stages; an identity cannot approve more than one stage in a revision. */
+/** Review routing follows the assigned people; a manager can handle their own content. */
 export type ApprovalStage='operacao'|'supervisor'|'gestor'|'concluida';
-export function approvalStageFor(stage:string,profiles:readonly string[],alreadyApproved:boolean,confirmed:boolean):ApprovalStage|null {
+export const isMarketingManager=(profiles:readonly string[])=>profiles.some(p=>['gerencia','gestor','administrador','diretoria'].includes(p));
+export const isMarketingSupervisor=(profiles:readonly string[])=>profiles.includes('supervisor')||isMarketingManager(profiles);
+export function initialApprovalStage(ownerId:string,supervisorId:string|null,managerId:string|null):ApprovalStage {
+ return !supervisorId&&ownerId===managerId?'gestor':'operacao';
+}
+export function approvalStageFor(stage:string,profiles:readonly string[],alreadyApproved:boolean,confirmed:boolean,hasSupervisor=true):ApprovalStage|null {
  if(alreadyApproved||!confirmed)return null;
- if(stage==='operacao'&&profiles.includes('operacao'))return 'supervisor';
- if(stage==='supervisor'&&profiles.includes('supervisor'))return 'gestor';
- if(stage==='gestor'&&(profiles.includes('gerencia')||profiles.includes('gestor')))return 'concluida';
+ if(stage==='operacao'&&profiles.length>0)return hasSupervisor?'supervisor':'gestor';
+ if(stage==='supervisor'&&isMarketingSupervisor(profiles))return 'gestor';
+ if(stage==='gestor'&&isMarketingManager(profiles))return 'concluida';
  return null;
 }
 export const trafficInput=z.object({day:z.string().date(),spendCents:z.number().int().min(0).max(1000000000),impressions:z.number().int().min(0).max(2147483647),clicks:z.number().int().min(0).max(2147483647),results:z.number().int().min(0).max(2147483647).nullable(),source:z.string().trim().min(2).max(200),expenseId:z.string().uuid().nullable().default(null),correctionNote:z.string().trim().max(500).default('')});

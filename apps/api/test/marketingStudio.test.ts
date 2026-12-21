@@ -1,6 +1,6 @@
 import { describe,it,expect } from 'vitest';
 import PizZip from 'pizzip';
-import { approvedLink,buildRelease,entryInput,metricInput,nextState,validFile,approvalStageFor,trafficInput } from '../src/services/marketingStudio';
+import { approvedLink,buildRelease,entryInput,metricInput,nextState,validFile,approvalStageFor,initialApprovalStage,trafficInput } from '../src/services/marketingStudio';
 describe('Marketing Studio',()=>{
  it('does not permit redirect to arbitrary hosts or active URLs',()=>{
   expect(approvedLink('https://www.instagram.com/somosbkt/')).toBe(true);
@@ -19,6 +19,14 @@ describe('Marketing Studio',()=>{
   expect(approvalStageFor('supervisor',['supervisor'],false,true)).toBe('gestor');
   expect(approvalStageFor('gestor',['supervisor'],false,true)).toBeNull();
   expect(approvalStageFor('gestor',['gerencia'],false,true)).toBe('concluida');
+  expect(approvalStageFor('operacao',['gerencia'],false,true,false)).toBe('gestor');
+  expect(approvalStageFor('operacao',['operacao'],false,true,false)).toBe('gestor');
+  expect(initialApprovalStage('manager',null,'manager')).toBe('gestor');
+  expect(initialApprovalStage('operator',null,'manager')).toBe('operacao');
+  expect(initialApprovalStage('manager','supervisor','manager')).toBe('operacao');
+  expect(approvalStageFor('gestor',['administrador'],false,true)).toBe('concluida');
+  expect(approvalStageFor('gestor',['operacao'],false,true)).toBeNull();
+  expect(approvalStageFor('gestor',['gerencia'],false,false)).toBeNull();
   expect(nextState('aprovado','liberar',true,false,true)).toBe('liberado');
   expect(nextState('liberado','registrar',true,false,true)).toBe('publicado');
   expect(nextState('liberado','revogar',true,false,false)).toBe('revogado');
