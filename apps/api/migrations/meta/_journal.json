@@ -1702,6 +1702,13 @@
       "when": 1797870100000,
       "tag": "0242_marketing_competitive_posts",
       "breakpoints": true
+    },
+    {
+      "idx": 243,
+      "version": "7",
+      "when": 1797890000000,
+      "tag": "0243_marketing_collect_status",
+      "breakpoints": true
     }
   ]
 }
