@@ -40,6 +40,19 @@ describe('Authorized social connector fixtures (no real credentials)',()=>{
   vi.stubGlobal('fetch',vi.fn(async(url:URL)=>url.pathname.endsWith('/insights')?new Response('{}',{status:403}):new Response(JSON.stringify({id:'12345',followers_count:10}))));
   expect((await collectSocial(ctx.db,tenantId,'instagram','12345')).map(r=>[r.metric,r.value])).toEqual([['seguidores',10]]);
  });
+ it('requests the exact inclusive selected Instagram date range',async()=>{
+  const midnight=Date.parse(new Date().toISOString().slice(0,10)+'T00:00:00Z');
+  const startOn=new Date(midnight-7*86400000).toISOString().slice(0,10),endOn=new Date(midnight-86400000).toISOString().slice(0,10);
+  vi.stubGlobal('fetch',vi.fn(async(url:URL)=>{
+   if(!url.pathname.endsWith('/insights'))return new Response(JSON.stringify({id:'12345',followers_count:10}));
+   expect(url.searchParams.get('since')).toBe(String((midnight-7*86400000)/1000));
+   expect(url.searchParams.get('until')).toBe(String(midnight/1000));
+   return new Response(JSON.stringify({data:[{name:'reach',total_value:{value:42}}]}));
+  }));
+  const values=await collectSocial(ctx.db,tenantId,'instagram','12345',{startOn,endOn});
+  expect(values.find(r=>r.metric==='alcance')).toMatchObject({startOn,endOn,basis:'periodo',value:42});
+  await expect(collectSocial(ctx.db,tenantId,'instagram','12345',{startOn:endOn,endOn:startOn})).rejects.toThrow();
+ });
  it('does not turn failed or mismatching identity into zero',async()=>{
   vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({id:'unexpected',followers_count:0}),{status:200})));
   await expect(collectSocial(ctx.db,tenantId,'instagram')).rejects.toThrow();
