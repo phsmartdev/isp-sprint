@@ -31,8 +31,10 @@ const instagramInsightMetrics=[
  ['reach','alcance'],['likes','curtidas'],['comments','comentarios'],
  ['profile_links_taps','cliques'],['views','visualizacoes'],
 ] as const;
-async function collectInstagramInsights(c:{apiVersion:string;profileId:string;profileUrl:string},headers:Record<string,string>,date:string):Promise<Metric[]>{
- const until=Date.parse(date+'T00:00:00Z'),since=until-30*86400000;
+export const instagramInsightPeriod=z.object({startOn:z.string().date(),endOn:z.string().date()}).refine(p=>p.startOn<=p.endOn&&p.endOn<new Date().toISOString().slice(0,10)&&Date.parse(p.endOn)-Date.parse(p.startOn)<30*86400000,'Escolha até 30 dias completos, encerrados antes de hoje.');
+type InsightPeriod=z.infer<typeof instagramInsightPeriod>;
+async function collectInstagramInsights(c:{apiVersion:string;profileId:string;profileUrl:string},headers:Record<string,string>,date:string,period?:InsightPeriod):Promise<Metric[]>{
+ const until=period?Date.parse(period.endOn+'T00:00:00Z')+86400000:Date.parse(date+'T00:00:00Z'),since=period?Date.parse(period.startOn+'T00:00:00Z'):until-30*86400000;
  const startOn=new Date(since).toISOString().slice(0,10),endOn=new Date(until-86400000).toISOString().slice(0,10);
  const request=async (metrics:readonly (typeof instagramInsightMetrics[number])[])=>{
   const url=new URL('https://graph.facebook.com/'+c.apiVersion+'/'+c.profileId+'/insights');
@@ -58,7 +60,8 @@ async function collectInstagramInsights(c:{apiVersion:string;profileId:string;pr
  return result.rows;
 }
 
-export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChannel,profileId?:string):Promise<Metric[]>{
+export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChannel,profileId?:string,period?:InsightPeriod):Promise<Metric[]>{
+ if(period&&(channel!=='instagram'||!instagramInsightPeriod.safeParse(period).success))throw unprocessable('Período inválido para consulta de insights.');
  const c=await resolveSocialConnection(db,tenantId,channel,profileId);
  const token=decryptSecret(c.encryptedToken);if(!token)throw unprocessable('Token indisponível. Reconfigure a conexão.');
  const checked=socialConfig.safeParse({...c,token});if(!checked.success)throw unprocessable('Revise os parâmetros da conexão.');
@@ -82,5 +85,5 @@ export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChan
   if(channel==='spotify'){const x=z.object({id:z.string(),total_episodes:count}).parse(data);if(x.id!==c.profileId)throw Error('identity');pairs=[['episodios',x.total_episodes]];}
  }catch{throw unprocessable('O canal não respondeu com dados autorizados. Confira token, versão, escopos e ID da conta.');}
  const snapshots=pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({channel,profile:c.profileId,scope:'proprio',startOn:date,endOn:date,metric,basis:['seguidores','inscritos'].includes(metric)?'estoque':'acumulado',value,source:c.profileUrl})]);
- return channel==='instagram'?[...snapshots,...await collectInstagramInsights(c,headers,date)]:snapshots;
+ return channel==='instagram'?[...snapshots,...await collectInstagramInsights(c,headers,date,period)]:snapshots;
 }
