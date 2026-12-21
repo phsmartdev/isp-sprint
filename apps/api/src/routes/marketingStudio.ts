@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, lte, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { atLeast, featureOn, mergeLevels, type AccessLevel } from '@isp/domain';
 import { assertModuleOpen, defineRoute, IdParams } from '../http/route';
@@ -19,7 +19,7 @@ import { publicationTarget } from '../services/marketingPublicationProtocol';
 import { changePublication, enablePublication, publicationConfig, publicationStatus } from '../services/marketingPublicationWorker';
 import { entryInput, metricInput, nextState, approvalStageFor, initialApprovalStage, isMarketingManager, isMarketingSupervisor, trafficInput, validFile } from '../services/marketingStudio';
 import { socialConnections } from '../db/marketingSocial';
-import { collectSocial, resolveSocialConnection, socialChannels, socialConfig } from '../services/marketingSocial';
+import { collectSocial, resolveSocialConnection, socialChannels, socialConfig, instagramInsightPeriod } from '../services/marketingSocial';
 import { encryptSecret } from '../services/email';
 import { runAi } from '../services/ai/router';
 import { collectStudioMetrics } from '../services/marketingStudioCollectors';
@@ -250,7 +250,7 @@ export const marketingStudioRoutes=[
   if(!parsed.success)throw unprocessable('A IA não retornou a estrutura esperada. Tente novamente.');
   return {suggestions:parsed.data.suggestions,message:'Sugestões exigem validação humana.'};
  }}),
- defineRoute({method:'GET',url:'/marketing/studio/metrics',summary:'Histórico dos indicadores próprios e concorrentes',...M,handler:async({app,auth})=>app.db.select().from(m).where(eq(m.tenantId,auth.tenantId)).orderBy(desc(m.endOn),asc(m.channel)).limit(1000)}),
+ defineRoute({method:'GET',url:'/marketing/studio/metrics',summary:'Histórico dos indicadores próprios e concorrentes',...M,query:z.object({startOn:z.string().date().optional(),endOn:z.string().date().optional()}).refine(p=>(!p.startOn&&!p.endOn)||!!(p.startOn&&p.endOn&&p.startOn<=p.endOn),'Informe um período válido.'),handler:async({app,auth,query})=>app.db.select().from(m).where(and(eq(m.tenantId,auth.tenantId),query.startOn?gte(m.startOn,query.startOn):undefined,query.endOn?lte(m.endOn,query.endOn):undefined)).orderBy(desc(m.endOn),asc(m.channel)).limit(1000)}),
  defineRoute({method:'POST',url:'/marketing/studio/metrics',summary:'Importar indicadores com fonte e período',...M,min:'equipe',body:batch,handler:async({app,auth,req,body})=>{
   human(auth);await app.db.transaction(async tx=>{await saveMetrics(tx,auth,body.metrics,'importado');await audit(tx,req,{action:'marketing.studio.importar_metricas',metadata:{count:body.metrics.length,observations:body.metrics}});});return {count:body.metrics.length};
  }}),
@@ -303,16 +303,16 @@ export const marketingStudioRoutes=[
   human(auth);if(!atLeast(level(auth,'configuracoes'),'total'))throw forbidden('Somente Administração configura credenciais.');
   await app.db.transaction(async tx=>{const row=await resolveSocialConnection(tx,auth.tenantId,params.channel);await tx.delete(socialConnections).where(and(eq(socialConnections.tenantId,auth.tenantId),eq(socialConnections.channel,params.channel),eq(socialConnections.profileId,row.profileId)));await audit(tx,req,{action:'marketing.studio.desconectar_canal',metadata:{channel:params.channel,profileId:row.profileId}});});return {ok:true};
  }}),
- defineRoute({method:'POST',url:'/marketing/studio/collect-social',summary:'Coletar indicadores oficiais de um perfil autorizado',...M,min:'equipe',body:z.object({channel:z.enum(socialChannels),profileId:z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/).optional()}),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,body,req})=>{
+ defineRoute({method:'POST',url:'/marketing/studio/collect-social',summary:'Coletar indicadores oficiais de um perfil autorizado',...M,min:'equipe',body:z.object({channel:z.enum(socialChannels),profileId:z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/).optional(),period:instagramInsightPeriod.optional()}).refine(p=>!p.period||p.channel==='instagram','Consulta de período disponível para Instagram.'),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,body,req})=>{
   human(auth);const row=await resolveSocialConnection(app.db,auth.tenantId,body.channel,body.profileId);
   const current=and(eq(socialConnections.tenantId,auth.tenantId),eq(socialConnections.channel,body.channel),eq(socialConnections.profileId,row.profileId),eq(socialConnections.updatedAt,row.updatedAt));
-  const rows=await collectSocial(app.db,auth.tenantId,body.channel,row.profileId).catch(async err=>{await app.db.update(socialConnections).set({lastAttemptAt:new Date(),lastError:'Falha na consulta oficial'}).where(current);throw err;});
+  const rows=await collectSocial(app.db,auth.tenantId,body.channel,row.profileId,body.period).catch(async err=>{await app.db.update(socialConnections).set({lastAttemptAt:new Date(),lastError:'Falha na consulta oficial'}).where(current);throw err;});
   await app.db.transaction(async tx=>{
    const [live]=await tx.select({profileId:socialConnections.profileId}).from(socialConnections).where(current).for('update');
    if(!live)throw studioConflict('A conexão mudou durante a consulta. Tente novamente.');
    await tx.update(socialConnections).set({lastAttemptAt:new Date(),lastSuccessAt:rows.length?new Date():undefined,lastError:rows.length?null:'Nenhum indicador retornado'}).where(current);
    if(rows.length){await saveMetrics(tx,auth,rows,'api');await audit(tx,req,{action:'marketing.studio.coletar_canal',metadata:{channel:body.channel,profileId:row.profileId,count:rows.length,observations:rows}});}
-  });return {count:rows.length,message:rows.length?'Indicadores recebidos.':'A fonte não retornou dados.'};
+  });return {count:rows.length,message:body.period&&!rows.some(r=>r.basis==='periodo')?'A Meta não retornou insights para o período selecionado. Confira as permissões ou escolha outro período.':rows.length?'Indicadores recebidos.':'A fonte não retornou dados.'};
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/collect',summary:'Consultar APIs oficiais de YouTube e Search Console',...M,min:'equipe',body:z.object({channel:z.enum(['youtube','search_console']),channelId:z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).optional(),scope:z.enum(['proprio','concorrente']).default('proprio'),register:z.boolean().optional(),brandId:z.string().uuid().optional()}),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,req,body})=>{
   human(auth);if(body.register&&(!publisher(auth)||!atLeast(level(auth,'configuracoes'),'total')||body.channel!=='youtube'||body.scope!=='proprio'||!body.channelId))throw forbidden('Apenas a administração pode cadastrar um canal próprio pela integração.');const result=await collectStudioMetrics(app.db,auth.tenantId,body);
