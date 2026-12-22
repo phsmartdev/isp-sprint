@@ -16,13 +16,15 @@ const svg = (d: string, fill = false) => `<svg viewBox="0 0 24 24" width="20" he
 const OPEN = svg('<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>');
 const DOWNLOAD = svg('<path d="M12 4v11M7 11l5 5 5-5M4 20h16"/>');
 const ARROW = svg('<path d="M4 12h16M14 6l6 6-6 6"/>');
+/** Cores oficiais de cada rede: por isso o rodapé da Bio é branco. */
+const mark = (d: string) => `<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">${d}</svg>`;
 const SOCIAL: Record<string, string> = {
-  linkedin: svg('<path d="M4 9h4v11H4zM6 3.5a2.2 2.2 0 1 1 0 4.4 2.2 2.2 0 0 1 0-4.4zM10 9h3.8v1.6c.6-1 1.8-1.9 3.6-1.9 3.4 0 4.1 2.1 4.1 5V20h-4v-5.6c0-1.4-.2-2.5-1.7-2.5-1.6 0-1.9 1.2-1.9 2.5V20H10z"/>', true),
-  instagram: svg('<rect x="3.5" y="3.5" width="17" height="17" rx="4.5"/><circle cx="12" cy="12" r="4"/><circle cx="17" cy="7" r=".6" fill="currentColor"/>'),
-  youtube: svg('<path d="M22 8.2a3 3 0 0 0-2.1-2.1C18 5.6 12 5.6 12 5.6s-6 0-7.9.5A3 3 0 0 0 2 8.2 31 31 0 0 0 1.6 12 31 31 0 0 0 2 15.8a3 3 0 0 0 2.1 2.1c1.9.5 7.9.5 7.9.5s6 0 7.9-.5a3 3 0 0 0 2.1-2.1 31 31 0 0 0 .4-3.8 31 31 0 0 0-.4-3.8zM10 15V9l5.2 3z"/>', true),
-  spotify: svg('<path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.6 14.4a.7.7 0 0 1-.9.2c-2.4-1.5-5.5-1.8-9-1a.7.7 0 1 1-.3-1.3c3.9-.9 7.3-.5 10 1.1.3.2.4.6.2 1zm1.2-2.8a.8.8 0 0 1-1.1.3c-2.8-1.7-7-2.2-10.3-1.2a.8.8 0 0 1-.5-1.5c3.8-1.1 8.4-.6 11.6 1.4.4.2.5.7.3 1zm.1-2.9C14.6 8.8 9.1 8.6 6 9.6a1 1 0 1 1-.6-1.8c3.6-1.1 9.7-.9 13.5 1.4a1 1 0 0 1-1 1.5z"/>', true),
-  facebook: svg('<path d="M14 21v-8h2.8l.5-3.3H14V7.6c0-1 .4-1.7 1.8-1.7h1.6V3a20 20 0 0 0-2.5-.2c-2.6 0-4.3 1.6-4.3 4.4v2.5H7.8V13h2.8v8z"/>', true),
-  tiktok: svg('<path d="M16 3c.3 2.3 1.7 3.8 4 4v3.1a7.4 7.4 0 0 1-4-1.2v6.3A5.8 5.8 0 1 1 10.2 9.4c.3 0 .6 0 .9.1v3.2a2.7 2.7 0 1 0 1.8 2.5V3z"/>', true),
+  instagram: mark('<defs><linearGradient id="ig" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#FDB022"/><stop offset=".5" stop-color="#E1306C"/><stop offset="1" stop-color="#7B2FF7"/></linearGradient></defs><g fill="none" stroke="url(#ig)" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.2"/></g><circle cx="17.2" cy="6.8" r="1.2" fill="#C13584"/>'),
+  linkedin: mark('<rect x="2" y="2" width="20" height="20" rx="2" fill="#0A66C2"/><path fill="#fff" d="M5.4 9.6h2.8V18H5.4zM6.8 5.7a1.6 1.6 0 1 1 0 3.2 1.6 1.6 0 0 1 0-3.2zM10 9.6h2.7v1.2c.5-.8 1.4-1.4 2.7-1.4 2.5 0 3.2 1.6 3.2 3.8V18h-2.8v-4.3c0-1.1-.2-1.9-1.3-1.9-1.2 0-1.7.9-1.7 1.9V18H10z"/>'),
+  youtube: mark('<rect x="1.5" y="5" width="21" height="14" rx="4" fill="#E02424"/><path d="M10 9v6l5-3z" fill="#fff"/>'),
+  facebook: mark('<circle cx="12" cy="12" r="10" fill="#1877F2"/><path fill="#fff" d="M13.5 20v-6.8h2.3l.4-2.7h-2.7V8.9c0-.8.3-1.4 1.5-1.4h1.3V5.2a16 16 0 0 0-2-.1c-2 0-3.5 1.2-3.5 3.5v1.9H8.5v2.7h2.3V20z"/>'),
+  tiktok: mark('<path fill="#111" d="M16 3c.3 2.3 1.7 3.8 4 4v3.1a7.4 7.4 0 0 1-4-1.2v6.3a5.8 5.8 0 1 1-5.8-5.8l.9.1v3.2a2.7 2.7 0 1 0 1.8 2.5V3z"/>'),
+  spotify: mark('<circle cx="12" cy="12" r="10" fill="#1DB954"/><g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="1.7"><path d="M6.5 9.3c3.7-1 7.6-.7 11 1.1M7.2 12.4c3-.8 6.2-.5 9 1M8 15.3c2.4-.6 4.7-.4 6.9.8"/></g>'),
 };
 
 const BASE = `@font-face{font-family:Orbitron;src:url(${FONT}) format("woff2");font-weight:700;font-display:swap}
@@ -49,13 +51,13 @@ const PORTAL_CSS = `${BASE}
 @media(max-width:760px){.wrap{padding:0 18px}.top .wrap{flex-wrap:wrap;gap:0 18px;padding-top:16px}.top nav{order:3;width:100%;gap:0 18px}.top nav a{padding:12px 0 9px}.top .cta{margin-left:auto;padding:8px 16px}.tabs a{padding:12px 6px 10px}.contact{padding:24px 20px}}`;
 
 const BIO_CSS = `${BASE}
-body.bio{background:#03101f;color:#fff}main{max-width:460px;min-height:100vh;margin:0 auto;padding:30px 22px 34px;background:#061b30}
+body.bio{background:#03101f;color:#fff;min-height:100vh;display:flex;flex-direction:column}main{flex:1;width:100%;max-width:460px;margin:0 auto;padding:30px 22px 26px;background:#061b30}
 .logo{display:block;width:132px;height:auto;margin-bottom:28px}h1{font:700 clamp(26px,8vw,34px)/1.18 Orbitron,"Work Sans",sans-serif}.lead{color:#c3d8e8;margin-top:12px}
 .main{display:flex;align-items:center;justify-content:center;gap:12px;position:relative;background:#33e1f7;color:#061b30;font-weight:600;padding:14px 48px;margin:20px 0 14px}.main svg{position:absolute;right:18px}
-.pic{display:block;width:calc(100% + 20px);max-width:none;margin:0 -10px 18px;aspect-ratio:2/1;object-fit:cover}
+.pic{display:block;width:100%;margin:0 0 18px;aspect-ratio:2/1;object-fit:cover}
 .links{display:grid;gap:10px;margin:0 0 14px}.links a,.post{display:flex;align-items:center;justify-content:space-between;gap:14px;border:1px solid #6d8294;padding:13px 16px;font-weight:500}.links small{display:block;color:#a9c2d4;font-weight:400}
 h2{font-size:19px;margin:24px 0 12px}.post{padding:6px 14px 6px 6px;margin-bottom:12px;font-size:15px;line-height:1.3}.post img{width:92px;height:58px;object-fit:cover}.post span{flex:1}.post:not(:has(img)){padding:13px 16px}
-.social{display:flex;justify-content:center;gap:30px;margin:28px 0 6px}.social svg{width:26px;height:26px}footer{text-align:center;color:#a9c2d4;font-size:13px;margin-top:22px}`;
+.foot{width:100%;max-width:460px;margin:0 auto;padding:24px 22px 26px;background:#fff;color:#4a5763;text-align:center;font-size:13px}.social{display:flex;flex-wrap:wrap;justify-content:center;gap:14px 26px;margin-bottom:16px}.social a,.social svg{display:block}`;
 
 export function portalFiles(surface: 'material' | 'bio'): Record<string, Buffer | string> {
   return {
@@ -115,16 +117,18 @@ export function renderAccessGate(audience: 'externo' | 'colaborador' | null, dom
 
 export function renderBioPage(items: BioItem[], posts: { title: string; href: string; image: string | null }[], profiles: { channel: string; href: string }[]) {
   const link = (i: BioItem) => `<a target="_blank" rel="noopener noreferrer" href="${esc(i.href)}"><span>${esc(i.title)}${i.description ? `<small>${esc(i.description)}</small>` : ''}</span>${OPEN}</a>`;
-  let titled = false, html = '';
+  const known = profiles.filter((p) => SOCIAL[p.channel]);
+  let titled = false, html = '', social = '';
   for (const i of items) {
     if (i.block === 'apresentacao' || i.block === 'destaque') {
       const tag = titled ? 'h2' : 'h1'; titled = true;
       html += `<section><${tag}>${esc(i.title)}</${tag}>${i.description ? `<p class="lead">${esc(i.description)}</p>` : ''}<a class="main" target="_blank" rel="noopener noreferrer" href="${esc(i.href)}">${esc(i.button)}${OPEN}</a>${i.image ? `<img class="pic" src="${esc(i.image)}" alt="Imagem do destaque">` : ''}</section>`;
     } else if (i.block === 'ultimas_publicacoes' && posts.length) {
       html += `<section><h2>${esc(i.title)}</h2>${posts.map((p) => `<a class="post" target="_blank" rel="noopener noreferrer" href="${esc(p.href)}">${p.image ? `<img src="${esc(p.image)}" alt="" loading="lazy">` : ''}<span>${esc(p.title)}</span>${OPEN}</a>`).join('')}</section>`;
-    } else if (i.block === 'redes_sociais' && profiles.some((p) => SOCIAL[p.channel])) {
-      html += `<nav class="social" aria-label="Redes sociais">${profiles.filter((p) => SOCIAL[p.channel]).map((p) => `<a target="_blank" rel="noopener noreferrer" href="${esc(p.href)}" aria-label="${esc(p.channel)}">${SOCIAL[p.channel]}</a>`).join('')}</nav>`;
+    } else if (i.block === 'redes_sociais') {
+      // As redes ficam sempre no rodapé, em qualquer posição do bloco na lista.
+      if (known.length) social = `<nav class="social" aria-label="Redes sociais">${known.map((p) => `<a target="_blank" rel="noopener noreferrer" href="${esc(p.href)}" aria-label="${esc(p.channel)}">${SOCIAL[p.channel]}</a>`).join('')}</nav>`;
     } else html += `<div class="links">${link(i)}</div>`;
   }
-  return { title: 'BKT · Links oficiais', html: `<main><img class="logo" src="${LOGO}" alt="BKT">${html || '<p>Nenhum link publicado.</p>'}<footer>BKT · Comunicação oficial</footer></main>` };
+  return { title: 'BKT · Links oficiais', html: `<main><img class="logo" src="${LOGO}" alt="BKT">${html || '<p>Nenhum link publicado.</p>'}</main><footer class="foot">${social}BKT · Comunicação oficial</footer>` };
 }
