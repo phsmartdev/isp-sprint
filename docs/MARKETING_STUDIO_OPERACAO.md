@@ -141,3 +141,15 @@ Falha de rede ou limite: nova tentativa em 30 min, 1 h, 2 h… até o próximo h
 **Ainda não testado com os sites reais:** o ambiente de desenvolvimento não acessa os portais. Os testes usam feeds simulados. Depois de publicar, confira a situação de cada fonte em Termos monitorados.
 
 **Fora desta parte:** diários oficiais, menções de terceiros no LinkedIn e perda de backlink.
+
+## Link na Bio em página única (22/12/2026)
+A Bio deixou de passar por aprovação bloco a bloco. A página inteira é um rascunho só (`mkt_bio_pages`), que salva sozinho e aparece por completo na prévia, inclusive o que ainda não foi publicado.
+
+- **Editar:** acesso de equipe no Marketing. Não muda o que está no ar.
+- **Publicar:** acesso total. Grava todos os blocos de uma vez em `mkt_studio_entries`, com versão, decisão e auditoria em nome de quem publicou, e põe a página no ar. Bloco excluído fica como revogado.
+- Bloco visível e incompleto impede publicar; oculto pode ficar incompleto.
+- Quem já tinha blocos começa com eles no rascunho. Blocos em análise saem da fila de aprovações quando a página é publicada.
+- Destinos aceitos continuam restritos à lista de `approvedLink`. Número com DDD vira link do WhatsApp.
+- O link mostrado vem de `PUBLIC_URL`. Se ele for um IP, a tela avisa que não serve para o Instagram.
+
+Pautas, materiais e tráfego continuam com as aprovações de sempre.

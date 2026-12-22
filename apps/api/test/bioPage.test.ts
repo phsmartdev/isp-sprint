@@ -1,0 +1,33 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { and, eq, inArray } from 'drizzle-orm';
+import * as s from '../src/db/schema';
+import { bioPages } from '../src/db/bioPage';
+import { marketingPublications as pub } from '../src/db/marketingPublications';
+import { studioDecisions, studioEntries as e, studioVersions } from '../src/db/marketingStudio';
+import { login, makeApp, type Client } from './helpers';
+
+vi.mock('../src/services/marketingStudioSecurity', () => ({ scanStudioFile: async () => {} }));
+describe('Bio: página única', () => {
+  let ctx: Awaited<ReturnType<typeof makeApp>>, boss: Client, t = '', before: (typeof e.$inferSelect)[] = [], wasPub: (typeof pub.$inferSelect)[] = [], mod: typeof s.tenantModules.$inferSelect | undefined; const U = '/marketing/studio/bio/page', mk = () => and(eq(s.tenantModules.tenantId, t), eq(s.tenantModules.module, 'marketing'));
+  const ok = (r: { statusCode: number; body: string }) => expect(r.statusCode, r.body).toBeLessThan(300), png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  const block = (block: string, title: string, x = {}) => ({ key: randomUUID() as string, block, title, description: '', link: 'https://www.grupobkt.com.br/', button: 'Acessar', hidden: false, from: null, until: null, image: null, ...x });
+  const wipe = async () => { const ids = (await ctx.db.select({ id: e.id }).from(e).where(and(eq(e.tenantId, t), eq(e.kind, 'bio')))).map((x) => x.id).filter((id) => !before.some((b) => b.id === id)); if (ids.length) { await ctx.db.delete(studioDecisions).where(inArray(studioDecisions.entryId, ids)); await ctx.db.delete(studioVersions).where(inArray(studioVersions.entryId, ids)); await ctx.db.delete(e).where(inArray(e.id, ids)); } await ctx.db.delete(bioPages).where(eq(bioPages.tenantId, t)); };
+  beforeAll(async () => { ctx = await makeApp(); boss = await login(ctx.app, 'carlos@yepnet.test'); t = boss.me.tenant.id; [mod] = await ctx.db.select().from(s.tenantModules).where(mk()); await ctx.db.insert(s.tenantModules).values({ tenantId: t, module: 'marketing', enabled: true, mode: 'todos', disabledFeatures: [] }).onConflictDoUpdate({ target: [s.tenantModules.tenantId, s.tenantModules.module], set: { enabled: true, mode: 'todos', disabledFeatures: [] } }); before = await ctx.db.select().from(e).where(and(eq(e.tenantId, t), eq(e.kind, 'bio'))); wasPub = await ctx.db.select().from(pub).where(eq(pub.tenantId, t)); await wipe(); });
+  afterAll(async () => { if (!ctx) return; await wipe(); for (const b of before) await ctx.db.update(e).set(b).where(eq(e.id, b.id)); await ctx.db.delete(pub).where(eq(pub.tenantId, t)); if (wasPub.length) await ctx.db.insert(pub).values(wasPub); if (mod) await ctx.db.update(s.tenantModules).set({ enabled: mod.enabled, mode: mod.mode, disabledFeatures: mod.disabledFeatures }).where(mk()); else await ctx.db.delete(s.tenantModules).where(mk()); await ctx.close(); });
+
+  const hero = block('destaque', 'Bio teste destaque', { button: 'Conheça', image: { name: 'a.png', mime: 'image/png', data: png } }), one = block('links', 'Bio teste link um'), two = block('links', 'Bio teste link dois', { link: '' });
+  const live = async () => (await ctx.db.select().from(e).where(and(eq(e.tenantId, t), eq(e.kind, 'bio'), eq(e.state, 'liberado')))).filter((r) => r.title.startsWith('Bio teste')), site = async () => (await ctx.app.inject({ method: 'GET', url: '/bio' })).body;
+  it('salva incompleto, mostra tudo na prévia e não muda o que está no ar', async () => {
+    const start = (await boss.get(U)).json(); const r = await boss.put(U, { version: start.version, blocks: [hero, one, two] }); ok(r); expect(r.json()).toMatchObject({ version: start.version + 1, problems: [{ key: two.key }] }); expect(r.json().blocks[0].image).toContain('/image/'); expect(await live()).toEqual([]);
+    const p = (await boss.get(U + '/preview')).json().html; for (const x of ['Bio teste destaque', 'Bio teste link um', 'Bio teste link dois']) expect(p).toContain(x); expect(p).toContain('data:image/png'); expect((await boss.put(U, { version: start.version, blocks: [] })).statusCode).toBe(409);
+    const no = await boss.post(U + '/publish', { version: r.json().version, confirmed: true }); expect(no.statusCode).toBe(422); expect(no.body).toContain('Bio teste link dois'); ok(await boss.get(`${U}/image/${hero.key}`));
+  });
+  it('publica tudo de uma vez, com registro, e a página pública reflete', async () => {
+    const v = (await boss.get(U)).json().version, s1 = await boss.put(U, { version: v, blocks: [{ ...hero, image: 'manter' }, one, { ...two, hidden: true }] }); ok(s1); const r = await boss.post(U + '/publish', { version: s1.json().version, confirmed: true }); ok(r); expect(r.json().publishedVersion).toBe(s1.json().version);
+    expect((await live()).map((x) => x.title).sort()).toEqual(['Bio teste destaque', 'Bio teste link um']); const page = await site(); expect(page).toContain('Bio teste destaque'); expect(page).not.toContain('link dois'); expect(await ctx.db.$count(studioDecisions, and(eq(studioDecisions.entryId, one.key), eq(studioDecisions.action, 'liberar')))).toBe(1);
+    const s2 = await boss.put(U, { version: r.json().version, blocks: [{ ...one, title: 'Bio teste novo nome' }, { ...hero, image: 'manter' }] }); ok(s2); expect(await site()).toContain('Bio teste link um'); ok(await boss.post(U + '/publish', { version: s2.json().version, confirmed: true })); const next = await site(); expect(next).toContain('Bio teste novo nome'); expect(next.indexOf('novo nome')).toBeLessThan(next.indexOf('Bio teste destaque')); const [row] = await ctx.db.select().from(e).where(eq(e.id, hero.key)); expect(row).toMatchObject({ revision: 1, fileName: 'a.png' });
+    const s3 = await boss.put(U, { version: s2.json().version, blocks: [{ ...hero, image: 'manter' }] }); ok(s3); ok(await boss.post(U + '/publish', { version: s3.json().version, confirmed: true })); expect((await ctx.db.select().from(e).where(eq(e.id, one.key)))[0]!.state).toBe('revogado'); expect(await site()).not.toContain('novo nome');
+  });
+  it('recusa destino fora da lista e imagem em bloco de link', async () => { const v = (await boss.get(U)).json().version, r = await boss.put(U, { version: v, blocks: [{ ...hero, image: 'manter' }, { ...one, link: 'https://exemplo.com/' }] }); expect(r.json().problems[0].message).toContain('não é aceito'); expect((await boss.post(U + '/publish', { version: r.json().version, confirmed: true })).statusCode).toBe(422); expect((await boss.put(U, { version: r.json().version, blocks: [{ ...one, image: hero.image }] })).statusCode).toBe(422); });
+});

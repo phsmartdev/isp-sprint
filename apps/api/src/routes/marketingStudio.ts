@@ -32,6 +32,7 @@ import { channelReport } from '../services/channelReport';
 import { adTrafficRoutes } from './adTraffic';
 import { seoRoutes } from './seo';
 import { reputationRoutes } from './reputation';
+import { bioPageRoutes } from './bioPage';
 import { brandHubRoutes } from './brandHub';
 import { marketingRegistryRoutes } from './marketingRegistry';
 import { digitalEntities, digitalProfiles } from '../db/marketingRegistry';
@@ -148,6 +149,7 @@ export const marketingStudioRoutes=[
  defineRoute({method:'GET',url:'/public/site/:site',summary:'Página pública publicada (Link na Bio ou materiais)',tag:'Marketing Studio',public:true,params:z.object({site:SiteParam}),rateLimit:()=>({max:600,timeWindow:'1 minute'}),handler:({app,params,reply})=>publicSite(app,reply,params.site,'')}),
  defineRoute({method:'GET',url:'/public/site/:site/*',summary:'Arquivos da página pública publicada',tag:'Marketing Studio',public:true,params:z.object({site:SiteParam,'*':z.string().max(80)}),rateLimit:()=>({max:600,timeWindow:'1 minute'}),handler:({app,params,reply})=>publicSite(app,reply,params.site,params['*'])}),
  ...marketingRegistryRoutes,
+ ...bioPageRoutes,
  ...brandHubRoutes,
  ...adTrafficRoutes,
  ...seoRoutes,

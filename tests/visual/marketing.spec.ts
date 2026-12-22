@@ -20,7 +20,7 @@ const screens = [
  ['rep-riscos','/marketing/digital/reputacao?aba=riscos','Quando avisar'],
  ['conteudos','/marketing/digital?tab=content','Conteúdos publicados'],
  ['concorrentes','/marketing/studio?tab=competitors','Comparativo por perfil'],
- ['bio','/marketing/studio?tab=bio','Destaque — Propriedades'],
+ ['bio','/marketing/studio?tab=bio','Programar exibição'],
  ['calendario','/marketing/studio?tab=editorial','Sem vínculo com sprint'],
  ['aprovacoes','/marketing/studio?tab=review','Fila de aprovação'],
  ['brand-hub','/marketing/studio?tab=material','Materiais oficiais'],
@@ -81,10 +81,6 @@ test('telas do conceito: aprovar, abrir conteúdo, buscar material e criar bloco
  await page.getByTitle(/Vídeo manifesto/).first().click();await expect(page.getByRole('dialog',{name:'Conteúdo'})).toBeVisible();await page.keyboard.press('Escape');
  await page.goto('/marketing/studio?tab=material');
  await page.getByLabel('Buscar material').fill('catalogo');await expect(page.getByRole('row')).toHaveCount(2);
- await page.goto('/marketing/studio?tab=bio');
- await page.getByRole('button',{name:'Criar Apresentação'}).click();
- await page.getByLabel(/^Título/).fill('Olá, somos a BKT');await expect(page.getByLabel('Prévia em celular').getByText('Olá, somos a BKT')).toBeVisible();
- await page.getByRole('button',{name:'Links',exact:true}).click();await expect(page.getByRole('dialog',{name:'Descartar o que foi escrito?'})).toBeVisible();
 });
 
 test('Brand Hub: gera link restrito, mostra quem baixou e a Bio entrega o link do Instagram',async ({page},info)=>{
@@ -101,7 +97,7 @@ test('Brand Hub: gera link restrito, mostra quem baixou e a Bio entrega o link d
  await page.screenshot({path:info.outputPath('novo.png'),animations:'disabled'});
  await page.getByRole('dialog').getByRole('button',{name:'Gerar link'}).click();await expect(page.getByLabel('Link gerado')).toHaveValue(/brandhub\/N1/);
  expect(sent[0]).toMatchObject({audience:'colaborador',mode:'restrito',label:'Time comercial',entryIds:null,isMain:false});
- await page.goto('/marketing/studio?tab=bio');await page.getByRole('button',{name:'Link e publicação'}).click();
+ await page.goto('/marketing/studio?tab=bio');await page.getByRole('button',{name:'Link',exact:true}).click();
  await expect(page.getByLabel('Link da Bio')).toHaveValue('https://revops.bktele.com.br/bio');await page.screenshot({path:info.outputPath('bio.png'),animations:'disabled'});
 });
 
@@ -140,4 +136,17 @@ test('reputação: filtra, revisa e cria atividade sem sair da tela',async ({pag
  await panel.getByRole('combobox',{name:/^Risco/}).selectOption('alto');await panel.getByRole('button',{name:'Salvar'}).click();await expect.poll(()=>sent.at(-1)).toMatchObject({url:'/api/v1/marketing/digital/reputacao/mencoes/m1',body:{risk:'alto',state:'nova'}});
  await panel.getByRole('button',{name:'Criar atividade'}).click();const dialog=page.getByRole('dialog',{name:'Nova atividade'});await dialog.getByRole('combobox',{name:/^Responsável/}).selectOption('u1');await dialog.getByRole('button',{name:'Enviar para o quadro'}).click();await expect(page.getByText('Atividade MKT-46 criada no Quadro do Marketing.')).toBeVisible();expect(sent.at(-1)!.body).toMatchObject({kind:'mencao',id:'m1',priority:'critica'});
  await page.getByRole('navigation',{name:'Seções de Reputação Digital'}).getByRole('button',{name:'Termos monitorados'}).click();await page.getByRole('button',{name:'Testar',exact:true}).click();await expect(page.getByText('Nas 120 publicações lidas em 7 dias')).toBeVisible();await page.getByRole('button',{name:'Ver o que foi descartado'}).click();await expect(page.getByText('Sem contexto por perto.')).toBeVisible();
+});
+
+test('Bio: monta a página vendo tudo, salva sozinha e publica de uma vez',async ({page},info)=>{
+ const sent:{url:string;method:string;body:any}[]=[],B='/api/v1/marketing/studio/bio/page';let version=0,blocks:any[]=[];
+ const reply=()=>JSON.stringify({version,publishedVersion:null,publishedAt:null,updatedAt:null,problems:[],blocks:blocks.map(b=>({...b,image:b.image?'/brand/bkt-bio-city-preview.jpg':null}))});
+ await page.route('**'+B+'**',route=>{const r=route.request(),url=new URL(r.url()).pathname;if(r.method()!=='GET')sent.push({url,method:r.method(),body:r.postDataJSON()});if(r.method()==='PUT'){version++;blocks=r.postDataJSON().blocks;}if(url.endsWith('/preview'))return route.fulfill({contentType:'application/json',body:JSON.stringify({html:'<p>Página completa</p>'})});return route.fulfill({contentType:'application/json',body:reply()});});
+ await page.setViewportSize({width:1440,height:1000});await page.goto('/marketing/studio?tab=bio');
+ await page.getByRole('button',{name:'Montar página pronta'}).click();const phone=page.getByLabel('Prévia em celular');await expect(phone.getByText('Tecnologia que sustenta o futuro de Sergipe')).toBeVisible();await expect(phone.getByText('Fale com a gente no WhatsApp')).toBeVisible();
+ await expect(page.getByText('rascunho salvo')).toBeVisible();expect(sent.at(-1)!.body.blocks[0].image.mime).toBe('image/jpeg');
+ await page.getByRole('button',{name:/^Publicar/}).click();await expect(page.getByRole('alert')).toContainText('Falta preencher: Fale com a gente no WhatsApp');expect(sent.some(x=>x.url.endsWith('/publish'))).toBe(false);
+ await page.getByLabel(/^Destino/).fill('(79) 99999-1234');await page.getByLabel(/^Descrição/).fill('Resposta em horário comercial');await expect(phone.getByText('Resposta em horário comercial')).toBeVisible();
+ await page.getByRole('button',{name:/^Publicar/}).click();await expect(page.getByLabel('Link da Bio')).toBeVisible();const put=sent.filter(x=>x.method==='PUT').at(-1)!;expect(put.body.blocks[2].link).toBe('https://wa.me/5579999991234');expect(put.body.blocks[0].image).toBe('manter');expect(sent.at(-1)).toMatchObject({url:B+'/publish',body:{version,confirmed:true}});
+ await page.keyboard.press('Escape');await phone.getByRole('button',{name:'Editar Conheça o site da BKT'}).click();await expect(page.getByLabel(/^Título/)).toHaveValue('Conheça o site da BKT');await page.getByRole('button',{name:'Ver página'}).click();await expect(page.frameLocator('iframe[title="Página da Bio"]').getByText('Página completa')).toBeVisible();await page.screenshot({path:info.outputPath('bio-montada.png'),animations:'disabled'});
 });
