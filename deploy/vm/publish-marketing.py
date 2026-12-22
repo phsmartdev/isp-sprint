@@ -16,7 +16,7 @@ def safe_names(z,target,key_path=PUBLIC_KEY,verify=verify_signature,now_ms=None)
     for info in z.infolist():
         n=info.filename
         if info.is_dir() and n in {"assets/","go/","fonts/"}: continue
-        if info.is_dir() or n in files or not (n in {"index.html","style.css","release.json","release.sig","kit-bkt.zip","fonts/orbitron.woff2"} or re.fullmatch(r"assets/[1-9][0-9]{0,2}\.(png|jpe?g|webp|pdf)",n) or re.fullmatch(r"go/[a-f0-9]{16}\.html",n)):
+        if info.is_dir() or n in files or not (n in {"index.html","style.css","release.json","release.sig","kit-bkt.zip","fonts/orbitron.woff2"} or re.fullmatch(r"assets/[1-9][0-9]{0,2}\.(png|jpe?g|webp|pdf|docx|pptx)",n) or re.fullmatch(r"go/[a-f0-9]{16}\.html",n)):
             raise ValueError("Unexpected entry")
         mode=info.external_attr >> 16
         if stat.S_ISLNK(mode) or (mode and stat.S_IFMT(mode) not in (0,stat.S_IFREG)) or info.flag_bits&1 or info.file_size>MAX_BYTES:

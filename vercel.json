@@ -23,6 +23,14 @@
       "destination": "/api/server"
     },
     {
+      "source": "/bio/:path*",
+      "destination": "/api/server"
+    },
+    {
+      "source": "/brandhub/:path*",
+      "destination": "/api/server"
+    },
+    {
       "source": "/((?!api/|\\.well-known/).*)",
       "destination": "/index.html"
     }

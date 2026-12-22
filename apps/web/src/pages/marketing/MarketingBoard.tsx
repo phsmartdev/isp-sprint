@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DndContext, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import clsx from 'clsx';
-import { AlarmClock, CalendarRange, Eye, Gift, KanbanSquare, Link2, Plus, Search, Tag, Trash2, Wallet, Zap } from 'lucide-react';
+import { AlarmClock, CalendarRange, Eye, Gift, Link2, Plus, Search, Tag, Trash2, Wallet, Zap } from 'lucide-react';
 import {
   FURA_FILA_CRITERIA, FURA_FILA_LABELS, MKT_ALLOCATIONS, MKT_ALLOCATION_LABELS, MKT_COLUMNS, MKT_COLUMN_LABELS, MKT_LINK_LABELS, MKT_PRIORITIES, MKT_PRIORITY_LABELS,
   MKT_VERTICALS, MKT_VERTICAL_LABELS, type MktColumn, type MktVertical,
@@ -16,6 +16,9 @@ import { api, qs } from '../../lib/api';
 import { fmtBRL, fmtDate, fmtDateTime } from '../../lib/format';
 import { Avatar, Button, EmptyState, FormField, Input, LoadingRows, Select, Textarea } from '../../components/ui/primitives';
 import { Drawer, Modal, useToast } from '../../components/ui/overlay';
+import { useAuth } from '../../auth/AuthProvider';
+import { MarketingPageHeader } from './MarketingPageHeader';
+import { BOARD_TABS, Tabs } from './studio/shared';
 import { errMsg } from '../../features/contracts/shared';
 
 type Due = 'atrasada' | 'vence_hoje' | 'vence_em_breve' | 'no_prazo' | 'sem_prazo' | 'concluida';
@@ -55,6 +58,7 @@ const PRIO_DOT: Record<string, string> = { alta: 'bg-danger', media: 'bg-[#B4530
 const KEY = ['marketing', 'board'];
 
 export function MarketingBoardPage() {
+  const { feature } = useAuth();
   const [search, setSearch] = useSearchParams();
   const [sprintId, setSprintId] = useState<string>('');
   const q = useQuery({ queryKey: [...KEY, sprintId], queryFn: () => api<Board>(`/marketing/quadro${qs({ sprintId: sprintId || undefined })}`) });
@@ -86,12 +90,7 @@ export function MarketingBoardPage() {
   const tagOf = (id: string) => d.tags.find((t) => t.id === id);
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-xl font-bold text-ink"><KanbanSquare className="h-6 w-6 text-primary" aria-hidden />Quadro do Marketing</h1>
-          <p className="text-sm text-muted">Sprint quinzenal, um responsável por tarefa e observadores. No máximo {d.wipLimit} tarefas em execução por pessoa.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      <MarketingPageHeader title="Quadro de Marketing" subtitle={`Planejamento e execução da sprint. No máximo ${d.wipLimit} tarefas em execução por pessoa.`} actions={<>
           <Select aria-label="Sprint" value={sprintId || d.sprint?.id || ''} onChange={(e) => setSprintId(e.target.value)} className="w-64">
             {!d.sprints.length && <option value="">Sem Sprint planejada</option>}
             {d.sprints.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.status === 'aberta' ? 'aberta' : s.status === 'planejamento' ? 'em planejamento' : 'encerrada'}</option>)}
@@ -101,8 +100,8 @@ export function MarketingBoardPage() {
           {d.canLead && d.sprint?.status === 'planejamento' && <Button variant="primary" onClick={() => setSprintModal('abrir')}>Abrir Sprint</Button>}
           {d.canLead && d.sprint?.status === 'aberta' && <Button onClick={() => setSprintModal('encerrar')}>Encerrar Sprint</Button>}
           <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreating('backlog')}>Nova tarefa</Button>
-        </div>
-      </div>
+      </>} />
+      {feature('marketing.studio') && <Tabs className="border-b border-line" items={BOARD_TABS('quadro')} />}
 
       {/* resumo em cima do quadro */}
       <section aria-label="Resumo da Sprint" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1.4fr_repeat(4,1fr)_1.6fr]">

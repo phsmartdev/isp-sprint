@@ -14,7 +14,7 @@ export async function scanStudioFile(data:string){
  try{
   dir=await mkdtemp(join(tmpdir(),'bkt-material-'));
   const path=join(dir,'upload');await writeFile(path,Buffer.from(data,'base64'),{mode:0o600});
-  await exec('clamscan',['--no-summary','--infected','--max-filesize=2M','--max-scansize=16M','--alert-exceeds-max=yes',path],{timeout:30000,maxBuffer:4096});
+  await exec('clamscan',['--no-summary','--infected','--max-filesize=8M','--max-scansize=64M','--alert-exceeds-max=yes',path],{timeout:30000,maxBuffer:4096});
  }catch(err){
   // clamscan sai com 1 quando acha ameaça; o resto é falta do antivírus, da base dele ou tempo esgotado.
   throw unprocessable((err as {code?:unknown}).code===1?'Arquivo recusado pelo antivírus.':'O antivírus do servidor não respondeu, então o arquivo não foi aceito. Peça ao administrador para conferir o ClamAV.');

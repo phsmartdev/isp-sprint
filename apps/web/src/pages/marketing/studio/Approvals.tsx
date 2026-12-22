@@ -7,7 +7,7 @@ import { api } from '../../../lib/api';
 import { Button, Textarea, initials } from '../../../components/ui/primitives';
 import { ConfirmDialog } from '../../../components/ui/overlay';
 import { MarketingPageHeader } from '../MarketingPageHeader';
-import { BOARD_TABS, ChannelIcon, Kpis, MonthNav, OutlineButton, StatusChip, Tabs, Thumb, actionNames, channelNames, imagesOf, localDay, longDate, shortDate, stageNames, type Person, type StudioEntry, type StudioTask } from './shared';
+import { BOARD_TABS, ChannelIcon, Kpis, MonthNav, OutlineButton, StatusChip, Tabs, Thumb, actionNames, doneNames, channelNames, imagesOf, localDay, longDate, shortDate, stageNames, type Person, type StudioEntry, type StudioTask } from './shared';
 
 type Version = { revision: number; createdAt: string; actorId: string };
 type Decision = { revision: number; stage: string; action: string; actorName: string; note: string; createdAt: string; toState: string };
@@ -69,7 +69,7 @@ function Detail({ row, people, task, campaign, mine, decide, onEdit, extra, onAc
   const name = (id: string | null) => people.find((p) => p.id === id)?.name;
   const stages = stagesOf(row), order = ['operacao', 'supervisor', 'gestor', 'concluida'], now = order.indexOf(row.approvalStage);
   const turn = row.approvalStage === 'operacao' ? row.ownerId : row.approvalStage === 'supervisor' ? row.supervisorId : row.managerId;
-  const events = history.data ? [...history.data.versions.map((v) => ({ at: v.createdAt, revision: v.revision, text: 'Revisão salva', who: name(v.actorId) ?? '', note: '', })), ...history.data.decisions.map((d) => ({ at: d.createdAt, revision: d.revision, text: d.action === 'aprovar' ? `Aprovado · ${stageNames[d.stage] ?? d.stage}` : actionNames[d.action] ?? d.action, who: d.actorName, note: d.note }))].sort((a, b) => a.at.localeCompare(b.at)) : [];
+  const events = history.data ? [...history.data.versions.map((v) => ({ at: v.createdAt, revision: v.revision, text: 'Revisão salva', who: name(v.actorId) ?? '', note: '', })), ...history.data.decisions.map((d) => ({ at: d.createdAt, revision: d.revision, text: d.action === 'aprovar' ? `Aprovado · ${stageNames[d.stage] ?? d.stage}` : doneNames[d.action] ?? d.action, who: d.actorName, note: d.note }))].sort((a, b) => a.at.localeCompare(b.at)) : [];
   const fileNote = !!row.fileName && !note.trim();
   return (
     <section className="card p-4">

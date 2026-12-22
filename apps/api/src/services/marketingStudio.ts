@@ -6,9 +6,9 @@ import { renderBioPage,renderBrandPortal,portalFiles,type BioItem,type PortalIte
 export const channels=['wordpress','ga4','search_console','instagram','facebook','linkedin','youtube','tiktok','spotify','newsletter','institucional'] as const;
 export const metricNames=['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','cliques','impressoes','sessoes','usuarios','alcance','ouvintes','episodios','compartilhamentos','salvamentos','mencoes'] as const;
 const publicMetrics=new Set(['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','episodios']);
-const allowLinkHosts=['grupobkt.com.br','www.grupobkt.com.br','instagram.com','www.instagram.com','linkedin.com','www.linkedin.com','youtube.com','www.youtube.com','youtu.be','tiktok.com','www.tiktok.com','open.spotify.com','spotify.com','www.spotify.com'];
+const allowLinkHosts=['bktele.com.br','www.bktele.com.br','facebook.com','www.facebook.com','wa.me','grupobkt.com.br','www.grupobkt.com.br','instagram.com','www.instagram.com','linkedin.com','www.linkedin.com','youtube.com','www.youtube.com','youtu.be','tiktok.com','www.tiktok.com','open.spotify.com','spotify.com','www.spotify.com'];
 export function approvedLink(value:string){
- try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&allowLinkHosts.includes(u.hostname)&&!/(?:^|\/)(?:redirect|url|l\.php|login|oauth|auth)(?:\/|$)/i.test(u.pathname)&&[...u.searchParams.keys()].every(k=>['v','si','t','utm_source','utm_medium','utm_campaign','utm_content','utm_term'].includes(k))&&!/[\\\r\n]/.test(value);}catch{return false;}
+ try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&allowLinkHosts.includes(u.hostname)&&(u.hostname!=='wa.me'||/^\/\d{10,15}$/.test(u.pathname))&&!/(?:^|\/)(?:redirect|url|l\.php|login|oauth|auth)(?:\/|$)/i.test(u.pathname)&&[...u.searchParams.keys()].every(k=>(k==='text'&&u.hostname==='wa.me')||['v','si','t','utm_source','utm_medium','utm_campaign','utm_content','utm_term'].includes(k))&&!/[\\\r\n]/.test(value);}catch{return false;}
 }
 const link=z.string().max(1500).refine(approvedLink,'Use um link HTTPS em um domínio autorizado.');
 const classification=z.discriminatedUnion('kind',[
@@ -25,7 +25,7 @@ const entryShape=z.object({
  position:z.number().int().min(0).max(9999).default(0),ownerId:z.string().uuid().nullable().default(null),supervisorId:z.string().uuid().nullable().default(null),managerId:z.string().uuid().nullable().default(null),
  traffic:z.object({platform:z.enum(['meta_ads','google_ads','linkedin_ads','tiktok_ads','outro']),objective:z.enum(['reconhecimento','trafego_site','engajamento','abm','outro']),plannedCents:z.number().int().min(0).max(1000000000),startOn:z.string().date(),endOn:z.string().date(),utmCampaign:z.string().trim().max(120).default(''),budgetLineId:z.string().uuid().nullable().default(null)}).nullable().default(null),
  campaignId:z.string().uuid().nullable().default(null),displayFrom:z.string().datetime({offset:true}).nullable().default(null),displayUntil:z.string().datetime({offset:true}).nullable().default(null),
- file:z.object({name:z.string().max(100),mime:z.enum(['image/png','image/jpeg','image/webp','application/pdf']),data:z.string().max(2_800_000)}).nullable().default(null)
+ file:z.object({name:z.string().max(100),mime:z.enum(['image/png','image/jpeg','image/webp','application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.presentationml.presentation']),data:z.string().max(9_800_000)}).nullable().default(null)
 });
 /** keepFile: a edição preserva o arquivo já verificado da revisão anterior. */
 function checkEntry(v:z.infer<typeof entryShape>,ctx:z.RefinementCtx,keepFile=false){
@@ -39,15 +39,22 @@ function checkEntry(v:z.infer<typeof entryShape>,ctx:z.RefinementCtx,keepFile=fa
  if(v.kind==='editorial'&&v.audience!=='interno')ctx.addIssue({code:'custom',message:'A pauta editorial é interna.',path:['audience']});
  if(v.bioDetails&&v.kind!=='bio')ctx.addIssue({code:'custom',message:'Bloco exclusivo da Bio.',path:['bioDetails']});
  if(v.file&&v.kind!=='material'&&!(v.kind==='bio'&&['apresentacao','destaque'].includes(v.bioDetails?.block??'')&&v.file.mime.startsWith('image/')))ctx.addIssue({code:'custom',message:'Apenas materiais e imagens dos blocos de apresentação/destaque da Bio aceitam arquivos.',path:['file']});
- if(v.file&&!validFile(v.file))ctx.addIssue({code:'custom',message:'Arquivo não corresponde ao tipo permitido ou excede 2 MB.',path:['file']});
+ if(v.file&&!validFile(v.file,v.kind==='material'))ctx.addIssue({code:'custom',message:v.kind==='material'?'Arquivo não corresponde ao tipo permitido ou excede 7 MB.':'Arquivo não corresponde ao tipo permitido ou excede 2 MB.',path:['file']});
 }
 export const entryInput=entryShape.superRefine((v,ctx)=>checkEntry(v,ctx));
 export const entryUpdate=z.object({revision:z.number().int().min(1),keepFile:z.boolean().default(false),content:entryShape}).superRefine((v,ctx)=>checkEntry(v.content,ctx,v.keepFile));
 export const mediaInput=z.object({name:z.string().max(100),mime:z.enum(['image/png','image/jpeg','image/webp']),data:z.string().max(2_800_000)});
 type FileInput={name:string;mime:string;data:string};
-export function validFile(f:FileInput) {
+const OFFICE:Record<string,[RegExp,string]>={'application/vnd.openxmlformats-officedocument.wordprocessingml.document':[/\.docx$/i,'word/document.xml'],'application/vnd.openxmlformats-officedocument.presentationml.presentation':[/\.pptx$/i,'ppt/presentation.xml']};
+/** Word e PowerPoint de verdade e sem macro (o papel timbrado precisa chegar editável). */
+function validOffice(f:FileInput,b:Buffer){
+ const rule=OFFICE[f.mime];if(!rule||b.length<8||!rule[0].test(f.name)||b.readUInt32BE(0)!==0x504b0304)return false;
+ try{const names=Object.keys(new PizZip(b).files);return names.includes(rule[1])&&names.includes('[Content_Types].xml')&&!names.some(n=>/vbaProject|\.\.\//i.test(n));}catch{return false;}
+}
+export function validFile(f:FileInput,material=false) {
  if(!/^[A-Za-z0-9_. -]{1,100}$/.test(f.name)||f.name.startsWith('.')||!/^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(f.data))return false;
- const b=Buffer.from(f.data,'base64');if(!b.length||b.length>2*1024*1024)return false;
+ const b=Buffer.from(f.data,'base64');if(!b.length||!b.length||b.length>(material?7:2)*1024*1024)return false;
+ if(material&&f.mime in OFFICE)return validOffice(f,b);
  return (f.mime==='image/png'&&/\.png$/i.test(f.name)&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))||
  (f.mime==='image/jpeg'&&/\.jpe?g$/i.test(f.name)&&b[0]===255&&b[1]===216&&b[2]===255)||
  (f.mime==='image/webp'&&/\.webp$/i.test(f.name)&&b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP')||
@@ -108,7 +115,7 @@ export function buildRelease(rows:ReleaseEntry[],audience:'externo'|'colaborador
   for(const r of selected){
    const file=r.fileName&&r.fileMime&&r.fileData?{name:r.fileName,mime:r.fileMime,data:r.fileData}:null;
    let href=r.link&&approvedLink(r.link)?r.link:null,type:string|null=null,bytes:number|null=null,image:string|null=null;
-   if(file&&validFile(file)){href=asset(file);kit.push(href);type=(href.split('.').pop()??'').toUpperCase().replace('JPEG','JPG');bytes=Buffer.byteLength(file.data,'base64');if(file.mime.startsWith('image/'))image=href;}
+   if(file&&validFile(file,true)){href=asset(file);kit.push(href);type=(href.split('.').pop()??'').toUpperCase().replace('JPEG','JPG');bytes=Buffer.byteLength(file.data,'base64');if(file.mime.startsWith('image/'))image=href;}
    if(!href)continue;
    image=imageOf(r.cover)??image;
    const category=(r.classification as {kind?:string;category?:string}|null|undefined);

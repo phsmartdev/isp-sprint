@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EditorialMonth } from './MarketingStudio';
+import { MemoryRouter } from 'react-router-dom';
+import { EditorialCalendar as EditorialMonth } from './studio/EditorialCalendar';
 import { BioPreview, ChannelPublications, InsightSummary, type DesignEntry } from './MarketingDesignPanels';
 
 afterEach(cleanup);
@@ -16,12 +17,12 @@ describe('Marketing: regressão das interfaces dos mockups',()=>{
   const rows = [
    {...item(), ownerId:'a', supervisorId:null, managerId:null, traffic:null, reviewNote:null},
    {...item({id:'other', title:'Outro conteúdo',channel:'youtube',state:'rascunho'}),ownerId:'b',supervisorId:null,managerId:null,traffic:null,reviewNote:null},
-  ] as Parameters<typeof EditorialMonth>[0]['rows'];
-  render(<EditorialMonth rows={rows} loaded onNew={vi.fn()} owners={[{id:'a',name:'Ana'},{id:'b',name:'Bruno'}]}/>);
+  ] as unknown as Parameters<typeof EditorialMonth>[0]['rows'];
+  render(<MemoryRouter><EditorialMonth rows={rows} loaded onNew={vi.fn()} owners={[{id:'a',name:'Ana'},{id:'b',name:'Bruno'}]}/></MemoryRouter>);
   fireEvent.change(screen.getByLabelText('Responsável pelo calendário'),{target:{value:'a'}});
   expect(screen.queryByText('Outro conteúdo')).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'Semana'}));
-  expect(screen.getByRole('heading',{name:/Semana 1/})).toBeTruthy();
+  expect(screen.getByRole('heading',{name:/Semana \d/})).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Lista'}));
   expect(screen.getByText(/Publicação oficial/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Status do calendário'),{target:{value:'rascunho'}});

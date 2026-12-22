@@ -13,11 +13,13 @@ export type StudioEntry = {
 };
 export type StudioTask = { id: string; title: string; code: number; sprint?: string | null };
 export type Person = { id: string; name: string };
-export type Publication = { configured: boolean; targets: { target: string; enabled: boolean; generation: number; deliveredGeneration: number; withdrawPending: boolean; lastDeliveryAt: string | null; leaseExpiresAt: string | null; lastError: string | null }[] };
+export type Publication = { configured: boolean; urls?: Record<string, string>; targets: { target: string; enabled: boolean; generation: number; deliveredGeneration: number; withdrawPending: boolean; lastDeliveryAt: string | null; leaseExpiresAt: string | null; lastError: string | null }[] };
 
 export const channelNames: Record<string, string> = { wordpress: 'WordPress', ga4: 'GA4', search_console: 'Search Console', instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', youtube: 'YouTube', tiktok: 'TikTok', spotify: 'Spotify', newsletter: 'Newsletter', institucional: 'Institucional' };
 export const stageNames: Record<string, string> = { operacao: 'Operação', supervisor: 'Supervisor', gestor: 'Gestor', concluida: 'Concluída' };
 export const actionNames: Record<string, string> = { enviar: 'Enviar para revisão', aprovar: 'Aprovar revisão', devolver: 'Solicitar ajustes', liberar: 'Liberar', revogar: 'Revogar', reabrir: 'Reabrir', registrar: 'Registrar publicação' };
+
+export const doneNames: Record<string, string> = { enviar: 'Enviado para revisão', aprovar: 'Aprovado', devolver: 'Ajustes solicitados', liberar: 'Liberado', revogar: 'Revogado', reabrir: 'Reaberto', registrar: 'Publicação registrada' };
 
 /** Situação na linguagem do calendário e das aprovações. */
 export const STATUS: Record<string, { label: string; tone: 'gray' | 'orange' | 'green' | 'red' }> = {
@@ -109,20 +111,5 @@ export function MoreMenu({ label, items }: { label: string; items: { label: stri
     {at && createPortal(<div className="fixed inset-0 z-40" onClick={() => setAt(null)} onKeyDown={(e) => e.key === 'Escape' && setAt(null)}><div role="menu" style={at} className="absolute min-w-[200px] border border-line bg-surface py-1 shadow-overlay">{items.map((i, n) => <button key={i.label} autoFocus={n === 0} role="menuitem" type="button" onClick={i.onClick} className={clsx('block w-full px-4 py-2 text-left text-sm hover:bg-surface-2', i.danger ? 'text-danger-text' : 'text-ink')}>{i.label}</button>)}</div></div>, document.body)}</>;
 }
 
-/** Endereços previstos no conceito; a publicação externa ainda depende do host isolado. */
-export const PORTALS = {
-  'brand-staff': { audience: 'colaborador', title: 'Portal de colaboradores', url: 'marca.grupobkt.com.br/equipe' },
-  'brand-public': { audience: 'externo', title: 'Portal de clientes', url: 'marca.grupobkt.com.br/clientes' },
-  'bio-public': { audience: 'externo', title: 'Link na Bio', url: 'bio.grupobkt.com.br' },
-} as const;
+export const PORTALS = { 'brand-staff': { audience: 'colaborador', title: 'Portal de colaboradores' }, 'brand-public': { audience: 'externo', title: 'Portal de clientes' }, 'bio-public': { audience: 'externo', title: 'Link na Bio' } } as const;
 export type PortalTarget = keyof typeof PORTALS;
-export function publicationState(p: Publication | undefined, target: PortalTarget): { label: string; live: boolean } {
-  const t = p?.targets.find((x) => x.target === target);
-  if (!p) return { label: 'Situação visível para quem publica', live: false };
-  if (!p.configured) return { label: 'Ambiente externo ainda não ativado', live: false };
-  if (t?.lastError) return { label: 'Falha de entrega, a página expira sozinha', live: false };
-  if (t?.withdrawPending) return { label: 'Revogação em andamento', live: false };
-  if (!t?.enabled) return { label: 'Não publicado', live: false };
-  if (t.generation !== t.deliveredGeneration) return { label: 'Publicação em andamento', live: false };
-  return t.leaseExpiresAt && new Date(t.leaseExpiresAt).getTime() > Date.now() ? { label: 'Publicado', live: true } : { label: 'Publicação expirada', live: false };
-}

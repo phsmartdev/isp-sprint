@@ -6,16 +6,16 @@ const screens = [
  ['canais','/marketing/studio?tab=metrics','Publicações do canal'],
  ['conteudos','/marketing/digital?tab=content','Conteúdos publicados'],
  ['concorrentes','/marketing/studio?tab=competitors','Comparativo por perfil'],
- ['bio','/marketing/studio?tab=bio','Prévia em celular'],
- ['calendario','/marketing/studio?tab=editorial','Planejamento editorial recomendado · BKT'],
+ ['bio','/marketing/studio?tab=bio','Destaque — Propriedades'],
+ ['calendario','/marketing/studio?tab=editorial','Sem vínculo com sprint'],
  ['aprovacoes','/marketing/studio?tab=review','Fila de aprovação'],
- ['brand-hub','/marketing/studio?tab=material','Biblioteca da marca'],
+ ['brand-hub','/marketing/studio?tab=material','Materiais oficiais'],
 ] as const;
 
 test.beforeEach(async ({page})=>{
  await page.route('**/api/v1/**',route=>{
   const key=new URL(route.request().url()).pathname.replace('/api/v1','');
-  if(key.endsWith('/cover'))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#2F5986"/><circle cx="200" cy="180" r="90" fill="#8FB4DB"/><rect y="300" width="400" height="100" fill="#1F3B5A"/></svg>'});
+  if(key.endsWith('/cover')||/\/(media\/|image$)/.test(key))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#2F5986"/><circle cx="200" cy="180" r="90" fill="#8FB4DB"/><rect y="300" width="400" height="100" fill="#1F3B5A"/></svg>'});
   const body=visualResponses[key]??(key.includes('notifications')||key.includes('mentions')?{items:[],unread:0,total:0,unreadCount:0}:key.includes('approval')?{toDecide:0}:null);
   return route.fulfill({status:body===null||route.request().method()!=='GET'?404:200,contentType:'application/json',body:JSON.stringify(body??{title:'Fixture indisponível',status:404})});
  });
@@ -25,10 +25,6 @@ for(const [slug,url,heading] of screens){
   await page.setViewportSize({width:1600,height:1000});
   await page.goto(url);
   await expect(page.getByText(heading,{exact:true}).first()).toBeVisible();
-  if(slug==='bio'){
-   await page.getByRole('button',{name:'Destaque',exact:false}).first().click();
-   await expect(page.getByText('Destaque — Propriedades',{exact:true})).toBeVisible();
-  }
   if(slug==='concorrentes')await expect(page.getByAltText(/Capa da publicação/)).toHaveCount(4);
   await page.screenshot({path:info.outputPath('desktop.png'),fullPage:true,animations:'disabled'});
   await page.setViewportSize({width:390,height:844});
@@ -53,4 +49,44 @@ test('calendário: + Conteúdo abre à vista e não perde o texto ao fechar',asy
  await page.screenshot({path:info.outputPath('mobile.png'),animations:'disabled'});
  await dialog.getByRole('button',{name:'Cancelar'}).click();
  await expect(dialog).toHaveCount(0);
+});
+
+test('telas do conceito: aprovar, abrir conteúdo, buscar material e criar bloco da Bio',async ({page})=>{
+ const sent:{url:string;body:any}[]=[];
+ await page.route('**/api/v1/marketing/studio/entries/*/decision',route=>{sent.push({url:route.request().url(),body:route.request().postDataJSON()});return route.fulfill({contentType:'application/json',body:'{"id":"e0","state":"aprovado","approvalStage":"concluida"}'});});
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/marketing/studio?tab=review&entry=e0');
+ await page.getByRole('button',{name:'Solicitar ajustes'}).click();
+ await expect(page.getByText('Escreva no comentário o que precisa mudar.')).toBeVisible();expect(sent).toHaveLength(0);
+ await page.getByRole('button',{name:'Próxima imagem'}).click();await expect(page.getByAltText(/imagem 2 de 3/)).toBeVisible();
+ await page.getByLabel('Comentário da revisão').fill('Conferido');
+ await page.getByRole('button',{name:'Aprovar conteúdo'}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Aprovar'}).click();
+ await expect.poll(()=>sent.length).toBe(1);expect(sent[0]!.body).toMatchObject({action:'aprovar',confirmed:true,note:'Conferido'});
+ await page.goto('/marketing/studio?tab=editorial');
+ await page.getByTitle(/Vídeo manifesto/).first().click();await expect(page.getByRole('dialog',{name:'Conteúdo'})).toBeVisible();await page.keyboard.press('Escape');
+ await page.goto('/marketing/studio?tab=material');
+ await page.getByLabel('Buscar material').fill('catalogo');await expect(page.getByRole('row')).toHaveCount(2);
+ await page.goto('/marketing/studio?tab=bio');
+ await page.getByRole('button',{name:'Criar Apresentação'}).click();
+ await page.getByLabel(/^Título/).fill('Olá, somos a BKT');await expect(page.getByLabel('Prévia em celular').getByText('Olá, somos a BKT')).toBeVisible();
+ await page.getByRole('button',{name:'Links',exact:true}).click();await expect(page.getByRole('dialog',{name:'Descartar o que foi escrito?'})).toBeVisible();
+});
+
+test('Brand Hub: gera link restrito, mostra quem baixou e a Bio entrega o link do Instagram',async ({page},info)=>{
+ const sent:any[]=[];
+ await page.route('**/api/v1/marketing/brandhub/links',route=>{if(route.request().method()!=='POST')return route.fallback();sent.push(route.request().postDataJSON());return route.fulfill({contentType:'application/json',body:JSON.stringify({id:'n',url:'https://revops.bktele.com.br/brandhub/N1b2C3d4E5f6G7h8I9j0Kl'})});});
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/marketing/studio?tab=material');
+ await page.getByRole('button',{name:'Publicação e acessos'}).click();
+ await expect(page.getByText('Equipe BKT')).toBeVisible();await page.screenshot({path:info.outputPath('desktop.png'),animations:'disabled'});
+ await page.getByRole('button',{name:'Acessos',exact:true}).first().click();
+ await expect(page.getByRole('dialog').getByLabel('Baixou',{exact:true})).toHaveCount(1);await expect(page.getByRole('dialog').getByLabel('Não baixou')).toHaveCount(3);
+ await page.screenshot({path:info.outputPath('acessos.png'),animations:'disabled'});await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'Gerar link'}).click();await page.getByLabel('Nome do link').fill('Time comercial');
+ await page.screenshot({path:info.outputPath('novo.png'),animations:'disabled'});
+ await page.getByRole('dialog').getByRole('button',{name:'Gerar link'}).click();await expect(page.getByLabel('Link gerado')).toHaveValue(/brandhub\/N1/);
+ expect(sent[0]).toMatchObject({audience:'colaborador',mode:'restrito',label:'Time comercial',entryIds:null,isMain:false});
+ await page.goto('/marketing/studio?tab=bio');await page.getByRole('button',{name:'Link e publicação'}).click();
+ await expect(page.getByLabel('Link da Bio')).toHaveValue('https://revops.bktele.com.br/bio');await page.screenshot({path:info.outputPath('bio.png'),animations:'disabled'});
 });

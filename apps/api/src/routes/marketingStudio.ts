@@ -4,9 +4,11 @@ import { atLeast, featureOn, mergeLevels, type AccessLevel } from '@isp/domain';
 import { assertModuleOpen, defineRoute, IdParams } from '../http/route';
 import { AppError, conflict, forbidden, notFound, unprocessable, unauthorized } from '../http/errors';
 import type { AuthContext } from '../http/context';
-import type { DbOrTx } from '../db/client';
+import type { FastifyReply } from 'fastify';
+import type { DB, DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { studioEntries as e, studioVersions as v, studioMetrics as m, studioDecisions as d, studioMedia as media, trafficDaily as spend } from '../db/marketingStudio';
+import { marketingPublications as pub } from '../db/marketingPublications';
 import { audit } from '../services/audit';
 import { level, ownerScope, assertAssignableUser } from '../services/scope';
 import { usersWithModule } from '../services/moduleAccess';
@@ -17,6 +19,7 @@ const sqlHash=(data:string)=>createHash('sha256').update(Buffer.from(data,'base6
 import { scanStudioFile } from '../services/marketingStudioSecurity';
 import { publicationTarget } from '../services/marketingPublicationProtocol';
 import { changePublication, enablePublication, loadRelease, publicationConfig, publicationStatus } from '../services/marketingPublicationWorker';
+import { SITES, SITE_CSP, siteFile, type Site } from '../services/marketingSite';
 import { entryInput, entryUpdate, mediaInput, approvedLink, previewRelease, metricInput, nextState, approvalStageFor, initialApprovalStage, isMarketingManager, isMarketingSupervisor, trafficInput, validFile } from '../services/marketingStudio';
 import { socialConnections, metaContent, metaCollectionState } from '../db/marketingSocial';
 import { collectMetaContent } from '../services/marketingMetaContent';
@@ -25,6 +28,7 @@ import { collectSocialReport, saveCollectIssues, resolveSocialConnection, social
 import { encryptSecret } from '../services/email';
 import { runAi } from '../services/ai/router';
 import { collectStudioMetrics } from '../services/marketingStudioCollectors';
+import { brandHubRoutes } from './brandHub';
 import { marketingRegistryRoutes } from './marketingRegistry';
 import { digitalEntities, digitalProfiles } from '../db/marketingRegistry';
 import { profileInput } from '../services/marketingRegistry';
@@ -123,8 +127,19 @@ async function saveMetrics(db:DbOrTx,a:AuthContext,rows:z.infer<typeof metricInp
   await db.insert(m).values({...row,tenantId:a.tenantId,method,actorId:a.userId}).onConflictDoUpdate({target:[m.tenantId,m.channel,m.profile,m.scope,m.startOn,m.endOn,m.metric,m.method,m.basis],set:{value:row.value,source:row.source,method,actorId:a.userId,updatedAt:new Date()}});
  }
 }
+const publicSite=async(app:{db:DB},reply:FastifyReply,site:Site,path:string)=>{
+ const file=await siteFile(app.db,site,path);
+ if(!file)return reply.code(404).type('text/html; charset=utf-8').header('Content-Security-Policy',"default-src 'none'").send('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Página indisponível</title><p>Esta página não está disponível.</p></html>');
+ // /bio abre sem barra no fim: os arquivos da página precisam do caminho completo.
+ const body=file.type.startsWith('text/html')&&!path?file.body.toString('utf8').replace(/(href|src)="(style\.css|assets\/|go\/)/g,'$1="/'+site+'/$2'):file.body;
+ return reply.header('Content-Security-Policy',SITE_CSP).header('X-Content-Type-Options','nosniff').header('Referrer-Policy','no-referrer').header('Cross-Origin-Resource-Policy','same-origin').header('Cache-Control',path&&!path.endsWith('.html')?'public, max-age=300':'no-cache').header(file.download?'Content-Disposition':'X-Frame-Options',file.download?'attachment':'DENY').type(file.type).send(body);
+};
+const SiteParam=z.enum(Object.keys(SITES) as [Site,...Site[]]);
 export const marketingStudioRoutes=[
+ defineRoute({method:'GET',url:'/public/site/:site',summary:'Página pública publicada (Link na Bio ou materiais)',tag:'Marketing Studio',public:true,params:z.object({site:SiteParam}),rateLimit:()=>({max:600,timeWindow:'1 minute'}),handler:({app,params,reply})=>publicSite(app,reply,params.site,'')}),
+ defineRoute({method:'GET',url:'/public/site/:site/*',summary:'Arquivos da página pública publicada',tag:'Marketing Studio',public:true,params:z.object({site:SiteParam,'*':z.string().max(80)}),rateLimit:()=>({max:600,timeWindow:'1 minute'}),handler:({app,params,reply})=>publicSite(app,reply,params.site,params['*'])}),
  ...marketingRegistryRoutes,
+ ...brandHubRoutes,
  defineRoute({method:'GET',url:'/hooks/marketing-meta',summary:'Verificação do webhook oficial Meta Marketing',tag:'Marketing Studio',public:true,query:z.object({'hub.mode':z.string(),'hub.verify_token':z.string().max(512),'hub.challenge':z.string().max(200)}),handler:async({query,reply})=>{
   const secret=process.env.META_MARKETING_WEBHOOK_VERIFY_TOKEN;if(!secret||query['hub.mode']!=='subscribe'||!safeEqual(secret,query['hub.verify_token']))throw unauthorized();
   return reply.type('text/plain').send(query['hub.challenge']);
@@ -186,13 +201,13 @@ export const marketingStudioRoutes=[
   return reply.header('Cache-Control','private, max-age=3600').header('X-Content-Type-Options','nosniff').type(file.fileMime).send(Buffer.from(file.fileData,'base64'));
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/entries',summary:'Pautas, materiais e links da marca',...M,handler:async({app,auth})=>{const finance=await budgetVisibility(app.db,auth);return app.db.select({...fields,traffic:sql`case when ${finance} then ${e.traffic} else (${e.traffic} - 'budgetLineId') || jsonb_build_object('plannedCents',null) end`}).from(e).where(and(eq(e.tenantId,auth.tenantId),ownerScope(auth,'campanhas',e),featureOn('marketing.trafego',auth.modules,auth.disabledFeatures,auth.access)?undefined:sql`${e.kind} <> 'trafego'`)).orderBy(desc(e.updatedAt),desc(e.id)).limit(500);}}),
- defineRoute({method:'POST',url:'/marketing/studio/entries',summary:'Criar revisão inicial de conteúdo',...M,body:entryInput,bodyLimit:3*1024*1024,handler:async({app,auth,req,body})=>{
+ defineRoute({method:'POST',url:'/marketing/studio/entries',summary:'Criar revisão inicial de conteúdo',...M,body:entryInput,bodyLimit:10*1024*1024,handler:async({app,auth,req,body})=>{
   human(auth);if(body.file)await scanStudioFile(body.file.data);if(body.kind==='trafego')assertModuleOpen(auth,'campanhas','marketing.trafego');if(body.kind==='trafego'&&!auth.actions.ver_financeiro)throw forbidden('Seu perfil não pode lançar orçamento de mídia.');return app.db.transaction(async tx=>{
    await validateTask(tx,auth,body.taskId);await validateCampaign(tx,auth,body.campaignId);const ownerId=body.ownerId??auth.userId;const approvers=await validateApprovers(tx,auth,ownerId,body.supervisorId,body.managerId);await validateBudget(tx,auth,body.traffic);const [row]=await tx.insert(e).values({...entryValues(body),...approvers,tenantId:auth.tenantId,ownerId}).returning();
    if(!row)throw studioConflict('Falha ao criar revisão.');await version(tx,auth,row);await audit(tx,req,{action:'marketing.studio.criar',entityType:'marketing_studio',entityId:row.id});return {id:row.id,revision:row.revision};
   });
  }}),
- defineRoute({method:'PUT',url:'/marketing/studio/entries/:id',summary:'Editar rascunho e gerar nova revisão',...M,params:IdParams,body:entryUpdate,bodyLimit:3*1024*1024,handler:async({app,auth,req,params,body})=>{
+ defineRoute({method:'PUT',url:'/marketing/studio/entries/:id',summary:'Editar rascunho e gerar nova revisão',...M,params:IdParams,body:entryUpdate,bodyLimit:10*1024*1024,handler:async({app,auth,req,params,body})=>{
   human(auth);if(body.content.file)await scanStudioFile(body.content.file.data);return app.db.transaction(async tx=>{
    const row=await getEntry(tx,auth,params.id,true);
    if(row.kind==='trafego'&&!auth.actions.ver_financeiro)throw forbidden('Seu perfil não pode lançar orçamento de mídia.');
@@ -303,12 +318,18 @@ export const marketingStudioRoutes=[
   const row=await getEntry(app.db,auth,params.id);if(!row.fileData||!row.fileName)throw notFound('Arquivo não encontrado.');await scanStudioFile(row.fileData);
   return reply.header('Cache-Control','no-store').header('Content-Type','application/octet-stream').header('Content-Disposition','attachment; filename="'+row.fileName+'"').send(Buffer.from(row.fileData,'base64'));
  }}),
- defineRoute({method:'GET',url:'/marketing/studio/publication-status',summary:'Situação da publicação automática por audiência',...M,min:'total',handler:async({app,auth})=>({configured:publicationConfig()?.tenantId===auth.tenantId,targets:await publicationStatus(app.db,auth.tenantId)})}),
+ defineRoute({method:'GET',url:'/marketing/studio/publication-status',summary:'Situação da publicação automática por audiência',...M,min:'total',handler:async({app,auth})=>{const host=publicationConfig()?.tenantId===auth.tenantId,base=app.config.publicUrl.replace(/\/$/,'');return {configured:host,urls:Object.fromEntries((Object.keys(SITES) as Site[]).map(site=>[SITES[site],base+'/'+site])),targets:await publicationStatus(app.db,auth.tenantId)};}}),
  defineRoute({method:'POST',url:'/marketing/studio/release',summary:'Solicitar publicação automática no ambiente isolado',...M,min:'total',body:z.object({audience:z.enum(['externo','colaborador']),surface:z.enum(['material','bio']),confirmed:z.literal(true)}),handler:async({app,auth,body,req})=>{
-  human(auth);if(publicationConfig()?.tenantId!==auth.tenantId)throw forbidden('Publicação externa não configurada para esta empresa.');
-  const target=publicationTarget(body.surface,body.audience);if(!target)throw unprocessable('Audiência incompatível.');
+  human(auth);const target=publicationTarget(body.surface,body.audience);if(!target)throw unprocessable('Audiência incompatível.');
+  if(!(Object.values(SITES) as string[]).includes(target)&&publicationConfig()?.tenantId!==auth.tenantId)throw forbidden('No Brand Hub, gere um link de acesso.');
+  const [ready]=await app.db.select({id:e.id}).from(e).where(and(eq(e.tenantId,auth.tenantId),eq(e.kind,body.surface),eq(e.audience,body.audience),eq(e.state,'liberado'),eq(e.hidden,false))).limit(1);
+  if(!ready)throw unprocessable('Libere pelo menos um item antes de publicar.');
   await app.db.transaction(async tx=>{await enablePublication(tx,auth.tenantId,target);await audit(tx,req,{action:'marketing.studio.solicitar_publicacao',metadata:{target}});});
-  return {ok:true,target,message:'Publicação solicitada. Aguarde confirmação do ambiente isolado.'};
+  return {ok:true,target,message:'Página publicada.'};
+ }}),
+ defineRoute({method:'POST',url:'/marketing/studio/unpublish',summary:'Tirar do ar a página pública',...M,min:'total',body:z.object({target:z.literal('bio-public')}),handler:async({app,auth,body,req})=>{
+  human(auth);if(publicationConfig()?.tenantId===auth.tenantId)throw forbidden('No servidor externo, revogue os itens publicados.');
+  await app.db.transaction(async tx=>{await tx.update(pub).set({enabled:false,updatedAt:new Date()}).where(and(eq(pub.tenantId,auth.tenantId),eq(pub.target,body.target)));await audit(tx,req,{action:'marketing.studio.tirar_do_ar',metadata:{target:body.target}});});return {ok:true};
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/insights',summary:'Recomendações editoriais com métricas agregadas e governança de IA',...M,min:'equipe',rateLimit:()=>({max:5,timeWindow:'1 minute'}),handler:async({app,auth})=>{
   human(auth);const rows=await app.db.select({channel:m.channel,profile:m.profile,scope:m.scope,startOn:m.startOn,endOn:m.endOn,metric:m.metric,basis:m.basis,value:m.value,method:m.method}).from(m).where(eq(m.tenantId,auth.tenantId)).orderBy(desc(m.endOn)).limit(40);

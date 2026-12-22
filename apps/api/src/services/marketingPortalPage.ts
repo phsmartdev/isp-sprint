@@ -1,4 +1,3 @@
-import { MARKETING_MATERIALS } from '@isp/domain';
 import { BKT_BIO_LOGO_PNG } from './marketingBioBrand';
 import { PORTAL_CITY_JPG, PORTAL_ORBITRON_WOFF2 } from './marketingPortalAssets';
 
@@ -36,7 +35,7 @@ const PORTAL_CSS = `${BASE}
 .top nav{display:flex;flex-wrap:wrap;gap:8px 30px;margin:0 auto;font-size:15px}.top nav a{padding:26px 6px 22px;border-bottom:4px solid transparent}.top nav a:hover,.top nav a.on{border-color:#2fd9f4}
 .cta{display:inline-flex;align-items:center;justify-content:center;gap:10px;background:#2fd9f4;color:#0a1a28;font-weight:600;padding:11px 26px}
 .hero{position:relative;color:#fff;background:#0c1a28 url(${CITY}) center 60%/cover}.hero:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#0b1722 8%,rgba(11,23,34,.86) 42%,rgba(11,23,34,.12) 85%)}
-.hero .wrap{position:relative;padding-top:64px;padding-bottom:64px}.hero h1{font:700 clamp(28px,4.4vw,46px)/1.12 Orbitron,"Work Sans",sans-serif;max-width:15em}.bar{display:block;width:70px;height:5px;background:#2fd9f4;margin:26px 0 22px}.hero p{max-width:30em;font-size:18px}
+.hero .wrap{position:relative;padding-top:64px;padding-bottom:64px}.hero h1{font:700 clamp(28px,4.4vw,46px)/1.12 Orbitron,"Work Sans",sans-serif;max-width:12em}.bar{display:block;width:70px;height:5px;background:#2fd9f4;margin:26px 0 22px}.hero p{max-width:30em;font-size:18px}
 .tabs{display:flex;flex-wrap:wrap;gap:4px 28px;border-bottom:1px solid #d9e0e7;margin-top:14px;color:#43505c}.tabs a{padding:16px 22px 14px;border-bottom:4px solid transparent;margin-bottom:-1px}.tabs a:first-child,.tabs a:hover{color:#121a22;font-weight:600;border-color:#2fd9f4}
 .block{padding:34px 0 10px;scroll-margin-top:12px}.block h2{font-size:26px;line-height:1.2}.block>p{color:#4a5763;margin-top:6px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:22px;margin-top:22px}
@@ -45,6 +44,7 @@ const PORTAL_CSS = `${BASE}
 .btn{display:flex;align-items:center;justify-content:center;gap:12px;border:1px solid #2b3742;padding:9px 18px;font-weight:500}.btn:hover{background:#eef4f9}
 .kit{display:flex;flex-wrap:wrap;align-items:center;gap:14px 24px;border:1px solid #d9e0e7;padding:22px 26px;margin:30px 0 0}.kit div{flex:1 1 280px}.kit b{font-size:19px;display:block}.kit span{color:#4a5763;font-size:15px}
 .contact{position:relative;color:#fff;background:#0f1c28 radial-gradient(#2a8fb0 1px,transparent 1.5px) 0 0/14px 14px;margin:34px 0 0}.contact:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#0f1c28 55%,rgba(15,28,40,.55))}.contact>*{position:relative}.contact{display:flex;flex-wrap:wrap;align-items:center;gap:20px 32px;padding:28px 38px 30px}.contact div{flex:1 1 320px}.contact .bar{width:50px;height:4px;margin:0 0 14px}.contact h2{font-size:26px}
+.who{font-size:14px;color:#c3d0dc;white-space:nowrap}.gate{min-height:100vh;display:grid;place-items:center;padding:24px;background:#0c1a28 url(${CITY}) center/cover}.gate section{width:100%;max-width:460px;background:#121a22;color:#fff;padding:36px 34px 30px}.gate img{width:132px;height:auto;display:block;margin-bottom:28px}.gate h1{font:700 26px/1.2 Orbitron,"Work Sans",sans-serif}.gate .bar{margin:18px 0}.gate p{color:#c3d0dc}.gate label{display:block;margin-top:16px;font-size:14px;font-weight:600}.gate input{display:block;width:100%;margin-top:6px;padding:12px;border:1px solid #50606e;background:#0b131a;color:#fff;font:inherit;border-radius:0}.gate input:focus{outline:2px solid #2fd9f4}.gate button{width:100%;margin-top:8px;border:0;font:inherit;font-weight:600;cursor:pointer;padding:13px}.gate button:disabled{opacity:.6}.gate #erro{min-height:24px;margin-top:12px;color:#ffb4a8;font-size:14px}.gate small{display:block;margin-top:18px;color:#8fa1b1;line-height:1.5}
 .empty{border:1px dashed #b9c4ce;color:#4a5763;padding:28px;margin-top:28px}footer{color:#4a5763;font-size:14px;padding:34px 0 40px}
 @media(max-width:760px){.wrap{padding:0 18px}.top .wrap{flex-wrap:wrap;gap:0 18px;padding-top:16px}.top nav{order:3;width:100%;gap:0 18px}.top nav a{padding:12px 0 9px}.top .cta{margin-left:auto;padding:8px 16px}.tabs a{padding:12px 6px 10px}.contact{padding:24px 20px}}`;
 
@@ -73,10 +73,10 @@ function card(i: PortalItem) {
   return `<article class="card"><div class="pic">${i.image ? `<img src="${esc(i.image)}" alt="" loading="lazy">` : `<img class="logo" src="${LOGO}" alt="">`}</div><div class="in"><h3>${esc(i.title)}</h3><p class="meta">${meta}</p>${i.description ? `<p class="d">${esc(i.description)}</p>` : ''}${button}</div></article>`;
 }
 
-const STAFF = { nav: { identidade: 'Identidade visual', template: 'Templates', comunicacao: 'Comunicação interna', outros: 'Materiais de apoio' } as Record<string, string>, title: 'A marca que construímos juntos', lead: 'Materiais, diretrizes e conteúdos oficiais da BKT para o uso consistente da nossa marca e comunicação.', first: 'Principais materiais da marca', firstLead: 'Arquivos oficiais para aplicação correta e consistente da BKT.' };
+const STAFF = { nav: { identidade: 'Identidade visual', template: 'Templates', timbrado: 'Papel timbrado', comunicacao: 'Comunicação interna', outros: 'Materiais de apoio' } as Record<string, string>, title: 'A marca que construímos juntos', lead: 'Materiais, diretrizes e conteúdos oficiais da BKT para o uso consistente da nossa marca e comunicação.', first: 'Principais materiais da marca', firstLead: 'Arquivos oficiais para aplicação correta e consistente da BKT.' };
 const CLIENT = { nav: { catalogo: 'Soluções', apresentacao: 'Materiais', case: 'Cases' } as Record<string, string>, title: 'Conheça as soluções da BKT', lead: 'Apresentações, catálogo e cases que mostram como entregamos valor e resultados para o mercado.', first: 'Materiais para conhecer a BKT', firstLead: 'Conteúdos oficiais sobre nossa atuação, portfólio e resultados.' };
 
-export function renderBrandPortal(items: PortalItem[], audience: 'externo' | 'colaborador', kit: boolean) {
+export function renderBrandPortal(items: PortalItem[], audience: 'externo' | 'colaborador', kit: boolean, visitor?: string) {
   const t = audience === 'externo' ? CLIENT : STAFF, external = audience === 'externo';
   // Categoria fora do menu daquele público entra no grupo geral, para nenhum material liberado sumir.
   const fallback = external ? 'apresentacao' : 'outros';
@@ -85,11 +85,11 @@ export function renderBrandPortal(items: PortalItem[], audience: 'externo' | 'co
   const links = present.map((k) => `<a href="#${k}">${t.nav[k]}</a>`).join('');
   const sections = external && items.length <= 6
     ? `<section class="block" id="materiais"><h2>${t.first}</h2><p>${t.firstLead}</p><div class="cards">${present.flatMap((k) => items.filter((i) => group(i) === k).map((i, n) => n ? card(i) : card(i).replace('<article ', `<article id="${k}" `))).join('')}</div></section>`
-    : present.map((k, n) => `<section class="block" id="${k}"><h2>${n ? t.nav[k] : t.first}</h2><p>${n ? esc(MARKETING_MATERIALS[k as keyof typeof MARKETING_MATERIALS] ?? '') : t.firstLead}</p><div class="cards">${items.filter((i) => group(i) === k).map(card).join('')}</div></section>`).join('');
+    : present.map((k, n) => `<section class="block" id="${k}"><h2>${n ? t.nav[k] : t.first}</h2>${n ? '' : `<p>${t.firstLead}</p>`}<div class="cards">${items.filter((i) => group(i) === k).map(card).join('')}</div></section>`).join('');
   const contact = `<a class="cta" target="_blank" rel="noopener noreferrer" href="${SITE}">Fale conosco`;
   return {
     title: external ? 'BKT · Materiais e soluções' : 'BKT · Portal de colaboradores',
-    html: `<header class="top"><div class="wrap"><img src="${LOGO}" alt="BKT"><nav aria-label="Seções">${external ? '' : '<a class="on" href="#acervo">Acervo</a>'}${links}</nav>${external ? contact + '</a>' : ''}</div></header>`
+    html: `<header class="top"><div class="wrap"><img src="${LOGO}" alt="BKT"><nav aria-label="Seções">${external ? '' : '<a class="on" href="#acervo">Acervo</a>'}${links}</nav>${visitor ? `<span class="who">${esc(visitor)}</span>` : ''}${external ? contact + '</a>' : ''}</div></header>`
       + `<div class="hero"><div class="wrap"><h1>${t.title}</h1><i class="bar"></i><p>${t.lead}</p></div></div><main class="wrap" id="acervo">`
       + (!external && present.length > 1 ? `<div class="tabs">${links}</div>` : '')
       + (sections || '<p class="empty">Nenhum material publicado.</p>')
@@ -97,6 +97,20 @@ export function renderBrandPortal(items: PortalItem[], audience: 'externo' | 'co
       + (external ? `<div class="contact"><div><i class="bar"></i><h2>Fale conosco</h2><p>Converse com nosso time e saiba como as soluções da BKT podem apoiar os desafios da sua empresa.</p></div>${contact}${ARROW}</a></div>` : '')
       + '<footer>BKT · Comunicação oficial</footer></main>',
   };
+}
+
+/** Tela de identificação do link restrito; sem público, é o aviso de link encerrado. */
+export function renderAccessGate(audience: 'externo' | 'colaborador' | null, domain: string | null) {
+  const staff = audience === 'colaborador';
+  const field = (name: string, label: string, extra: string) => `<label>${label}<input name="${name}" ${extra}></label>`;
+  const inner = audience === null
+    ? '<h1>Link indisponível</h1><i class="bar"></i><p>Este link foi encerrado, expirou ou está incompleto. Peça um novo à equipe de Marketing da BKT.</p>'
+    : `<h1>${staff ? 'Acesso de colaborador' : 'Acesso aos materiais'}</h1><i class="bar"></i><p>Identifique-se para ver e baixar os materiais oficiais da BKT.</p><form id="acesso" action="ACTION">`
+      + field('name', 'Nome completo', 'required minlength="3" maxlength="120" autocomplete="name"')
+      + field('org', staff ? 'Setor' : 'Secretaria ou empresa', 'required minlength="2" maxlength="120" autocomplete="organization"')
+      + field('email', staff || domain ? `E-mail${domain ? ` (@${esc(domain)})` : ''}` : 'E-mail (opcional)', `type="email" maxlength="160" autocomplete="email"${staff || domain ? ' required' : ''}`)
+      + '<p id="erro" role="alert"></p><button class="cta" type="submit">Entrar</button></form><small>A BKT registra seu nome, contato e os arquivos baixados, só para controlar o acesso a estes materiais.</small>';
+  return `<main class="gate"><section><img src="${LOGO}" alt="BKT">${inner}</section></main>`;
 }
 
 export function renderBioPage(items: BioItem[], posts: { title: string; href: string; image: string | null }[], profiles: { channel: string; href: string }[]) {
