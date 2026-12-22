@@ -95,19 +95,19 @@ async function take(db: DB, x: Source, r: Reader, items: FeedItem[], c: Ctx, max
 }
 /** Portal em WordPress tem busca própria: alcança notícia antiga que já saiu do RSS. Roda uma vez, e de novo só se os termos mudarem. */
 async function searchSite(db: DB, x: Source, r: Reader, feedUrl: string, c: Ctx): Promise<number> {
-  const u = new URL(feedUrl), terms = c.groups.filter((g) => g.scope === 'proprio' || g.scope === 'projeto').flatMap(searchTerms).slice(0, 12), sign = terms.join('|'); if (!terms.length || x.searched === sign || !/^\/feed\/?$/.test(u.pathname) || u.search) return 0; let hits = 0;
+  const u = new URL(feedUrl), terms = c.groups.filter((g) => g.scope === 'proprio' || g.scope === 'projeto').flatMap(searchTerms).slice(0, 24), sign = terms.join('|'); if (!terms.length || x.searched === sign || !/^\/feed\/?$/.test(u.pathname) || u.search) return 0; let hits = 0;
   for (const t of terms) { const url = `${u.origin}/?s=${encodeURIComponent(t)}&feed=rss2`; try { if (!(await r.allowed(url))) break; await r.wait(); const res = await r.open(url); if (res.status !== 200) break; const f = parseFeed(res.body, res.url); if (f.kind !== 'rss') break; hits += (await take(db, x, r, usable(f.items, c.hosts), c, 10)).hits; } catch { break; } }
   await db.update(repSources).set({ searched: sign }).where(eq(repSources.id, x.id)); return hits;
 }
 /** Procura as marcas na web e cadastra sozinho o site onde aparecer menção confirmada pelas regras. */
 async function searchWeb(db: DB, x: Source, net: RepNet) {
-  const r = reader(net.get, net.pauseMs), c = await context(db, x.tenantId), queries = webQueries(c.groups), sign = queries.join('|'), span = x.lastSuccessAt && x.searched === sign ? '1week' : '3months', pause = net.pauseMs === 0 ? 0 : 6000, found = new Map<string, FeedItem>(); let ok = 0, error: unknown = null;
-  if (!queries.length) throw new FeedError('config', 'Cadastre um termo com mais de três letras para procurar na web.');
-  for (const q of queries) { try { for (const i of await askWeb(net.get, q, span)) found.set(i.key, i); ok++; } catch (e) { error = e; } if (pause) await new Promise((f) => setTimeout(f, pause)); } if (!ok) throw error;
+  const r = reader(net.get, net.pauseMs), c = await context(db, x.tenantId), queries = webQueries(c.groups), sign = queries.join('|'), span = x.lastSuccessAt && x.searched === sign ? '1week' : '3months', pause = net.pauseMs === 0 ? 0 : 6000, found = new Map<string, FeedItem>(); let ok = 0, refused = 0, error: unknown = null;
+  if (!queries.length) throw new FeedError('config', 'Cadastre um grupo de termos ativo para procurar na web.');
+  for (const q of queries) { try { for (const i of await askWeb(net.get, q, span)) found.set(i.key, i); ok++; } catch (e) { error = e; /* consulta recusada não melhora repetindo; as outras seguem */ if (e instanceof FeedError && e.kind === 'config') refused++; } if (pause) await new Promise((f) => setTimeout(f, pause)); } if (!ok) throw error;
   const sources = await db.select().from(repSources).where(eq(repSources.tenantId, x.tenantId)), byHost = new Map(sources.flatMap((k) => { const h = hostOf(k.siteUrl ?? k.feedUrl); return h && k.kind !== 'busca' ? [[h, k] as const] : []; })), whose = (i: FeedItem): From => { const h = hostOf(i.url)!, k = byHost.get(h); return k ? { id: k.id, name: k.name, kind: k.kind } : { id: null, name: h, kind: kindOf(h) }; }; let room = Math.min(10, 100 - sources.length);
   const got = await take(db, x, r, usable([...found.values()], c.hosts), c, 120, whose, async (i) => { const h = hostOf(i.url)!; if (byHost.has(h) || room <= 0 || isPlatform(h) || c.set.removedHosts.includes(h)) return; room--; const [k] = await db.insert(repSources).values({ tenantId: x.tenantId, name: h, kind: kindOf(h), siteUrl: new URL(i.url).origin + '/', auto: true }).returning(); byHost.set(h, k!); await db.update(repMentions).set({ sourceId: k!.id }).where(and(eq(repMentions.tenantId, x.tenantId), eq(repMentions.urlKey, i.key))); });
   // Falhou uma das buscas ou sobrou leitura: a próxima rodada olha os três meses de novo.
-  await db.update(repSources).set({ searched: ok === queries.length && got.done ? sign : null }).where(eq(repSources.id, x.id)); return { read: got.read, hits: got.hits };
+  await db.update(repSources).set({ searched: ok + refused === queries.length && got.done ? sign : null }).where(eq(repSources.id, x.id)); return { read: got.read, hits: got.hits };
 }
 /** Abre a matéria respeitando o robots.txt. Sem acesso, vale o resumo que a própria fonte publicou. */
 async function article(r: Reader, i: FeedItem) { try { if (!(await r.allowed(i.url))) return i.text; await r.wait(); const x = await r.open(i.url); if (x.status !== 200 || !/html/i.test(x.headers['content-type'] ?? 'html')) return i.text; const t = plainText(x.body, true); return t.length > i.text.length ? t.slice(0, 60_000) : i.text; } catch { return i.text; } }
