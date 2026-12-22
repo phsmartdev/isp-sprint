@@ -81,7 +81,7 @@ export function OutlineButton({ children, icon, tone = 'ink', className, ...rest
 
 export function Tabs({ items, className }: { items: { label: string; active?: boolean; onClick?: () => void; to?: string }[]; className?: string }) {
   const cls = (on?: boolean) => clsx('-mb-px whitespace-nowrap border-b-[3px] px-5 pb-2.5 pt-2 text-[15px]', on ? 'border-primary font-semibold text-primary-text' : 'border-transparent font-medium text-ink hover:text-primary-text');
-  return <div className={clsx('scroll-thin flex overflow-x-auto', className)}>{items.map((i) => i.to ? <Link key={i.label} to={i.to} aria-current={i.active ? 'page' : undefined} className={cls(i.active)}>{i.label}</Link> : <button key={i.label} type="button" aria-pressed={!!i.active} onClick={i.onClick} className={cls(i.active)}>{i.label}</button>)}</div>;
+  return <div className={clsx('scroll-thin flex overflow-x-auto overflow-y-hidden', className)}>{items.map((i) => i.to ? <Link key={i.label} to={i.to} aria-current={i.active ? 'page' : undefined} className={cls(i.active)}>{i.label}</Link> : <button key={i.label} type="button" aria-pressed={!!i.active} onClick={i.onClick} className={cls(i.active)}>{i.label}</button>)}</div>;
 }
 export const BOARD_TABS = (active: 'quadro' | 'review' | 'editorial', board = true) => [...(board ? [{ label: 'Quadro', to: '/marketing/quadro', active: active === 'quadro' }] : []), { label: 'Aprovações', to: '/marketing/studio?tab=review', active: active === 'review' }, { label: 'Calendário', to: '/marketing/studio?tab=editorial', active: active === 'editorial' }];
 

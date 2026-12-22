@@ -118,7 +118,9 @@ Falha de rede ou limite: nova tentativa em 30 min, 1 h, 2 h… até o próximo h
 ## Reputação Digital e alertas (22/12/2026, parte 2 de 3)
 **Onde:** Inteligência Digital › Reputação Digital (`/marketing/digital/reputacao`), no mesmo acesso "Inteligência Digital". Cinco divisões: Visão geral, Menções, Concorrentes e Share of Voice, Termos monitorados, Riscos e alertas.
 
-**Fontes** (`services/feedReader.ts`): RSS, Atom, Google Alertas em RSS e sitemap de notícias. Só com o endereço do site, o RevOps procura o feed anunciado e os endereços comuns. Sem feed, a fonte fica como "Falta configurar" e a tela diz o que fazer. Instagram e Facebook reaproveitam `mkt_meta_content`; menção apagada na rede sai daqui.
+**Fontes** (`services/feedReader.ts`): RSS, Atom, Google Alertas em RSS e sitemap de notícias. Só com o endereço do site, o RevOps procura o feed anunciado e os endereços comuns. Sem feed, a fonte fica como "Falta configurar" e a tela diz o que fazer. Instagram e Facebook reaproveitam `mkt_meta_content`; menção apagada na rede sai daqui. Comentário usa o link da publicação onde ele está.
+
+**Busca na web** (`services/webSearch.ts`): procura marcas, projetos e concorrentes no GDELT, índice aberto de notícias (sem chave, uso comercial permitido com citação, uma consulta a cada 6 s). A primeira busca volta 3 meses; as seguintes, 1 semana. Site com menção nossa confirmada é cadastrado como fonte (até 10 por rodada); sem RSS, fica pausado e a busca continua cobrindo. Site excluído por alguém não volta (`rep_settings.removed_hosts`). Portais em WordPress também são consultados pela busca própria, uma vez por conjunto de termos, para trazer notícia antiga.
 
 **Coleta** (`services/reputationWorker.ts`): a cada 4 horas por fonte (ajustável), uma por vez, até 40 matérias novas por rodada. Segue o robots.txt, passa pelo mesmo bloqueio de rede interna do SEO e identifica-se como `BKT-RevOps/1.0`. Falha: 1 h, 2 h, 4 h… até 24 h.
 

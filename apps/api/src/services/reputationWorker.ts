@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, gte, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
-import { classify, competitorGroup, excerptOf, isPending, LEXICON, matchGroup, needsContext, sameStory, STARTER_GROUPS, STARTER_SOURCES, titleKey, tokens, type Lexicon, type Match, type SourceKind, type TermGroup } from '@isp/domain';
+import { classify, competitorGroup, excerptOf, isPending, LEXICON, matchGroup, needsContext, sameStory, STARTER_GROUPS, STARTER_SOURCES, titleKey, TOO_SHORT, tokens, type Lexicon, type Match, type SourceKind, type TermGroup } from '@isp/domain';
 import type { DB, DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { digitalEntities } from '../db/marketingRegistry';
 import { metaContent, socialConnections } from '../db/marketingSocial';
 import { repEvents, repGroups, repHits, repMentions, repSeen, repSettings, repSources, type Dropped } from '../db/reputation';
 import { seoSites } from '../db/seo';
-import { discoverFeed, FeedError, parseFeed, plainText, reader, type FeedItem } from './feedReader';
+import { askWeb, hostOf, isPlatform, kindOf, searchTerms, webQueries } from './webSearch';
+import { discoverFeed, FeedError, parseFeed, plainText, reader, type FeedItem, type Reader } from './feedReader';
 import { runAlerts, raiseForHit } from './reputationAlerts';
 import { safeGet, UnsafeUrl, type Getter } from './safeFetch';
 
@@ -21,7 +22,7 @@ export const lexiconOf = (x: Settings): Lexicon => ({ positive: [...LEXICON.posi
 export async function seedReputation(db: DB, tenantId: string, userId: string | null = null): Promise<boolean> {
   await settingsOf(db, tenantId); return db.transaction(async (tx) => {
     const [first] = await tx.update(repSettings).set({ seededAt: new Date() }).where(and(eq(repSettings.tenantId, tenantId), isNull(repSettings.seededAt))).returning({ t: repSettings.tenantId }); if (!first) return false;
-    if (!(await tx.$count(repGroups, eq(repGroups.tenantId, tenantId)))) await tx.insert(repGroups).values(STARTER_GROUPS.map((g) => ({ ...g, tenantId, createdBy: userId }))); if (!(await tx.$count(repSources, eq(repSources.tenantId, tenantId)))) await tx.insert(repSources).values(STARTER_SOURCES.map((x) => ({ tenantId, name: x.name, kind: x.kind, siteUrl: x.site, createdBy: userId }))); return true;
+    if (!(await tx.$count(repGroups, eq(repGroups.tenantId, tenantId)))) await tx.insert(repGroups).values(STARTER_GROUPS.map((g) => ({ ...g, tenantId, createdBy: userId }))); if (!(await tx.$count(repSources, eq(repSources.tenantId, tenantId)))) await tx.insert(repSources).values([{ tenantId, name: 'Busca na web', kind: 'busca' as const, method: 'web' as const, createdBy: userId }, ...STARTER_SOURCES.map((x) => ({ tenantId, name: x.name, kind: x.kind, siteUrl: x.site, createdBy: userId }))]); return true;
   });
 }
 export type Group = TermGroup & { priority: 'alta' | 'media' | 'baixa'; category: (typeof repGroups.$inferSelect)['category']; sourceKinds: SourceKind[] };
@@ -49,8 +50,8 @@ type Item = { key: string; url: string | null; title: string; text: string; publ
 type From = { id: string | null; name: string; kind: SourceKind };
 const rank = ['critico', 'alto', 'medio', 'indeterminado', 'baixo', 'sem_risco'];
 /** Grava a menção. A mesma página entra uma vez; a mesma notícia em outro portal entra como cópia e não soma de novo. */
-export async function ingest(db: DB, tenantId: string, from: From, item: Item, groups: Group[], lex: Lexicon): Promise<{ hits: number; dropped: Dropped[] }> {
-  const { found, dropped, head, ts } = scan(item, from.kind, groups); if (item.force && !found.some((f) => f.group.brand === item.force!.brand)) found.push({ group: item.force, terms: [], excerpt: item.text.slice(0, 280), title: [], text: [] }); if (!found.length) return { hits: 0, dropped };
+export async function ingest(db: DB, tenantId: string, from: From, item: Item, groups: Group[], lex: Lexicon): Promise<{ hits: number; ours: boolean; dropped: Dropped[] }> {
+  const { found, dropped, head, ts } = scan(item, from.kind, groups); if (item.force && !found.some((f) => f.group.brand === item.force!.brand)) found.push({ group: item.force, terms: [], excerpt: item.text.slice(0, 280), title: [], text: [] }); if (!found.length) return { hits: 0, ours: false, dropped };
   const day = localDate(item.publishedAt ?? new Date()), key = item.title === item.label ? [] : titleKey(item.title), whole = from.kind === 'instagram' || from.kind === 'facebook';
   const made = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'rep:' + tenantId}))`); const [old] = await tx.select().from(repMentions).where(and(eq(repMentions.tenantId, tenantId), eq(repMentions.urlKey, item.key))); let mention = old;
@@ -67,24 +68,49 @@ export async function ingest(db: DB, tenantId: string, from: From, item: Item, g
     } return { mention: mention!, out };
   });
   // Matéria antiga lida na primeira coleta entra no histórico sem disparar aviso.
-  if (made.mention.day >= localDate(new Date(Date.now() - 3 * 86400000))) for (const { hit } of made.out) await raiseForHit(db, hit, made.mention); return { hits: made.out.filter((x) => x.isNew).length, dropped };
+  if (made.mention.day >= localDate(new Date(Date.now() - 3 * 86400000))) for (const { hit } of made.out) await raiseForHit(db, hit, made.mention); return { hits: made.out.filter((x) => x.isNew).length, ours: found.some((f) => f.group.scope === 'proprio' || f.group.scope === 'projeto'), dropped };
 }
 
 type Source = typeof repSources.$inferSelect;
 export type RepNet = { get: Getter; pauseMs?: number };
 /** Lê uma fonte: acha o feed, descarta o que já foi visto, abre só o que é novo e guarda apenas o trecho em volta do termo. */
 export async function readSource(db: DB, x: Source, net: RepNet = { get: safeGet }): Promise<{ read: number; hits: number }> {
+  if (x.method === 'web') return searchWeb(db, x, net);
   const r = reader(net.get, net.pauseMs); let { feedUrl, method } = x; if (!feedUrl) { if (!x.siteUrl) throw new FeedError('config', 'Informe o endereço do site ou do RSS.'); const d = await discoverFeed(r, x.siteUrl); feedUrl = d.url; method = d.method; await db.update(repSources).set({ feedUrl, method, etag: null, lastModified: null }).where(eq(repSources.id, x.id)); }
   const res = await r.open(feedUrl, { ...(x.etag ? { 'if-none-match': x.etag } : {}), ...(x.lastModified ? { 'if-modified-since': x.lastModified } : {}) }); if (res.status === 304) return { read: 0, hits: 0 };
   if (res.status >= 400) { if ((res.status === 404 || res.status === 410) && x.siteUrl) await db.update(repSources).set({ feedUrl: null, method: null, etag: null, lastModified: null }).where(eq(repSources.id, x.id)); throw new FeedError('fonte', res.status === 403 ? 'O site recusou a leitura automática.' : `A fonte respondeu com erro ${res.status}.`); }
   const feed = parseFeed(res.body, res.url); if (!feed.kind) throw new FeedError('config', 'O endereço não é um RSS válido.');
-  const set = await settingsOf(db, x.tenantId), groups = await groupsOf(db, x.tenantId), lex = lexiconOf(set), hosts = await ignoredHosts(db, x.tenantId, set), limit = Date.now() - 365 * 86400000, items = feed.items.filter((i) => !inHosts(i.url, hosts) && (!i.publishedAt || i.publishedAt.getTime() > limit));
-  const seen = new Set(items.length ? (await db.select({ k: repSeen.urlKey }).from(repSeen).where(and(eq(repSeen.tenantId, x.tenantId), inArray(repSeen.urlKey, items.map((i) => i.key))))).map((k) => k.k) : []), fresh = items.filter((i) => !seen.has(i.key)), now = fresh.slice(0, PER_RUN); let hits = 0;
-  for (const i of now) { const text = i.text.length >= 1200 ? i.text : await article(r, i), out = await ingest(db, x.tenantId, x, { ...i, text }, groups, lex); hits += out.hits; await db.insert(repSeen).values({ tenantId: x.tenantId, urlKey: i.key, sourceId: x.id, title: i.title, text: (i.text || text).slice(0, SUMMARY), kind: x.kind, publishedAt: i.publishedAt, dropped: out.dropped }).onConflictDoNothing(); }
-  const done = fresh.length <= PER_RUN; await db.update(repSources).set({ method: feed.kind, etag: done ? res.headers.etag ?? null : null, lastModified: done ? res.headers['last-modified'] ?? null : null }).where(eq(repSources.id, x.id)); return { read: now.length, hits };
+  const ctx = await context(db, x.tenantId), items = usable(feed.items, ctx.hosts);
+  const got = await take(db, x, r, items, ctx, PER_RUN), done = got.done, extra = feed.kind === 'rss' ? await searchSite(db, x, r, feedUrl, ctx) : 0;
+  await db.update(repSources).set({ method: feed.kind, etag: done ? res.headers.etag ?? null : null, lastModified: done ? res.headers['last-modified'] ?? null : null }).where(eq(repSources.id, x.id)); return { read: got.read, hits: got.hits + extra };
+}
+type Ctx = { set: Settings; groups: Group[]; lex: Lexicon; hosts: Set<string> };
+const context = async (db: DB, t: string): Promise<Ctx> => { const set = await settingsOf(db, t); return { set, groups: await groupsOf(db, t), lex: lexiconOf(set), hosts: await ignoredHosts(db, t, set) }; };
+const usable = (items: FeedItem[], hosts: Set<string>) => items.filter((i) => !inHosts(i.url, hosts) && (!i.publishedAt || i.publishedAt.getTime() > Date.now() - 365 * 86400000));
+/** Lê o que ainda não foi visto. `whose` diz de quem é a publicação quando ela vem de uma busca. */
+async function take(db: DB, x: Source, r: Reader, items: FeedItem[], c: Ctx, max: number, whose: (i: FeedItem) => From = () => x, onHit?: (i: FeedItem) => Promise<void>) {
+  const known = new Set(items.length ? (await db.select({ k: repSeen.urlKey }).from(repSeen).where(and(eq(repSeen.tenantId, x.tenantId), inArray(repSeen.urlKey, items.map((i) => i.key))))).map((k) => k.k) : []), fresh = items.filter((i) => !known.has(i.key)), now = fresh.slice(0, max); let hits = 0;
+  for (const i of now) { const from = whose(i), text = i.text.length >= 1200 ? i.text : await article(r, i), out = await ingest(db, x.tenantId, from, { ...i, text }, c.groups, c.lex); hits += out.hits; if (out.ours) await onHit?.(i); await db.insert(repSeen).values({ tenantId: x.tenantId, urlKey: i.key, sourceId: from.id ?? x.id, title: i.title, text: (i.text || text).slice(0, SUMMARY), kind: from.kind, publishedAt: i.publishedAt, dropped: out.dropped }).onConflictDoNothing(); }
+  return { read: now.length, hits, done: fresh.length <= max };
+}
+/** Portal em WordPress tem busca própria: alcança notícia antiga que já saiu do RSS. Roda uma vez, e de novo só se os termos mudarem. */
+async function searchSite(db: DB, x: Source, r: Reader, feedUrl: string, c: Ctx): Promise<number> {
+  const u = new URL(feedUrl), terms = c.groups.filter((g) => g.scope === 'proprio' || g.scope === 'projeto').flatMap(searchTerms).slice(0, 12), sign = terms.join('|'); if (!terms.length || x.searched === sign || !/^\/feed\/?$/.test(u.pathname) || u.search) return 0; let hits = 0;
+  for (const t of terms) { const url = `${u.origin}/?s=${encodeURIComponent(t)}&feed=rss2`; try { if (!(await r.allowed(url))) break; await r.wait(); const res = await r.open(url); if (res.status !== 200) break; const f = parseFeed(res.body, res.url); if (f.kind !== 'rss') break; hits += (await take(db, x, r, usable(f.items, c.hosts), c, 10)).hits; } catch { break; } }
+  await db.update(repSources).set({ searched: sign }).where(eq(repSources.id, x.id)); return hits;
+}
+/** Procura as marcas na web e cadastra sozinho o site onde aparecer menção confirmada pelas regras. */
+async function searchWeb(db: DB, x: Source, net: RepNet) {
+  const r = reader(net.get, net.pauseMs), c = await context(db, x.tenantId), queries = webQueries(c.groups), sign = queries.join('|'), span = x.lastSuccessAt && x.searched === sign ? '1week' : '3months', pause = net.pauseMs === 0 ? 0 : 6000, found = new Map<string, FeedItem>(); let ok = 0, error: unknown = null;
+  if (!queries.length) throw new FeedError('config', 'Cadastre um termo com mais de três letras para procurar na web.');
+  for (const q of queries) { try { for (const i of await askWeb(net.get, q, span)) found.set(i.key, i); ok++; } catch (e) { error = e; } if (pause) await new Promise((f) => setTimeout(f, pause)); } if (!ok) throw error;
+  const sources = await db.select().from(repSources).where(eq(repSources.tenantId, x.tenantId)), byHost = new Map(sources.flatMap((k) => { const h = hostOf(k.siteUrl ?? k.feedUrl); return h && k.kind !== 'busca' ? [[h, k] as const] : []; })), whose = (i: FeedItem): From => { const h = hostOf(i.url)!, k = byHost.get(h); return k ? { id: k.id, name: k.name, kind: k.kind } : { id: null, name: h, kind: kindOf(h) }; }; let room = Math.min(10, 100 - sources.length);
+  const got = await take(db, x, r, usable([...found.values()], c.hosts), c, 120, whose, async (i) => { const h = hostOf(i.url)!; if (byHost.has(h) || room <= 0 || isPlatform(h) || c.set.removedHosts.includes(h)) return; room--; const [k] = await db.insert(repSources).values({ tenantId: x.tenantId, name: h, kind: kindOf(h), siteUrl: new URL(i.url).origin + '/', auto: true }).returning(); byHost.set(h, k!); await db.update(repMentions).set({ sourceId: k!.id }).where(and(eq(repMentions.tenantId, x.tenantId), eq(repMentions.urlKey, i.key))); });
+  // Falhou uma das buscas ou sobrou leitura: a próxima rodada olha os três meses de novo.
+  await db.update(repSources).set({ searched: ok === queries.length && got.done ? sign : null }).where(eq(repSources.id, x.id)); return { read: got.read, hits: got.hits };
 }
 /** Abre a matéria respeitando o robots.txt. Sem acesso, vale o resumo que a própria fonte publicou. */
-async function article(r: ReturnType<typeof reader>, i: FeedItem) { try { if (!(await r.allowed(i.url))) return i.text; await r.wait(); const x = await r.open(i.url); if (x.status !== 200 || !/html/i.test(x.headers['content-type'] ?? 'html')) return i.text; const t = plainText(x.body, true); return t.length > i.text.length ? t.slice(0, 60_000) : i.text; } catch { return i.text; } }
+async function article(r: Reader, i: FeedItem) { try { if (!(await r.allowed(i.url))) return i.text; await r.wait(); const x = await r.open(i.url); if (x.status !== 200 || !/html/i.test(x.headers['content-type'] ?? 'html')) return i.text; const t = plainText(x.body, true); return t.length > i.text.length ? t.slice(0, 60_000) : i.text; } catch { return i.text; } }
 
 /** Reaproveita as menções e comentários que o Instagram e o Facebook já entregam. Nome de quem comentou não é guardado. */
 export async function collectSocial(db: DB, tenantId: string): Promise<number> {
@@ -94,6 +120,10 @@ export async function collectSocial(db: DB, tenantId: string): Promise<number> {
   for (const { c, url } of rows) { const text = (c.text ?? '').trim(), kind = c.channel as SourceKind; if (kind !== 'instagram' && kind !== 'facebook') continue; const flat = url.toLowerCase().replace(/[^a-z0-9]/g, ''), brand = own.find((g) => [g.brand, g.main, ...g.variations].some((t) => flat.includes(t.toLowerCase().replace(/[^a-z0-9]/g, '')))) ?? own[0]!, net = kind === 'instagram' ? 'Instagram' : 'Facebook', label = c.kind === 'mention' ? `Menção no ${net}` : `Comentário no ${net}`;
     // Comentário na nossa página é sobre nós mesmo sem citar a marca; "👏" ou "top" sozinho não diz nada.
     const force = c.kind === 'mention' || (c.kind === 'comment' && tokens(text).length >= 3) ? brand : undefined; hits += (await ingest(db, tenantId, { id: null, name: net, kind }, { key: `meta:${c.channel}:${c.profileId}:${c.externalId}`, url: c.permalink, title: label, label, text, publishedAt: c.publishedAt, force }, groups, lexiconOf(set))).hits; }
+  // Comentário não tem endereço próprio na Meta: vale o da publicação onde ele está (ou do comentário respondido).
+  await db.execute(sql`update rep_mentions r set url = coalesce(p.permalink, g.permalink) from mkt_meta_content c join mkt_meta_content p on p.tenant_id = c.tenant_id and p.channel = c.channel and p.profile_id = c.profile_id and p.external_id = c.parent_id left join mkt_meta_content g on g.tenant_id = p.tenant_id and g.channel = p.channel and g.profile_id = p.profile_id and g.external_id = p.parent_id where r.tenant_id = ${tenantId} and c.tenant_id = r.tenant_id and r.url is null and r.url_key = 'meta:' || c.channel || ':' || c.profile_id || ':' || c.external_id and coalesce(p.permalink, g.permalink) is not null`);
+  // Elogio ou queixa curta lida pela regra antiga, que ninguém revisou, é lida de novo.
+  for (const { h, kind } of await db.select({ h: repHits, kind: repMentions.kind }).from(repHits).innerJoin(repMentions, eq(repMentions.id, repHits.mentionId)).where(and(eq(repHits.tenantId, tenantId), eq(repHits.state, 'nova'), isNull(repHits.reviewedAt), inArray(repMentions.kind, ['instagram', 'facebook']), sql`${repHits.reasons} @> ${JSON.stringify([TOO_SHORT])}::jsonb`)).limit(500)) { const r = classify({ title: '', text: h.excerpt, kind, scope: h.scope, whole: true, matches: { title: [], text: [] }, lexicon: lexiconOf(set) }); if (r.sentiment !== 'indeterminado') await db.update(repHits).set({ ...r, state: isPending(r, h.scope) ? 'nova' : 'sem_acao' }).where(eq(repHits.id, h.id)); }
   await db.update(repSettings).set({ socialAt: rows.length === 500 ? rows.at(-1)!.c.collectedAt : start }).where(eq(repSettings.tenantId, tenantId)); return hits;
 }
 /** Grupo novo ou alterado passa pelo que já foi lido nos últimos sete dias, usando título e resumo. */
@@ -103,14 +133,14 @@ export const recent = (db: DbOrTx, tenantId: string, days = 7) => db.select().fr
 export const shortTerms = (g: { main: string; variations: string[]; context: string[] }) => (g.context.length ? [] : [g.main, ...g.variations].filter(needsContext));
 
 async function claim(db: DB, tenantId?: string): Promise<Source | null> {
-  const now = new Date(), free = or(isNull(repSources.runningUntil), lt(repSources.runningUntil, now)), [x] = await db.select().from(repSources).where(and(eq(repSources.active, true), lte(repSources.nextAt, now), free, tenantId ? eq(repSources.tenantId, tenantId) : undefined, sql`not exists (select 1 from tenant_modules m where m.tenant_id = ${repSources.tenantId} and m.module = 'marketing' and (not m.enabled or 'marketing.digital' = any(m.disabled_features)))`)).orderBy(asc(repSources.nextAt)).limit(1); if (!x) return null;
+  const now = new Date(), free = or(isNull(repSources.runningUntil), lt(repSources.runningUntil, now)), [x] = await db.select().from(repSources).where(and(eq(repSources.active, true), lte(repSources.nextAt, now), free, tenantId ? eq(repSources.tenantId, tenantId) : undefined, sql`not exists (select 1 from tenant_modules m where m.tenant_id = ${repSources.tenantId} and m.module = 'marketing' and (not m.enabled or 'marketing.digital' = any(m.disabled_features)))`)).orderBy(sql`(${repSources.method} = 'web') desc nulls last`, asc(repSources.nextAt)).limit(1); if (!x) return null;
   const [ok] = await db.update(repSources).set({ runningUntil: new Date(now.getTime() + HOLD), lastAttemptAt: now }).where(and(eq(repSources.id, x.id), free)).returning(); return ok ?? null;
 }
 /** Uma fonte por vez. A falha de uma não atrasa as outras, e o que já foi encontrado fica na tela. */
 export async function runReputationOnce(db: DB, tenantId?: string, net?: RepNet): Promise<string | null> {
   const x = await claim(db, tenantId); if (!x) return null; const at = eq(repSources.id, x.id), hours = (h: number) => new Date(Date.now() + h * 3600_000);
   try { await readSource(db, x, net); await db.update(repSources).set({ runningUntil: null, lastSuccessAt: new Date(), lastError: null, errorKind: null, failures: 0, nextAt: hours(x.everyHours) }).where(at); }
-  catch (e) { const n = x.failures + 1, known = e instanceof FeedError ? e : e instanceof UnsafeUrl ? new FeedError('config', 'O endereço leva a uma rede interna e não será lido.') : null; await db.update(repSources).set({ runningUntil: null, failures: n, lastError: known?.message ?? 'O site não respondeu. Tentamos de novo sozinhos.', errorKind: known?.kind ?? 'fonte', nextAt: hours(known?.kind === 'config' ? 24 : Math.min(24, 2 ** (n - 1))) }).where(at); }
+  catch (e) { const n = x.failures + 1, known = e instanceof FeedError ? e : e instanceof UnsafeUrl ? new FeedError('config', 'O endereço leva a uma rede interna e não será lido.') : null; const quiet = x.auto && known?.kind === 'config' && !x.feedUrl; await db.update(repSources).set({ runningUntil: null, ...(quiet ? { active: false } : {}), failures: n, lastError: known?.message ?? 'O site não respondeu. Tentamos de novo sozinhos.', errorKind: known?.kind ?? 'fonte', nextAt: hours(known?.kind === 'config' ? 24 : Math.min(24, 2 ** (n - 1))) }).where(at); }
   return x.id;
 }
 export function startReputationWorker(db: DB, log: { error: (o: object, m: string) => void }, publicUrl: string) {
