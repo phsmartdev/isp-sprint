@@ -88,3 +88,29 @@ O benchmark inicial BKT é preparado sem credenciais e sem observações inventa
 - **CRM:** leads, oportunidades, vendas e contas-alvo vêm da campanha marcada no lead e na oportunidade. A ligação é automática quando os nomes são iguais e pode ser ajustada na tela.
 - **Acesso:** quem tem "Gestão de Tráfego Pago" vê todo o relatório, inclusive o investimento em mídia. Isso não abre o Orçamento da empresa.
 - **ABM:** pautas e materiais podem ser marcados com uma conta-alvo; a Conta 360 lista o que foi feito para ela.
+
+## SEO (22/12/2026, parte 1 de 3)
+**Onde:** Inteligência Digital › SEO (`/marketing/digital/seo`), dentro do acesso "Inteligência Digital". Não há item novo no menu.
+
+**Coletas em segundo plano** (`services/seoWorker.ts`): fila em `seo_runs`, uma coleta por vez, iniciada junto com a API. Horários de Brasília.
+
+| Fonte | Quando | Observação |
+|---|---|---|
+| Search Console | Todo dia, 5h | Primeira vez traz 16 meses; depois, os últimos 10 dias |
+| Google Analytics | Todo dia, 5h | Só visitas do canal "Organic Search" |
+| Páginas importantes | Todo dia, 6h | Definidas em Domínios |
+| Indexação (URL Inspection) | Todo dia, 6h | Até 60 páginas por dia, as mais antigas primeiro |
+| Auditoria completa | Domingo, 3h | Até 300 páginas, 0,4 s entre leituras |
+| PageSpeed e CrUX | Domingo, 4h | Até 12 páginas, celular e computador |
+
+Falha de rede ou limite: nova tentativa em 30 min, 1 h, 2 h… até o próximo horário. Falta de acesso: espera o próximo horário ou a chave ser salva de novo. O último dado bom nunca é apagado.
+
+**Google:** usa a conta de serviço do GA4 já cadastrada. Ela precisa ter acesso à propriedade no Search Console, com a Google Search Console API habilitada. O PageSpeed usa chave própria, gratuita, em Configurações › Integrações.
+
+**Rastreador** (`services/siteCrawler.ts`, `services/safeFetch.ts`): só lê os domínios cadastrados, segue o robots.txt, não executa scripts e identifica-se como `BKT-RevOps/1.0`. O DNS é conferido e a conexão usa o IP conferido; redes internas são recusadas. **Se a VM resolver o site para um IP interno (DNS interno da BKT), a auditoria é recusada com esse motivo.** Aponte o DNS da VM para o endereço público do site.
+
+**Cálculos:** posição média ponderada por exibições; CTR = cliques ÷ exibições somados; dimensão não medida sai da nota e o peso é repartido; sem histórico cobrindo o período anterior inteiro, não há comparação. A nota é interna do RevOps (`packages/domain/src/seo.ts`).
+
+**Atividades:** entram no backlog do Quadro do Marketing (`mkt_action_links` guarda a origem e os números daquele momento). A mesma origem não gera duas tarefas abertas.
+
+**Ainda não testado com credenciais reais:** PageSpeed, CrUX e URL Inspection. Os testes usam respostas simuladas.

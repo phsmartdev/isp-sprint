@@ -8,7 +8,7 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { encryptSecret } from './email';
 
-export const INTEGRATION_KINDS = ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith', 'openai', 'anthropic', 'wordpress', 'ga4'] as const;
+export const INTEGRATION_KINDS = ['ixc', 'zapi', 'zapsign', 'glpi', 'whatsapp', 'meta', 'site', 'youtube', 'zenith', 'openai', 'anthropic', 'wordpress', 'ga4', 'pagespeed'] as const;
 export type IntegrationKind = (typeof INTEGRATION_KINDS)[number];
 type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' | 'stage' | 'pem' };
 
@@ -147,6 +147,12 @@ export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; descript
       { key: 'privateKey', label: 'Chave privada PEM da conta de serviço', secret: true, type: 'pem', hint: 'Cole apenas private_key do JSON da credencial, incluindo BEGIN e END PRIVATE KEY.' },
     ],
   },
+  pagespeed: {
+    name: 'PageSpeed e CrUX',
+    description: 'Mede a velocidade das páginas do site no celular e no computador. Traz o teste de laboratório do PageSpeed e, quando o Google tem visitas suficientes, a experiência real dos visitantes (CrUX). A chave é gratuita e fica cifrada no servidor.',
+    receivesLeads: false, status: 'Somente leitura · medição semanal e sob demanda',
+    fields: [{ key: 'apiKey', label: 'Chave da API (PageSpeed Insights API)', secret: true, hint: 'Google Cloud Console → APIs e serviços → Credenciais → Criar chave de API' }],
+  },
   site: {
     name: 'Site (formulário de contato)',
     description: 'O formulário do site (WordPress ou outro) envia nome, empresa, telefone, e-mail e mensagem para o endereço abaixo. O contato entra no CRM na hora: como lead ou já como oportunidade na etapa escolhida, com tarefa de retorno para o responsável.',
@@ -195,7 +201,7 @@ export async function logEvent(db: DbOrTx, tenantId: string, kind: IntegrationKi
   await db.update(s.integrations).set({ lastEventAt: new Date() }).where(and(eq(s.integrations.tenantId, tenantId), eq(s.integrations.kind, kind)));
 }
 
-const DEFAULT_SOURCE: Record<IntegrationKind, string> = { openai: 'OpenAI', anthropic: 'Anthropic', zenith: 'Zenith', youtube: 'YouTube', ixc: 'IXC', zapi: 'WhatsApp', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp', meta: 'Instagram/Facebook', site: 'Site', wordpress: 'WordPress', ga4: 'GA4' };
+const DEFAULT_SOURCE: Record<IntegrationKind, string> = { openai: 'OpenAI', anthropic: 'Anthropic', zenith: 'Zenith', youtube: 'YouTube', ixc: 'IXC', zapi: 'WhatsApp', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp', meta: 'Instagram/Facebook', site: 'Site', wordpress: 'WordPress', ga4: 'GA4', pagespeed: 'PageSpeed' };
 const clean = (v: unknown, max = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 const digits = (v: string | null) => (v ? v.replace(/\D/g, '') : '');
 

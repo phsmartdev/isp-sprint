@@ -30,6 +30,7 @@ import { runAi } from '../services/ai/router';
 import { collectStudioMetrics } from '../services/marketingStudioCollectors';
 import { channelReport } from '../services/channelReport';
 import { adTrafficRoutes } from './adTraffic';
+import { seoRoutes } from './seo';
 import { brandHubRoutes } from './brandHub';
 import { marketingRegistryRoutes } from './marketingRegistry';
 import { digitalEntities, digitalProfiles } from '../db/marketingRegistry';
@@ -148,6 +149,7 @@ export const marketingStudioRoutes=[
  ...marketingRegistryRoutes,
  ...brandHubRoutes,
  ...adTrafficRoutes,
+ ...seoRoutes,
  defineRoute({method:'GET',url:'/hooks/marketing-meta',summary:'Verificação do webhook oficial Meta Marketing',tag:'Marketing Studio',public:true,query:z.object({'hub.mode':z.string(),'hub.verify_token':z.string().max(512),'hub.challenge':z.string().max(200)}),handler:async({query,reply})=>{
   const secret=process.env.META_MARKETING_WEBHOOK_VERIFY_TOKEN;if(!secret||query['hub.mode']!=='subscribe'||!safeEqual(secret,query['hub.verify_token']))throw unauthorized();
   return reply.type('text/plain').send(query['hub.challenge']);

@@ -67,6 +67,7 @@ const ActivitiesPage = lazy(() => import('./pages/Activities').then((m) => ({ de
 const ProjectsPage = lazy(() => import('./pages/projects/Projects').then((m) => ({ default: m.ProjectsPage })));
 const TasksPage = lazy(() => import('./pages/tasks/Tasks').then((m) => ({ default: m.TasksPage })));
 const MarketingStudioPage = lazy(() => import('./pages/marketing/MarketingStudio').then(m => ({default:m.MarketingStudioPage})));
+const SeoHubPage = lazy(() => import('./pages/marketing/seo/SeoHub').then(m => ({default:m.SeoHubPage})));
 const DigitalMarketingPage = lazy(() => import('./pages/marketing/MarketingDigital').then(m => ({default:m.DigitalMarketingPage})));
 const EditorialCalendarPage = lazy(() => import('./pages/marketing/MarketingDigital').then(m => ({default:m.EditorialCalendarPage})));
 const MarketingBoardPage = lazy(() => import('./pages/marketing/MarketingBoard').then((m) => ({ default: m.MarketingBoardPage })));
@@ -281,6 +282,7 @@ export function App() {
         <Route path="quadro/gestao" element={<Gate module="atividades"><ManagementViewPage /></Gate>} />
         <Route path="marketing/trafego" element={<Gate module="campanhas" feature="marketing.studio"><Gate module="campanhas" feature="marketing.trafego"><MarketingStudioPage /></Gate></Gate>} />
         <Route path="marketing/studio" element={<Gate module="campanhas" feature="marketing.studio"><MarketingStudioPage /></Gate>} />
+        <Route path="marketing/digital/seo" element={<Gate module="campanhas" feature="marketing.digital"><SeoHubPage /></Gate>} />
         <Route path="marketing/digital" element={<Gate module="campanhas" feature="marketing.digital"><DigitalMarketingPage /></Gate>} />
         <Route path="marketing/calendario" element={<Gate module="campanhas" feature="marketing.quadro"><EditorialCalendarPage /></Gate>} />
         <Route path="marketing/quadro" element={<Gate module="campanhas" feature="marketing.quadro"><MarketingBoardPage /></Gate>} />

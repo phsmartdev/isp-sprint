@@ -1,10 +1,17 @@
 import { expect, test } from '@playwright/test';
 import { visualResponses } from './marketing-fixtures';
+import { seoResponses } from './seo-fixtures';
+
+const responses={...visualResponses,...seoResponses};
 
 const screens = [
  ['visao-geral','/marketing/digital','Redes sociais'],
  ['canais','/marketing/studio?tab=metrics&channel=search_console','O que as pessoas buscam'],
  ['trafego','/marketing/trafego','O que decidir agora'],
+ ['seo-desempenho','/marketing/digital/seo','Ganharam posição'],
+ ['seo-palavras','/marketing/digital/seo?aba=palavras','Palavras acompanhadas'],
+ ['seo-paginas','/marketing/digital/seo?aba=paginas','Atualizar'],
+ ['seo-auditoria','/marketing/digital/seo?aba=auditoria','Problemas encontrados'],
  ['conteudos','/marketing/digital?tab=content','Conteúdos publicados'],
  ['concorrentes','/marketing/studio?tab=competitors','Comparativo por perfil'],
  ['bio','/marketing/studio?tab=bio','Destaque — Propriedades'],
@@ -17,7 +24,7 @@ test.beforeEach(async ({page})=>{
  await page.route('**/api/v1/**',route=>{
   const key=new URL(route.request().url()).pathname.replace('/api/v1','');
   if(key.endsWith('/cover')||/\/(media\/|image$)/.test(key))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#2F5986"/><circle cx="200" cy="180" r="90" fill="#8FB4DB"/><rect y="300" width="400" height="100" fill="#1F3B5A"/></svg>'});
-  const body=visualResponses[key]??(key.includes('notifications')||key.includes('mentions')?{items:[],unread:0,total:0,unreadCount:0}:key.includes('approval')?{toDecide:0}:null);
+  const body=responses[key]??(key.includes('notifications')||key.includes('mentions')?{items:[],unread:0,total:0,unreadCount:0}:key.includes('approval')?{toDecide:0}:null);
   return route.fulfill({status:body===null||route.request().method()!=='GET'?404:200,contentType:'application/json',body:JSON.stringify(body??{title:'Fixture indisponível',status:404})});
  });
 });
@@ -99,4 +106,19 @@ test('tráfego: abre a campanha, liga ao RevOps e confere a planilha antes de im
  await page.getByRole('button',{name:/Mensagens \| Empresas/}).last().click();await page.getByLabel('Campanha no RevOps').selectOption('c1');await expect.poll(()=>sent.length).toBe(1);expect(sent[0]).toMatchObject({platform:'meta_ads',campaignKey:'2',campaignId:'c1'});
  await page.getByRole('button',{name:'Importar planilha'}).click();await page.getByLabel('Planilha de anúncios',{exact:true}).setInputFiles({name:'google.csv',mimeType:'text/csv',buffer:Buffer.from('\uFEFFCampanha\tDia\tCusto','utf16le')});
  await expect(page.getByText(/1 campanhas, de 01\/12\/2026/)).toBeVisible();expect(sent[1].text).toContain('Campanha\tDia');expect(sent[1].save).toBe(false);
+});
+
+test('SEO: filtra, abre a palavra, vê a prova do problema e manda para o quadro',async ({page},info)=>{
+ const sent:any[]=[],asked:string[]=[];
+ page.on('request',r=>{if(r.url().includes('/seo/desempenho'))asked.push(r.url());});
+ await page.route('**/api/v1/marketing/digital/seo/atividade',route=>{sent.push(route.request().postDataJSON());return route.fulfill({status:201,contentType:'application/json',body:'{"id":"c9","code":45}'});});
+ await page.setViewportSize({width:1440,height:900});await page.goto('/marketing/digital/seo');
+ await page.getByRole('button',{name:'Posição',exact:true}).click();await expect(page.getByText('Quanto menor, melhor')).toBeVisible();
+ await page.getByLabel('Dispositivo').selectOption('celular');await expect.poll(()=>asked.some(u=>u.includes('device=celular'))).toBe(true);
+ await page.getByRole('button',{name:'Palavras-chave',exact:true}).click();await page.getByRole('button',{name:'link dedicado aracaju'}).click();await expect(page.getByText('/link-dedicado').first()).toBeVisible();await page.screenshot({path:info.outputPath('palavra.png'),fullPage:true,animations:'disabled'});
+ await page.getByRole('button',{name:'+ Palavra-chave'}).click();await page.getByLabel('Buscas, uma por linha').fill('a b\nc d');await expect(page.getByRole('button',{name:'Acompanhar 2'})).toBeVisible();await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'Páginas e conteúdos'}).click();await page.getByRole('button',{name:/Computação em nuvem/}).click();await expect(page.getByRole('dialog').getByText('Tem a marcação noindex.')).toBeVisible();await page.screenshot({path:info.outputPath('pagina.png'),animations:'disabled'});await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'Auditoria técnica'}).click();await page.getByRole('button',{name:/Página importante bloqueada/}).click();await expect(page.getByText('Voltou uma vez.')).toBeVisible();await expect(page.getByRole('link',{name:/MKT-32/})).toBeVisible();await page.screenshot({path:info.outputPath('problema.png'),fullPage:true,animations:'disabled'});
+ await page.getByRole('row',{name:/Página importante bloqueada/}).getByRole('button',{name:'Criar atividade'}).click();const dialog=page.getByRole('dialog',{name:'Nova atividade'});await expect(dialog.getByRole('button',{name:'Enviar para o quadro'})).toBeDisabled();await dialog.getByLabel('Responsável').selectOption('u1');await page.screenshot({path:info.outputPath('atividade.png'),animations:'disabled'});await dialog.getByRole('button',{name:'Enviar para o quadro'}).click();
+ await expect(page.getByText('Atividade MKT-45 criada no Quadro do Marketing.')).toBeVisible();expect(sent[0]).toMatchObject({key:'problema:noindex',ownerId:'u1',priority:'alta',dueOn:null});expect(sent[0].briefing).toContain('https://grupobkt.com.br/nuvem');
 });
