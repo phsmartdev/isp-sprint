@@ -2,10 +2,10 @@ import { expect, test } from '@playwright/test';
 import { visualResponses } from './marketing-fixtures';
 
 const screens = [
- ['visao-geral','/marketing/digital','Desempenho por canal'],
+ ['visao-geral','/marketing/digital','Redes sociais'],
  ['canais','/marketing/studio?tab=metrics','Publicações do canal'],
  ['conteudos','/marketing/digital?tab=content','Conteúdos publicados'],
- ['concorrentes','/marketing/studio?tab=competitors','Comparativo de desempenho'],
+ ['concorrentes','/marketing/studio?tab=competitors','Comparativo por perfil'],
  ['bio','/marketing/studio?tab=bio','Prévia em celular'],
  ['calendario','/marketing/studio?tab=editorial','Planejamento editorial recomendado · BKT'],
  ['aprovacoes','/marketing/studio?tab=review','Fila de aprovação'],
@@ -15,6 +15,7 @@ const screens = [
 test.beforeEach(async ({page})=>{
  await page.route('**/api/v1/**',route=>{
   const key=new URL(route.request().url()).pathname.replace('/api/v1','');
+  if(key.endsWith('/cover'))return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400"><rect width="400" height="400" fill="#2F5986"/><circle cx="200" cy="180" r="90" fill="#8FB4DB"/><rect y="300" width="400" height="100" fill="#1F3B5A"/></svg>'});
   const body=visualResponses[key]??(key.includes('notifications')||key.includes('mentions')?{items:[],unread:0,total:0,unreadCount:0}:key.includes('approval')?{toDecide:0}:null);
   return route.fulfill({status:body===null||route.request().method()!=='GET'?404:200,contentType:'application/json',body:JSON.stringify(body??{title:'Fixture indisponível',status:404})});
  });
@@ -28,6 +29,7 @@ for(const [slug,url,heading] of screens){
    await page.getByRole('button',{name:'Destaque',exact:false}).first().click();
    await expect(page.getByText('Destaque — Propriedades',{exact:true})).toBeVisible();
   }
+  if(slug==='concorrentes')await expect(page.getByAltText(/Capa da publicação/)).toHaveCount(4);
   await page.screenshot({path:info.outputPath('desktop.png'),fullPage:true,animations:'disabled'});
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:info.outputPath('mobile.png'),fullPage:true,animations:'disabled'});

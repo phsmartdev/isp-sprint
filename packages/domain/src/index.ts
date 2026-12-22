@@ -88,3 +88,4 @@ export * from './waEscalation';
 export * from './beka';
 
 export * from './marketingStrategy';
+export * from './marketingScoreboard';

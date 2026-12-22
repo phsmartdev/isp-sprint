@@ -1692,29 +1692,36 @@
     {
       "idx": 241,
       "version": "7",
-      "when": 1797770003000,
-      "tag": "0243_saude_negocio",
-      "breakpoints": true
-    },
-    {
-      "idx": 242,
-      "version": "7",
-      "when": 1797770004000,
-      "tag": "0244_banda_custos_links",
-      "breakpoints": true
-    },
-    {
-      "idx": 243,
-      "version": "7",
       "when": 1797770100000,
       "tag": "0241_marketing_facebook_connection",
       "breakpoints": true
     },
     {
-      "idx": 244,
+      "idx": 242,
       "version": "7",
       "when": 1797870100000,
       "tag": "0242_marketing_competitive_posts",
+      "breakpoints": true
+    },
+    {
+      "idx": 243,
+      "version": "7",
+      "when": 1797890000000,
+      "tag": "0243_marketing_collect_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 244,
+      "version": "7",
+      "when": 1797890100000,
+      "tag": "0244_marketing_collect_issues",
+      "breakpoints": true
+    },
+    {
+      "idx": 245,
+      "version": "7",
+      "when": 1797890101000,
+      "tag": "0245_marketing_meta_content",
       "breakpoints": true
     }
   ]

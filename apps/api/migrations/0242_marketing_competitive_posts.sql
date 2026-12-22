@@ -1,4 +1,4 @@
-ALTER TABLE mkt_digital_profiles ADD CONSTRAINT mkt_digital_profiles_tenant_id_id_key UNIQUE(tenant_id,id);
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='mkt_digital_profiles_tenant_id_uq') THEN ALTER TABLE mkt_digital_profiles ADD CONSTRAINT mkt_digital_profiles_tenant_id_uq UNIQUE(tenant_id,id); END IF; END $$;
 --> statement-breakpoint
 CREATE TABLE mkt_competitive_posts (
  tenant_id uuid NOT NULL REFERENCES tenants(id), profile_id uuid NOT NULL,

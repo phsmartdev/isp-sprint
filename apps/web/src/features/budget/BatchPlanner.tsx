@@ -46,7 +46,7 @@ export function BatchPlanner({ st, year, ccId, onClose }: { st: Structure; year:
     if(rows.some((r)=>r.what.trim()||r.amounts.some(Boolean))){setPasteError('Para importar sem substituir dados digitados, abra uma grade vazia.');return;}
     setRows(imported);
   };
-  return <section className="card space-y-3" aria-label="Planejamento em grade">
+  return <section className="card space-y-3 p-4" aria-label="Planejamento em grade">
     <header className="flex flex-wrap justify-between gap-2"><div><h2 className="font-bold text-ink">Planejamento em grade · {year}</h2><p className="text-xs text-muted">Até 25 linhas, 120 lançamentos. Valores em reais; nenhum lançamento é autorizado automaticamente.</p></div><Button variant="ghost" disabled={mutation.isPending} onClick={onClose}>Fechar grade</Button></header>
     <textarea aria-label="Colar planilha" placeholder="Cole do Excel: descrição | código da conta | natureza | justificativa | Jan…Dez (colunas separadas por tabulação)" className="w-full rounded border border-line bg-surface px-3 py-2 text-sm" rows={2} value="" disabled={mutation.isPending} onPaste={(event)=>{event.preventDefault();paste(event.clipboardData.getData('text/plain'));}} onChange={()=>{}} />
     <p className="text-xs text-muted">Natureza: recorrente, pontual ou investimento. Ex.: 1.500,00. A grade pode ser revisada antes de salvar.</p>{pasteError&&<p role="alert" className="text-sm text-danger">{pasteError}</p>}

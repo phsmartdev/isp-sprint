@@ -83,7 +83,7 @@ export function AnnualPlanner({ st, year }: { st: Structure; year: number }) {
         <div className="card"><EmptyState title="Nenhum setor para você planejar" description="Quem planeja é a Liderança Responsável do setor e os Gestores da área. O administrador define isso em Plano de contas e centros → Hierarquia do orçamento." /></div>
       ) : (
         <>
-          <section className="card space-y-4" aria-label={`Planejamento ${year}`}>
+          <section className="card space-y-4 p-4" aria-label={`Planejamento ${year}`}>
             <div className="flex flex-wrap items-end justify-between gap-3">
               <FormField label="1. Setor" htmlFor="ap-cc" className="w-full max-w-md">
                 <Select id="ap-cc" value={cc?.id ?? ''} onChange={(e) => { setGrid(false); setEditingGrid(false); setCcId(e.target.value); }}>{centers.map((c) => <option key={c.id} value={c.id}>{ccLabel(c, all)}</option>)}</Select>
