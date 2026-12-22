@@ -4,7 +4,7 @@
  */
 import { and, asc, desc, eq, ilike, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { netMarginTargetForSector, usesScopedBaskets, resolveBasketDoc, DEAL_KIND_LABELS, bidItemResultError, BID_MODES, ITEM_UNITS, itemErrors, itemTotal, itemsTotals, TERMINAL_STAGES, DEAL_KINDS, COST_PROFILE_SHORT, defaultCostProfile, econTargetErrors, econPaybackErrors, econInputErrors, type EconInput, type ItemValues, type CostProfile, type DealKind } from '@isp/domain';
+import { MAX_LINK_BANDWIDTH_MILLI_MBPS, isMonthlyKind, netMarginTargetForSector, usesScopedBaskets, resolveBasketDoc, DEAL_KIND_LABELS, bidItemResultError, BID_MODES, ITEM_UNITS, itemErrors, itemTotal, itemsTotals, TERMINAL_STAGES, DEAL_KINDS, COST_PROFILE_SHORT, defaultCostProfile, econTargetErrors, econPaybackErrors, econInputErrors, type EconInput, type ItemValues, type CostProfile, type DealKind } from '@isp/domain';
 import { defineRoute } from '../http/route';
 import { conflict, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
@@ -19,6 +19,8 @@ import { requireAction } from '../services/modules';
 const OppParams = z.object({ id: z.string().uuid() });
 const cents = z.number().int().min(0).max(100_000_000_000);
 const ItemBody = z.object({
+  linkBandwidthMilliMbps: z.number().int().min(1).max(MAX_LINK_BANDWIDTH_MILLI_MBPS).nullable().optional(),
+  linkProtected: z.boolean().optional(),
   basketKind: z.enum(DEAL_KINDS).optional(), referenceUnitCents: cents.nullable().optional(),
   description: z.string().trim().min(2).max(300), unit: z.enum(ITEM_UNITS), qtyMilli: z.number().int().min(1).max(1_000_000_000),
   unitCents: cents, priceDefined: z.boolean().optional(), discountCents: cents.default(0), surchargeCents: cents.default(0), notes: z.string().trim().max(1000).nullable().optional(), bidUnitCents: cents.nullable().optional(), dealKind: z.enum(DEAL_KINDS).default('recorrencia'),
@@ -187,7 +189,7 @@ export const opportunityItemRoutes = [
           }
         }
         const bid = await isBid(tx, auth.tenantId, opp);
-        const before = await tx.select().from(s.opportunityItems).where(eq(s.opportunityItems.opportunityId, opp.id));
+        const before = await tx.select().from(s.opportunityItems).where(eq(s.opportunityItems.opportunityId, opp.id)).orderBy(asc(s.opportunityItems.position));
         const beforeTotals = itemsTotals(before);
         await tx.delete(s.opportunityItems).where(and(eq(s.opportunityItems.opportunityId, opp.id), eq(s.opportunityItems.tenantId, auth.tenantId)));
         // resultado do pregão por item (nosso final e vencedora) acompanha o item de mesma descrição ao salvar a lista
@@ -195,15 +197,23 @@ export const opportunityItemRoutes = [
         for (const b of before) { const k = b.description.trim().toLowerCase(); prevRes.set(k, [...(prevRes.get(k) ?? []), b]); }
         const carry = (desc: string) => {
           const b = prevRes.get(desc.trim().toLowerCase())?.shift();
-          return b ? { finalUnitCents: b.finalUnitCents, winnerIsUs: b.winnerIsUs, winnerCompany: b.winnerCompany, winnerUnitCents: b.winnerUnitCents } : {};
+          return b ? { linkBandwidthMilliMbps: b.linkBandwidthMilliMbps, linkProtected: b.linkProtected, finalUnitCents: b.finalUnitCents, winnerIsUs: b.winnerIsUs, winnerCompany: b.winnerCompany, winnerUnitCents: b.winnerUnitCents } : {};
         };
         if (body.items.length) {
-          await tx.insert(s.opportunityItems).values(body.items.map((it, position) => ({
-            ...(bid ? carry(it.description) : {}),
-            basketKind: scoped ? it.basketKind : null, referenceUnitCents: scoped && opp.referencePricing ? it.referenceUnitCents : null,
-            tenantId: auth.tenantId, opportunityId: opp.id, position, description: it.description, unit: it.unit, qtyMilli: it.qtyMilli, unitCents: it.unitCents, priceDefined: it.priceDefined ?? (it.unitCents > 0 || it.surchargeCents > 0),
-            discountCents: it.discountCents, surchargeCents: it.surchargeCents, notes: it.notes ?? null, bidUnitCents: bid ? it.bidUnitCents ?? null : null, fiscalDocTypeId: it.fiscalDocTypeId ?? null, deliveryAddressId: it.deliveryAddressId ?? null, costProfile: defaultCostProfile(it.dealKind), dealKind: it.dealKind, section: it.section ?? 0, createdBy: auth.userId,
-          })));
+          await tx.insert(s.opportunityItems).values(body.items.map((it, position) => {
+            const prior = carry(it.description);
+            const linkBandwidthMilliMbps = scoped && isMonthlyKind(it.basketKind ?? it.dealKind)
+              ? it.linkBandwidthMilliMbps === undefined ? prior.linkBandwidthMilliMbps ?? null : it.linkBandwidthMilliMbps
+              : null;
+            return {
+              ...(bid ? prior : {}),
+              linkBandwidthMilliMbps,
+              linkProtected: linkBandwidthMilliMbps != null && (it.linkProtected ?? prior.linkProtected ?? false),
+              basketKind: scoped ? it.basketKind : null, referenceUnitCents: scoped && opp.referencePricing ? it.referenceUnitCents : null,
+              tenantId: auth.tenantId, opportunityId: opp.id, position, description: it.description, unit: it.unit, qtyMilli: it.qtyMilli, unitCents: it.unitCents, priceDefined: it.priceDefined ?? (it.unitCents > 0 || it.surchargeCents > 0),
+              discountCents: it.discountCents, surchargeCents: it.surchargeCents, notes: it.notes ?? null, bidUnitCents: bid ? it.bidUnitCents ?? null : null, fiscalDocTypeId: it.fiscalDocTypeId ?? null, deliveryAddressId: it.deliveryAddressId ?? null, costProfile: defaultCostProfile(it.dealKind), dealKind: it.dealKind, section: it.section ?? 0, createdBy: auth.userId,
+            };
+          }));
         }
         // cada item lançado/importado fica no catálogo para as próximas negociações (último valor e tipo usados)
         const seen = new Set<string>();

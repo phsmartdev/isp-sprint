@@ -53,6 +53,36 @@ export const ENGINE_VERSION = 'FINANCE-3.11.2';
 export const SERVICE_INVESTMENT_BP = 3500;
 export const serviceInvestmentExtra = (baseCents: number, serviceCostBp?: number | null) => Math.round(baseCents * (serviceCostBp ?? SERVICE_INVESTMENT_BP) / 10_000);
 export const SERVICE_MONTHLY_CAP_CENTS = 200_000;
+export const MAX_LINK_BANDWIDTH_MILLI_MBPS = 1_000_000_000;
+const LINK_COST_ENGINE_VERSION = 'FINANCE-3.11.9';
+export const DEFAULT_LINK_COSTS = {
+  transitCentsPerMbps: 65,
+  protectedTransitCentsPerMbps: 90,
+  publicIpMonthlyCents: 3_000,
+  poleMonthlyCents: 1_000,
+  monthlyServiceBp: 2_000,
+};
+export type LinkServiceBand = { maxMbps: number | null; minimumBaseCents: number };
+export const DEFAULT_LINK_SERVICE_BANDS: readonly LinkServiceBand[] = [
+  { maxMbps: 100, minimumBaseCents: 100_000 },
+  { maxMbps: 199, minimumBaseCents: 130_000 },
+  { maxMbps: 400, minimumBaseCents: 150_000 },
+  { maxMbps: 700, minimumBaseCents: 170_000 },
+  { maxMbps: null, minimumBaseCents: 130_000 },
+];
+export type LinkCosts = typeof DEFAULT_LINK_COSTS & { serviceBands?: LinkServiceBand[] };
+
+export function linkServiceBandsOf(saved?: readonly LinkServiceBand[]): readonly LinkServiceBand[] {
+  if (!saved?.length) return DEFAULT_LINK_SERVICE_BANDS;
+  if (saved.length !== 4) return saved;
+  const maxMbps = Math.min(100, saved[0]?.maxMbps ?? 100);
+  return [{ maxMbps, minimumBaseCents: 100_000 }, ...saved];
+}
+
+export function linkTransitCost(item: Pick<EconItem, 'linkBandwidthMilliMbps' | 'linkProtected' | 'qtyMilli'>, rates: LinkCosts): number {
+  const rate = item.linkProtected ? rates.protectedTransitCentsPerMbps : rates.transitCentsPerMbps;
+  return Math.round((item.linkBandwidthMilliMbps ?? 0) * ((item.qtyMilli ?? 1000) / 1000) * rate / 1000);
+}
 export const serviceMonthlyInference = (baseCents: number, serviceCostBp?: number | null) =>
   Math.min(serviceInvestmentExtra(baseCents, serviceCostBp), SERVICE_MONTHLY_CAP_CENTS);
 
@@ -64,6 +94,7 @@ export const PAYBACK_TERMS = [12, 24, 36] as const;
 export type PaybackByTerm = Record<(typeof PAYBACK_TERMS)[number], { private: number; public: number }>;
 
 export type EconSettings = {
+  linkCosts?: LinkCosts;
   paybackByTerm?: PaybackByTerm;
   /** piso da margem de contribuição (abaixo dele a venda sai da política) */ marginTargetBp: number;
   /** teto e sugestão da margem que o vendedor escolhe (a sugestão inicia a tela); ausentes em versões antigas */ marginMaxBp?: number | null; marginSuggestedBp?: number | null;
@@ -256,7 +287,7 @@ export function econPaybackErrors(input: EconInput, settings: EconSettings, publ
 }
 
 /** Item da oportunidade com a resolução fiscal do vínculo Filial + Documento + Item. doc null = sem regra (ressalva). */
-export type EconItem = { basketKind?: DealKind | null; referenceUnitCents?: number | null; commercialCents?: number; section?: number | null; id?: string; qtyMilli?: number; unit?: string; /** perfil de custo B2G (vazio = padrão pelo tipo) */ costProfile?: 'fornecimento' | 'implantacao' | 'instalacao' | null; priceDefined?: boolean; description: string; revenueCents: number; /** tipo de negociação; sem ele vale o tipo da viabilidade (pontual = venda, recorrente = recorrência) */ kind?: DealKind | null; doc: { id?: string; version?: number; name: string; percentBp: number; fixedCents: number; complete: boolean; /** natureza do documento (venda = NF-e de mercadoria; serviço; locação) */ fiscalKind?: string | null; /** (3.2) tributos crus do documento, base e por ano, para a vigência da simulação */ raw?: { taxes: FiscalTax[]; taxesByYear?: Record<string, FiscalTax[]> | null } } | null };
+export type EconItem = { linkBandwidthMilliMbps?: number | null; linkProtected?: boolean; basketKind?: DealKind | null; referenceUnitCents?: number | null; commercialCents?: number; section?: number | null; id?: string; qtyMilli?: number; unit?: string; /** perfil de custo B2G (vazio = padrão pelo tipo) */ costProfile?: 'fornecimento' | 'implantacao' | 'instalacao' | null; priceDefined?: boolean; description: string; revenueCents: number; /** tipo de negociação; sem ele vale o tipo da viabilidade (pontual = venda, recorrente = recorrência) */ kind?: DealKind | null; doc: { id?: string; version?: number; name: string; percentBp: number; fixedCents: number; complete: boolean; /** natureza do documento (venda = NF-e de mercadoria; serviço; locação) */ fiscalKind?: string | null; /** (3.2) tributos crus do documento, base e por ano, para a vigência da simulação */ raw?: { taxes: FiscalTax[]; taxesByYear?: Record<string, FiscalTax[]> | null } } | null };
 
 // ------------------------------------------------------------------ cálculo
 export const ECON_VERDICTS = ['viavel', 'abaixo_recomendado', 'fora_politica', 'abaixo_minimo', 'inviavel', 'sem_preco', 'abaixo_faixa', 'acima_faixa', 'aguardando_sugerido', 'sem_margem_liquida'] as const;
@@ -331,6 +362,10 @@ export type EconResult = {
   fixedTaxCents: number;
   /** I (investimento) e O (custo mensal) já com contingência; as bases e as contingências vêm separadas */
   initialCents: number; monthlyCostCents: number;
+  linkTransitMonthlyCents?: number;
+  linkServiceMinimumBaseCents?: number;
+  linkServiceBaseCents?: number;
+  linkTransitLines?: { description: string; bandwidth: number; count: number; rate: number; protected: boolean; monthlyCents: number }[];
   capexBaseCents: number; capexContingencyCents: number; serviceInvestmentCents?: number; serviceMonthlyCents?: number; serviceMonthlyLimited?: boolean; serviceCostBp?: number; opexBaseCents: number; opexContingencyCents: number;
   /** (v2) despesas variáveis em R$ de valor único (entrega, taxa fixa de venda): sem contingência; investimento total = I + E */
   variableFixedCents?: number; investmentCents?: number;
@@ -598,6 +633,49 @@ function serviceInferenceBase(capex: CostLine[], serviceItems: boolean) {
     .reduce((total, line) => total + costLineTotal(line), 0);
 }
 
+function linkServiceMinimumBase(bandwidth: number, bands: readonly LinkServiceBand[]): number {
+  const band = bands.find((entry, index) => entry.maxMbps == null || (index === 0 ? bandwidth < entry.maxMbps : bandwidth <= entry.maxMbps));
+  if (!band) return 0;
+
+  const previous = bands.at(-2);
+  if (band.maxMbps != null || previous?.maxMbps == null || previous.minimumBaseCents <= band.minimumBaseCents) {
+    return band.minimumBaseCents;
+  }
+
+  // A redução na última faixa começa no limite anterior e leva pelo menos 300 Mbps.
+  const start = previous.maxMbps;
+  const span = Math.max(1000 - start, 300);
+  const progress = Math.min((bandwidth - start) / span, 1);
+  return Math.round(previous.minimumBaseCents + progress * (band.minimumBaseCents - previous.minimumBaseCents));
+}
+
+function monthlyInputs(input: Pick<EconInput, 'capex' | 'opex' | 'scopedBaskets'>, items: EconItem[], settings: EconSettings, serviceItems: boolean) {
+  const rates = settings.linkCosts ?? DEFAULT_LINK_COSTS;
+  const meteredLink = !!input.scopedBaskets && items.some((item) => (item.linkBandwidthMilliMbps ?? 0) > 0);
+  const lines = meteredLink ? items.flatMap((item) => {
+    if (!item.linkBandwidthMilliMbps) return [];
+    return [{
+      description: item.description,
+      bandwidth: item.linkBandwidthMilliMbps / 1000,
+      count: (item.qtyMilli ?? 1000) / 1000,
+      rate: item.linkProtected ? rates.protectedTransitCentsPerMbps : rates.transitCentsPerMbps,
+      protected: item.linkProtected === true,
+      monthlyCents: linkTransitCost(item, rates),
+    }];
+  }) : [];
+  const transit = lines.reduce((sum, line) => sum + line.monthlyCents, 0);
+  const opex = input.opex.reduce((sum, line) => sum + costLineTotal(line), transit);
+  const bands = linkServiceBandsOf(settings.linkCosts?.serviceBands);
+  const minimumBase = lines.reduce((highest, line) => Math.max(highest, linkServiceMinimumBase(line.bandwidth, bands)), 0);
+  const serviceBase = Math.max(opex, minimumBase);
+  return {
+    transit, opex, meteredLink, lines, minimumBase, serviceBase,
+    inference: meteredLink
+      ? serviceInvestmentExtra(serviceBase, rates.monthlyServiceBp)
+      : serviceInvestmentExtra(serviceInferenceBase(input.capex, serviceItems), settings.serviceCostBp),
+  };
+}
+
 function financeEngineCore(args0: EngineArgs): EconResult {
 
   const inp0 = args0.input;
@@ -690,8 +768,10 @@ function financeEngineCore(args0: EngineArgs): EconResult {
   const basketOf = (c: Cell): EconScopedBasket | undefined => scoped ? scoped[c.key as DealKind] : inp0.baskets?.[profileOfLot(c.lot)];
   const serviceLimits = new Map<string, number>();
   if (monthly.length > 1 && !inp0.atProposed && !inp0.investmentOutOfPrice) {
-    const amounts = monthly.map((cell) => (basketOf(cell)?.netTargetBp ?? st.netMarginTargetBp) == null ? 0
-      : serviceInvestmentExtra(serviceInferenceBase(capex.get(cell.key)!, true), st.serviceCostBp));
+    const amounts = monthly.map((cell) => {
+      const costs = monthlyInputs({ capex: capex.get(cell.key)!, opex: opex.get(cell.key)!, scopedBaskets: scoped }, cell.items, st, true);
+      return costs.meteredLink || (basketOf(cell)?.netTargetBp ?? st.netMarginTargetBp) != null ? costs.inference : 0;
+    });
     const total = amounts.reduce((sum, cents) => sum + cents, 0);
     if (total > SERVICE_MONTHLY_CAP_CENTS) {
       let cumulative = 0;
@@ -907,6 +987,9 @@ function combineParts(cells: { ritmo: 'unico' | 'mensal' }[], parts: EconResult[
     fixedTaxCents: parts.reduce((t, p) => t + p.fixedTaxCents, 0),
     initialCents: parts.reduce((t, p) => t + p.initialCents, 0), monthlyCostCents: monthParts.reduce((t, p) => t + p.monthlyCostCents, 0),
     capexBaseCents: parts.reduce((t, p) => t + p.capexBaseCents, 0), capexContingencyCents: parts.reduce((t, p) => t + p.capexContingencyCents, 0), serviceInvestmentCents: parts.reduce((t, p) => t + (p.serviceInvestmentCents ?? 0), 0), serviceMonthlyCents: parts.reduce((t, p) => t + (p.serviceMonthlyCents ?? 0), 0), serviceMonthlyLimited: parts.some((p) => p.serviceMonthlyLimited),
+    ...(monthParts.some((p) => p.linkTransitMonthlyCents != null) ? { engineVersion: LINK_COST_ENGINE_VERSION, linkTransitMonthlyCents: monthParts.reduce((sum, p) => sum + (p.linkTransitMonthlyCents ?? 0), 0), linkTransitLines: monthParts.flatMap((p) => p.linkTransitLines ?? []),
+      ...(monthParts.length === 1 ? { linkServiceMinimumBaseCents: monthParts[0]?.linkServiceMinimumBaseCents, linkServiceBaseCents: monthParts[0]?.linkServiceBaseCents } : {}),
+    } : {}),
     opexBaseCents: monthParts.reduce((t, p) => t + p.opexBaseCents, 0), opexContingencyCents: monthParts.reduce((t, p) => t + p.opexContingencyCents, 0),
     variableFixedCents: parts.reduce((t, p) => t + (p.variableFixedCents ?? 0), 0), investmentCents: inv,
     term: { ...base.term, N: hasM ? N : 0 },
@@ -988,12 +1071,12 @@ function financeEngineDetailedCore(args: EngineArgs, pricing?: NetPricingPlan | 
   const revenue = args.items.reduce((s, i) => s + Math.max(0, i.revenueCents), 0);
   const capexBase = inp.capex.filter((l) => !isVariableFixed(l.impact)).reduce((s, l) => s + costLineTotal(l), 0);
   const E = inp.capex.filter((l) => isVariableFixed(l.impact)).reduce((s, l) => s + costLineTotal(l), 0) + inp.extraInitialCents;
-  const opexBase = rec ? inp.opex.reduce((s, l) => s + costLineTotal(l), 0) : 0;
   const serviceItems = args.items.length > 0 && args.items.every((i) => (i.kind ?? (rec ? 'recorrencia' : 'venda')) !== 'venda');
-  const serviceBase = serviceInferenceBase(inp.capex, serviceItems);
-  const serviceExtra = inp.atProposed || inp.investmentOutOfPrice ? 0 : serviceInvestmentExtra(serviceBase, st.serviceCostBp);
-  // Sem alvo líquido, mantém a compatibilidade do motor histórico.
-  const monthlyService = rec && st.netMarginTargetBp != null;
+  const monthly = monthlyInputs(rec ? inp : { ...inp, scopedBaskets: undefined, opex: [] }, args.items, st, serviceItems);
+  const opexBase = monthly.opex;
+  const serviceExtra = inp.atProposed || inp.investmentOutOfPrice ? 0 : monthly.inference;
+  // Cestas legadas sem alvo líquido mantêm a inferência no investimento.
+  const monthlyService = rec && (monthly.meteredLink || st.netMarginTargetBp != null);
   const serviceInvestmentCents = monthlyService ? 0 : serviceExtra;
   const serviceMonthlyCents = monthlyService ? Math.min(serviceExtra, args.serviceMonthlyLimitCents ?? SERVICE_MONTHLY_CAP_CENTS) : 0;
   const serviceMonthlyLimited = monthlyService && serviceMonthlyCents < serviceExtra;
@@ -1211,13 +1294,13 @@ function financeEngineDetailedCore(args: EngineArgs, pricing?: NetPricingPlan | 
   const firstCashCalculation = cashTrace?.expression && cashTrace.memory ? `${cashTrace.expression} = ${cashTrace.memory}` : undefined;
 
   const result: EconResult = {
-    engineVersion: ENGINE_VERSION, ...(targetPricing ? { pricingBasis: 'net_margin' as const, netTargetPriceCents: targetPricing.netTargetPriceCents, paybackAdjusted: targetPricing.netTargetPriceCents != null && targetPricing.priceCents != null && targetPricing.priceCents > targetPricing.netTargetPriceCents, targetNetMarginPct: (st.netMarginTargetBp ?? 0) / 100 } : {}),
+    engineVersion: monthly.meteredLink ? LINK_COST_ENGINE_VERSION : ENGINE_VERSION, ...(monthly.meteredLink ? { linkTransitMonthlyCents: monthly.transit, linkTransitLines: monthly.lines, linkServiceMinimumBaseCents: monthly.minimumBase, linkServiceBaseCents: monthly.serviceBase } : {}), ...(targetPricing ? { pricingBasis: 'net_margin' as const, netTargetPriceCents: targetPricing.netTargetPriceCents, paybackAdjusted: targetPricing.netTargetPriceCents != null && targetPricing.priceCents != null && targetPricing.priceCents > targetPricing.netTargetPriceCents, targetNetMarginPct: (st.netMarginTargetBp ?? 0) / 100 } : {}),
     ...(paybackComparison ? { paybackComparison } : {}),
     ...(firstCashCalculation ? { firstCashCalculation } : {}),
     mode: inp.mode, publicSector, revenueCents: revenue, priceCents: round(P), priceSource,
     rates: { a, c, g, m, r, b, glosa, badDebt, bMarkup: bMk, mMin, mMax, inflationMonthly: inflM, tmaAnnual: st.tmaAnnualBp != null ? bp(st.tmaAnnualBp) : null },
     fixedTaxCents: F, initialCents: Math.round(I), monthlyCostCents: Math.round(O),
-    capexBaseCents: capexBase, capexContingencyCents: Math.round(capexCont), serviceInvestmentCents, serviceMonthlyCents, serviceMonthlyLimited, serviceCostBp: st.serviceCostBp ?? SERVICE_INVESTMENT_BP, opexBaseCents: opexBase, opexContingencyCents: Math.round(opexCont),
+    capexBaseCents: capexBase, capexContingencyCents: Math.round(capexCont), serviceInvestmentCents, serviceMonthlyCents, serviceMonthlyLimited, serviceCostBp: monthly.meteredLink ? (st.linkCosts ?? DEFAULT_LINK_COSTS).monthlyServiceBp : st.serviceCostBp ?? SERVICE_INVESTMENT_BP, opexBaseCents: opexBase, opexContingencyCents: Math.round(opexCont),
     variableFixedCents: E, investmentCents: Math.round(Inv),
     term: { N, Dalvo, D, d, termMonths: inp.termMonths, horizon, paybackAsked: pbAsk }, items, lots: lotsOut,
     floor: { cashCents: roundUp(cash), economicCents: roundUp(eco), minCents: roundUp(minP) },
@@ -1458,11 +1541,18 @@ function marginAt(r: EconResult, P: number) {
   return ((r.mode === 'pontual' ? contribution - r.initialCents : contribution) / P) * 100;
 }
 
+export function usesMonthlyServiceBase(result: Pick<EconResult, 'engineVersion'>): boolean {
+  return result.engineVersion === LINK_COST_ENGINE_VERSION || result.engineVersion === 'FINANCE-3.11.8' || result.engineVersion === 'FINANCE-3.11.7' || result.engineVersion === 'FINANCE-3.11.6' || result.engineVersion === 'FINANCE-3.11.5' || result.engineVersion === 'FINANCE-3.11.3';
+}
+
 function monthlyInferenceMemory(r: EconResult, fmt: (c: number) => string): string {
   if (!r.serviceMonthlyCents && !r.serviceMonthlyLimited) return '';
   const rate = ((r.serviceCostBp ?? SERVICE_INVESTMENT_BP) / 100).toLocaleString('pt-BR');
   const cap = r.serviceMonthlyLimited ? ', com teto mensal aplicado' : '';
-  return ` + inferência custo de serviço (${rate}% da base${cap}) ${fmt(r.serviceMonthlyCents ?? 0)}/mês`;
+  const base = r.linkServiceBaseCents != null && r.linkServiceMinimumBaseCents != null
+    ? `× ${fmt(r.linkServiceBaseCents)} de base (maior entre ${fmt(r.opexBaseCents)} de custos mensais antes da contingência e ${fmt(r.linkServiceMinimumBaseCents)} de base mínima)`
+    : usesMonthlyServiceBase(r) ? 'dos custos mensais antes da contingência' : 'da base de implantação';
+  return ` + inferência custo de serviço (${rate}% ${base}${cap}) ${fmt(r.serviceMonthlyCents ?? 0)}/mês`;
 }
 
 /**

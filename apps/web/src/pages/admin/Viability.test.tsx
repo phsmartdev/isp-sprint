@@ -28,6 +28,10 @@ it('edita a inferência de serviço e publica despesas fixas em zero, sem exibir
     render(<MemoryRouter><QueryClientProvider client={client}><AdminViability /></QueryClientProvider></MemoryRouter>);
     const field = await screen.findByLabelText('Inferência custo de serviço');
     expect((field as HTMLInputElement).value).toBe('35');
+    const companyOverhead = screen.getByLabelText('Custo mensal da estrutura compartilhada da empresa') as HTMLInputElement;
+    expect(companyOverhead.value).toBe('800');
+    fireEvent.change(companyOverhead, { target: { value: '950,50' } });
+    fireEvent.blur(companyOverhead);
     expect(screen.queryByLabelText('Despesas fixas rateadas')).toBeNull();
     const privateTarget = screen.getByLabelText('Margem líquida esperada · Privado') as HTMLInputElement;
     expect(privateTarget.value).toBe('20');
@@ -42,9 +46,18 @@ it('edita a inferência de serviço e publica despesas fixas em zero, sem exibir
     fireEvent.blur(privateMax);
     fireEvent.change(field, { target: { value: '20,5' } });
     fireEvent.blur(field);
+    const protectedRate = screen.getByLabelText('Trânsito IP com Anti-DDoS');
+    expect((protectedRate as HTMLInputElement).value).toBe('0,90');
+    fireEvent.change(protectedRate, { target: { value: '0,95' } });
+    fireEvent.blur(protectedRate);
+    const minimum = screen.getByLabelText('Base mínima da faixa 1') as HTMLInputElement;
+    expect(minimum.value).toBe('1000');
+    fireEvent.change(minimum, { target: { value: '1400' } });
+    fireEvent.blur(minimum);
     await waitFor(() => expect((screen.getByRole('button', { name: 'Publicar parâmetros' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Publicar parâmetros' }));
     await waitFor(() => expect(published).toHaveLength(1));
-    expect(published[0]).toMatchObject({ serviceCostBp: 2050, overheadBp: 0, contingencyCapexBp: 200, netMarginTargetBp: 2000, netMarginTargetPrivateBp: 600, netMarginMinPrivateBp: 400, netMarginMaxPrivateBp: 900 });
+    expect(published[0]?.companyOverheadMonthlyCents).toBe(95_050);
+    expect(published[0]).toMatchObject({ linkCosts: { protectedTransitCentsPerMbps: 95, monthlyServiceBp: 2000, serviceBands: [{ maxMbps: 100, minimumBaseCents: 140000 }, { maxMbps: 199, minimumBaseCents: 130000 }, { maxMbps: 400, minimumBaseCents: 150000 }, { maxMbps: 700, minimumBaseCents: 170000 }, { maxMbps: null, minimumBaseCents: 130000 }] }, serviceCostBp: 2050, overheadBp: 0, contingencyCapexBp: 200, netMarginTargetBp: 2000, netMarginTargetPrivateBp: 600, netMarginMinPrivateBp: 400, netMarginMaxPrivateBp: 900 });
   } finally { client.clear(); }
 });

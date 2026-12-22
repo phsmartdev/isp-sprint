@@ -8,7 +8,7 @@ import { defineRoute } from '../http/route';
 import { periodBounds } from '../services/period';
 import * as s from '../db/schema';
 import { level, ownerScope, visibleUserIds } from '../services/scope';
-import { opportunityDto, opportunityQuery } from '../services/opportunities';
+import { opportunityDisplayValue, opportunityDto, opportunityQuery } from '../services/opportunities';
 import { opportunityKpis } from './opportunities';
 import { pctDelta, ratio } from '../services/metrics';
 import { strategicContribution } from '../services/strategicContribution';
@@ -75,13 +75,13 @@ export const homeRoutes = [
           .limit(5),
         // funil: abertas criadas até o fim do período (num período passado, também as que estavam abertas nele), por jornada e etapa
         app.db
-          .select({ pipelineId: s.opportunities.pipelineId, stage: s.opportunities.stage, n: sql<number>`count(*)::int`, value: sql<number>`coalesce(sum(${s.opportunities.valueCents}),0)::bigint` })
+          .select({ pipelineId: s.opportunities.pipelineId, stage: s.opportunities.stage, n: sql<number>`count(*)::int`, value: sql<number>`coalesce(sum(${opportunityDisplayValue}),0)::bigint` })
           .from(s.opportunities)
           .where(and(oppScope, sql`${s.opportunities.createdAt} < ${p.to}`,
             to < todayStr ? sql`(coalesce(${s.opportunities.wonAt}, ${s.opportunities.lostAt}, 'infinity') >= ${p.to} or ${s.opportunities.stage} not in ('ganha','perdida'))` : sql`${s.opportunities.stage} not in ('ganha','perdida')`))
           .groupBy(s.opportunities.pipelineId, s.opportunities.stage),
         // recentes: movimentadas no período
-        opportunityQuery(app.db).where(and(oppScope, sql`${s.opportunities.createdAt} < ${p.to}`, sql`${s.opportunities.updatedAt} >= ${p.from}`)).orderBy(desc(s.opportunities.updatedAt)).limit(5),
+        opportunityQuery(app.db, true).where(and(oppScope, sql`${s.opportunities.createdAt} < ${p.to}`, sql`${s.opportunities.updatedAt} >= ${p.from}`)).orderBy(desc(s.opportunities.updatedAt)).limit(5),
       ]);
       const m = month.rows[0]!;
       const g = goals[0]!;

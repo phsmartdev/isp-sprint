@@ -174,10 +174,64 @@ function ClearCard() {
   );
 }
 
+type ViabilityDemo = {
+  created: number;
+  contractsCreated: number;
+  pipeline: string;
+  items: { id: string; title: string; status: 'proposta' | 'ganha' | 'perdida' }[];
+};
+
+function ViabilityDemoCard() {
+  const { me } = useAuth();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const allowed = me?.profiles.some((p) => ['gerencia', 'diretoria', 'administrador'].includes(p));
+  const seed = useMutation({
+    mutationFn: () => api<ViabilityDemo>('/admin/demo/viability', { method: 'POST' }),
+    onSuccess: (result) => {
+      setOpen(false);
+      void qc.invalidateQueries();
+      toast({ tone: 'success', message: result.created || result.contractsCreated
+        ? `${result.created} oportunidades e ${result.contractsCreated} contratos criados` : 'Os exemplos já estão disponíveis' });
+    },
+    onError: (error) => toast({ tone: 'error', message: error instanceof ApiError ? error.problem.detail ?? error.message : error.message }),
+  });
+  if (!allowed) return null;
+  return (
+    <section className="card p-5">
+      <h2 className="text-lg font-bold text-ink">Exemplos de viabilidade e saúde do negócio</h2>
+      <p className="mb-3 max-w-3xl text-sm text-muted">
+        Crie oportunidades {'{SEED}'} e contratos fictícios com superávit, déficit, custos parciais, consumo confirmado e faturamento futuro.
+      </p>
+      <Button variant="primary" onClick={() => setOpen(true)}>Semear</Button>
+      <Modal open={open} onClose={() => { if (!seed.isPending) setOpen(false); }} title="Semear exemplos para apresentação"
+        footer={<><Button disabled={seed.isPending} onClick={() => setOpen(false)}>Cancelar</Button>
+          <Button variant="primary" loading={seed.isPending} onClick={() => seed.mutate()}>Semear</Button></>}>
+        <p>Os exemplos entram no funil, na carteira e nos indicadores desta empresa. Executar novamente reaproveita os exemplos existentes.</p>
+      </Modal>
+      {seed.data && (
+        <div className="mt-4">
+          <p className="text-sm text-muted">Funil {seed.data.pipeline}</p>
+          <ul className="mt-2 space-y-1 text-sm">
+            {seed.data.items.map((item) => (
+              <li key={item.id}>
+                <Link className="link" to={`/opportunities/${item.id}?aba=viabilidade`}>{item.title}</Link>
+                {' · '}{item.status === 'proposta' ? 'Proposta' : item.status === 'ganha' ? 'Venda fechada' : 'Venda perdida'}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function AdminData() {
   return (
     <div className="space-y-4">
       <ImportCard />
+      <ViabilityDemoCard />
       <ExampleCard />
       <ClearCard />
     </div>

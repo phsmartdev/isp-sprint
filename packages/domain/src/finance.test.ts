@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { econBasketViews, econCompare, financeEngineDetailed, parseCostTable, shiftMonth, consolidateCashflow, econDre, econHeadline, econMemory, emptyEconInput, financeEngine, fiscalDocRates, type EconItem, type EconSettings, applyNetMarginRule } from './finance';
+import { DEFAULT_LINK_SERVICE_BANDS, DEFAULT_LINK_COSTS, econBasketViews, econCompare, financeEngineDetailed, parseCostTable, shiftMonth, consolidateCashflow, econDre, econHeadline, econMemory, emptyEconInput, financeEngine, fiscalDocRates, type EconItem, type EconSettings, applyNetMarginRule } from './finance';
 import { npv as npvF } from './formula';
 import { annuityFactor, irr, npv, paybackMonths } from './formula';
 
@@ -11,6 +11,90 @@ const items = (...x: [number, number][]) => x.map(([rev, bp]) => ({ description:
 /** avaliação num preço dado (o que a decisão usa no preço proposto) */
 const evalAt = (a: Parameters<typeof financeEngine>[0]) => financeEngineDetailed(a).result;
 const near = (v: number | null, x: number, tol = 1) => { expect(v).not.toBeNull(); expect(Math.abs(v! - x)).toBeLessThanOrEqual(tol); };
+
+describe('custos mensais dos links', () => {
+  const input = {
+    ...emptyEconInput(),
+    termMonths: 24,
+    scopedBaskets: { recorrencia: { termMonths: 24 } },
+    capex: [{ description: 'Implantação', qtyMilli: 1000, unitCents: 186_000, kind: 'recorrencia' as const }],
+    opex: [{ description: 'Postes e IP', qtyMilli: 1000, unitCents: 4_000, kind: 'recorrencia' as const }],
+  };
+  const settings = { ...S, serviceCostBp: 3000, netMarginTargetBp: 1100, overheadBp: 0, incomeTaxBp: 0, contingencyOpexBp: 300, paybackMaxPrivate: 12 };
+  const calculate = (bandwidth: number | null, protectedLink = true, customSettings = settings, capex = input.capex) => {
+    const item: EconItem = { description: 'Link dedicado', kind: 'recorrencia', revenueCents: 0, qtyMilli: 1000, doc: doc(1500), linkBandwidthMilliMbps: bandwidth, linkProtected: protectedLink };
+    return financeEngine({ input: { ...input, capex }, items: [item], settings: customSettings, publicSector: false });
+  };
+
+  it('usa uma única tarifa de trânsito e calcula a inferência sobre o mensal antes da contingência', () => {
+    const withNoMinimum = { ...settings, linkCosts: { ...DEFAULT_LINK_COSTS, serviceBands: DEFAULT_LINK_SERVICE_BANDS.map((band) => ({ ...band, minimumBaseCents: 0 })) } };
+    const small = calculate(5000, true, withNoMinimum);
+    const large = calculate(50_000, true, withNoMinimum);
+    expect(small).toMatchObject({ linkTransitMonthlyCents: 450, opexBaseCents: 4450, serviceMonthlyCents: 890, capexBaseCents: 186_000, term: { D: 12, Dalvo: 12 } });
+    expect(large).toMatchObject({ linkTransitMonthlyCents: 4500, opexBaseCents: 8500, serviceMonthlyCents: 1700, term: { D: 12, Dalvo: 12 } });
+    expect(small.suggestedCents!).toBeLessThan(large.suggestedCents!);
+    expect(calculate(5000, false, withNoMinimum)).toMatchObject({ linkTransitMonthlyCents: 325, serviceMonthlyCents: 865 });
+  });
+
+  it('usa a base mínima configurada abaixo do limite e a base direta a partir dele', () => {
+    const below = calculate(5000);
+    expect(below).toMatchObject({
+      opexBaseCents: 4450, opexContingencyCents: 134, linkServiceBaseCents: 100_000, serviceMonthlyCents: 20_000,
+    });
+    expect(calculate(1_400_000)).toMatchObject({ opexBaseCents: 130_000, linkServiceBaseCents: 130_000, serviceMonthlyCents: 26_000 });
+    expect(calculate(3_000_000)).toMatchObject({ opexBaseCents: 274_000, linkServiceBaseCents: 274_000, serviceMonthlyCents: 54_800 });
+  });
+
+  it.each([[99.999, 100_000], [100, 130_000], [199, 130_000], [199.001, 150_000], [400, 150_000], [400.001, 170_000], [700, 170_000], [700.001, 170_000], [701, 169_867], [850, 150_000], [999, 130_133], [1000, 130_000], [1001, 130_000]])(
+    'seleciona a base mínima da faixa para %s Mbps', (mbps, minimumBase) => {
+      expect(calculate(Math.round(mbps * 1000))).toMatchObject({ linkServiceMinimumBaseCents: minimumBase });
+    },
+  );
+
+  it('mantém o preço crescente ao atravessar a transição em 700 Mbps', () => {
+    for (const protectedLink of [false, true]) {
+      const settingsWithRates = { ...settings, linkCosts: { ...DEFAULT_LINK_COSTS, transitCentsPerMbps: 80, protectedTransitCentsPerMbps: 100 } };
+      const prices = [699, 700, 701, 850, 999, 1000, 1001].map((mbps) =>
+        calculate(mbps * 1000, protectedLink, settingsWithRates).suggestedCents!);
+      expect(prices.every((price, index) => index === 0 || price > prices[index - 1]!)).toBe(true);
+    }
+  });
+
+  it('usa os valores configurados para calcular a transição', () => {
+    const serviceBands = DEFAULT_LINK_SERVICE_BANDS.map((band, index) =>
+      index === 3 ? { maxMbps: 750, minimumBaseCents: 180_000 }
+      : index === 4 ? { ...band, minimumBaseCents: 120_000 } : band,
+    );
+    const configured = { ...settings, linkCosts: { ...DEFAULT_LINK_COSTS, serviceBands } };
+    expect(calculate(750_000, true, configured).linkServiceMinimumBaseCents).toBe(180_000);
+    expect(calculate(900_000, true, configured).linkServiceMinimumBaseCents).toBe(150_000);
+    expect(calculate(1_050_000, true, configured).linkServiceMinimumBaseCents).toBe(120_000);
+  });
+
+  it('mantém a inferência da Instalação pontual e a Venda ao alterar o percentual mensal dos links', () => {
+    for (const kind of ['servico', 'venda'] as const) {
+      const args = {
+        input: { ...emptyEconInput(), mode: 'pontual' as const, scopedBaskets: { [kind]: {} }, capex: [{ ...input.capex[0]!, kind }] },
+        items: [{ description: kind, kind, revenueCents: 0, doc: doc(1500) }],
+        publicSector: false,
+      };
+      const evaluate = (monthlyServiceBp: number) => financeEngine({
+        ...args, settings: { ...settings, serviceCostBp: 2000, linkCosts: { ...DEFAULT_LINK_COSTS, monthlyServiceBp } },
+      });
+      const result = evaluate(2000);
+      expect(result.suggestedCents).toBe(evaluate(0).suggestedCents);
+      expect(result.serviceInvestmentCents).toBe(kind === 'servico' ? 37_200 : 0);
+      expect(result.serviceMonthlyCents).toBe(0);
+    }
+  });
+
+  it('usa o percentual publicado e aplica o teto sem mudar o fluxo de cestas sem banda', () => {
+    const configured = { ...settings, linkCosts: { ...DEFAULT_LINK_COSTS, monthlyServiceBp: 1000 } };
+    expect(calculate(5000, true, configured).serviceMonthlyCents).toBe(10_000);
+    expect(calculate(25_000_000, true, configured)).toMatchObject({ serviceMonthlyCents: 200_000, serviceMonthlyLimited: true });
+    expect(calculate(null)).toMatchObject({ opexBaseCents: 4000, serviceMonthlyCents: 55_800, serviceCostBp: 3000 });
+  });
+});
 
 describe('resolução fiscal', () => {
   it('lotes (11/2026): no mesmo lote vale o documento de maior tributo; entre lotes, ponderado pela receita', () => {

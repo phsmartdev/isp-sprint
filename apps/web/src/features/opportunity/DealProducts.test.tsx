@@ -49,6 +49,25 @@ describe('produtos e custos por tipo de negócio', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Salvar produtos e custos' })[0]!);
     await waitFor(() => expect(requests[0]?.items).toContainEqual(expect.objectContaining({ description: 'Link dedicado 100 Mb', basketKind: 'recorrencia', priceDefined: false, referenceUnitCents: 0 })));
   });
+  it('envia banda em Gbps normalizada, proteção e os custos mensais da cesta', async () => {
+    const requests = setup(false, true, false, false);
+    const recurrence = within(await screen.findByRole('region', { name: 'Negociação Recorrência' }));
+    fireEvent.change(recurrence.getByLabelText('Unidade de banda de Produto recorrencia'), { target: { value: 'Gbps' } });
+    fireEvent.change(recurrence.getByLabelText('Banda de Produto recorrencia'), { target: { value: '1' } });
+    fireEvent.click(recurrence.getByLabelText('Proteção Anti-DDoS de Produto recorrencia'));
+    fireEvent.click(recurrence.getByRole('button', { name: 'Adicionar postes' }));
+    fireEvent.click(recurrence.getByRole('button', { name: 'Adicionar IP público' }));
+    expect((await recurrence.findByLabelText('Custos de trânsito dos produtos')).textContent).toContain('1 × 1.000 Mbps');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar produtos e custos' })[0]!);
+    await waitFor(() => expect(requests[0]?.items).toContainEqual(expect.objectContaining({
+      linkBandwidthMilliMbps: 1_000_000, linkProtected: true,
+    })));
+    expect(requests[0]?.economics?.opex).toEqual(expect.arrayContaining([
+      expect.objectContaining({ description: 'Aluguel de postes', unitCents: 1000 }),
+      expect.objectContaining({ description: 'IPv4 público', unitCents: 3000 }),
+    ]));
+    expect(requests[0]?.economics?.opex).toHaveLength(3);
+  });
   it('mantém as ações de produtos e custos em grupos separados', async () => {
     const requests = setup(false, true);
     const recurrence = await screen.findByRole('region', { name: 'Negociação Recorrência' });

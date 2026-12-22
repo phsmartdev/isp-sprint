@@ -1,7 +1,7 @@
 /** Viabilidade econômica: parâmetros do motor, documentos fiscais por filial e o cálculo de cada oportunidade. */
 import { and, desc, eq, inArray, lte, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { netMarginTargetForSector, usesScopedBaskets, sectionErrors, COST_IMPACTS, ECON_MODES, econTargetErrors, econPaybackErrors, econInputErrors, econBasketViews, type EconResult, econSettingsErrors, fiscalDocErrors, TERMINAL_STAGES, type EconInput, DEAL_KINDS, viabilityRecommendationPayload, ENVELOPE_RETENTIONS, FISCAL_REGIME_LABELS, fiscalEnvelopeErrors, regimeOfYear, type FiscalEnvelopeValues } from '@isp/domain';
+import { DEFAULT_COMPANY_OVERHEAD_MONTHLY_CENTS, netMarginTargetForSector, usesScopedBaskets, sectionErrors, COST_IMPACTS, ECON_MODES, econTargetErrors, econPaybackErrors, econInputErrors, econBasketViews, type EconResult, econSettingsErrors, fiscalDocErrors, TERMINAL_STAGES, type EconInput, DEAL_KINDS, viabilityRecommendationPayload, ENVELOPE_RETENTIONS, FISCAL_REGIME_LABELS, fiscalEnvelopeErrors, regimeOfYear, type FiscalEnvelopeValues } from '@isp/domain';
 import { FISCAL_KINDS, FISCAL_KIND_LABELS } from '@isp/shared';
 import { defineRoute, IdParams } from '../http/route';
 import { conflict, forbidden, notFound, unprocessable } from '../http/errors';
@@ -13,10 +13,13 @@ import { requireAction } from '../services/modules';
 import { buildEconCsv, buildEconPdf, econFileName, letterheadMime, letterheadSample } from '../services/economicsExport';
 
 import { EconBody } from './economicsInput';
+import { acceptedProposalHistory } from '../services/acceptedProposals';
 
 const ADMIN = { module: 'configuracoes', min: 'total' } as const;
 const RunParams = z.object({ id: z.string().uuid(), runId: z.union([z.literal('ultimo'), z.string().uuid()]) });
 const PaybackBand = z.object({ private: z.number().int().min(1).max(120), public: z.number().int().min(1).max(120) });
+const LinkBandBase = z.number().int().min(0).max(100_000_000);
+const BoundedLinkBand = z.object({ maxMbps: z.number().int().min(1).max(1_000_000), minimumBaseCents: LinkBandBase });
 const bp = z.number().int().min(0).max(9_999);
 const Tax = z.object({ name: z.string().trim().min(1).max(60), percentBp: z.number().int().min(0).max(10_000), fixedCents: z.number().int().min(0).max(100_000_000), active: z.boolean(), validFrom: z.string().date().nullable().optional(), validTo: z.string().date().nullable().optional() });
 
@@ -27,22 +30,36 @@ export const economicsRoutes = [
     method: 'GET', url: '/admin/viability/econ', summary: 'Parâmetros do motor financeiro: versão vigente e histórico de versões com vigência', tag: 'Viabilidade', ...ADMIN,
     handler: async ({ app, auth }) => {
       const cur = await econSettingsOf(app.db, auth.tenantId);
-      return { current: cur ? { id: cur.id, validFrom: cur.validFrom, ...cur.settings } : null, versions: await econSettingsHistory(app.db, auth.tenantId), today: today() };
+      return { current: cur ? { id: cur.id, validFrom: cur.validFrom, ...cur.settings, companyOverheadMonthlyCents: cur.companyOverheadMonthlyCents } : null, versions: await econSettingsHistory(app.db, auth.tenantId), today: today() };
     },
   }),
   defineRoute({
     method: 'POST', url: '/admin/viability/econ', summary: 'Publica uma versão dos parâmetros com data de vigência (hoje ou futura; versões anteriores ficam no histórico)', tag: 'Viabilidade', ...ADMIN,
     body: z.object({
       marginTargetBp: bp, marginSuggestedBp: bp, marginMaxBp: bp, tmaAnnualBp: z.number().int().min(0).max(99_999), inflationAnnualBp: bp, horizonMaxMonths: z.number().int().min(1).max(240), badDebtBp: bp, commissionBp: bp, lossPrivateBp: bp, lossPublicBp: bp, contingencyCapexBp: bp, contingencyOpexBp: bp, serviceCostBp: bp.optional(), overheadBp: bp, incomeTaxBp: bp, netMarginTargetBp: bp.nullable().optional(), netMarginTargetPrivateBp: bp.optional(), netMarginMinBp: bp.nullable().optional(), netMarginMaxBp: bp.nullable().optional(), netMarginMinPrivateBp: bp.nullable().optional(), netMarginMaxPrivateBp: bp.nullable().optional(),
+      linkCosts: z.object({
+        transitCentsPerMbps: z.number().int().min(0).max(100_000),
+        protectedTransitCentsPerMbps: z.number().int().min(0).max(100_000),
+        publicIpMonthlyCents: z.number().int().min(0).max(100_000_000),
+        poleMonthlyCents: z.number().int().min(0).max(100_000_000),
+        monthlyServiceBp: bp,
+        serviceBands: z.tuple([
+          BoundedLinkBand, BoundedLinkBand, BoundedLinkBand, BoundedLinkBand,
+          z.object({ maxMbps: z.null(), minimumBaseCents: LinkBandBase }),
+        ]).refine(([first, second, third, fourth]) => first.maxMbps <= second.maxMbps && second.maxMbps < third.maxMbps && third.maxMbps < fourth.maxMbps, {
+          message: 'Os limites das faixas de banda devem estar em ordem crescente.',
+        }).optional(),
+      }).optional(),
       legacyOneTimeX100: z.number().int().min(100).max(2000).nullable().optional(), legacyRecurringX100: z.number().int().min(100).max(2000).nullable().optional(),
       variableExpenseBp: bp.nullable().optional(),
+      companyOverheadMonthlyCents: z.number().int().min(0).max(1e12).optional(),
       /** prazo médio de pagamento do órgão (dias): payback de caixa informativo na viabilidade B2G */ paymentTermDays: z.number().int().min(0).max(720).nullable().optional(),
       paybackByTerm: z.object({ 12: PaybackBand, 24: PaybackBand, 36: PaybackBand }).optional(),
       paybackMaxPrivate: z.number().int().min(1).max(120).optional(), paybackMaxPublic: z.number().int().min(1).max(120).optional(), blockOutsidePolicy: z.boolean(),
       validFrom: z.string().date(),
     }),
     handler: async ({ app, auth, body, req, reply }) => {
-      const { validFrom, ...rest } = body;
+      const { validFrom, companyOverheadMonthlyCents, ...rest } = body;
       const before = await econSettingsOf(app.db, auth.tenantId);
       // a TMA é informada ao ano; a mensal equivalente fica guardada junto (compatível com os cálculos anteriores)
       const paybackByTerm = rest.paybackByTerm ?? before?.settings.paybackByTerm;
@@ -52,14 +69,15 @@ export const economicsRoutes = [
       const netMarginTargetPrivateBp = rest.netMarginTargetPrivateBp ?? before?.settings.netMarginTargetPrivateBp;
       const netMarginMinPrivateBp = rest.netMarginMinPrivateBp === undefined ? before?.settings.netMarginMinPrivateBp : rest.netMarginMinPrivateBp;
       const netMarginMaxPrivateBp = rest.netMarginMaxPrivateBp === undefined ? before?.settings.netMarginMaxPrivateBp : rest.netMarginMaxPrivateBp;
-      const values = { ...rest, netMarginTargetPrivateBp, netMarginMinPrivateBp, netMarginMaxPrivateBp, paybackByTerm, paybackMaxPrivate, paybackMaxPublic, serviceCostBp: rest.serviceCostBp ?? before?.settings.serviceCostBp ?? 3500, tmaMonthlyBp: Math.round(((1 + rest.tmaAnnualBp / 10_000) ** (1 / 12) - 1) * 10_000) };
+      const values = { ...rest, linkCosts: rest.linkCosts ? { ...before?.settings.linkCosts, ...rest.linkCosts } : before?.settings.linkCosts, netMarginTargetPrivateBp, netMarginMinPrivateBp, netMarginMaxPrivateBp, paybackByTerm, paybackMaxPrivate, paybackMaxPublic, serviceCostBp: rest.serviceCostBp ?? before?.settings.serviceCostBp ?? 3500, tmaMonthlyBp: Math.round(((1 + rest.tmaAnnualBp / 10_000) ** (1 / 12) - 1) * 10_000) };
       const e = econSettingsErrors(values);
       if (e.length) throw unprocessable(e.join(' '));
       if (validFrom < today()) throw unprocessable('A vigência começa hoje ou numa data futura: cálculos já salvos não mudam de regra.');
-      const [v] = await app.db.insert(s.econSettingsVersions).values({ tenantId: auth.tenantId, values, validFrom, createdBy: auth.userId }).returning({ id: s.econSettingsVersions.id });
-      await audit(app.db, req, { action: 'viability.econ', entityType: 'viability', entityId: v!.id, metadata: { validFrom, from: before?.settings ?? null, to: values } });
+      const persisted = { ...values, companyOverheadMonthlyCents: companyOverheadMonthlyCents ?? before?.companyOverheadMonthlyCents ?? DEFAULT_COMPANY_OVERHEAD_MONTHLY_CENTS };
+      const [v] = await app.db.insert(s.econSettingsVersions).values({ tenantId: auth.tenantId, values: persisted, validFrom, createdBy: auth.userId }).returning({ id: s.econSettingsVersions.id });
+      await audit(app.db, req, { action: 'viability.econ', entityType: 'viability', entityId: v!.id, metadata: { validFrom, from: before ? { ...before.settings, companyOverheadMonthlyCents: before.companyOverheadMonthlyCents } : null, to: persisted } });
       reply.code(201);
-      return { id: v!.id, validFrom, ...values };
+      return { id: v!.id, validFrom, ...persisted };
     },
   }),
 
@@ -258,7 +276,8 @@ export const economicsRoutes = [
         return { financeHidden: true, publicSector: ctx.publicSector, saved: ctx.saved, stale, editable: false, history, input: null, items: [], settings: null, settingsVersion: null, branchDocs: [], ...decision, canDecide: false,
           result: savedResult ? { verdict: savedResult.verdict, mode: savedResult.mode, withReservations: savedResult.withReservations, withinPolicy: savedResult.withinPolicy } : null };
       }
-      return { ...rest, financeHidden: false, result: savedResult, recomendacao_viabilidade: savedResult ? viabilityRecommendationPayload(savedResult.recommendation, savedResult.mode) : null, stale, history, editable: open, ...decision };
+      const acceptedHistory = await acceptedProposalHistory(app.db, auth, opp);
+      return { ...rest, acceptedHistory, financeHidden: false, result: savedResult, recomendacao_viabilidade: savedResult ? viabilityRecommendationPayload(savedResult.recommendation, savedResult.mode) : null, stale, history, editable: open, ...decision };
     },
   }),
   defineRoute({

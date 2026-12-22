@@ -4,7 +4,7 @@ import { ClipboardPaste, FileSpreadsheet, Plus, Trash2 } from 'lucide-react';
 import clsx from 'clsx';
 import { FISCAL_KINDS, FISCAL_KIND_LABELS, type FiscalKind } from '@isp/shared';
 import {
-  usesScopedBaskets, fiscalKindForBasket, resolveBasketDoc, docTaxesForYear, fiscalDocRates, globalInputFromSections, buildModel, costLineTotal, costQty, defaultCostProfile, emptyEconInput, financeEngine, isMonthlyKind, itemTotal,
+  DEFAULT_LINK_COSTS, MAX_LINK_BANDWIDTH_MILLI_MBPS, type LinkCosts, usesScopedBaskets, fiscalKindForBasket, resolveBasketDoc, docTaxesForYear, fiscalDocRates, globalInputFromSections, buildModel, costLineTotal, costQty, defaultCostProfile, emptyEconInput, financeEngine, isMonthlyKind, itemTotal,
   ITEM_UNITS, ITEM_UNIT_LABELS, lotOfKind, parseCostTable, parseItemsTable, parseMoney, parseQty,
   type BidMode, type CostImpact, type DealKind, type EconInput, type EconScopedBasket, type EconItem, type EconResult, type EconSettings,
   type FinOverride, type FiscalArgs, type FiscalTax, type ItemInput, type ItemUnit,
@@ -20,8 +20,8 @@ import { CatalogPicker, type CatalogHit } from './CatalogPicker';
 import { errMsg } from '../contracts/shared';
 import { BUSINESS_KINDS, BUSINESS_LABELS, costDrafts, costsInput, moneyText, quantityText, rowKey, type CostDraft, type Frequency } from './productNegotiation';
 
-type SavedItem = ItemInput & { basketKind?: DealKind | null; referenceUnitCents?: number | null; section?: number; id: string; priceDefined?: boolean; fiscalDocTypeId?: string | null; dealKind?: DealKind; deliveryAddressId?: string | null };
-type ItemRow = { legacyKind?: DealKind; reference: string; locked?: boolean; section?: number; key: string; description: string; unit: ItemUnit; quantity: string; value: string; discount: string; surcharge: string; notes: string; bid: string; doc: string; kind: DealKind; address: string };
+type SavedItem = ItemInput & { linkBandwidthMilliMbps?: number | null; linkProtected?: boolean; basketKind?: DealKind | null; referenceUnitCents?: number | null; section?: number; id: string; priceDefined?: boolean; fiscalDocTypeId?: string | null; dealKind?: DealKind; deliveryAddressId?: string | null };
+type ItemRow = { bandwidth: string; bandwidthUnit: 'Mbps' | 'Gbps'; linkProtected: boolean; legacyKind?: DealKind; reference: string; locked?: boolean; section?: number; key: string; description: string; unit: ItemUnit; quantity: string; value: string; discount: string; surcharge: string; notes: string; bid: string; doc: string; kind: DealKind; address: string };
 type ItemsData = { items: SavedItem[]; editable: boolean; rowVersion: number; bid: boolean; bidMode: BidMode | null; bidGlobalCents: number | null; deliveryAddresses?: DeliveryAddress[]; principalAddress?: string | null };
 type Doc = { version?: number | null; baseTaxes?: FiscalTax[]; taxesByYear?: Record<string, FiscalTax[]>; id: string; branchId: string; fiscalKind: FiscalKind; code: string; name: string; rates: { percentBp: number; fixedCents: number; complete: boolean } };
 type Product = { id: string; description: string; unit: ItemUnit; lastUnitCents: number; lastPriceDefined?: boolean; fiscalDocTypeId: string | null; dealKind: DealKind };
@@ -30,9 +30,22 @@ type EconData = { result?: EconResult | null; emitter?: { name: string } | null;
 type SaveDraft = { form: Form; canSaveCosts: boolean; bid: boolean };
 type Form = { extra: string; kinds: DealKind[]; items: ItemRow[]; costs: CostDraft[]; input: EconInput; bidMode: BidMode; bidGlobal: string; rowVersion: number; economicsUpdatedAt: string | null };
 const categoryOptions = [['materia_prima', 'Matéria-prima'], ['mao_de_obra', 'Mão de obra'], ['parceiros', 'Parceiros'], ['despesas_operacionais', 'Desp. operacional']] as const;
-const toRow = (i: SavedItem): ItemRow => ({ reference: moneyText(i.referenceUnitCents), legacyKind: i.basketKind ? i.dealKind : undefined, section: i.section ?? 0, key: rowKey(), description: i.description, unit: i.unit, quantity: quantityText(i.qtyMilli), value: i.priceDefined === false ? '' : moneyText(i.unitCents), discount: moneyText(i.discountCents), surcharge: moneyText(i.surchargeCents), notes: i.notes ?? '', bid: moneyText(i.bidUnitCents), doc: i.fiscalDocTypeId ?? '', kind: i.basketKind ?? i.dealKind ?? 'recorrencia', address: i.deliveryAddressId ?? '' });
-const blankItem = (kind: DealKind, doc: string): ItemRow => ({ key: rowKey(), kind, doc, reference: '', description: '', unit: 'un', quantity: '1', value: '', discount: '', surcharge: '', notes: '', bid: '', address: '' });
+const toRow = (i: SavedItem): ItemRow => ({
+  bandwidth: i.linkBandwidthMilliMbps ? String(i.linkBandwidthMilliMbps / (i.linkBandwidthMilliMbps >= 1_000_000 ? 1_000_000 : 1000)).replace('.', ',') : '',
+  bandwidthUnit: (i.linkBandwidthMilliMbps ?? 0) >= 1_000_000 ? 'Gbps' : 'Mbps',
+  linkProtected: i.linkProtected ?? false, reference: moneyText(i.referenceUnitCents), legacyKind: i.basketKind ? i.dealKind : undefined, section: i.section ?? 0, key: rowKey(), description: i.description, unit: i.unit, quantity: quantityText(i.qtyMilli), value: i.priceDefined === false ? '' : moneyText(i.unitCents), discount: moneyText(i.discountCents), surcharge: moneyText(i.surchargeCents), notes: i.notes ?? '', bid: moneyText(i.bidUnitCents), doc: i.fiscalDocTypeId ?? '', kind: i.basketKind ?? i.dealKind ?? 'recorrencia', address: i.deliveryAddressId ?? '' });
+const blankItem = (kind: DealKind, doc: string): ItemRow => ({ bandwidth: '', bandwidthUnit: 'Mbps', linkProtected: false, key: rowKey(), kind, doc, reference: '', description: '', unit: 'un', quantity: '1', value: '', discount: '', surcharge: '', notes: '', bid: '', address: '' });
+const bandwidthMilliMbps = (row: ItemRow) => {
+  const raw = row.bandwidth.trim();
+  if (!raw || !isMonthlyKind(row.kind)) return null;
+  if (!/^\d+(?:[,.]\d{1,3})?$/.test(raw)) return -1;
+  return Math.round(Number(raw.replace(',', '.')) * (row.bandwidthUnit === 'Gbps' ? 1_000_000 : 1000));
+};
 const itemInput = (r: ItemRow) => ({ basketKind: r.kind, referenceUnitCents: r.reference.trim() ? parseMoney(r.reference) ?? -1 : null, section: r.section ?? 0, description: r.description.trim(), unit: r.unit, qtyMilli: parseQty(r.quantity) ?? 0, unitCents: parseMoney(r.value) ?? -1, priceDefined: r.value.trim() !== '', discountCents: parseMoney(r.discount) ?? -1, surchargeCents: parseMoney(r.surcharge) ?? -1, notes: r.notes.trim() || null, bidUnitCents: r.bid.trim() ? parseMoney(r.bid) : null, fiscalDocTypeId: r.doc || undefined, dealKind: r.legacyKind ?? r.kind, costProfile: defaultCostProfile(r.legacyKind ?? r.kind), deliveryAddressId: r.address || null });
+const networkItemInput = (r: ItemRow, scoped: boolean) => {
+  const bandwidth = scoped ? bandwidthMilliMbps(r) : null;
+  return { ...itemInput(r), linkBandwidthMilliMbps: bandwidth, linkProtected: bandwidth != null && r.linkProtected };
+};
 const percent = (n: number | null | undefined) => n == null ? '—' : n.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
 const formKey = (f: Form) => JSON.stringify({ ...f, items: f.items.map(({ key: _k, locked: _l, ...r }) => r), costs: f.costs.map(({ key: _k, ...r }) => r) });
 
@@ -75,20 +88,20 @@ export function DealProducts({ opp }: { opp: Opportunity }) {
   const editable = !!itemsQ.data?.editable && !saving;
   const costsEditable = editable && !!econQ.data?.editable && !!econQ.data.settings;
   const dirty = !!form && formKey(form) !== base;
-  const parsed = useMemo(() => form?.items.filter((r) => r.description.trim()).map(itemInput) ?? [], [form?.items]);
+  const parsed = useMemo(() => form?.items.filter((r) => r.description.trim()).map((r) => networkItemInput(r, scoped)) ?? [], [form?.items, scoped]);
   const input = useMemo(() => form ? costsInput({ ...form.input, mode: form.kinds.length ? (form.kinds.some(isMonthlyKind) ? 'recorrente' : 'pontual') : form.input.mode, extraInitialCents: parseMoney(form.extra) ?? -1 }, form.costs) : emptyEconInput(), [form]);
   const [calculation, setCalculation] = useState<{ input: EconInput; items: EconItem[] } | null>(null);
   useEffect(() => {
     if (!finance || !form) return;
     const handle = setTimeout(() => setCalculation({ input, items: parsed.map((i) => {
       const d = docsQ.data?.items.find((x) => x.id === i.fiscalDocTypeId);
-      return { description: i.description, qtyMilli: i.qtyMilli, basketKind: i.basketKind, referenceUnitCents: i.referenceUnitCents, kind: i.dealKind, priceDefined: i.priceDefined, revenueCents: i.priceDefined ? itemTotal(i) : 0, doc: d ? { id: d.id, version: d.version ?? undefined, raw: d.baseTaxes ? { taxes: d.baseTaxes, taxesByYear: d.taxesByYear } : undefined, name: d.code + ' · ' + d.name, percentBp: d.rates.percentBp, fixedCents: d.rates.fixedCents, complete: d.rates.complete, fiscalKind: d.fiscalKind } : null };
+      return { description: i.description, qtyMilli: i.qtyMilli, linkBandwidthMilliMbps: i.linkBandwidthMilliMbps, linkProtected: i.linkProtected, basketKind: i.basketKind, referenceUnitCents: i.referenceUnitCents, kind: i.dealKind, priceDefined: i.priceDefined, revenueCents: i.priceDefined ? itemTotal(i) : 0, doc: d ? { id: d.id, version: d.version ?? undefined, raw: d.baseTaxes ? { taxes: d.baseTaxes, taxesByYear: d.taxesByYear } : undefined, name: d.code + ' · ' + d.name, percentBp: d.rates.percentBp, fixedCents: d.rates.fixedCents, complete: d.rates.complete, fiscalKind: d.fiscalKind } : null };
     }) }), 500);
     return () => clearTimeout(handle);
   }, [finance, form, input, parsed, docsQ.data]);
   const preview = useMemo<EconResult | null>(() => {
     if (scoped && econQ.data && !econQ.data.editable) return econQ.data.result ?? null;
-    if (!calculation || !econQ.data?.settings || calculation.items.some((i) => i.revenueCents < 0)) return null;
+    if (!calculation || !econQ.data?.settings || calculation.items.some((i) => i.revenueCents < 0 || (i.linkBandwidthMilliMbps ?? 0) < 0 || (i.linkBandwidthMilliMbps ?? 0) > MAX_LINK_BANDWIDTH_MILLI_MBPS)) return null;
     try { return financeEngine({ ...calculation, settings: econQ.data.settings, publicSector: econQ.data.publicSector, fiscal: econQ.data.fiscal, model: buildModel(econQ.data.modelOverrides ?? []) }); } catch { return null; }
   }, [calculation, econQ.data, scoped]);
   const groupedCosts = useMemo(() => new Map<DealKind | null, CostDraft[]>([...BUSINESS_KINDS, null].map((kind): [DealKind | null, CostDraft[]] => [kind, form?.costs.filter((c) => (c.kind ?? null) === kind) ?? []])), [form?.costs]);
@@ -98,9 +111,10 @@ export function DealProducts({ opp }: { opp: Opportunity }) {
     onSettled: () => setSaving(false),
     mutationFn: (draft: SaveDraft) => {
       const form = draft.form;
-      const parsed = form.items.filter((r) => r.description.trim()).map(itemInput);
+      const parsed = form.items.filter((r) => r.description.trim()).map((r) => networkItemInput(r, scoped));
       const input = costsInput({ ...form.input, mode: form.kinds.length ? (form.kinds.some(isMonthlyKind) ? 'recorrente' : 'pontual') : form.input.mode, extraInitialCents: parseMoney(form.extra) ?? -1 }, form.costs);
       if (form.items.some((r) => !r.description.trim()) || parsed.some((i) => i.description.length < 2 || i.qtyMilli <= 0 || i.unitCents < 0 || i.discountCents < 0 || i.surchargeCents < 0)) throw Error('Confira descrição, quantidade e valores dos produtos.');
+      if (parsed.some((i) => i.linkBandwidthMilliMbps != null && (i.linkBandwidthMilliMbps <= 0 || i.linkBandwidthMilliMbps > MAX_LINK_BANDWIDTH_MILLI_MBPS))) throw Error('Confira a banda dos links. Informe um valor positivo com até três casas decimais.');
       if (references && parsed.some((i) => i.referenceUnitCents == null || i.referenceUnitCents < 0)) throw Error('Informe o preço referência tabelado de todos os produtos.');
       if (!scoped && parsed.some((i) => i.priceDefined) && parsed.some((i) => !i.priceDefined)) throw Error('Informe o valor de todos os produtos ou deixe todos em branco para usar o sugerido.');
       if (input.capex.concat(input.opex).some((c) => c.description.length < 2 || c.qtyMilli <= 0 || c.unitCents < 0)) throw Error('Confira descrição, quantidade e valor dos custos.');
@@ -108,7 +122,7 @@ export function DealProducts({ opp }: { opp: Opportunity }) {
     },
     onSuccess: async (o, draft) => {
       qc.setQueryData(['opportunity', o.id], o); setBase(formKey(draft.form));
-      await Promise.all([['opp-items', opp.id], ['economics', opp.id], ['product-catalog'], ['cost-items'], ['timeline', opp.id]].map((queryKey) => qc.invalidateQueries({ queryKey }))).then(() => setForm(null));
+      await Promise.all([['opportunity', opp.id], ['opp-items', opp.id], ['economics', opp.id], ['product-catalog'], ['cost-items'], ['timeline', opp.id], ['opportunities'], ['pipeline'], ['home']].map((queryKey) => qc.invalidateQueries({ queryKey }))).then(() => setForm(null));
       toast({ tone: 'success', message: econQ.data?.settings && finance ? 'Produtos e custos salvos' : 'Produtos e serviços salvos' });
     },
     onError: (e) => toast({ tone: 'error', message: e instanceof ApiError && e.status === 409 ? 'A oportunidade mudou. Recarregue os dados antes de salvar.' : errMsg(e) }),
@@ -181,19 +195,29 @@ export function DealProducts({ opp }: { opp: Opportunity }) {
           </label>
         </div>}
         {references && <p className="px-4 pb-2 text-xs text-muted">Informe o preço máximo tabelado de cada produto em Editar valores. O preço comercial pode ficar em branco.</p>}
-        <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm" aria-label={'Produtos de ' + BUSINESS_LABELS[kind]}><thead className="bg-surface-2 text-left text-xs text-muted"><tr>{['Item', 'Produto ou serviço', 'Medida', 'Qtd.', ...(references ? ['Preço máx.'] : []), 'Preço unit.', 'Total', 'Observação', ''].map((h) => <th key={h} className={clsx('px-2 py-2 font-medium', h === 'Total' && 'text-right')}>{h}</th>)}</tr></thead><tbody>{rows.map((r, n) => <tr key={r.key} className="border-t border-line">
+        <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm" aria-label={'Produtos de ' + BUSINESS_LABELS[kind]}><thead className="bg-surface-2 text-left text-xs text-muted"><tr>{['Item', 'Produto ou serviço', 'Medida', 'Qtd.', ...(scoped && monthly ? ['Banda', 'Anti-DDoS'] : []), ...(references ? ['Preço máx.'] : []), 'Preço unit.', 'Total', 'Observação', ''].map((h) => <th key={h} className={clsx('px-2 py-2 font-medium', h === 'Total' && 'text-right')}>{h}</th>)}</tr></thead><tbody>{rows.map((r, n) => <tr key={r.key} className="border-t border-line">
           <td className="num w-10 px-2 py-2">{n + 1}</td><td className="w-full px-2 py-2"><Input aria-label={'Produto ou serviço ' + (index + 1) + '.' + (n + 1)} list="deal-products" className="h-9 min-w-48" value={r.description} disabled={!editable} readOnly={r.locked} title={r.locked ? 'Item do catálogo: para trocar, remova e busque outro' : undefined} onChange={(e) => {
             const v = e.target.value, c = products.find((p) => p.description.trim().toLowerCase() === v.trim().toLowerCase());
             const planCode = plans.find((p) => p.name.toLowerCase() === v.trim().toLowerCase())?.fiscalDocCode;
             updateItem(r.key, { description: v, ...(!r.doc ? { doc: (c?.fiscalDocTypeId && docs.some((d) => d.id === c.fiscalDocTypeId) ? c.fiscalDocTypeId : docs.find((d) => d.code === planCode)?.id) ?? suggestDoc(kind) } : {}), ...(c ? { unit: c.unit, ...(!scoped && !r.value.trim() ? { value: c.lastPriceDefined === false ? '' : moneyText(c.lastUnitCents) } : {}) } : {}) });
           }} /></td>
-          <td className="px-2 py-2"><Select aria-label={'Medida ' + r.key} className="h-9 w-24" value={r.unit} disabled={!editable || r.locked} onChange={(e) => updateItem(r.key, { unit: e.target.value as ItemUnit })}>{ITEM_UNITS.map((u) => <option key={u} value={u}>{ITEM_UNIT_LABELS[u]}</option>)}</Select></td><td className="px-2 py-2"><Input aria-label={'Quantidade ' + r.key} className="num h-9 w-20" value={r.quantity} disabled={!editable} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} /></td>{references && <td className="num whitespace-nowrap px-2 py-2 text-right font-semibold text-primary">{r.reference.trim() ? fmtBRL(parseMoney(r.reference)) : "A definir"}</td>}<td className="px-2 py-2"><Input aria-label={'Preço unitário ' + r.description} inputMode="decimal" className="num h-9 w-28 text-right" placeholder="a definir" title="Preço unitário do item. Em branco: o preço sai da viabilidade (sugerido)." value={r.value} disabled={!editable} onChange={(e) => updateItem(r.key, { value: e.target.value })} /></td><td className="num whitespace-nowrap px-2 py-2 text-right font-semibold text-ink" title="Quantidade × preço unitário − desconto + acréscimo">{(() => { const i = itemInput(r); return r.value.trim() && i.unitCents >= 0 && i.qtyMilli > 0 ? <>{fmtBRL(itemTotal(i))}{monthly ? <span className="text-xs font-normal text-muted">/mês</span> : null}</> : <span className="font-normal text-muted">a definir</span>; })()}</td><td className="px-2 py-2"><Input aria-label={'Observação ' + r.key} className="h-9 w-40" value={r.notes} disabled={!editable} onChange={(e) => updateItem(r.key, { notes: e.target.value })} /></td><td className="px-2 py-2"><button type="button" aria-label={'Remover produto ' + r.description} disabled={!editable} onClick={() => patch({ items: form.items.filter((i) => i.key !== r.key) })}><Trash2 className="h-4 w-4 text-muted hover:text-danger" /></button></td>
+          <td className="px-2 py-2"><Select aria-label={'Medida ' + r.key} className="h-9 w-24" value={r.unit} disabled={!editable || r.locked} onChange={(e) => updateItem(r.key, { unit: e.target.value as ItemUnit })}>{ITEM_UNITS.map((u) => <option key={u} value={u}>{ITEM_UNIT_LABELS[u]}</option>)}</Select></td><td className="px-2 py-2"><Input aria-label={'Quantidade ' + r.key} className="num h-9 w-20" value={r.quantity} disabled={!editable} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} /></td>
+           {scoped && monthly && <>
+             <td className="px-2 py-2"><div className="flex gap-1">
+               <Input aria-label={'Banda de ' + r.description} inputMode="decimal" className="num h-9 w-20" value={r.bandwidth} disabled={!editable} onChange={(e) => updateItem(r.key, { bandwidth: e.target.value, ...(!e.target.value ? { linkProtected: false } : {}) })} />
+               <Select aria-label={'Unidade de banda de ' + r.description} className="h-9 w-24" value={r.bandwidthUnit} disabled={!editable} onChange={(e) => updateItem(r.key, { bandwidthUnit: e.target.value as ItemRow['bandwidthUnit'] })}><option>Mbps</option><option>Gbps</option></Select>
+             </div></td>
+             <td className="px-2 py-2"><input type="checkbox" aria-label={'Proteção Anti-DDoS de ' + r.description} checked={r.linkProtected} disabled={!editable || !r.bandwidth.trim()} onChange={(e) => updateItem(r.key, { linkProtected: e.target.checked })} /></td>
+           </>}{references && <td className="num whitespace-nowrap px-2 py-2 text-right font-semibold text-primary">{r.reference.trim() ? fmtBRL(parseMoney(r.reference)) : "A definir"}</td>}<td className="px-2 py-2"><Input aria-label={'Preço unitário ' + r.description} inputMode="decimal" className="num h-9 w-28 text-right" placeholder="a definir" title="Preço unitário do item. Em branco: o preço sai da viabilidade (sugerido)." value={r.value} disabled={!editable} onChange={(e) => updateItem(r.key, { value: e.target.value })} /></td><td className="num whitespace-nowrap px-2 py-2 text-right font-semibold text-ink" title="Quantidade × preço unitário − desconto + acréscimo">{(() => { const i = itemInput(r); return r.value.trim() && i.unitCents >= 0 && i.qtyMilli > 0 ? <>{fmtBRL(itemTotal(i))}{monthly ? <span className="text-xs font-normal text-muted">/mês</span> : null}</> : <span className="font-normal text-muted">a definir</span>; })()}</td><td className="px-2 py-2"><Input aria-label={'Observação ' + r.key} className="h-9 w-40" value={r.notes} disabled={!editable} onChange={(e) => updateItem(r.key, { notes: e.target.value })} /></td><td className="px-2 py-2"><button type="button" aria-label={'Remover produto ' + r.description} disabled={!editable} onClick={() => patch({ items: form.items.filter((i) => i.key !== r.key) })}><Trash2 className="h-4 w-4 text-muted hover:text-danger" /></button></td>
         </tr>)}</tbody></table></div>
         <div className="flex flex-wrap items-center justify-end gap-3 px-4 py-2.5"><span className="text-xs text-muted">Valor na proposta: <b className="num text-ink">{rows.some((r) => r.value.trim()) ? fmtBRL(total) + (monthly ? '/mês' : '') : 'não informado'}</b></span><button type="button" className="text-xs font-semibold text-primary" onClick={() => setValues({ ...values, [kind]: !showValues })}>{showValues ? 'Ocultar valores' : 'Editar valores'}</button></div>
         {showValues && <div className="overflow-x-auto border-t border-line px-4 py-3"><table className="w-full min-w-[800px] text-sm" aria-label={'Valores de ' + BUSINESS_LABELS[kind]}><thead className="text-left text-xs text-muted"><tr>{['Produto', ...(!scoped ? ['Tipo de negócio'] : []), ...(references ? ['Preço ref.'] : []), 'Valor unitário', 'Desconto', 'Acréscimo', ...(itemsQ.data.bid && form.bidMode === 'item' ? ['Lance unitário'] : []), 'Endereço de entrega'].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr></thead><tbody>{rows.map((r) => <tr key={r.key}><td className="px-2 py-1">{r.description}</td>{!scoped && <td className="px-2 py-1"><Select aria-label={'Tipo de negócio de ' + r.description} className="h-9 w-36" value={r.kind} disabled={!editable} onChange={(e) => { const next = e.target.value as DealKind; patch({ kinds: form.kinds.includes(next) ? form.kinds : [...form.kinds, next], items: form.items.map((i) => i.key === r.key ? { ...i, kind: next } : i) }); }}>{BUSINESS_KINDS.map((k) => <option key={k} value={k}>{BUSINESS_LABELS[k]}</option>)}</Select></td>}{([...(references ? ['reference'] : []), 'value', 'discount', 'surcharge', ...(itemsQ.data!.bid && form.bidMode === 'item' ? ['bid'] : [])] as ('reference' | 'value' | 'discount' | 'surcharge' | 'bid')[]).map((key) => <td key={key} className="px-2 py-1"><Input aria-label={({ reference: 'Preço referência ', value: 'Valor ', discount: 'Desconto ', surcharge: 'Acréscimo ', bid: 'Lance ' })[key] + r.description} className="num h-9 w-28" inputMode="decimal" placeholder={key === 'value' || key === 'reference' ? 'Sem valor' : '0,00'} value={r[key]} disabled={!editable} onChange={(e) => updateItem(r.key, { [key]: e.target.value })} /></td>)}<td className="px-2 py-1"><Select aria-label={'Endereço de entrega ' + r.description} className="h-9 w-56" value={r.address} disabled={!editable} onChange={(e) => e.target.value === '__novo__' ? setAddressFor(r.key) : updateItem(r.key, { address: e.target.value })}><option value="">Principal{itemsQ.data!.principalAddress ? ' · ' + itemsQ.data!.principalAddress : ''}</option>{itemsQ.data!.deliveryAddresses?.map((a) => <option key={a.id} value={a.id}>{addressLine(a)}</option>)}<option value="__novo__">+ Novo endereço de entrega…</option></Select></td></tr>)}</tbody></table></div>}
         </div>
         {finance && !scoped && rows.length === 0 && form.costs.some((c) => c.kind === kind) && <p className="px-4 py-2 text-xs text-[#C2610C]">Custos preservados sem produtos deste tipo. Adicione um produto ou revise estes custos antes de salvar a análise.</p>}
-        {finance && <NegotiationCosts kind={kind} title={'Custos da negociação'} costs={groupedCosts.get(kind)!} editable={costsEditable} catalog={catalogQ.data?.items ?? []} update={updateCosts} readTable={readTable} />}
+        {finance && <NegotiationCosts kind={kind} title={'Custos da negociação'} costs={groupedCosts.get(kind)!}
+          linkRates={scoped && monthly ? econQ.data.settings?.linkCosts ?? DEFAULT_LINK_COSTS : undefined}
+          transit={result?.linkTransitLines}
+          editable={costsEditable} catalog={catalogQ.data?.items ?? []} update={updateCosts} readTable={readTable} />}
         </div>
         {finance && result && <div className="flex flex-wrap border-t border-line bg-surface-2 text-xs">{!scoped && monthly && form.kinds.filter(isMonthlyKind).length > 1 && <span className="w-full border-b border-line px-4 py-2 text-muted">Cesta Implantação compartilhada por Recorrência e Aluguel. Os indicadores abaixo são da cesta.</span>}<Fact label="Preço sugerido da cesta" value={result.suggestedCents == null ? '—' : fmtBRL(result.suggestedCents) + (monthly ? '/mês' : '')} />{references && <><Fact label="Preço referência permitido" value={cell?.referenceCents == null ? '—' : fmtBRL(cell.referenceCents) + (monthly ? '/mês' : '')} /><Fact label="Margem líquida no preço referência" value={percent(cell?.referenceMarginPct)} /></>}
           {monthly && cell?.paybackLimit != null && <Fact label="Teto de payback" value={cell.paybackLimit + ' meses'} />}
@@ -223,10 +247,12 @@ export function DealProducts({ opp }: { opp: Opportunity }) {
 }
 const Fact = ({ label, value }: { label: string; value: string }) => <div className="border-r border-line px-4 py-2.5"><span className="block text-muted">{label}</span><b className="num text-ink">{value}</b></div>;
 
-const NegotiationCosts = memo(function NegotiationCosts({ kind, title, costs, editable, catalog, update, readTable, assign }: { kind: DealKind | null; title: string; costs: CostDraft[]; editable: boolean; catalog: CostCatalog[]; update: (kind: DealKind | null, fn: (cs: CostDraft[]) => CostDraft[]) => void; readTable: (f: File) => Promise<(string | number | null)[][]>; assign?: (key: string, k: DealKind) => void }) {
+const NegotiationCosts = memo(function NegotiationCosts({ kind, title, costs, editable, catalog, update, readTable, assign, linkRates, transit }: { linkRates?: LinkCosts; transit?: EconResult['linkTransitLines']; kind: DealKind | null; title: string; costs: CostDraft[]; editable: boolean; catalog: CostCatalog[]; update: (kind: DealKind | null, fn: (cs: CostDraft[]) => CostDraft[]) => void; readTable: (f: File) => Promise<(string | number | null)[][]>; assign?: (key: string, k: DealKind) => void }) {
   const [pasting, setPasting] = useState(false), [text, setText] = useState(''), [msg, setMsg] = useState(''), [picking, setPicking] = useState(false);
   const monthly = !kind || isMonthlyKind(kind);
   const set = (key: string, p: Partial<CostDraft>) => update(kind, (cs) => cs.map((c) => c.key === key ? { ...c, ...p } : c));
+  const addMonthly = (description: string, cents: number, unit: string) =>
+    update(kind, (cs) => [...cs, { key: rowKey(), description, quantity: '1', value: moneyText(cents), qtyMilli: 1000, unitCents: cents, unit, kind, impact: 'operacional', frequency: 'mensal', manual: true }]);
   const addTable = (rows: (string | number | null)[][]) => {
     const imported = parseCostTable(rows);
     if (imported.missing.length) { setMsg('Faltam as colunas ' + imported.missing.join(', ')); return; }
@@ -242,11 +268,21 @@ const NegotiationCosts = memo(function NegotiationCosts({ kind, title, costs, ed
     <div className="mb-2"><h4 className="text-sm font-semibold text-ink">{title}</h4><p className="text-xs text-muted">Lançamentos usados no cálculo da viabilidade.</p></div>
     {editable && <div role="group" aria-label={'Ações de ' + title.toLowerCase()} className="mb-3 flex flex-wrap items-center gap-2">
       <button type="button" className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-primary/50 bg-primary-soft px-3 text-sm font-semibold text-primary hover:border-primary" onClick={() => setPicking(true)}><Plus className="h-4 w-4" />Adicionar custo</button>
+      {linkRates && <>
+        <Button size="sm" onClick={() => addMonthly('Aluguel de postes', linkRates.poleMonthlyCents, 'ponto')}>Adicionar postes</Button>
+        <Button size="sm" onClick={() => addMonthly('IPv4 público', linkRates.publicIpMonthlyCents, 'IP')}>Adicionar IP público</Button>
+      </>}
       <Button size="sm" icon={<ClipboardPaste className="h-4 w-4" />} onClick={() => setPasting(true)}>Colar custos do Excel</Button>
       <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line-strong bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface-2 focus-within:ring-2 focus-within:ring-primary"><FileSpreadsheet className="h-4 w-4" />Importar planilha de custos
         <input type="file" accept=".xlsx,.xls,.csv,.txt" className="sr-only" aria-label={'Importar custos de ' + (kind ? BUSINESS_LABELS[kind] : 'custos anteriores')} onChange={(e) => { const f = e.target.files?.[0]; if (f) void readTable(f).then(addTable).catch(() => setMsg('Não foi possível ler a planilha.')); e.target.value = ''; }} />
       </label>
     </div>}
+    {transit && transit.length > 0 && <ul className="mb-3 divide-y divide-line rounded-md border border-line bg-surface text-xs" aria-label="Custos de trânsito dos produtos">
+      {transit.map((line, index) => <li key={index} className="flex flex-wrap justify-between gap-2 px-3 py-2">
+        <span><b>{line.protected ? 'Trânsito com Anti-DDoS' : 'Trânsito sem Anti-DDoS'}</b> · {line.description}</span>
+        <span className="num">{line.count} × {line.bandwidth.toLocaleString('pt-BR')} Mbps × {fmtBRL(line.rate)} = <b>{fmtBRL(line.monthlyCents)}/mês</b></span>
+      </li>)}
+    </ul>}
     {msg && <p role="status" className="mb-2 text-xs text-muted">{msg}</p>}
     {!!costs.length && <div className="overflow-x-auto"><table className="w-full min-w-[720px] text-sm" aria-label={'Custos de ' + (kind ? BUSINESS_LABELS[kind] : 'custos anteriores')}><thead className="bg-surface-2 text-left text-xs text-muted"><tr>{['Dedução', 'Descrição', 'Quando', 'Qtd.', 'Valor unitário', 'Total', ...(assign ? ['Negociação'] : []), ''].map((h) => <th key={h} className="px-2 py-2 font-medium">{h}</th>)}</tr></thead><tbody>{costs.map((c, n) => {
       const category = c.category ?? (c.impact === 'material' ? 'materia_prima' : c.impact === 'servico' ? 'mao_de_obra' : c.impact === 'operacional' ? 'despesas_operacionais' : c.impact ?? '');

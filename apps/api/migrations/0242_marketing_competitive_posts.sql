@@ -1,3 +1,5 @@
+ALTER TABLE mkt_digital_profiles ADD CONSTRAINT mkt_digital_profiles_tenant_id_id_key UNIQUE(tenant_id,id);
+--> statement-breakpoint
 CREATE TABLE mkt_competitive_posts (
  tenant_id uuid NOT NULL REFERENCES tenants(id), profile_id uuid NOT NULL,
  external_id text NOT NULL, published_at timestamptz NOT NULL, caption text NOT NULL, format text NOT NULL, permalink text NOT NULL,

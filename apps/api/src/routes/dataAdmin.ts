@@ -1,5 +1,6 @@
 /** Base de clientes: modelo de planilha, importação com prévia e limpeza da base (gerência + senha). */
 import { loadMeasurementExample } from '../services/measurementExample';
+import { seedViabilityDemo } from '../services/viabilityDemo';
 import { todayIn } from '../services/vacations';
 import { customerFieldList } from '../services/customFields';
 import { or, and, eq, inArray, isNull, notExists, notInArray, sql } from 'drizzle-orm';
@@ -16,6 +17,22 @@ export const CLEAR_SCOPES = ['clientes', 'comercial'] as const;
 const CONFIRM = 'LIMPAR BASE';
 
 export const dataAdminRoutes = [
+  defineRoute({
+    method: 'POST', url: '/admin/demo/viability', summary: 'Cria exemplos fictícios de viabilidade para apresentação', tag: 'Base de dados', ...ADMIN,
+    handler: async ({ app, auth, req }) => {
+      if (!auth.profiles.some((p) => ['gerencia', 'diretoria', 'administrador'].includes(p))) {
+        throw forbidden('Só a administração, a diretoria ou a gerência pode semear exemplos.');
+      }
+      return app.db.transaction(async (tx) => {
+        const result = await seedViabilityDemo(tx, auth.tenantId, auth.userId);
+        if (result.created || result.contractsCreated) {
+          await audit(tx, req, { action: 'base.viability_example', entityType: 'contact', entityId: result.contactId,
+            metadata: { created: result.created, contractsCreated: result.contractsCreated, opportunityIds: result.items.map(({ id }) => id) } });
+        }
+        return result;
+      });
+    },
+  }),
   defineRoute({
     method: 'GET',
     url: '/admin/customers/template',

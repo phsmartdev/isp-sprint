@@ -168,6 +168,20 @@ export const hasAddress = (a: DeliveryAddressInput) => !!(a.label || a.cep || a.
 
 const owner = alias(s.users, 'opp_owner');
 
+/** Valor de exibição das cestas independentes, a partir do último resultado salvo. */
+export const opportunityDisplayValue = sql<number | null>`coalesce(
+  case when ${s.opportunities.saleKind} is distinct from 'consumo_contrato' then (
+    select case when bool_and(price.cents is not null) then sum(price.cents)::bigint end
+    from ${s.opportunityEconomics} e
+    cross join lateral jsonb_array_elements(case when jsonb_typeof(e.result #> '{deal,cells}') = 'array'
+      then e.result #> '{deal,cells}' else '[]'::jsonb end) as cells(cell)
+    cross join lateral (select coalesce(cell->>'proposedCents', cell->>'suggestedCents')::bigint as cents) as price
+    where e.opportunity_id = ${s.opportunities.id} and e.tenant_id = ${s.opportunities.tenantId}
+      and jsonb_typeof(e.input->'scopedBaskets') = 'object'
+  ) end,
+  ${s.opportunities.valueCents}
+)`.mapWith(Number);
+
 export const opportunitySelect = {
   id: s.opportunities.id,
   code: s.opportunities.code,
@@ -263,9 +277,9 @@ export const opportunitySelect = {
   campaignName: s.campaigns.name,
 };
 
-export function opportunityQuery(db: DbOrTx) {
+export function opportunityQuery(db: DbOrTx, displayValue = false) {
   return db
-    .select(opportunitySelect)
+    .select({ ...opportunitySelect, valueCents: displayValue ? opportunityDisplayValue : opportunitySelect.valueCents })
     .from(s.opportunities)
     .innerJoin(s.contacts, eq(s.contacts.id, s.opportunities.contactId))
     .innerJoin(owner, eq(owner.id, s.opportunities.ownerId))
@@ -298,8 +312,8 @@ export function oppVisibility(auth: AuthContext) {
   )!;
 }
 
-export async function loadOpportunity(db: DbOrTx, auth: AuthContext, id: string) {
-  const [row] = await opportunityQuery(db).where(and(eq(s.opportunities.id, id), oppVisibility(auth))).limit(1);
+export async function loadOpportunity(db: DbOrTx, auth: AuthContext, id: string, displayValue = false) {
+  const [row] = await opportunityQuery(db, displayValue).where(and(eq(s.opportunities.id, id), oppVisibility(auth))).limit(1);
   if (!row) throw notFound('Oportunidade não encontrada.');
   return row;
 }

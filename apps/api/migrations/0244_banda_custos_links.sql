@@ -1,0 +1,2 @@
+ALTER TABLE "opportunity_items" ADD COLUMN IF NOT EXISTS "link_bandwidth_milli_mbps" integer;--> statement-breakpoint
+ALTER TABLE "opportunity_items" ADD COLUMN IF NOT EXISTS "link_protected" boolean DEFAULT false NOT NULL;

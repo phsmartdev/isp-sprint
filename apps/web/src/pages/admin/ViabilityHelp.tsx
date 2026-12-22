@@ -4,6 +4,17 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { SERVICE_MONTHLY_CAP_CENTS, type PAYBACK_TERMS } from '@isp/domain';
 import { fmtBRL } from '../../lib/format';
 
+export const linkCostsHelp = {
+    transitCentsPerMbps: ['Em produtos com banda informada e proteção desmarcada, o valor é multiplicado pela banda em Mbps e pela quantidade de links. O total entra nos custos mensais da cesta.'],
+    protectedTransitCentsPerMbps: ['Com Anti-DDoS marcado no produto, esta tarifa substitui a tarifa sem proteção no cálculo do trânsito mensal.'],
+    publicIpMonthlyCents: ['Preenche o valor unitário ao adicionar IPv4 público em Custos da negociação. Informe a quantidade de IPs da cesta.'],
+    poleMonthlyCents: ['Preenche o valor unitário ao adicionar aluguel de postes em Custos da negociação. Informe a quantidade de pontos da cesta.'],
+    monthlyServiceBp: [
+      'Nas cestas com banda informada, o percentual incide sobre o maior valor entre o subtotal mensal direto antes da contingência e a base mínima.',
+      `A inferência entra no custo mensal da cesta. O teto de ${fmtBRL(SERVICE_MONTHLY_CAP_CENTS)}/mês é compartilhado com as demais cestas mensais.`,
+    ],
+} satisfies Record<string, readonly [string, ...string[]]>;
+
 export const viabilityHelp = {
   variableExpenseBp: [
     'O motor multiplica a receita de cada período por esse percentual e deduz o resultado na margem de contribuição e no caixa. É a premissa para despesas que variam com o faturamento, como taxas de cobrança.',
@@ -25,10 +36,15 @@ export const viabilityHelp = {
     'Acrescenta uma reserva percentual ao investimento-base da cesta. Despesas de entrega e taxas de venda lançadas em reais ficam fora dessa base. A inferência de serviço é calculada separadamente.',
     'O investimento maior aumenta o desembolso inicial e o valor a recuperar. Na cesta mensal, isso afeta a parcela de recuperação e pode elevar o preço sugerido.',
   ],
+  linkServiceBands: [
+    'A primeira faixa vale para bandas abaixo do seu limite. As demais incluem a banda indicada, e a última faixa tem limite aberto.',
+    'Se a última faixa tiver uma base menor, o motor reduz a base gradualmente a partir do limite anterior. A transição termina em 1 Gbps na configuração padrão e se estende por pelo menos 300 Mbps.',
+    'Se a cesta tiver vários links, vale a maior base mínima aplicável entre eles. Compare esse valor com o subtotal mensal da cesta antes da contingência.',
+  ],
   serviceCostBp: [
     'A base é o investimento elegível dos serviços, antes da contingência. Custos mensais, despesas e taxas em reais e custos da cesta de Venda ficam fora da base.',
     'Na Instalação pontual, o valor inferido é somado uma única vez ao investimento inicial.',
-    `No Aluguel e na Recorrência com margem líquida alvo, o valor inferido entra no custo mensal. O teto de ${fmtBRL(SERVICE_MONTHLY_CAP_CENTS)}/mês é compartilhado proporcionalmente entre as cestas mensais da negociação quando a soma ultrapassa esse valor.`,
+    `No Aluguel e na Recorrência sem banda informada e com margem líquida alvo, o valor inferido entra no custo mensal. O teto de ${fmtBRL(SERVICE_MONTHLY_CAP_CENTS)}/mês é compartilhado proporcionalmente entre as cestas mensais da negociação quando a soma ultrapassa esse valor.`,
   ],
   contingencyOpexBp: [
     'Acrescenta uma reserva percentual aos custos mensais lançados na cesta. A inferência mensal de serviço é somada depois, sobre a sua própria base.',

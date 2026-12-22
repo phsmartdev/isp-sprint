@@ -22,11 +22,14 @@ import { BasketPanel, BusinessOverview, ItemValuesModal } from './BasketEconomic
 import { basketName, parseRate, rateText, type BasketForm } from './basketPresentation';
 import { B2gPanel, emptyB2gForm, type B2gForm } from './B2gPanel';
 import { SectionsEconomics, SectionsSummary } from './DealSections';
+import { AcceptedProposalHistory, type AcceptedHistory } from './AcceptedProposalHistory';
+import { BusinessImpact, useBusinessAccess } from '../intel/BusinessHealth';
 
 type Data = {
   settings: EconSettings | null; items: EconItem[]; publicSector: boolean; input: EconInput; saved: { updatedAt: string } | null;
   /** fórmulas publicadas no Financial Studio (a prévia usa o mesmo modelo do servidor) */
   modelOverrides?: FinOverride[];
+  acceptedHistory?: AcceptedHistory;
   /** resultado SALVO (consultar não recalcula); stale = produtos, tributos ou parâmetros mudaram desde então */
   result: EconResult | null; stale: boolean; editable: boolean;
   emitter: { name: string; cnpj: string | null; taxRegime: string | null; city: string | null; state: string | null} | null;
@@ -566,13 +569,32 @@ function DecisionBar({ oppId, d, canSubmit }: { oppId: string; d: Data; canSubmi
 
 export function EconomicsTab(props: { oppId: string; onProducts?: () => void }) {
   const q = useQuery({ queryKey: ['economics', props.oppId], queryFn: () => api<Data>('/opportunities/' + props.oppId + '/economics') });
+  const historyId = useId();
+  const [impactOpen, setImpactOpen] = useState(false);
+  const canSeeImpact = useBusinessAccess();
   const d = q.data;
-  if (d?.input?.sections?.length && !d.editable && d.result?.sections) return <div className="space-y-4"><Notice tone="info">Valores da viabilidade salva, em modo de consulta.</Notice><SectionsSummary r={d.result} /></div>;
-  if (d?.input?.sections?.length && (netMarginTargetForSector(d.settings, d.publicSector) == null || !globalInputFromSections(d.input, d.items))) {
-    if (d.financeHidden) return <HiddenEconomics d={d} />;
-    return <div className="space-y-4"><Notice tone="info">Esta negociação possui prazos, preços ou custos específicos por seção. O detalhamento foi preservado.</Notice><SectionsEconomics oppId={props.oppId} footer={(r, official) => <DecisionBar oppId={props.oppId} d={d} canSubmit={official && !d.stale && d.editable && !!r?.sections?.length && r.sections.every((s) => s.priceSource === 'informado')} />} /></div>;
+  if (d?.financeHidden) return <HiddenEconomics d={d} />;
+
+  const onImpact = d && canSeeImpact ? () => setImpactOpen(true) : undefined;
+  let content = <GlobalEconomicsTab {...props} onImpact={onImpact} />;
+  if (d?.input?.sections?.length && !d.editable && d.result?.sections) {
+    content = <><Notice tone="info">Valores da viabilidade salva, em modo de consulta.</Notice><SectionsSummary r={d.result} />{onImpact && <Button size="sm" onClick={onImpact}>Impacto no negócio</Button>}</>;
+  } else if (d?.input?.sections?.length && (netMarginTargetForSector(d.settings, d.publicSector) == null || !globalInputFromSections(d.input, d.items))) {
+    content = <><Notice tone="info">Esta negociação possui prazos, preços ou custos específicos por seção. O detalhamento foi preservado.</Notice><SectionsEconomics oppId={props.oppId} onImpact={onImpact} footer={(r, official) => <DecisionBar oppId={props.oppId} d={d} canSubmit={official && !d.stale && d.editable && !!r?.sections?.length && r.sections.every((s) => s.priceSource === 'informado')} />} /></>;
   }
-  return <GlobalEconomicsTab {...props} />;
+
+  return <div className="space-y-4">
+    {d?.acceptedHistory && <Button size="sm" aria-controls={historyId} onClick={() => {
+      const history = document.getElementById(historyId);
+      history?.focus({ preventScroll: true });
+      history?.scrollIntoView({ block: 'start' });
+    }}>Visualizar quanto esse cliente costuma pagar</Button>}
+    {content}
+    {d?.acceptedHistory && <AcceptedProposalHistory id={historyId} history={d.acceptedHistory} />}
+    {d && canSeeImpact && impactOpen && <Modal title="Impacto no negócio" size="xl" open onClose={() => setImpactOpen(false)}>
+      <BusinessImpact key={props.oppId} oppId={props.oppId} revision={d.saved?.updatedAt} stale={d.stale && d.editable} />
+    </Modal>}
+  </div>;
 }
 
 function scopedBasketDefaults(input: EconInput, kind: DealKind, settings: EconSettings | null, publicSector: boolean) {
@@ -583,12 +605,12 @@ function scopedBasketDefaults(input: EconInput, kind: DealKind, settings: EconSe
   };
 }
 
-function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?: () => void }) {
+function GlobalEconomicsTab({ oppId, onProducts, onImpact }: { oppId: string; onProducts?: () => void; onImpact?: () => void }) {
   const qc = useQueryClient(), toast = useToast();
   const q = useQuery({ queryKey: ['economics', oppId], queryFn: () => api<Data>('/opportunities/' + oppId + '/economics') });
   type BasketKey = EconCostProfile | DealKind;
   const keyOf = (view: EconBasketView): BasketKey => view.cell?.basketKind ?? view.profile;
-  type GlobalForm = { source: EconInput; version: string | null; baskets: Partial<Record<BasketKey, BasketForm>>; variable: string; loss: string; year: string };
+  type GlobalForm = { source: EconInput; version: string | null; baskets: Partial<Record<BasketKey, BasketForm>>; variable: string; loss: string };
   const [form, setForm] = useState<GlobalForm | null>(null);
   const [advancedProfile, setAdvancedProfile] = useState<BasketKey | null>(null);
   const [itemsProfile, setItemsProfile] = useState<BasketKey | null>(null);
@@ -626,11 +648,11 @@ function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?:
         price: money(own?.priceCents ?? null),
       }];
     }));
-    setForm({ source: { ...i, pricingMode: 'global', priceCents: null, salePriceCents: null, paybackMonths: null, b2g: scopedKinds ? i.b2g : { ...i.b2g, netTargetBp: null } }, version: d.saved?.updatedAt ?? null, baskets: scopedKinds ? scopedForms : baskets, variable: rateText(i.variableBp), loss: rateText(i.lossBp), year: i.fiscalYear ? String(i.fiscalYear) : '' });
+    setForm({ source: { ...i, pricingMode: 'global', priceCents: null, salePriceCents: null, paybackMonths: null, b2g: scopedKinds ? i.b2g : { ...i.b2g, netTargetBp: null } }, version: d.saved?.updatedAt ?? null, baskets: scopedKinds ? scopedForms : baskets, variable: rateText(i.variableBp), loss: rateText(i.lossBp) });
   }, [q.data, form, model, profiles, scopedKinds, recommendedMargin]);
   const input = useMemo<EconInput | null>(() => {
     if (!form) return null;
-    const common = { ...form.source, pricingMode: 'global' as const, variableBp: parseRate(form.variable), lossBp: parseRate(form.loss), fiscalYear: form.year.trim() ? Number(form.year) : null };
+    const common = { ...form.source, pricingMode: 'global' as const, variableBp: parseRate(form.variable), lossBp: parseRate(form.loss), fiscalYear: form.source.fiscalYear ?? null };
     if (scopedKinds) {
       const scopedBaskets = { ...form.source.scopedBaskets };
       for (const kind of scopedKinds) {
@@ -661,7 +683,7 @@ function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?:
     }
     return { ...common, baskets };
   }, [form, profiles, scopedKinds, q.data?.settings, q.data?.publicSector, recommendedMargin]);
-  const errors = useMemo(() => input ? [...econInputErrors(input), ...(q.data?.settings ?  [...econTargetErrors(input, q.data.settings, q.data.publicSector), ...econPaybackErrors(input, q.data.settings, q.data.publicSector)] : []), ...(form?.year && (form.year.length !== 4 || Number(form.year) < 2020 || Number(form.year) > 2100) ? ['Confira a vigência fiscal.'] : [])] : [], [input, q.data?.settings, q.data?.publicSector, form?.year]);
+  const errors = useMemo(() => input ? [...econInputErrors(input), ...(q.data?.settings ? [...econTargetErrors(input, q.data.settings, q.data.publicSector), ...econPaybackErrors(input, q.data.settings, q.data.publicSector)] : [])] : [], [input, q.data?.settings, q.data?.publicSector]);
   const [debounced, setDebounced] = useState<EconInput | null>(null);
   useEffect(() => { const timer = setTimeout(() => setDebounced(input), 400); return () => clearTimeout(timer); }, [input]);
   const pending = JSON.stringify(debounced) !== JSON.stringify(input);
@@ -694,7 +716,11 @@ function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?:
   }, [result, input, q.data, errors]);
   const save = useMutation({
     mutationFn: (draft: { input: EconInput; version: string | null }) => api('/opportunities/' + oppId + '/economics', { method: 'PUT', body: { ...draft.input, economicsUpdatedAt: draft.version } }),
-    onSuccess: async () => { await qc.refetchQueries({ queryKey: ['economics', oppId] }); setForm(null); toast({ tone: 'success', message: 'Viabilidade econômica salva' }); },
+    onSuccess: async () => {
+      await Promise.all([['economics', oppId], ['opportunity', oppId], ['opportunities'], ['pipeline'], ['home']].map((queryKey) => qc.invalidateQueries({ queryKey })));
+      setForm(null);
+      toast({ tone: 'success', message: 'Viabilidade econômica salva' });
+    },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
@@ -717,9 +743,6 @@ function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?:
   };
   return <div className="space-y-4" aria-label="Viabilidade global">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="flex items-center gap-2 text-md font-bold text-ink"><Calculator className="h-5 w-5 text-primary" />Viabilidade econômica</h2><p className="mt-1 text-sm text-muted">Precificação global por cesta. Os custos vêm de Produtos e serviços; ajuste a margem líquida e o payback de cada cesta.</p></div><div className="flex flex-wrap gap-2"><Chip tone={official ? 'green' : 'yellow'}>{official || (closed && result) ? 'Salvo' : pending ? 'Recalculando…' : 'Simulação — ainda não salva'}</Chip>{result && !errors.length && <Chip tone={TONE[result.verdict].chip}>{ECON_VERDICT_LABELS[result.verdict]}</Chip>}</div></div>
-    {scopedKinds && <label className="flex flex-wrap items-center gap-2 text-sm text-muted">Ano fiscal
-      <Input className="h-8 w-24" type="number" min={2020} max={2100} placeholder={d.fiscal?.today.slice(0, 4)} value={form.year} disabled={!editable} onChange={(e) => setForm({ ...form, year: e.target.value })} />
-    </label>}
     {onProducts && <button type="button" className="text-xs font-semibold text-primary hover:underline" onClick={onProducts}>Editar produtos e custos</button>}
     {d.stale && d.editable && <Notice tone="warning">Produtos, tributos ou parâmetros mudaram desde o último cálculo salvo. Confira e salve novamente antes de pedir aprovação.</Notice>}
     {outdated && <Notice tone="warning"><p>Outro cálculo foi salvo depois que esta tela foi aberta. Recarregue os valores para preservar as alterações recentes.</p><Button size="sm" onClick={() => setForm(null)}>Recarregar cálculo</Button></Notice>}
@@ -727,7 +750,8 @@ function GlobalEconomicsTab({ oppId, onProducts }: { oppId: string; onProducts?:
     {!!d.history.length && <details className="text-xs"><summary className="cursor-pointer font-semibold text-ink">Histórico de cálculos ({d.history.length})</summary><ul className="mt-2 divide-y divide-line">{d.history.map((h) => <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span>{fmtDateTime(h.createdAt)} · {h.actorName ?? 'sistema'} · {ECON_VERDICT_LABELS[h.verdict]}</span><span className="flex gap-3"><a className="text-primary" href={exportHref(oppId, h.id, 'pdf')}>PDF</a><a className="text-primary" href={exportHref(oppId, h.id, 'csv')}>CSV</a>{h.sha256 && <span className="text-success" title={h.sha256}>assinado {h.sha256.slice(0, 8)}</span>}</span></li>)}</ul></details>}
     {recommendedMargin == null && <Notice tone="warning">Configure a margem líquida esperada em Configurações → Viabilidade para calcular os preços.</Notice>}
     {!basketCount && <Notice tone="info">Adicione os produtos e custos em Produtos e serviços. Os blocos aparecem conforme os perfis dos itens.</Notice>}
-    <div className="grid items-start gap-4 lg:grid-cols-2">{views.map((view, index) => <BasketPanel key={keyOf(view)} view={view} form={form.baskets[keyOf(view)]!} input={input} settings={st} index={index} disabled={!editable} pending={pending} invalid={!closed && errors.length > 0} targetInvalid={!closed && targetInvalid(keyOf(view))} onChange={(p) => setBasket(keyOf(view), p)} onUse={() => setBasket(keyOf(view), { price: money(view.result.suggestedCents ?? null) })} onAdvanced={() => setAdvancedProfile(keyOf(view))} onItems={() => setItemsProfile(keyOf(view))} />)}</div>
+    <div className="grid items-start gap-4 lg:grid-cols-2">{views.map((view, index) => <BasketPanel key={keyOf(view)} view={view} form={form.baskets[keyOf(view)]!} input={input} settings={st} index={index} disabled={!editable} pending={pending} invalid={!closed && errors.length > 0} targetInvalid={!closed && targetInvalid(keyOf(view))} onChange={(p) => setBasket(keyOf(view), p)} onUse={() => setBasket(keyOf(view), { price: money(view.result.suggestedCents ?? null) })} onAdvanced={() => setAdvancedProfile(keyOf(view))} onImpact={onImpact} onItems={() => setItemsProfile(keyOf(view))} />)}</div>
+    {!views.length && onImpact && <Button size="sm" onClick={onImpact}>Impacto no negócio</Button>}
     {!views.length && basketCount > 0 && recommendedMargin != null && !errors.length && <p className="text-sm text-muted">Calculando os preços das cestas…</p>}
     {!closed && !!errors.length && <Notice tone="warning"><p>Confira os parâmetros para calcular e salvar:</p><ul className="list-disc pl-4">{errors.map((e) => <li key={e}>{e}</li>)}</ul></Notice>}
     {(closed || !errors.length) && views.length > 0 && views.every((v) => v.evaluation.statement) && <BusinessOverview views={views} input={input} settings={st} />}

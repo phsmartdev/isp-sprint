@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm';
-import { usesScopedBaskets, resolveBasketDoc, econBasketViews, lotOfKind, impactOfCategory, sectionsEngine, type SectionCost, b2gFromEconomics, defaultModel, emptyEconInput, financeEngine, type DealKind, fiscalDocRates, itemTotal, type CostImpact, type CostLine, type EconInput, type EconItem, type EconResult, type EconSettings, type FiscalTax, type FiscalEnvelope, type FiscalEnvelopeValues, docTaxesForYear } from '@isp/domain';
+import { DEFAULT_COMPANY_OVERHEAD_MONTHLY_CENTS, usesScopedBaskets, resolveBasketDoc, econBasketViews, lotOfKind, impactOfCategory, sectionsEngine, type SectionCost, b2gFromEconomics, defaultModel, emptyEconInput, financeEngine, type DealKind, fiscalDocRates, itemTotal, type CostImpact, type CostLine, type EconInput, type EconItem, type EconResult, type EconSettings, type FiscalTax, type FiscalEnvelope, type FiscalEnvelopeValues, docTaxesForYear } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { unprocessable } from '../http/errors';
@@ -14,14 +14,16 @@ import { modelFor } from './financeStudio';
 
 export const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 
-export type SettingsVersion = { id: string; validFrom: string; createdAt: Date; createdBy: string | null; settings: EconSettings };
+export type SettingsVersion = { id: string; validFrom: string; createdAt: Date; createdBy: string | null; settings: EconSettings; companyOverheadMonthlyCents: number };
 
 /** Versão de parâmetros vigente na data (a de maior vigência até ela; empate, a mais recente). */
 export async function econSettingsOf(db: DbOrTx, tenantId: string, on = today()): Promise<SettingsVersion | null> {
   const [r] = await db.select().from(s.econSettingsVersions)
     .where(and(eq(s.econSettingsVersions.tenantId, tenantId), lte(s.econSettingsVersions.validFrom, on)))
     .orderBy(desc(s.econSettingsVersions.validFrom), desc(s.econSettingsVersions.createdAt)).limit(1);
-  return r ? { id: r.id, validFrom: r.validFrom, createdAt: r.createdAt, createdBy: r.createdBy, settings: r.values as unknown as EconSettings } : null;
+  if (!r) return null;
+  const { companyOverheadMonthlyCents = DEFAULT_COMPANY_OVERHEAD_MONTHLY_CENTS, ...settings } = r.values as unknown as EconSettings & { companyOverheadMonthlyCents?: number };
+  return { id: r.id, validFrom: r.validFrom, createdAt: r.createdAt, createdBy: r.createdBy, settings, companyOverheadMonthlyCents };
 }
 
 /** Envelopes fiscais da empresa (todas as publicações; a escolha da chave ativa é do motor). */
@@ -115,7 +117,7 @@ export async function economicsContext(db: DbOrTx, opp: Opp) {
   });
   const econItems: EconItem[] = items.map((i) => {
     const d = i.fiscalDocTypeId ? docs.find((x) => x.id === i.fiscalDocTypeId) : null;
-    return { ...(scoped ? { basketKind: (i.basketKind ?? i.dealKind) as DealKind, referenceUnitCents: opp.referencePricing ? i.referenceUnitCents : null } : {}), section: i.section ?? 0, id: i.id, qtyMilli: i.qtyMilli, unit: i.unit, costProfile: (i.costProfile as 'fornecimento' | 'implantacao' | 'instalacao' | null) ?? null, priceDefined: i.priceDefined, description: i.description, revenueCents: i.priceDefined ? itemTotal(i) : 0, kind: i.dealKind as DealKind, doc: d ? fiscalDoc(d) : null };
+    return { ...(scoped ? { basketKind: (i.basketKind ?? i.dealKind) as DealKind, linkBandwidthMilliMbps: i.linkBandwidthMilliMbps, linkProtected: i.linkProtected, referenceUnitCents: opp.referencePricing ? i.referenceUnitCents : null } : {}), section: i.section ?? 0, id: i.id, qtyMilli: i.qtyMilli, unit: i.unit, costProfile: (i.costProfile as 'fornecimento' | 'implantacao' | 'instalacao' | null) ?? null, priceDefined: i.priceDefined, description: i.description, revenueCents: i.priceDefined ? itemTotal(i) : 0, kind: i.dealKind as DealKind, doc: d ? fiscalDoc(d) : null };
   });
   const input = saved ? ({ ...emptyEconInput(), ...(saved.input as Partial<EconInput>) } as EconInput) : emptyEconInput();
   return {
