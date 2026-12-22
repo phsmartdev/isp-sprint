@@ -36,3 +36,21 @@ for(const [slug,url,heading] of screens){
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBeTruthy();
  });
 }
+
+test('calendário: + Conteúdo abre à vista e não perde o texto ao fechar',async ({page},info)=>{
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/marketing/studio?tab=editorial');
+ await page.getByRole('button',{name:'Conteúdo',exact:true}).first().click();
+ const dialog=page.getByRole('dialog',{name:'Novo conteúdo'});
+ await expect(dialog).toBeInViewport();
+ await dialog.getByLabel('Título').fill('Pauta de teste');
+ await page.screenshot({path:info.outputPath('desktop.png'),animations:'disabled'});
+ await page.keyboard.press('Escape');
+ await page.getByRole('dialog',{name:'Descartar o que foi escrito?'}).getByRole('button',{name:'Cancelar'}).click();
+ await expect(dialog.getByLabel('Título')).toHaveValue('Pauta de teste');
+ await page.setViewportSize({width:390,height:844});
+ await expect(dialog.getByRole('button',{name:'Salvar revisão'})).toBeAttached();
+ await page.screenshot({path:info.outputPath('mobile.png'),animations:'disabled'});
+ await dialog.getByRole('button',{name:'Cancelar'}).click();
+ await expect(dialog).toHaveCount(0);
+});
