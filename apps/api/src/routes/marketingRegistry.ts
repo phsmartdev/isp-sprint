@@ -10,6 +10,7 @@ import { digitalEntities as e, digitalProfiles as p } from '../db/marketingRegis
 import { socialConnections as c } from '../db/marketingSocial';
 import { entityCreate, entityUpdate, profileInput } from '../services/marketingRegistry';
 import { collectCompetitor } from '../services/marketingCompetitors';
+import { fetchCover } from '../services/marketingCompetitivePosts';
 import { collectChannel } from '../services/marketingCollect';
 import { buildScoreboard } from '../services/marketingScoreboard';
 import { usersWithModule } from '../services/moduleAccess';
@@ -72,10 +73,15 @@ export const marketingRegistryRoutes=[
  defineRoute({method:'GET',url:'/marketing/studio/registry/competitive-posts',summary:'Publicações públicas coletadas de marcas e concorrentes',...access,query:z.object({from:z.string().date(),to:z.string().date(),channel:z.enum(['instagram']).default('instagram')}),handler:async({app,auth,query})=>{
   const from=new Date(query.from+'T00:00:00-03:00'),to=new Date(query.to+'T23:59:59.999-03:00');
   if(from>to||to.getTime()-from.getTime()>93*86400000)throw unprocessable('Selecione um intervalo de até 93 dias.');
-  const rows=await app.db.select({id:competitivePosts.externalId,profileId:p.id,entityId:e.id,scope:e.scope,brand:e.name,profile:p.name,publishedAt:competitivePosts.publishedAt,caption:competitivePosts.caption,format:competitivePosts.format,permalink:competitivePosts.permalink,likes:competitivePosts.likes,comments:competitivePosts.comments,collectedAt:competitivePosts.collectedAt}).from(competitivePosts).innerJoin(p,and(eq(p.tenantId,competitivePosts.tenantId),eq(p.id,competitivePosts.profileId))).innerJoin(e,and(eq(e.tenantId,p.tenantId),eq(e.id,p.entityId))).where(and(eq(competitivePosts.tenantId,auth.tenantId),eq(p.channel,query.channel),eq(p.active,true),eq(e.active,true),gte(competitivePosts.publishedAt,from),lte(competitivePosts.publishedAt,to))).orderBy(desc(competitivePosts.publishedAt),competitivePosts.externalId).limit(2001);
+  const rows=await app.db.select({id:competitivePosts.externalId,profileId:p.id,entityId:e.id,scope:e.scope,brand:e.name,profile:p.name,publishedAt:competitivePosts.publishedAt,caption:competitivePosts.caption,format:competitivePosts.format,permalink:competitivePosts.permalink,likes:competitivePosts.likes,comments:competitivePosts.comments,collectedAt:competitivePosts.collectedAt,hasCover:sql<boolean>`${competitivePosts.coverUrl} is not null`}).from(competitivePosts).innerJoin(p,and(eq(p.tenantId,competitivePosts.tenantId),eq(p.id,competitivePosts.profileId))).innerJoin(e,and(eq(e.tenantId,p.tenantId),eq(e.id,p.entityId))).where(and(eq(competitivePosts.tenantId,auth.tenantId),eq(p.channel,query.channel),eq(p.active,true),eq(e.active,true),gte(competitivePosts.publishedAt,from),lte(competitivePosts.publishedAt,to))).orderBy(desc(competitivePosts.publishedAt),competitivePosts.externalId).limit(2001);
   return {rows:rows.slice(0,2000),truncated:rows.length>2000,coverage:'sample'};
  }}),
 
+ defineRoute({method:'GET',url:'/marketing/studio/registry/competitive-posts/:profileId/:postId/cover',summary:'Capa de uma publicação coletada',...access,params:z.object({profileId:z.string().uuid(),postId:z.string().regex(/^[A-Za-z0-9_]{1,100}$/)}),handler:async({app,auth,params,reply})=>{
+  const [row]=await app.db.select({coverUrl:competitivePosts.coverUrl}).from(competitivePosts).where(and(eq(competitivePosts.tenantId,auth.tenantId),eq(competitivePosts.profileId,params.profileId),eq(competitivePosts.externalId,params.postId))).limit(1);
+  const cover=await fetchCover(row?.coverUrl??null);if(!cover)throw notFound('Capa indisponível.');
+  return reply.header('Cache-Control','private, max-age=86400').header('X-Content-Type-Options','nosniff').type(cover.type).send(cover.data);
+ }}),
  defineRoute({method:'GET',url:'/marketing/studio/registry',summary:'Cadastro de marcas, concorrentes e canais',...access,handler:async({app,auth})=>{
   const [entities,profiles]=await Promise.all([
    app.db.select().from(e).where(eq(e.tenantId,auth.tenantId)).orderBy(asc(e.name)),

@@ -5,6 +5,8 @@ import { socialConnections } from '../db/marketingSocial';
 import { decryptSecret } from './email';
 import { metricInput } from './marketingStudio';
 import { unprocessable } from '../http/errors';
+import { digitalProfiles } from '../db/marketingRegistry';
+import { metaError } from './marketingCompetitivePosts';
 export const socialChannels=['instagram','facebook','linkedin','tiktok','spotify'] as const;
 type SocialChannel=typeof socialChannels[number];
 const domains:Record<SocialChannel,string[]>={instagram:['instagram.com','www.instagram.com'],facebook:['facebook.com','www.facebook.com'],linkedin:['linkedin.com','www.linkedin.com'],tiktok:['tiktok.com','www.tiktok.com'],spotify:['open.spotify.com']};
@@ -18,6 +20,24 @@ export const socialConfig=z.object({channel:z.enum(socialChannels),profileId:z.s
 });
 const count=z.number().int().nonnegative().max(2147483647);
 type Metric=z.infer<typeof metricInput>;
+/** Indicador que a rede não entregou, com o motivo em linguagem simples. Ausência nunca vira zero. */
+export type SocialIssue={metrics:string[];reason:string};
+type Report={rows:Metric[];issues:SocialIssue[]};
+const NO_RESPONSE='A rede não respondeu a esta consulta. Tente coletar de novo.';
+const NOT_RETURNED='A rede não devolveu este indicador para o período.';
+/** Erro da Graph API com a permissão que falta, quando for o caso. */
+async function graphReason(response:Response,permission:string){
+ const body:unknown=await response.json().catch(()=>null);
+ const code=z.object({error:z.object({code:z.number()})}).safeParse(body);
+ const c=code.success?code.data.error.code:null;
+ return c===10||c!==null&&c>=200&&c<300||c===null&&response.status===403?'Falta a permissão '+permission+' na conexão com a Meta. Gere um novo token com ela em Conexões.':metaError(body);
+}
+/** Junta indicadores com o mesmo motivo numa linha só. */
+function groupIssues(list:{metric:string;reason:string}[]):SocialIssue[]{
+ const by=new Map<string,string[]>();
+ for(const {metric,reason} of list)by.set(reason,[...(by.get(reason)??[]),metric]);
+ return [...by].map(([reason,metrics])=>({metrics,reason}));
+}
 export async function resolveSocialConnection(db:DbOrTx,tenantId:string,channel:SocialChannel,profileId?:string){
  const rows=await db.select().from(socialConnections).where(and(eq(socialConnections.tenantId,tenantId),eq(socialConnections.channel,channel),profileId?eq(socialConnections.profileId,profileId):undefined)).limit(2);
  if(!rows.length)throw unprocessable('Configure a conexão oficial deste canal com um token de leitura.');
@@ -33,7 +53,7 @@ const instagramInsightMetrics=[
 ] as const;
 export const instagramInsightPeriod=z.object({startOn:z.string().date(),endOn:z.string().date()}).refine(p=>p.startOn<=p.endOn&&p.endOn<new Date().toISOString().slice(0,10)&&Date.parse(p.endOn)-Date.parse(p.startOn)<30*86400000,'Escolha até 30 dias completos, encerrados antes de hoje.');
 type InsightPeriod=z.infer<typeof instagramInsightPeriod>;
-async function collectInstagramInsights(c:{apiVersion:string;profileId:string;profileUrl:string},headers:Record<string,string>,date:string,period?:InsightPeriod):Promise<Metric[]>{
+async function collectInstagramInsights(c:{apiVersion:string;profileId:string;profileUrl:string},headers:Record<string,string>,date:string,period?:InsightPeriod):Promise<Report>{
  const until=period?Date.parse(period.endOn+'T00:00:00Z')+86400000:Date.parse(date+'T00:00:00Z'),since=period?Date.parse(period.startOn+'T00:00:00Z'):until-30*86400000;
  const startOn=new Date(since).toISOString().slice(0,10),endOn=new Date(until-86400000).toISOString().slice(0,10);
  const request=async (metrics:readonly (typeof instagramInsightMetrics[number])[])=>{
@@ -41,9 +61,9 @@ async function collectInstagramInsights(c:{apiVersion:string;profileId:string;pr
   url.search=new URLSearchParams({metric:metrics.map(([name])=>name).join(','),period:'day',metric_type:'total_value',since:String(since/1000),until:String(until/1000)}).toString();
   try{
    const response=await fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(8000)});
-   if(!response.ok)return {retry:response.status===400,rows:[] as Metric[]};
+   if(!response.ok)return {retry:response.status===400,rows:[] as Metric[],reason:await graphReason(response,'instagram_manage_insights')};
    const payload=await response.json() as {data?:unknown};
-   if(!Array.isArray(payload?.data))return {retry:false,rows:[] as Metric[]};
+   if(!Array.isArray(payload?.data))return {retry:false,rows:[] as Metric[],reason:NOT_RETURNED};
    const rows:Metric[]=[];
    for(const [name,metric] of metrics){
     const entry=payload.data.find((r)=>r&&typeof r==='object'&&r.name===name);
@@ -51,15 +71,18 @@ async function collectInstagramInsights(c:{apiVersion:string;profileId:string;pr
     if(typeof value!=='number'||!Number.isInteger(value)||value<0||value>2147483647)continue;
     rows.push(metricInput.parse({channel:'instagram',profile:c.profileId,scope:'proprio',startOn,endOn,metric,basis:'periodo',value,source:c.profileUrl}));
    }
-   return {retry:false,rows};
-  }catch{return {retry:false,rows:[] as Metric[]};}
+   return {retry:false,rows,reason:NOT_RETURNED};
+  }catch{return {retry:false,rows:[] as Metric[],reason:NO_RESPONSE};}
  };
  const result=await request(instagramInsightMetrics);
  // Some versions/accounts reject one metric in a combined query.
- const rows=result.retry?(await Promise.all(instagramInsightMetrics.map(metric=>request([metric])))).flatMap(x=>x.rows):result.rows;
+ const parts=result.retry?await Promise.all(instagramInsightMetrics.map(async m=>({metrics:[m],...await request([m])}))):[{metrics:[...instagramInsightMetrics],...result}];
+ const rows=parts.flatMap(x=>x.rows),missing:{metric:string;reason:string}[]=[];
+ for(const part of parts)for(const [,metric] of part.metrics)if(metric!=='cliques'&&!part.rows.some(r=>r.metric===metric))missing.push({metric,reason:part.reason});
  const mentions=await countInstagramMentions(c,headers,since,until);
  if(mentions!==null)rows.push(metricInput.parse({channel:'instagram',profile:c.profileId,scope:'proprio',startOn,endOn,metric:'mencoes',basis:'periodo',value:mentions,source:c.profileUrl}));
- return rows;
+ else missing.push({metric:'mencoes',reason:'A Meta não liberou as marcações. Confira a permissão instagram_manage_comments em Conexões.'});
+ return {rows,issues:groupIssues(missing)};
 }
 /** Menções = publicações de terceiros que marcaram a conta no período (aresta /tags). null quando a Meta não libera: nunca vira zero. */
 export async function countInstagramMentions(c:{apiVersion:string;profileId:string},headers:Record<string,string>,since:number,until:number):Promise<number|null>{
@@ -81,7 +104,81 @@ export async function countInstagramMentions(c:{apiVersion:string;profileId:stri
  return total;
 }
 
+/** Últimos 30 dias completos (UTC), a mesma janela dos insights do Instagram. */
+function lastMonth(date:string){
+ const until=Date.parse(date+'T00:00:00Z'),since=until-30*86400000;
+ return {since,until,startOn:new Date(since).toISOString().slice(0,10),endOn:new Date(until-86400000).toISOString().slice(0,10)};
+}
+/** Reações, comentários e compartilhamentos somados nas publicações da Página feitas no período. */
+async function collectFacebookPosts(c:{apiVersion:string;profileId:string;profileUrl:string},headers:Record<string,string>,date:string):Promise<Report>{
+ const {since,until,startOn,endOn}=lastMonth(date),names=['curtidas','comentarios','compartilhamentos'] as const;
+ const fail=(reason:string):Report=>({rows:[],issues:[{metrics:[...names],reason}]});
+ const total=z.object({summary:z.object({total_count:count})}).optional();
+ const post=z.object({created_time:z.string(),reactions:total,comments:total,shares:z.object({count}).optional()});
+ let url:URL|null=new URL('https://graph.facebook.com/'+c.apiVersion+'/'+c.profileId+'/published_posts');
+ url.search=new URLSearchParams({fields:'created_time,shares,reactions.limit(0).summary(total_count),comments.limit(0).summary(total_count)',limit:'50'}).toString();
+ const sum={curtidas:0,comentarios:0,compartilhamentos:0},absent=new Set<string>();
+ try{
+  for(let page=0;url;page++){
+   // Uma soma parcial pareceria queda de desempenho: melhor informar que ficou incompleta.
+   if(page>=10)return fail('Há publicações demais no período para somar com segurança.');
+   const response:Response=await fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(8000)});
+   if(!response.ok)return fail(await graphReason(response,'pages_read_engagement e pages_read_user_content'));
+   const body=z.object({data:z.array(post).max(100),paging:z.object({next:z.string().url().optional()}).optional()}).safeParse(await response.json());
+   if(!body.success)return fail('A Meta respondeu num formato inesperado.');
+   let older=false;
+   for(const item of body.data.data){
+    const t=Date.parse(item.created_time);if(!Number.isFinite(t))continue;
+    if(t<since){older=true;continue;}if(t>=until)continue;
+    if(item.reactions)sum.curtidas+=item.reactions.summary.total_count;else absent.add('curtidas');
+    if(item.comments)sum.comentarios+=item.comments.summary.total_count;else absent.add('comentarios');
+    // A Meta omite "shares" quando a publicação não foi compartilhada.
+    sum.compartilhamentos+=item.shares?.count??0;
+   }
+   const next:string|undefined=body.data.paging?.next;
+   url=!older&&next&&new URL(next).hostname==='graph.facebook.com'?new URL(next):null;
+  }
+ }catch{return fail(NO_RESPONSE);}
+ return {rows:names.filter(x=>!absent.has(x)).map(metric=>metricInput.parse({channel:'facebook',profile:c.profileId,scope:'proprio',startOn,endOn,metric,basis:'periodo',value:sum[metric],source:c.profileUrl})),
+  issues:absent.size?[{metrics:[...absent],reason:'A Meta não devolveu este número nas publicações. Confira a permissão pages_read_user_content.'}]:[]};
+}
+/** Resultado orgânico da página do LinkedIn, somado dia a dia. */
+async function collectLinkedinShares(c:{profileId:string;profileUrl:string},headers:Record<string,string>,date:string):Promise<Report>{
+ const {since,until,startOn,endOn}=lastMonth(date);
+ const fields=[['likeCount','curtidas'],['commentCount','comentarios'],['shareCount','compartilhamentos'],['impressionCount','impressoes']] as const;
+ const fail=(reason:string):Report=>({rows:[],issues:[{metrics:fields.map(f=>f[1]),reason}]});
+ // Rest.li exige os parênteses e dois-pontos literais na estrutura de timeIntervals.
+ const url=new URL('https://api.linkedin.com/rest/organizationalEntityShareStatistics?q=organizationalEntity&organizationalEntity=urn%3Ali%3Aorganization%3A'+c.profileId+'&timeIntervals=(timeRange:(start:'+since+',end:'+until+'),timeGranularityType:DAY)');
+ try{
+  const response=await fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(8000)});
+  if(response.status===401)return fail('A conexão com o LinkedIn expirou: renove em Conexões.');
+  if(response.status===403)return fail('Falta a permissão rw_organization_admin, autorizada por um administrador da página do LinkedIn.');
+  if(!response.ok)return fail('O LinkedIn recusou a consulta. Confira se a versão da API em Conexões ainda está ativa.');
+  // likeCount pode vir negativo num dia (descurtida de publicação patrocinada).
+  const n=z.number().int();
+  const body=z.object({elements:z.array(z.object({totalShareStatistics:z.object({likeCount:n,commentCount:n,shareCount:n,impressionCount:n}).partial()})),paging:z.object({total:n.optional()}).optional()}).safeParse(await response.json());
+  if(!body.success)return fail('O LinkedIn respondeu num formato inesperado.');
+  const days=body.data.elements;
+  if(!days.length)return fail(NOT_RETURNED);
+  if((body.data.paging?.total??0)>days.length)return fail('O LinkedIn devolveu só parte do período.');
+  const rows:Metric[]=[],missing:{metric:string;reason:string}[]=[];
+  for(const [field,metric] of fields){
+   const values=days.map(d=>d.totalShareStatistics[field]),value=values.reduce<number>((a,v)=>a+(v??0),0);
+   if(values.some(v=>v===undefined)||value<0)missing.push({metric,reason:NOT_RETURNED});
+   else rows.push(metricInput.parse({channel:'linkedin',profile:c.profileId,scope:'proprio',startOn,endOn,metric,basis:'periodo',value,source:c.profileUrl}));
+  }
+  return {rows,issues:groupIssues(missing)};
+ }catch{return fail(NO_RESPONSE);}
+}
+/** Guarda no perfil próprio o que faltou na última coleta (Saúde da coleta). */
+export async function saveCollectIssues(db:DbOrTx,tenantId:string,channel:string,profileId:string,issues:SocialIssue[]){
+ await db.update(digitalProfiles).set({lastCollectIssues:issues}).where(and(eq(digitalProfiles.tenantId,tenantId),eq(digitalProfiles.channel,channel),eq(digitalProfiles.profileId,profileId)));
+}
+
 export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChannel,profileId?:string,period?:InsightPeriod):Promise<Metric[]>{
+ return (await collectSocialReport(db,tenantId,channel,profileId,period)).rows;
+}
+export async function collectSocialReport(db:DbOrTx,tenantId:string,channel:SocialChannel,profileId?:string,period?:InsightPeriod):Promise<Report>{
  if(period&&(channel!=='instagram'||!instagramInsightPeriod.safeParse(period).success))throw unprocessable('Período inválido para consulta de insights.');
  const c=await resolveSocialConnection(db,tenantId,channel,profileId);
  const token=decryptSecret(c.encryptedToken);if(!token)throw unprocessable('Token indisponível. Reconfigure a conexão.');
@@ -106,5 +203,6 @@ export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChan
   if(channel==='spotify'){const x=z.object({id:z.string(),total_episodes:count}).parse(data);if(x.id!==c.profileId)throw Error('identity');pairs=[['episodios',x.total_episodes]];}
  }catch{throw unprocessable('O canal não respondeu com dados autorizados. Confira token, versão, escopos e ID da conta.');}
  const snapshots=pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({channel,profile:c.profileId,scope:'proprio',startOn:date,endOn:date,metric,basis:['seguidores','inscritos'].includes(metric)?'estoque':'acumulado',value,source:c.profileUrl})]);
- return channel==='instagram'?[...snapshots,...await collectInstagramInsights(c,headers,date,period)]:snapshots;
+ const extra:Report=channel==='instagram'?await collectInstagramInsights(c,headers,date,period):channel==='facebook'?await collectFacebookPosts(c,headers,date):channel==='linkedin'?await collectLinkedinShares(c,headers,date):{rows:[],issues:[]};
+ return {rows:[...snapshots,...extra.rows],issues:extra.issues};
 }

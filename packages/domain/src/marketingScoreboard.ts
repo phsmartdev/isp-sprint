@@ -61,11 +61,12 @@ export function scoreboard(profiles: ScoreProfile[], ownProfileId?: string): Sco
   });
 }
 
-export type CollectHealth = { level: 'ok' | 'pequena' | 'sem_dados' | 'erro' | 'nunca'; text: string };
+export type CollectHealth = { level: 'ok' | 'parcial' | 'pequena' | 'sem_dados' | 'erro' | 'nunca'; text: string };
 /** Diagnóstico legível da coleta de um perfil no período. */
-export function collectHealth(input: { posts: number; postsCollected: boolean; lastCollectAt: string | null; lastStatus: string | null; lastMessage: string | null; channel: string }): CollectHealth {
+export function collectHealth(input: { posts: number; postsCollected: boolean; lastCollectAt: string | null; lastStatus: string | null; lastMessage: string | null; channel: string; missing?: number }): CollectHealth {
   if (input.lastStatus === 'erro') return { level: 'erro', text: input.lastMessage || 'A última coleta falhou.' };
   if (!input.lastCollectAt && !input.postsCollected) return { level: 'nunca', text: 'Ainda não coletado. Use "Atualizar dados".' };
+  if (input.missing) return { level: 'parcial', text: 'Parte dos indicadores não veio:' };
   if (input.channel !== 'instagram') return { level: 'ok', text: 'Indicadores públicos coletados; posts só no Instagram.' };
   if (!input.posts) return { level: 'sem_dados', text: 'Nenhum post publicado no período (ou o perfil não liberou a consulta).' };
   if (input.posts < MIN_POSTS_SAMPLE) return { level: 'pequena', text: `Só ${input.posts} post${input.posts > 1 ? 's' : ''} no período: médias por post pouco confiáveis.` };
