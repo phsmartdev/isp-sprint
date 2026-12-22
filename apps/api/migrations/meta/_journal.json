@@ -1758,6 +1758,13 @@
       "when": 1798062904000,
       "tag": "0250_brandhub_acessos",
       "breakpoints": true
+    },
+    {
+      "idx": 251,
+      "version": "7",
+      "when": 1798149304000,
+      "tag": "0251_trafego_canais_abm",
+      "breakpoints": true
     }
   ]
 }

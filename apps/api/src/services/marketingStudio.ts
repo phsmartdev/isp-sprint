@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import PizZip from 'pizzip';
 import { renderBioPage,renderBrandPortal,portalFiles,type BioItem,type PortalItem } from './marketingPortalPage';
 export const channels=['wordpress','ga4','search_console','instagram','facebook','linkedin','youtube','tiktok','spotify','newsletter','institucional'] as const;
-export const metricNames=['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','cliques','impressoes','sessoes','usuarios','alcance','ouvintes','episodios','compartilhamentos','salvamentos','mencoes'] as const;
+export const metricNames=['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','cliques','impressoes','sessoes','usuarios','alcance','ouvintes','episodios','compartilhamentos','salvamentos','mencoes','envios','aberturas'] as const;
 const publicMetrics=new Set(['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','episodios']);
 const allowLinkHosts=['bktele.com.br','www.bktele.com.br','facebook.com','www.facebook.com','wa.me','grupobkt.com.br','www.grupobkt.com.br','instagram.com','www.instagram.com','linkedin.com','www.linkedin.com','youtube.com','www.youtube.com','youtu.be','tiktok.com','www.tiktok.com','open.spotify.com','spotify.com','www.spotify.com'];
 export function approvedLink(value:string){
@@ -24,7 +24,7 @@ const entryShape=z.object({
  scheduledOn:z.string().date().nullable().default(null),taskId:z.string().uuid().nullable().default(null),
  position:z.number().int().min(0).max(9999).default(0),ownerId:z.string().uuid().nullable().default(null),supervisorId:z.string().uuid().nullable().default(null),managerId:z.string().uuid().nullable().default(null),
  traffic:z.object({platform:z.enum(['meta_ads','google_ads','linkedin_ads','tiktok_ads','outro']),objective:z.enum(['reconhecimento','trafego_site','engajamento','abm','outro']),plannedCents:z.number().int().min(0).max(1000000000),startOn:z.string().date(),endOn:z.string().date(),utmCampaign:z.string().trim().max(120).default(''),budgetLineId:z.string().uuid().nullable().default(null)}).nullable().default(null),
- campaignId:z.string().uuid().nullable().default(null),displayFrom:z.string().datetime({offset:true}).nullable().default(null),displayUntil:z.string().datetime({offset:true}).nullable().default(null),
+ campaignId:z.string().uuid().nullable().default(null),abmAccountId:z.string().uuid().nullable().default(null),displayFrom:z.string().datetime({offset:true}).nullable().default(null),displayUntil:z.string().datetime({offset:true}).nullable().default(null),
  file:z.object({name:z.string().max(100),mime:z.enum(['image/png','image/jpeg','image/webp','application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.presentationml.presentation']),data:z.string().max(9_800_000)}).nullable().default(null)
 });
 /** keepFile: a edição preserva o arquivo já verificado da revisão anterior. */

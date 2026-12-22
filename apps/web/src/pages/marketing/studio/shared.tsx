@@ -9,7 +9,7 @@ export type StudioEntry = {
   id: string; kind: 'editorial' | 'material' | 'bio' | 'trafego'; audience: string; state: string; title: string; description: string; channel: string; link: string | null;
   scheduledOn: string | null; publishedOn: string | null; taskId: string | null; ownerId: string; supervisorId: string | null; managerId: string | null; revision: number; position: number;
   fileName: string | null; fileMime?: string | null; reviewNote: string | null; updatedAt: string; approvalStage: string; classification: MarketingClassification | null;
-  bioDetails?: { block: string; buttonLabel: string } | null; mediaIds?: string[]; campaignId?: string | null; hidden?: boolean; displayFrom?: string | null; displayUntil?: string | null; approvedAt?: string | null;
+  bioDetails?: { block: string; buttonLabel: string } | null; mediaIds?: string[]; campaignId?: string | null; abmAccountId?: string | null; hidden?: boolean; displayFrom?: string | null; displayUntil?: string | null; approvedAt?: string | null;
 };
 export type StudioTask = { id: string; title: string; code: number; sprint?: string | null };
 export type Person = { id: string; name: string };

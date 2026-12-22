@@ -9,6 +9,7 @@ import { syncTenantMail } from '../services/gmail';
 import { runMeasurementDrafts } from '../services/measurementReports';
 import { runMarketingDueAlerts } from './marketingBoard';
 import { collectCompetitorsDaily } from '../services/marketingCompetitors';
+import { collectAdsDaily } from '../services/adTraffic';
 import { collectOwnInstagramPostsDaily } from '../services/marketingCollect';
 import { usersWithModule } from '../services/moduleAccess';
 import { collectMarketingDaily } from '../services/marketingSocialCron';
@@ -426,7 +427,7 @@ export const settingsRoutes = [
       for (const t of tenants) {
         try {
           const [tz] = await app.db.select({ tz: s.tenants.timezone }).from(s.tenants).where(eq(s.tenants.id, t.id)).limit(1);
-          marketing[t.id] = { alerts: await runMarketingDueAlerts(app.db, t.id, new Intl.DateTimeFormat('en-CA', { timeZone: tz?.tz ?? 'America/Sao_Paulo' }).format(new Date())), social: await collectMarketingDaily(app.db,t.id), competitors: await collectCompetitorsDaily(app.db,t.id), ownPosts: await collectOwnInstagramPostsDaily(app.db,t.id,await usersWithModule(app.db,t.id,'marketing','campanhas')).catch(()=>0) };
+          marketing[t.id] = { alerts: await runMarketingDueAlerts(app.db, t.id, new Intl.DateTimeFormat('en-CA', { timeZone: tz?.tz ?? 'America/Sao_Paulo' }).format(new Date())), social: await collectMarketingDaily(app.db,t.id), ads: await collectAdsDaily(app.db, t.id, new Intl.DateTimeFormat('en-CA', { timeZone: tz?.tz ?? 'America/Sao_Paulo' }).format(new Date())), competitors: await collectCompetitorsDaily(app.db,t.id), ownPosts: await collectOwnInstagramPostsDaily(app.db,t.id,await usersWithModule(app.db,t.id,'marketing','campanhas')).catch(()=>0) };
         } catch (e) { marketing[t.id] = { error: (e as Error).message }; }
       }
       // Orçamento: avisos de pagamento a vencer/vencido e relatório mensal automático dos meses fechados

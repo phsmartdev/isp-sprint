@@ -80,3 +80,11 @@ O benchmark inicial BKT é preparado sem credenciais e sem observações inventa
 - Arquivo já baixado não volta: revogar impede novos acessos.
 - ClamAV é instalado pelo `instalar-revops.sh`; sem ele, todo anexo do Marketing é recusado.
 - Materiais até 7 MB, incluindo .docx e .pptx sem macro. Imagens da Bio e das pautas até 2 MB (reduzidas no navegador).
+
+## Canais e tráfego pago (22/12/2026)
+- **Canais:** cada canal tem os próprios indicadores (`services/channelReport.ts`). GA4 e Search Console são consultados na hora pela conta de serviço, com 15 minutos de memória. "Cliques buscando a BKT" soma as buscas com o nome da marca. Redes e newsletter usam os indicadores coletados ou registrados; o que a fonte não informa fica vazio, com o motivo.
+- **Gestão de tráfego:** relatório só de leitura. Meta Ads atualiza uma vez por dia pela conta conectada (permissão `ads_read`); Google, LinkedIn e outras entram por CSV dividido por dia. Reimportar substitui os dias, sem somar em dobro.
+- **Decisões** (`packages/domain/src/adTraffic.ts`): comparam o custo por resultado com a meta ou, sem meta, com a média das outras campanhas do mesmo tipo. Campanha de marca é avaliada por custo de mil impressões e frequência, nunca por contato. Menos de 5 resultados não gera "escalar" nem "pausar", exceto gasto alto sem nenhum resultado.
+- **CRM:** leads, oportunidades, vendas e contas-alvo vêm da campanha marcada no lead e na oportunidade. A ligação é automática quando os nomes são iguais e pode ser ajustada na tela.
+- **Acesso:** quem tem "Gestão de Tráfego Pago" vê todo o relatório, inclusive o investimento em mídia. Isso não abre o Orçamento da empresa.
+- **ABM:** pautas e materiais podem ser marcados com uma conta-alvo; a Conta 360 lista o que foi feito para ela.

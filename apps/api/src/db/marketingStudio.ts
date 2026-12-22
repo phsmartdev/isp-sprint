@@ -1,6 +1,6 @@
 import { pgTable, uuid, text, integer, boolean, timestamp, jsonb, date, index, uniqueIndex } from 'drizzle-orm/pg-core';
 import type { MarketingClassification } from '@isp/domain';
-import { tenants, users, mktCards, budgetExpenses, campaigns } from './schema';
+import { tenants, users, mktCards, budgetExpenses, campaigns, abmAccounts } from './schema';
 export const studioEntries=pgTable('mkt_studio_entries',{
  id:uuid('id').primaryKey().defaultRandom(),tenantId:uuid('tenant_id').notNull().references(()=>tenants.id),
  approvalStage:text('approval_stage').notNull().default('operacao'),traffic:jsonb('traffic').$type<{platform:string;objective:string;plannedCents:number;startOn:string;endOn:string;utmCampaign:string;budgetLineId:string|null}>(),
@@ -12,7 +12,7 @@ export const studioEntries=pgTable('mkt_studio_entries',{
  taskId:uuid('task_id').references(()=>mktCards.id),ownerId:uuid('owner_id').notNull().references(()=>users.id),
  supervisorId:uuid('supervisor_id').references(()=>users.id),managerId:uuid('manager_id').references(()=>users.id),
  revision:integer('revision').notNull().default(1),position:integer('position').notNull().default(0),
- campaignId:uuid('campaign_id').references(()=>campaigns.id),hidden:boolean('hidden').notNull().default(false),
+ campaignId:uuid('campaign_id').references(()=>campaigns.id),abmAccountId:uuid('abm_account_id').references(()=>abmAccounts.id),hidden:boolean('hidden').notNull().default(false),
  displayFrom:timestamp('display_from',{withTimezone:true}),displayUntil:timestamp('display_until',{withTimezone:true}),
  fileName:text('file_name'),fileMime:text('file_mime'),fileData:text('file_data'),
  reviewedBy:uuid('reviewed_by').references(()=>users.id),reviewNote:text('review_note'),

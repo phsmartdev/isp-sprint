@@ -3,7 +3,8 @@ import { visualResponses } from './marketing-fixtures';
 
 const screens = [
  ['visao-geral','/marketing/digital','Redes sociais'],
- ['canais','/marketing/studio?tab=metrics','Publicações do canal'],
+ ['canais','/marketing/studio?tab=metrics&channel=search_console','O que as pessoas buscam'],
+ ['trafego','/marketing/trafego','O que decidir agora'],
  ['conteudos','/marketing/digital?tab=content','Conteúdos publicados'],
  ['concorrentes','/marketing/studio?tab=competitors','Comparativo por perfil'],
  ['bio','/marketing/studio?tab=bio','Destaque — Propriedades'],
@@ -89,4 +90,13 @@ test('Brand Hub: gera link restrito, mostra quem baixou e a Bio entrega o link d
  expect(sent[0]).toMatchObject({audience:'colaborador',mode:'restrito',label:'Time comercial',entryIds:null,isMain:false});
  await page.goto('/marketing/studio?tab=bio');await page.getByRole('button',{name:'Link e publicação'}).click();
  await expect(page.getByLabel('Link da Bio')).toHaveValue('https://revops.bktele.com.br/bio');await page.screenshot({path:info.outputPath('bio.png'),animations:'disabled'});
+});
+
+test('tráfego: abre a campanha, liga ao RevOps e confere a planilha antes de importar',async ({page})=>{
+ const sent:any[]=[];
+ await page.route('**/api/v1/marketing/trafego/{importar,vinculo}',route=>{sent.push(route.request().postDataJSON());return route.fulfill({contentType:'application/json',body:JSON.stringify({saved:false,rows:2,skipped:0,first:'2026-12-01',last:'2026-12-02',campaigns:1,spendCents:12050,results:3})});});
+ await page.setViewportSize({width:1440,height:900});await page.goto('/marketing/trafego');
+ await page.getByRole('button',{name:/Mensagens \| Empresas/}).last().click();await page.getByLabel('Campanha no RevOps').selectOption('c1');await expect.poll(()=>sent.length).toBe(1);expect(sent[0]).toMatchObject({platform:'meta_ads',campaignKey:'2',campaignId:'c1'});
+ await page.getByRole('button',{name:'Importar planilha'}).click();await page.getByLabel('Planilha de anúncios',{exact:true}).setInputFiles({name:'google.csv',mimeType:'text/csv',buffer:Buffer.from('\uFEFFCampanha\tDia\tCusto','utf16le')});
+ await expect(page.getByText(/1 campanhas, de 01\/12\/2026/)).toBeVisible();expect(sent[1].text).toContain('Campanha\tDia');expect(sent[1].save).toBe(false);
 });

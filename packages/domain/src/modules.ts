@@ -110,6 +110,7 @@ export const ROUTE_FEATURE_RULES: { prefix: string; exact?: boolean; methods?: s
   // Marketing
   { prefix: '/leads', feature: 'marketing.leads' },
   { prefix: '/campaigns', feature: 'marketing.campanhas' },
+  { prefix: '/marketing/trafego', feature: 'marketing.trafego' },
   { prefix: '/marketing/studio/traffic', feature: 'marketing.trafego' },
   { prefix: '/marketing/studio/entries/:id/traffic', feature: 'marketing.trafego' },
   { prefix: '/marketing/studio', feature: 'marketing.studio' },

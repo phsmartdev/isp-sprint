@@ -28,6 +28,8 @@ import { collectSocialReport, saveCollectIssues, resolveSocialConnection, social
 import { encryptSecret } from '../services/email';
 import { runAi } from '../services/ai/router';
 import { collectStudioMetrics } from '../services/marketingStudioCollectors';
+import { channelReport } from '../services/channelReport';
+import { adTrafficRoutes } from './adTraffic';
 import { brandHubRoutes } from './brandHub';
 import { marketingRegistryRoutes } from './marketingRegistry';
 import { digitalEntities, digitalProfiles } from '../db/marketingRegistry';
@@ -38,7 +40,7 @@ const M={tag:'Marketing Studio',module:'campanhas' as const};
 const leader=(a:AuthContext)=>atLeast(level(a,'campanhas'),'equipe');
 const publisher=(a:AuthContext)=>atLeast(level(a,'campanhas'),'total');
 const human=(a:AuthContext)=>{if(a.sessionId.startsWith('api:')||a.sessionId.startsWith('mcp:'))throw forbidden('Esta ação exige sessão humana.');};
-const fields={id:e.id,campaignId:e.campaignId,hidden:e.hidden,displayFrom:e.displayFrom,displayUntil:e.displayUntil,
+const fields={id:e.id,abmAccountId:e.abmAccountId,campaignId:e.campaignId,hidden:e.hidden,displayFrom:e.displayFrom,displayUntil:e.displayUntil,
  mediaIds:sql<string[]>`coalesce((select array_agg(mm.id order by mm.position, mm.created_at) from mkt_studio_media mm where mm.entry_id = mkt_studio_entries.id), '{}'::uuid[])`,
  approvedAt:sql<string|null>`(select max(dd.created_at) from mkt_studio_decisions dd where dd.entry_id = mkt_studio_entries.id and dd.revision = mkt_studio_entries.revision and dd.to_state = 'aprovado')`,classification:e.classification,bioDetails:e.bioDetails,supervisorId:e.supervisorId,managerId:e.managerId,approvalStage:e.approvalStage,traffic:e.traffic,kind:e.kind,audience:e.audience,state:e.state,title:e.title,description:e.description,channel:e.channel,link:e.link,scheduledOn:e.scheduledOn,publishedOn:e.publishedOn,taskId:e.taskId,ownerId:e.ownerId,revision:e.revision,position:e.position,fileName:e.fileName,fileMime:e.fileMime,reviewedBy:e.reviewedBy,reviewNote:e.reviewNote,updatedAt:e.updatedAt};
 async function getEntry(db:DbOrTx,a:AuthContext,id:string,lock=false){
@@ -63,8 +65,13 @@ async function validateCampaign(db:DbOrTx,a:AuthContext,id:string|null){
  const [c]=await db.select({id:s.campaigns.id}).from(s.campaigns).where(and(eq(s.campaigns.tenantId,a.tenantId),eq(s.campaigns.id,id)));
  if(!c)throw unprocessable('Campanha inválida.');
 }
+async function validateAccount(db:DbOrTx,a:AuthContext,id:string|null,current:string|null=null){
+ if(!id||id===current)return;
+ const [c]=await db.select({id:s.abmAccounts.id}).from(s.abmAccounts).where(and(eq(s.abmAccounts.tenantId,a.tenantId),eq(s.abmAccounts.id,id),ownerScope(a,'clientes',s.abmAccounts)));
+ if(!c)throw unprocessable('Conta-alvo inválida ou fora da sua carteira.');
+}
 async function version(db:DbOrTx,a:AuthContext,row:typeof e.$inferSelect){
- await db.insert(v).values({tenantId:a.tenantId,entryId:row.id,revision:row.revision,snapshot:{campaignId:row.campaignId,displayFrom:row.displayFrom,displayUntil:row.displayUntil,classification:row.classification,bioDetails:row.bioDetails,kind:row.kind,audience:row.audience,title:row.title,description:row.description,channel:row.channel,link:row.link,scheduledOn:row.scheduledOn,taskId:row.taskId,position:row.position,traffic:row.traffic,fileName:row.fileName,fileMime:row.fileMime,fileHash:row.fileData?sqlHash(row.fileData):null,ownerId:row.ownerId,supervisorId:row.supervisorId,managerId:row.managerId},actorId:a.userId});
+ await db.insert(v).values({tenantId:a.tenantId,entryId:row.id,revision:row.revision,snapshot:{abmAccountId:row.abmAccountId,campaignId:row.campaignId,displayFrom:row.displayFrom,displayUntil:row.displayUntil,classification:row.classification,bioDetails:row.bioDetails,kind:row.kind,audience:row.audience,title:row.title,description:row.description,channel:row.channel,link:row.link,scheduledOn:row.scheduledOn,taskId:row.taskId,position:row.position,traffic:row.traffic,fileName:row.fileName,fileMime:row.fileMime,fileHash:row.fileData?sqlHash(row.fileData):null,ownerId:row.ownerId,supervisorId:row.supervisorId,managerId:row.managerId},actorId:a.userId});
 }
 async function approvalCandidates(db:DbOrTx,a:AuthContext,ownerId:string){
  await assertAssignableUser(db,a,'campanhas',ownerId);
@@ -140,6 +147,7 @@ export const marketingStudioRoutes=[
  defineRoute({method:'GET',url:'/public/site/:site/*',summary:'Arquivos da página pública publicada',tag:'Marketing Studio',public:true,params:z.object({site:SiteParam,'*':z.string().max(80)}),rateLimit:()=>({max:600,timeWindow:'1 minute'}),handler:({app,params,reply})=>publicSite(app,reply,params.site,params['*'])}),
  ...marketingRegistryRoutes,
  ...brandHubRoutes,
+ ...adTrafficRoutes,
  defineRoute({method:'GET',url:'/hooks/marketing-meta',summary:'Verificação do webhook oficial Meta Marketing',tag:'Marketing Studio',public:true,query:z.object({'hub.mode':z.string(),'hub.verify_token':z.string().max(512),'hub.challenge':z.string().max(200)}),handler:async({query,reply})=>{
   const secret=process.env.META_MARKETING_WEBHOOK_VERIFY_TOKEN;if(!secret||query['hub.mode']!=='subscribe'||!safeEqual(secret,query['hub.verify_token']))throw unauthorized();
   return reply.type('text/plain').send(query['hub.challenge']);
@@ -154,6 +162,11 @@ export const marketingStudioRoutes=[
   assertModuleOpen(auth,'campanhas','marketing.quadro');return app.db.select({id:s.mktCards.id,title:s.mktCards.title,code:s.mktCards.code,sprint:s.mktSprints.name}).from(s.mktCards).leftJoin(s.mktSprints,eq(s.mktSprints.id,s.mktCards.sprintId)).where(and(eq(s.mktCards.tenantId,auth.tenantId),isNull(s.mktCards.archivedAt),or(ownerScope(auth,'campanhas',s.mktCards),eq(s.mktCards.createdBy,auth.userId),sql`${auth.userId} = any(${s.mktCards.observerIds})`))).orderBy(desc(s.mktCards.updatedAt)).limit(200);
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/campaigns',summary:'Campanhas para vincular à pauta',...M,handler:async({app,auth})=>app.db.select({id:s.campaigns.id,name:s.campaigns.name,active:s.campaigns.active}).from(s.campaigns).where(eq(s.campaigns.tenantId,auth.tenantId)).orderBy(desc(s.campaigns.active),asc(s.campaigns.name)).limit(300)}),
+ defineRoute({method:'GET',url:'/marketing/studio/channel-report',summary:'Indicadores próprios de um canal no período, com comparação',...M,query:z.object({channel:z.enum(['wordpress','ga4','search_console','instagram','facebook','linkedin','youtube','tiktok','spotify','newsletter']),from:z.string().date(),to:z.string().date(),profile:z.string().uuid().optional()}).refine(q=>q.from<=q.to&&Date.parse(q.to)-Date.parse(q.from)<400*86400000,'Escolha um período de até um ano.'),handler:async({app,auth,query})=>channelReport(app.db,auth.tenantId,query.channel,{from:query.from,to:query.to},query.profile)}),
+ defineRoute({method:'GET',url:'/marketing/studio/accounts',summary:'Contas-alvo do ABM para vincular ao conteúdo',...M,handler:async({app,auth})=>{
+  if(!featureOn('marketing.abm',auth.modules,auth.disabledFeatures,auth.access))return [];
+  return app.db.select({id:s.abmAccounts.id,name:s.contacts.name,contactId:s.abmAccounts.contactId}).from(s.abmAccounts).innerJoin(s.contacts,eq(s.contacts.id,s.abmAccounts.contactId)).where(and(eq(s.abmAccounts.tenantId,auth.tenantId),ownerScope(auth,'clientes',s.abmAccounts),sql`${s.abmAccounts.status} <> 'encerrada'`)).orderBy(asc(s.contacts.name)).limit(500);
+ }}),
  defineRoute({method:'GET',url:'/marketing/studio/material-history',summary:'Versões e decisões dos materiais da marca',...M,handler:async({app,auth})=>{
   const scope=and(eq(e.tenantId,auth.tenantId),eq(e.kind,'material'),ownerScope(auth,'campanhas',e));
   const [versions,decisions]=await Promise.all([
@@ -203,7 +216,7 @@ export const marketingStudioRoutes=[
  defineRoute({method:'GET',url:'/marketing/studio/entries',summary:'Pautas, materiais e links da marca',...M,handler:async({app,auth})=>{const finance=await budgetVisibility(app.db,auth);return app.db.select({...fields,traffic:sql`case when ${finance} then ${e.traffic} else (${e.traffic} - 'budgetLineId') || jsonb_build_object('plannedCents',null) end`}).from(e).where(and(eq(e.tenantId,auth.tenantId),ownerScope(auth,'campanhas',e),featureOn('marketing.trafego',auth.modules,auth.disabledFeatures,auth.access)?undefined:sql`${e.kind} <> 'trafego'`)).orderBy(desc(e.updatedAt),desc(e.id)).limit(500);}}),
  defineRoute({method:'POST',url:'/marketing/studio/entries',summary:'Criar revisão inicial de conteúdo',...M,body:entryInput,bodyLimit:10*1024*1024,handler:async({app,auth,req,body})=>{
   human(auth);if(body.file)await scanStudioFile(body.file.data);if(body.kind==='trafego')assertModuleOpen(auth,'campanhas','marketing.trafego');if(body.kind==='trafego'&&!auth.actions.ver_financeiro)throw forbidden('Seu perfil não pode lançar orçamento de mídia.');return app.db.transaction(async tx=>{
-   await validateTask(tx,auth,body.taskId);await validateCampaign(tx,auth,body.campaignId);const ownerId=body.ownerId??auth.userId;const approvers=await validateApprovers(tx,auth,ownerId,body.supervisorId,body.managerId);await validateBudget(tx,auth,body.traffic);const [row]=await tx.insert(e).values({...entryValues(body),...approvers,tenantId:auth.tenantId,ownerId}).returning();
+   await validateTask(tx,auth,body.taskId);await validateCampaign(tx,auth,body.campaignId);await validateAccount(tx,auth,body.abmAccountId);const ownerId=body.ownerId??auth.userId;const approvers=await validateApprovers(tx,auth,ownerId,body.supervisorId,body.managerId);await validateBudget(tx,auth,body.traffic);const [row]=await tx.insert(e).values({...entryValues(body),...approvers,tenantId:auth.tenantId,ownerId}).returning();
    if(!row)throw studioConflict('Falha ao criar revisão.');await version(tx,auth,row);await audit(tx,req,{action:'marketing.studio.criar',entityType:'marketing_studio',entityId:row.id});return {id:row.id,revision:row.revision};
   });
  }}),
@@ -216,7 +229,7 @@ export const marketingStudioRoutes=[
    const keep=body.keepFile&&!body.content.file&&!!row.fileData&&(row.kind==='material'||['apresentacao','destaque'].includes(body.content.bioDetails?.block??''));
    if(row.kind==='material'&&!keep&&!body.content.file&&!body.content.link)throw unprocessable('Material precisa de arquivo ou link oficial.');
    if(row.fileData&&!body.keepFile&&!body.content.file&&['material','bio'].includes(body.content.kind))throw unprocessable('Reanexe o arquivo ou mantenha o atual.');
-   await validateTask(tx,auth,body.content.taskId);await validateCampaign(tx,auth,body.content.campaignId);const ownerId=body.content.ownerId??row.ownerId;const approvers=await validateApprovers(tx,auth,ownerId,body.content.supervisorId,body.content.managerId);await validateBudget(tx,auth,body.content.traffic);
+   await validateTask(tx,auth,body.content.taskId);await validateCampaign(tx,auth,body.content.campaignId);await validateAccount(tx,auth,body.content.abmAccountId,row.abmAccountId);const ownerId=body.content.ownerId??row.ownerId;const approvers=await validateApprovers(tx,auth,ownerId,body.content.supervisorId,body.content.managerId);await validateBudget(tx,auth,body.content.traffic);
    const [updated]=await tx.update(e).set({...entryValues(body.content),...(keep?{fileName:row.fileName,fileMime:row.fileMime,fileData:row.fileData}:{}),...approvers,ownerId,revision:row.revision+1,state:'rascunho',approvalStage:'operacao',reviewedBy:null,reviewNote:null,publishedOn:null,updatedAt:new Date()}).where(and(eq(e.tenantId,auth.tenantId),eq(e.id,row.id),eq(e.revision,row.revision),eq(e.state,row.state))).returning();
    if(!updated)throw studioConflict('O registro mudou. Atualize a página.');
    await version(tx,auth,updated);await audit(tx,req,{action:'marketing.studio.editar',entityType:'marketing_studio',entityId:row.id,metadata:{revision:updated.revision}});return {id:row.id,revision:updated.revision};

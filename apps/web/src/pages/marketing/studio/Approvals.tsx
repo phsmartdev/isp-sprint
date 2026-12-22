@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Download, ExternalLink, FileText, Filter, GitBranch, Hourglass, ImageOff, Info, Layers, ListChecks, MessageSquare, Pencil, Plus, Tag } from 'lucide-react';
+import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, Download, ExternalLink, FileText, Filter, GitBranch, Hourglass, ImageOff, Info, Layers, ListChecks, MessageSquare, Pencil, Plus, Tag, Target } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { Button, Textarea, initials } from '../../../components/ui/primitives';
 import { ConfirmDialog } from '../../../components/ui/overlay';
@@ -16,8 +16,8 @@ const waiting = (r: StudioEntry) => (r.state === 'revisao' ? 'Aguardando aprova�
 /** A etapa de operação só existe quando quem produz não é também o gestor que aprova. */
 export const stagesOf = (r: StudioEntry) => ['operacao', 'supervisor', 'gestor'].filter((s) => (s !== 'supervisor' || r.supervisorId) && (s !== 'operacao' || r.supervisorId || r.ownerId !== r.managerId));
 
-export function Approvals({ rows, loaded, people, tasks, campaigns, canApprove, canBoard, decide, selectedId, onSelect, onNew, onEdit, extraActions, onAction }: {
-  rows: StudioEntry[]; loaded: boolean; people: Person[]; tasks: StudioTask[]; campaigns: Person[]; canApprove: (r: StudioEntry) => boolean; canBoard: boolean; decide: Decide;
+export function Approvals({ rows, loaded, people, tasks, campaigns, accounts, canApprove, canBoard, decide, selectedId, onSelect, onNew, onEdit, extraActions, onAction }: {
+  rows: StudioEntry[]; loaded: boolean; people: Person[]; tasks: StudioTask[]; campaigns: Person[]; accounts: Person[]; canApprove: (r: StudioEntry) => boolean; canBoard: boolean; decide: Decide;
   selectedId: string; onSelect: (id: string) => void; onNew: () => void; onEdit: (r: StudioEntry) => void; extraActions: (r: StudioEntry) => string[]; onAction: (r: StudioEntry, a: string) => void;
 }) {
   const [month, setMonth] = useState(() => localDay().slice(0, 7)), [filter, setFilter] = useState('revisao');
@@ -44,7 +44,7 @@ export function Approvals({ rows, loaded, people, tasks, campaigns, canApprove, 
             </button>); })}</div>
           {loaded && !queue.length && <p className="px-2 py-8 text-center text-sm text-muted">{filter === 'minhas' ? 'Nada depende de você agora.' : filter === 'aprovados' ? 'Nenhuma aprovação neste mês.' : 'Fila vazia.'}</p>}
         </section>
-        {current ? <Detail key={current.id + current.revision + current.approvalStage + current.state} row={current} people={people} task={tasks.find((t) => t.id === current.taskId)} campaign={campaigns.find((c) => c.id === current.campaignId)} mine={current.state === 'revisao' && canApprove(current)} decide={decide} onEdit={onEdit} extra={extraActions(current).filter((a) => !['aprovar', 'devolver'].includes(a) || current.state !== 'revisao')} onAction={onAction} /> : <section className="card flex min-h-[300px] items-center justify-center p-8 text-center text-muted">{loaded ? 'Envie um conteúdo para revisão e ele aparece aqui.' : 'Carregando…'}</section>}
+        {current ? <Detail key={current.id + current.revision + current.approvalStage + current.state} row={current} people={people} task={tasks.find((t) => t.id === current.taskId)} campaign={campaigns.find((c) => c.id === current.campaignId)} account={accounts.find((a) => a.id === current.abmAccountId)} mine={current.state === 'revisao' && canApprove(current)} decide={decide} onEdit={onEdit} extra={extraActions(current).filter((a) => !['aprovar', 'devolver'].includes(a) || current.state !== 'revisao')} onAction={onAction} /> : <section className="card flex min-h-[300px] items-center justify-center p-8 text-center text-muted">{loaded ? 'Envie um conteúdo para revisão e ele aparece aqui.' : 'Carregando…'}</section>}
       </div>
     </div>
   );
@@ -60,7 +60,7 @@ function Preview({ row, onEdit }: { row: StudioEntry; onEdit: () => void }) {
 
 const Side = ({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) => <div className="flex gap-3 py-3 first:pt-0"><span className="shrink-0 pt-0.5 text-ink">{icon}</span><div className="min-w-0 text-sm text-text"><h3 className="mb-1 font-semibold text-ink">{title}</h3>{children}</div></div>;
 
-function Detail({ row, people, task, campaign, mine, decide, onEdit, extra, onAction }: { row: StudioEntry; people: Person[]; task?: StudioTask; campaign?: Person; mine: boolean; decide: Decide; onEdit: (r: StudioEntry) => void; extra: string[]; onAction: (r: StudioEntry, a: string) => void }) {
+function Detail({ row, people, task, campaign, account, mine, decide, onEdit, extra, onAction }: { row: StudioEntry; people: Person[]; task?: StudioTask; campaign?: Person; account?: Person; mine: boolean; decide: Decide; onEdit: (r: StudioEntry) => void; extra: string[]; onAction: (r: StudioEntry, a: string) => void }) {
   const [note, setNote] = useState(''), [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const base = '/marketing/studio/entries/' + row.id, k = ['marketing', 'studio-history', row.id, row.updatedAt];
   const history = useQuery({ queryKey: k, queryFn: async () => { const [versions, decisions] = await Promise.all([api<Version[]>(base + '/versions'), api<Decision[]>(base + '/decisions')]); return { versions, decisions }; }, retry: false });
@@ -79,6 +79,7 @@ function Detail({ row, people, task, campaign, mine, decide, onEdit, extra, onAc
         <div className="divide-y divide-line">
           <Side icon={<ListChecks size={18} />} title="Legenda do conteúdo"><p className="max-h-40 overflow-y-auto whitespace-pre-line break-words">{row.description || 'Sem legenda.'}</p>{row.link && <a className="mt-1 inline-flex items-center gap-1.5 text-primary-text hover:underline" href={row.link} target="_blank" rel="noopener noreferrer">Abrir link<ExternalLink size={14} /></a>}</Side>
           <Side icon={<Tag size={18} />} title="Campanha vinculada">{campaign ? <Link to={`/campaigns/${campaign.id}`} className="inline-flex items-center gap-1.5 text-primary-text hover:underline">{campaign.name}<ExternalLink size={14} /></Link> : <span className="text-muted">Nenhuma</span>}</Side>
+          {account && <Side icon={<Target size={18} />} title="Conta-alvo do ABM"><Link to={`/abm/contas/${account.id}`} className="text-primary-text hover:underline">{account.name}</Link></Side>}
           <Side icon={<GitBranch size={18} />} title="Histórico do fluxo"><p>{['rascunho', 'ajustes'].includes(row.state) ? 'Em produção' : 'Produção concluída'}{stages.map((s) => { const i = order.indexOf(s), done = now > i; return <span key={s}> → <span className={clsx(row.state === 'revisao' && i === now && 'font-semibold text-ink')}>{done ? `${stageNames[s]} aprovou` : row.state === 'revisao' && i === now ? `Aguardando ${stageNames[s]!.toLowerCase()}` : stageNames[s]}</span></span>; })}</p></Side>
           <Side icon={<FileText size={18} />} title="Revisão atual">v{row.revision}</Side>
         </div>
