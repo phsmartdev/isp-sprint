@@ -1730,6 +1730,20 @@
       "when": 1797890102000,
       "tag": "0246_marketing_connection_precision",
       "breakpoints": true
+    },
+    {
+      "idx": 247,
+      "version": "7",
+      "when": 1797890103000,
+      "tag": "0247_saude_negocio",
+      "breakpoints": true
+    },
+    {
+      "idx": 248,
+      "version": "7",
+      "when": 1797890104000,
+      "tag": "0248_banda_custos_links",
+      "breakpoints": true
     }
   ]
 }

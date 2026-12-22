@@ -215,7 +215,7 @@ EOF
   # confere se quem responde na porta é mesmo a versão recém-instalada
   local quer no_ar; quer=$(git -C "$APP_DIR" rev-parse --short=7 HEAD)
   no_ar=$(curl -fsS http://127.0.0.1:3333/health/version | sed -n 's/.*"commit":"\([^"]*\)".*/\1/p')
-  [ "$no_ar" = "$quer" ] || erro "A porta 3333 responde a versão '${no_ar:-antiga}', e não a $quer. Há outro processo com a API antiga: veja com 'ss -ltnp | grep 3333'. A tela não foi trocada."
+  [ "$no_ar" = "$quer" ] || erro "A porta 3333 responde a versão '${no_ar:-antiga}', e não a $quer. O serviço está rodando de outra pasta ou há outro processo na porta: veja com 'systemctl cat $SVC' e 'ss -ltnp | grep 3333'. A tela não foi trocada."
   ok "API no ar na versão $no_ar (porta 3333, só local)"
 }
 
