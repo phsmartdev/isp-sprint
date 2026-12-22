@@ -114,3 +114,28 @@ Falha de rede ou limite: nova tentativa em 30 min, 1 h, 2 h… até o próximo h
 **Atividades:** entram no backlog do Quadro do Marketing (`mkt_action_links` guarda a origem e os números daquele momento). A mesma origem não gera duas tarefas abertas.
 
 **Ainda não testado com credenciais reais:** PageSpeed, CrUX e URL Inspection. Os testes usam respostas simuladas.
+
+## Reputação Digital e alertas (22/12/2026, parte 2 de 3)
+**Onde:** Inteligência Digital › Reputação Digital (`/marketing/digital/reputacao`), no mesmo acesso "Inteligência Digital". Cinco divisões: Visão geral, Menções, Concorrentes e Share of Voice, Termos monitorados, Riscos e alertas.
+
+**Fontes** (`services/feedReader.ts`): RSS, Atom, Google Alertas em RSS e sitemap de notícias. Só com o endereço do site, o RevOps procura o feed anunciado e os endereços comuns. Sem feed, a fonte fica como "Falta configurar" e a tela diz o que fazer. Instagram e Facebook reaproveitam `mkt_meta_content`; menção apagada na rede sai daqui.
+
+**Coleta** (`services/reputationWorker.ts`): a cada 4 horas por fonte (ajustável), uma por vez, até 40 matérias novas por rodada. Segue o robots.txt, passa pelo mesmo bloqueio de rede interna do SEO e identifica-se como `BKT-RevOps/1.0`. Falha: 1 h, 2 h, 4 h… até 24 h.
+
+**O que fica guardado:** título, endereço, data, fonte e um trecho de até 280 caracteres. A matéria inteira é lida na hora e descartada. `rep_seen` guarda título e resumo de até 500 caracteres por 120 dias, para não reler e para testar termos. Nome de quem comentou não é guardado.
+
+**Regras** (`packages/domain/src/reputation.ts`), sem IA:
+- termo de uma palavra com até 3 letras só vale com contexto por perto ou com o nome completo no texto; termo excluído derruba a menção; o descarte fica visível com o motivo;
+- sentimento só conta palavra na mesma frase e perto da marca; palavra negada ("sem falhas") não é queixa; em comentário na nossa página vale o texto todo;
+- risco crítico = negativa com assunto sensível em imprensa, governo ou setor. Toda classificação mostra o motivo e pode ser revista;
+- mesma página conta uma vez; título com 80% das palavras iguais em até 5 dias é republicação e soma no mesmo item.
+
+**Share of Voice** = menções da marca ÷ menções da marca e dos concorrentes × 100. Redes sociais e projetos ficam fora: só lemos os comentários das nossas páginas. Não é participação de mercado. Concorrentes vêm do cadastro da aba Concorrentes. Concorrente com nome de uma palavra (Claro, Vivo) exige maiúscula e contexto de telecom.
+
+**Alertas** (`services/reputationAlerts.ts`, tabela `mkt_alerts`): juntam SEO e Reputação. Limites e canal em "Editar limites". Parecidos viram um só; no máximo um e-mail por hora, exceto crítico; resumo na segunda às 8h. Usam as notificações e o SMTP de Marketing que já existem. "Acima do normal" só vale depois de 14 dias de coleta. Matéria com mais de 3 dias entra no histórico sem avisar.
+
+**Primeira vez:** com Google Analytics ou WordPress conectado, os grupos e as fontes aprovadas são criados sozinhos. Sem isso, o botão "Começar com a lista sugerida" faz o mesmo. O histórico começa na primeira coleta.
+
+**Ainda não testado com os sites reais:** o ambiente de desenvolvimento não acessa os portais. Os testes usam feeds simulados. Depois de publicar, confira a situação de cada fonte em Termos monitorados.
+
+**Fora desta parte:** diários oficiais, menções de terceiros no LinkedIn e perda de backlink.
