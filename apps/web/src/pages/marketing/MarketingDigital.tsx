@@ -9,6 +9,7 @@ import { PageHeader } from '../../components/layout/PageHeader';
 import { Button, Chip, Input, Select } from '../../components/ui/primitives';
 import { WordpressPanel, type Traffic, type Wordpress } from '../ContextualHome';
 
+import { DigitalTabs } from './DigitalTabs';
 import { MarketingPageHeader } from './MarketingPageHeader';
 import { DesignKpis, type DesignEntry } from './MarketingDesignPanels';
 import { latestObservation } from './digitalOverviewMetrics';
@@ -104,12 +105,7 @@ export function DigitalMarketingPage() {
   const attention=configured.filter(x=>x.status!=='ready');
   return <div className="space-y-3">
     <MarketingPageHeader title="Visão Geral · Inteligência Digital" subtitle="Presença digital em todas as redes sociais, site e canais de busca" actions={<div className="flex flex-wrap items-center gap-2"><span className="text-xs text-muted">Últimos 30 dias completos · GA4</span><Button variant="primary" icon={<RefreshCw size={16}/>} loading={syncing} onClick={refresh}>Atualizar dados</Button></div>}/>
-    <div className="flex flex-wrap gap-1 border-b border-line" aria-label="Inteligência Digital">
-      <button onClick={()=>setTab('overview')} aria-pressed={tab==='overview'} className={'px-3 py-2 border-b-2 text-sm font-semibold '+(tab==='overview'?'border-primary text-primary':'border-transparent text-muted')}>Visão geral</button>
-      {studio&&<Link className="px-3 py-2 text-sm font-semibold text-muted hover:text-primary" to="/marketing/studio?tab=metrics">Canais</Link>}
-      <button onClick={()=>setTab('content')} aria-pressed={tab==='content'} className={'px-3 py-2 border-b-2 text-sm font-semibold '+(tab==='content'?'border-primary text-primary':'border-transparent text-muted')}>Conteúdos</button>
-      {studio&&<><Link className="px-3 py-2 text-sm font-semibold text-muted hover:text-primary" to="/marketing/studio?tab=competitors">Concorrentes</Link><Link className="px-3 py-2 text-sm font-semibold text-muted hover:text-primary" to="/marketing/studio?tab=bio">Link na Bio</Link></>}
-    </div>
+    <DigitalTabs active={tab==='content'?'content':'overview'} onPick={{overview:()=>setTab('overview'),content:()=>setTab('content')}}/>
     {tab==='overview'&&<>
       {(query.isError||metrics.isError||sources.isError)&&<p role="alert" className="text-sm text-danger">Algumas fontes não puderam ser consultadas. Dados ausentes não são considerados zero.</p>}
       <div className="grid gap-3 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">{cards.map(({label,value,note,Icon})=><section key={label} className="card rounded-lg px-3 py-3 min-w-0 min-h-[98px]"><div className="flex items-center gap-2 text-xs font-semibold text-ink leading-tight"><Icon size={17} className="text-muted shrink-0"/>{label}</div><div className="num mt-2 text-[1.55rem] leading-tight font-bold text-ink">{value}</div><div className="mt-1 text-[11px] leading-tight text-muted">{note}</div></section>)}</div>

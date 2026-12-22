@@ -1,3 +1,5 @@
+import { ensureSites, requestRun } from '../services/seoWorker';
+import { testPageSpeed } from '../services/seoSources';
 import { ga4Property, serviceEmail, privateKey, wordpressOrigin, testDigital } from '../services/digitalMarketing';
 /** Integrações: configuração pela gerência e endereços públicos de recebimento (webhooks) por código secreto. */
 import { syncConfiguredYoutube } from '../services/marketingYoutubeSync';
@@ -91,6 +93,8 @@ export const integrationRoutes = [
       if(params.kind==='youtube'&&body.enabled&&body.config.channelRef&&!youtubeReference(body.config.channelRef))throw unprocessable('Informe uma URL oficial do canal ou @perfil válido.');
       await saveIntegration(app.db, auth.tenantId, params.kind, auth.userId, body);
       await audit(app.db, req, { action: 'integration.update', entityType: 'integration', entityId: params.kind, metadata: { enabled: body.enabled, secretsChanged: Object.keys(body.secrets) } });
+      // Credencial nova: as coletas que dependem dela rodam agora, sem esperar a próxima agenda.
+      if((params.kind==='ga4'||params.kind==='pagespeed')&&body.enabled)for(const site of await ensureSites(app.db,auth.tenantId))if(site.active)await requestRun(app.db,site.id,params.kind==='ga4'?['busca','visitas','indexacao']:['velocidade']);
       if(params.kind==='youtube'&&body.enabled&&body.config.channelRef){const result=await syncConfiguredYoutube(app.db,auth.tenantId,true);return {ok:true,test:result};}
       return { ok: true };
     },
@@ -132,6 +136,10 @@ export const integrationRoutes = [
     },
   }),
 
+  defineRoute({
+    method:'POST', url:'/admin/integrations/pagespeed/test', summary:'Testa a chave do PageSpeed', tag:'Integrações', ...ADMIN,
+    handler: async ({app,auth})=>{const row=await integrationRow(app.db,auth.tenantId,'pagespeed');const result=await testPageSpeed(row);await logEvent(app.db,auth.tenantId,'pagespeed',result.ok?'recebido':'erro',result.message);return result;}
+  }),
   defineRoute({
     method:'POST', url:'/admin/integrations/ga4/test', summary:'Testa leitura da propriedade GA4', tag:'Integrações', ...ADMIN,
     handler: async ({app,auth})=>{const row=await integrationRow(app.db,auth.tenantId,'ga4');const result=await testDigital(row,'ga4');await logEvent(app.db,auth.tenantId,'ga4',result.ok?'recebido':'erro',result.message);return result;},

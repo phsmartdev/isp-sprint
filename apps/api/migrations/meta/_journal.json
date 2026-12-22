@@ -1765,6 +1765,13 @@
       "when": 1798149304000,
       "tag": "0251_trafego_canais_abm",
       "breakpoints": true
+    },
+    {
+      "idx": 252,
+      "version": "7",
+      "when": 1798235704000,
+      "tag": "0252_seo",
+      "breakpoints": true
     }
   ]
 }

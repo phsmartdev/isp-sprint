@@ -1,7 +1,7 @@
 /** Configurações → Integrações: IXC, WhatsApp (Z-API e Cloud API), Meta Lead Ads e formulário do site. */
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, Database, Network, LifeBuoy, Globe, MessageCircle, PenLine, MessageSquare, PlugZap, RefreshCw, Users, Youtube } from 'lucide-react';
+import { Copy, Database, Network, LifeBuoy, Globe, MessageCircle, PenLine, MessageSquare, PlugZap, RefreshCw, Users, Youtube, Gauge } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
 import { useLookups } from '../../lib/hooks';
@@ -12,12 +12,12 @@ import { GlpiTemplates } from '../../features/GlpiTemplates';
 import { GlpiCatalogView } from '../../features/GlpiCatalog';
 
 type Field = { key: string; label: string; secret?: boolean; hint?: string; type?: 'user' | 'text' | 'stage' | 'pem' };
-type Item = { kind: 'ixc' | 'zapi' | 'zapsign' | 'glpi' | 'whatsapp' | 'meta' | 'site' | 'youtube' | 'zenith' | 'wordpress' | 'ga4' | 'openai' | 'anthropic'; name: string; description: string; status: string; fields: Field[]; receivesLeads: boolean; enabled: boolean; config: Record<string, string | null>; secretsSet: Record<string, boolean>; webhookUrl: string | null; lastEventAt: string | null };
+type Item = { kind: 'ixc' | 'zapi' | 'zapsign' | 'glpi' | 'whatsapp' | 'meta' | 'site' | 'youtube' | 'zenith' | 'wordpress' | 'ga4' | 'pagespeed' | 'openai' | 'anthropic'; name: string; description: string; status: string; fields: Field[]; receivesLeads: boolean; enabled: boolean; config: Record<string, string | null>; secretsSet: Record<string, boolean>; webhookUrl: string | null; lastEventAt: string | null };
 type Event = { id: string; kind: string; status: string; summary: string; leadId: string | null; createdAt: string };
 
-const ICONS: Record<string, typeof Database> = { zenith: Network, ixc: Database, zapi: MessageCircle, zapsign: PenLine, glpi: LifeBuoy, whatsapp: MessageSquare, meta: Users, site: Globe, youtube: Youtube, wordpress: Globe, ga4: Globe };
+const ICONS: Record<string, typeof Database> = { zenith: Network, ixc: Database, zapi: MessageCircle, zapsign: PenLine, glpi: LifeBuoy, whatsapp: MessageSquare, meta: Users, site: Globe, youtube: Youtube, wordpress: Globe, ga4: Globe, pagespeed: Gauge };
 const EVENT_LABEL: Record<string, { label: string; tone: 'green' | 'neutral' | 'red' | 'yellow' }> = { lead_criado: { label: 'Lead criado', tone: 'green' }, duplicado: { label: 'Já existia', tone: 'yellow' }, ignorado: { label: 'Ignorado', tone: 'neutral' }, erro: { label: 'Erro', tone: 'red' }, recebido: { label: 'Recebido', tone: 'neutral' }, enviado: { label: 'Enviado', tone: 'green' } };
-const KIND_NAME: Record<string, string> = { zenith: 'Zenith', ixc: 'IXC', zapi: 'Z-API', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp Cloud', meta: 'Meta', site: 'Site', youtube: 'YouTube', wordpress: 'WordPress', ga4: 'GA4' };
+const KIND_NAME: Record<string, string> = { zenith: 'Zenith', ixc: 'IXC', zapi: 'Z-API', zapsign: 'ZapSign', glpi: 'GLPI', whatsapp: 'WhatsApp Cloud', meta: 'Meta', site: 'Site', youtube: 'YouTube', wordpress: 'WordPress', ga4: 'GA4', pagespeed: 'PageSpeed' };
 
 function copy(text: string, toast: ReturnType<typeof useToast>) {
   void navigator.clipboard?.writeText(text).then(() => toast({ tone: 'success', message: 'Copiado' }), () => toast({ tone: 'error', message: 'Não foi possível copiar' }));
@@ -122,7 +122,7 @@ function IntegrationCard({ item }: { item: Item }) {
           );
         })}
       </div>
-      {['youtube','wordpress','ga4'].includes(item.kind)&&<details className="mt-3 border border-line p-3 rounded"><summary className="cursor-pointer text-sm font-semibold">Guia de conexão</summary><ol className="list-decimal pl-5 mt-2 space-y-1 text-sm text-muted">{(item.kind==='youtube'?['Abra Google Cloud Console e selecione ou crie um projeto.','Em APIs e serviços → Biblioteca, habilite YouTube Data API v3.','Em Credenciais, crie uma chave de API, restrinja à YouTube Data API v3 e, se possível, ao IP de saída do servidor.','Cole a chave e informe a URL do canal ou @perfil. Ao salvar, o RevOps sincroniza os indicadores e programa a coleta diária.']:item.kind==='ga4'?['No Google Cloud Console, habilite Google Analytics Data API.','Em IAM e administrador → Contas de serviço, crie uma conta e gere a chave JSON.','Na propriedade GA4 → Administração → Gerenciamento de acesso, adicione o e-mail da conta como Leitor.','Informe o ID numérico da propriedade, o e-mail client_email e a chave private_key do JSON (incluindo delimitadores PEM); salve e teste.']:['Informe a URL HTTPS da página inicial do WordPress, sem /wp-admin.','Confirme que a API REST pública /wp-json/wp/v2/posts está acessível.','Ligue a integração, salve e teste. Não é necessário usuário ou senha.']).map(step=><li key={step}>{step}</li>)}</ol><a href={item.kind==='wordpress'?'https://developer.wordpress.org/rest-api/':'https://console.cloud.google.com/'} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">Abrir portal oficial ↗</a></details>}
+      {['youtube','wordpress','ga4','pagespeed'].includes(item.kind)&&<details className="mt-3 border border-line p-3 rounded"><summary className="cursor-pointer text-sm font-semibold">Guia de conexão</summary><ol className="list-decimal pl-5 mt-2 space-y-1 text-sm text-muted">{(item.kind==='pagespeed'?['Abra o Google Cloud Console no mesmo projeto do Google Analytics.','Em APIs e serviços → Biblioteca, habilite PageSpeed Insights API.','Em Credenciais, crie uma chave de API e restrinja a essa API.','Cole a chave, ligue a integração, salve e clique em Testar conexão. A medição é semanal; o limite gratuito atual do Google aparece em Cotas da API.']:item.kind==='youtube'?['Abra Google Cloud Console e selecione ou crie um projeto.','Em APIs e serviços → Biblioteca, habilite YouTube Data API v3.','Em Credenciais, crie uma chave de API, restrinja à YouTube Data API v3 e, se possível, ao IP de saída do servidor.','Cole a chave e informe a URL do canal ou @perfil. Ao salvar, o RevOps sincroniza os indicadores e programa a coleta diária.']:item.kind==='ga4'?['No Google Cloud Console, habilite Google Analytics Data API.','Em IAM e administrador → Contas de serviço, crie uma conta e gere a chave JSON.','Na propriedade GA4 → Administração → Gerenciamento de acesso, adicione o e-mail da conta como Leitor.','Informe o ID numérico da propriedade, o e-mail client_email e a chave private_key do JSON (incluindo delimitadores PEM); salve e teste.','Para SEO, habilite também a Google Search Console API no Google Cloud e, no Search Console, adicione o mesmo e-mail em Configurações → Usuários e permissões.']:['Informe a URL HTTPS da página inicial do WordPress, sem /wp-admin.','Confirme que a API REST pública /wp-json/wp/v2/posts está acessível.','Ligue a integração, salve e teste. Não é necessário usuário ou senha.']).map(step=><li key={step}>{step}</li>)}</ol><a href={item.kind==='wordpress'?'https://developer.wordpress.org/rest-api/':'https://console.cloud.google.com/'} target="_blank" rel="noopener noreferrer" className="text-sm text-primary underline">Abrir portal oficial ↗</a></details>}
       {item.webhookUrl && (
         <div className="mt-4 rounded-md bg-surface-2 p-3">
           <p className="mb-1 text-sm font-semibold text-ink">Endereço de recebimento (webhook)</p>
@@ -156,8 +156,8 @@ function IntegrationCard({ item }: { item: Item }) {
         </div>
       )}
       <div className="mt-4 flex flex-wrap justify-end gap-2">
-        {(item.kind==='wordpress'||item.kind==='ga4')&&<span className="text-xs text-muted">Salve a configuração antes de testar.</span>}
-        {(item.kind === 'zapi' || item.kind === 'glpi' || item.kind === 'ixc' || item.kind === 'zenith' || item.kind === 'ga4' || item.kind === 'wordpress' || item.kind === 'youtube') && <Button icon={<PlugZap className="h-4 w-4" />} loading={test.isPending} onClick={() => test.mutate()}>Testar conexão</Button>}
+        {(item.kind==='wordpress'||item.kind==='ga4'||item.kind==='pagespeed')&&<span className="text-xs text-muted">Salve a configuração antes de testar.</span>}
+        {(item.kind === 'zapi' || item.kind === 'glpi' || item.kind === 'ixc' || item.kind === 'zenith' || item.kind === 'ga4' || item.kind === 'pagespeed' || item.kind === 'wordpress' || item.kind === 'youtube') && <Button icon={<PlugZap className="h-4 w-4" />} loading={test.isPending} onClick={() => test.mutate()}>Testar conexão</Button>}
         <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar</Button>
       </div>
       {item.kind === 'glpi' && item.enabled && <><GlpiTemplates /><GlpiCatalogView /></>}
@@ -177,8 +177,8 @@ export function AdminIntegrations() {
         <p className="text-sm text-muted">Credenciais ficam cifradas no servidor e nunca aparecem aqui. Leads recebidos entram em Leads com o canal de entrada da integração; se o telefone ou e-mail já tem lead aberto, só a interação é registrada. E-mail (SMTP de Sistema): {smtp.data?.configured ? (smtp.data.enabled ? 'configurado' : 'desligado') : 'não configurado'} — veja em E-mail e alertas.</p>
       </section>
       <SocialIntegrations />
-      {q.data!.items.filter(i=>['youtube','ga4','wordpress'].includes(i.kind)).map(i=><IntegrationCard key={i.kind} item={i}/>)}
-      {q.data!.items.filter(i=>!['youtube','ga4','wordpress'].includes(i.kind)).map(i=><IntegrationCard key={i.kind} item={i}/>)} 
+      {q.data!.items.filter(i=>['youtube','ga4','pagespeed','wordpress'].includes(i.kind)).map(i=><IntegrationCard key={i.kind} item={i}/>)}
+      {q.data!.items.filter(i=>!['youtube','ga4','pagespeed','wordpress'].includes(i.kind)).map(i=><IntegrationCard key={i.kind} item={i}/>)} 
       <section className="card overflow-hidden">
         <div className="px-5 pb-3 pt-4"><h2 className="text-md font-bold text-ink">Últimos eventos recebidos</h2></div>
         {!q.data!.events.length ? <p className="px-5 pb-5 text-sm text-muted">Nada recebido ainda.</p> : (

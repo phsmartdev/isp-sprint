@@ -44,6 +44,9 @@ importers:
       fastify:
         specifier: ^5.1.0
         version: 5.12.7
+      htmlparser2:
+        specifier: 8.0.2
+        version: 8.0.2
       imapflow:
         specifier: 1.0.198
         version: 1.0.198

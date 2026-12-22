@@ -25,6 +25,7 @@
     "docxtemplater": "^3.71.1",
     "drizzle-orm": "^0.36.4",
     "fastify": "^5.1.0",
+    "htmlparser2": "8.0.2",
     "imapflow": "1.0.198",
     "mailparser": "3.7.1",
     "nodemailer": "^6.10.1",
