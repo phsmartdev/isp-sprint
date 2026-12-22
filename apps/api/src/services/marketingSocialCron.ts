@@ -9,6 +9,7 @@ import { integrations } from '../db/schema';
 import { collectInstagramPosts } from './marketingCompetitivePosts';
 import { decryptSecret } from './email';
 import { syncConfiguredYoutube } from './marketingYoutubeSync';
+import { collectMetaDaily } from './marketingMetaContent';
 import { collectStudioMetrics } from './marketingStudioCollectors';
 /** Once per UTC day per authorized connection; claim before network requests, no overlapping collection. */
 export async function collectMarketingDaily(db:DB,tenantId:string){
@@ -36,9 +37,10 @@ export async function collectMarketingDaily(db:DB,tenantId:string){
    });
   }catch{await db.update(c).set({lastError:'Falha na consulta oficial'}).where(and(eq(c.tenantId,tenantId),eq(c.channel,channel),eq(c.profileId,row.profileId),eq(c.updatedAt,row.updatedAt)));}
  }
+ const meta=await collectMetaDaily(db,tenantId);
  const configured=await syncConfiguredYoutube(db,tenantId);
  const youtube=await collectYoutubeDaily(db,tenantId,[...allowed].sort()[0]);
- return {attempted:attempted+youtube.attempted,received:received+youtube.received+configured.count};
+ return {attempted:attempted+youtube.attempted,received:received+youtube.received+configured.count+meta};
 }
 
 /** Own YouTube channels use the key in Settings; do not copy it into the social token table. */

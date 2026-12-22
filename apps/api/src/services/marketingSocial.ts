@@ -92,16 +92,16 @@ export async function countInstagramMentions(c:{apiVersion:string;profileId:stri
  for(let page=0;url&&page<5;page++){
   try{
    const response:Response=await fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(8000)});
-   if(!response.ok)return page?total:null;
+   if(!response.ok)return null;
    const body=z.object({data:z.array(z.object({timestamp:z.string().optional()})).max(100),paging:z.object({next:z.string().url().optional()}).optional()}).safeParse(await response.json());
-   if(!body.success)return page?total:null;
+   if(!body.success)return null;
    let older=false;
    for(const item of body.data.data){const t=Date.parse(item.timestamp??'');if(!Number.isFinite(t))continue;if(t<since){older=true;continue;}if(t<until)total++;}
    const next:string|undefined=body.data.paging?.next;
    url=!older&&next&&new URL(next).hostname==='graph.facebook.com'?new URL(next):null;
-  }catch{return page?total:null;}
+  }catch{return null;}
  }
- return total;
+ return url?null:total;
 }
 
 /** Últimos 30 dias completos (UTC), a mesma janela dos insights do Instagram. */
