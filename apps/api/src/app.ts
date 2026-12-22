@@ -150,6 +150,8 @@ const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 export async function buildApp(opts: { config: Config; db: DB; logger?: boolean; rateLimitMax?: number }): Promise<FastifyInstance> {
   const { config, db } = opts;
   const app = Fastify({
+    // Endereços curtos públicos do Marketing (/bio e /brandhub) caem nas rotas públicas da API.
+    rewriteUrl: (req) => (req.url ?? '/').replace(/^\/bio(?=[/?]|$)/, '/api/v1/public/site/bio').replace(/^\/brandhub(?=[/?]|$)/, '/api/v1/public/brandhub'),
     trustProxy: config.trustProxy,
     disableRequestLogging: true, // links pessoais contêm segredos no caminho; não registrar URLs automaticamente
     logger:

@@ -17,6 +17,8 @@ import { errMsg, StageChip } from '../../features/contracts/shared';
 import { WorkLinks } from '../../features/tasks/WorkLinks';
 import { CommercialChip, PriorityChip, StatusChip } from '../../features/abm/shared';
 import { AccountDrawer } from './Abm';
+import { useAuth } from '../../auth/AuthProvider';
+import { ChannelIcon, StatusChip as ContentStatus, type StudioEntry } from './studio/shared';
 import { InfluenceMapPanel, StakeholdersPanel } from '../../features/abm/stakeholders';
 import { AccountEvolution } from '../../features/account/AccountEvolution';
 import { AccountRelationsPanel } from '../../features/accounts/AccountRelations';
@@ -108,6 +110,17 @@ export function Abm360Page() {
   );
 }
 
+/** O que o Marketing já fez para esta conta: pautas e materiais marcados com ela. */
+function AccountContent({ accountId }: { accountId: string }) {
+  const { feature, can } = useAuth(), on = feature('marketing.studio') && can('campanhas', 'proprio');
+  const q = useQuery({ queryKey: ['marketing', 'account-content', accountId], enabled: on, retry: false, queryFn: async () => (await api<StudioEntry[]>('/marketing/studio/entries')).filter((e) => e.abmAccountId === accountId) });
+  if (!on || q.isError) return null;
+  return <section className="card p-4 xl:col-span-2" aria-label="Conteúdo para esta conta"><h2 className="font-bold text-ink">Conteúdo para esta conta</h2>
+    {q.data?.length ? <ul className="mt-2 divide-y divide-line">{q.data.map((e) => <li key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm"><ChannelIcon channel={e.channel} /><Link className="min-w-[160px] flex-1 font-semibold text-ink hover:underline" to={`/marketing/studio?tab=${e.kind === 'material' ? 'material' : 'editorial'}&detalhe=${e.id}`}>{e.title}</Link><span className="num text-muted">{e.publishedOn ? fmtDate(e.publishedOn) : e.scheduledOn ? fmtDate(e.scheduledOn) : 'Sem data'}</span><ContentStatus state={e.state} /></li>)}</ul>
+      : <p className="mt-1 text-sm text-muted">{q.isLoading ? 'Carregando…' : 'Nada marcado para esta conta. Ao criar um conteúdo ou material, escolha a conta em “Conta-alvo do ABM”.'}</p>}
+  </section>;
+}
+
 function Summary({ d }: { d: D360 }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -167,6 +180,7 @@ function Summary({ d }: { d: D360 }) {
         <section className="card p-4 text-sm"><h2 className="mb-1 font-bold text-ink">Por que esta conta</h2><p>{d.abm.reason}</p>{d.abm.origin && <p className="mt-1 text-xs text-muted">Origem: {ABM_ORIGIN_LABELS[d.abm.origin]}</p>}</section>
         <section className="card p-4 text-sm"><h2 className="mb-1 font-bold text-ink">Panorama</h2><ul className="space-y-1"><li><span className="num font-semibold">{d.opportunities.filter((o) => o.stage !== 'ganha' && o.stage !== 'perdida').length}</span> oportunidade(s) aberta(s)</li><li><span className="num font-semibold">{d.contracts.filter((c) => ['implantacao', 'vigente', 'renovacao', 'reajuste'].includes(c.stage)).length}</span> contrato(s) ativo(s)</li><li><span className="num font-semibold">{d.units.filter((u) => u.active).length}</span> unidade(s) mapeada(s) na estrutura</li><li><span className="num font-semibold">{open.length}</span> objetivo(s) em aberto</li></ul></section>
       </aside>
+      <AccountContent accountId={d.abm.id} />
     </div>
   );
 }

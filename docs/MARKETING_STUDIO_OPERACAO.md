@@ -72,3 +72,19 @@ A fundação foi configurada com uma taxonomia e uma régua editorial, para disp
 - **Primeira conexão:** a função Adicionar rede social utiliza o nome da organização como marca própria padrão. Os endereços/IDs reais e credenciais de leitura da plataforma são fornecidos pelo administrador ao conectar a conta. Nenhum token, perfil competitivo ou acesso é presumido.
 
 O benchmark inicial BKT é preparado sem credenciais e sem observações inventadas: Marvitel e Infonet (local), ITS Brasil (regional), Claro empresas Brasil (referência nacional de posicionamento, não comparação direta de escala). Perfis públicos consultados em dezembro de 2026: [Marvitel](https://www.linkedin.com/company/marvitel), [Infonet](https://www.linkedin.com/company/infonetse), [ITS Brasil](https://www.linkedin.com/company/itsbrasil), [Claro empresas Brasil](https://www.linkedin.com/showcase/claro-empresas-brasil/). A ação é idempotente, preserva registros existentes e não acessa contas privadas. A lista pode ser refinada à medida que o histórico de oportunidades e licitações revelar concorrentes efetivos.
+
+## Endereços públicos servidos pelo próprio RevOps (22/12/2026)
+- `<PUBLIC_URL>/bio`: Link na Bio. Só existe depois de "Publicar"; entrega o pacote das revisões liberadas, sem script nem sessão. Revogar, ocultar ou "Tirar do ar" vale na hora. O host externo assinado continua opcional.
+- `<PUBLIC_URL>/brandhub`: Brand Hub por link gerado em Brand Hub › Publicação e acessos. **Direto** não pede cadastro e só conta downloads. **Restrito** pede nome, setor e e-mail (colaborador) ou nome e secretaria (cliente), registra acesso e download por pessoa e permite revogar a pessoa ou o link.
+- Os dados do formulário são declarados, não verificados: o que protege o material interno é o código do link, o domínio de e-mail exigido e a revogação. Por isso o endereço curto sem código só pode apontar para o público de clientes.
+- Arquivo já baixado não volta: revogar impede novos acessos.
+- ClamAV é instalado pelo `instalar-revops.sh`; sem ele, todo anexo do Marketing é recusado.
+- Materiais até 7 MB, incluindo .docx e .pptx sem macro. Imagens da Bio e das pautas até 2 MB (reduzidas no navegador).
+
+## Canais e tráfego pago (22/12/2026)
+- **Canais:** cada canal tem os próprios indicadores (`services/channelReport.ts`). GA4 e Search Console são consultados na hora pela conta de serviço, com 15 minutos de memória. "Cliques buscando a BKT" soma as buscas com o nome da marca. Redes e newsletter usam os indicadores coletados ou registrados; o que a fonte não informa fica vazio, com o motivo.
+- **Gestão de tráfego:** relatório só de leitura. Meta Ads atualiza uma vez por dia pela conta conectada (permissão `ads_read`); Google, LinkedIn e outras entram por CSV dividido por dia. Reimportar substitui os dias, sem somar em dobro.
+- **Decisões** (`packages/domain/src/adTraffic.ts`): comparam o custo por resultado com a meta ou, sem meta, com a média das outras campanhas do mesmo tipo. Campanha de marca é avaliada por custo de mil impressões e frequência, nunca por contato. Menos de 5 resultados não gera "escalar" nem "pausar", exceto gasto alto sem nenhum resultado.
+- **CRM:** leads, oportunidades, vendas e contas-alvo vêm da campanha marcada no lead e na oportunidade. A ligação é automática quando os nomes são iguais e pode ser ajustada na tela.
+- **Acesso:** quem tem "Gestão de Tráfego Pago" vê todo o relatório, inclusive o investimento em mídia. Isso não abre o Orçamento da empresa.
+- **ABM:** pautas e materiais podem ser marcados com uma conta-alvo; a Conta 360 lista o que foi feito para ela.

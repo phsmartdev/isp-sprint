@@ -13,7 +13,7 @@ export const MARKETING_FORMATS = {
 } as const;
 export const MARKETING_MATERIALS = {
  identidade:'Identidade visual', apresentacao:'Apresentação institucional', catalogo:'Catálogo de soluções',
- case:'Case / evidência', template:'Template', comunicacao:'Comunicação interna', outros:'Outros materiais',
+ case:'Case / evidência', template:'Template', timbrado:'Papel timbrado', comunicacao:'Comunicação interna', outros:'Outros materiais',
 } as const;
 export type MarketingClassification = {kind:'editorial';pillar:keyof typeof MARKETING_PILLARS;objective:keyof typeof MARKETING_OBJECTIVES;format:keyof typeof MARKETING_FORMATS}
  | {kind:'material';category:keyof typeof MARKETING_MATERIALS};

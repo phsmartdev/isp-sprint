@@ -16,3 +16,4 @@ credentials-*.json
 service-account*.json
 apps/web/dist.novo
 apps/web/dist.velho
+__pycache__/

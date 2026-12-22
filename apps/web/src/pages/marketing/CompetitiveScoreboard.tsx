@@ -35,6 +35,13 @@ function fmtValue(key: ScoreMetric, v: number | null) {
   return n(v, 1);
 }
 /** Vantagem com sinal: % para contagens, p.p. para taxas. */
+const SHORT_LABEL: Record<ScoreMetric, string> = { followers: 'Seguidores', growthPct: 'Crescimento', interactionsPerPost: 'Interações/post', engagementPct: 'Engajamento', postsPerWeek: 'Posts/semana', likesPerPost: 'Curtidas/post', commentsPerPost: 'Coment./post' };
+/** Na tabela, cada coluna usa sempre o mesmo número de casas, para os números ficarem alinhados. */
+function fmtCell(key: ScoreMetric, v: number | null) {
+  if (v === null) return '—';
+  const digits = key === 'followers' ? 0 : key === 'engagementPct' ? 2 : 1, n = v.toLocaleString('pt-BR', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return key === 'growthPct' ? `${v >= 0.05 ? '+' : ''}${n.replace('-0,0', '0,0')}%` : key === 'engagementPct' ? `${n}%` : n;
+}
 function Adv({ v, kind, className }: { v: number | null; kind: 'count' | 'rate'; className?: string }) {
   if (v == null) return <span className={clsx('text-muted', className)}>—</span>;
   const unit = kind === 'rate' ? ' p.p.' : '%';
@@ -120,21 +127,22 @@ export function CompetitiveScoreboard({ channel, canCollect, from, to, onPeriod 
 
             <section className="card p-4">
               <h2 className="font-bold text-ink">Comparativo por perfil</h2>
-              <p className="mb-3 text-xs text-muted">Embaixo de cada concorrente, a nossa vantagem (verde) ou desvantagem (vermelho) sobre ele{smallSample ? `. Perfis com menos de ${MIN_POSTS_SAMPLE} posts no período têm médias por post pouco confiáveis.` : '.'}</p>
+              <p className="mb-3 text-xs text-muted">Ao lado de cada número do concorrente, a nossa vantagem (verde) ou desvantagem (vermelho) sobre ele{smallSample ? `. Perfis com menos de ${MIN_POSTS_SAMPLE} posts no período têm médias por post pouco confiáveis.` : '.'}</p>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[760px] text-sm">
-                  <thead className="bg-surface-2 text-xs text-muted"><tr><th className="p-2 text-left">Perfil</th>{cols.map((c) => <th key={c.key} className="p-2 text-right">{c.label}</th>)}{channel === 'instagram' && <th className="p-2 text-right">Posts no período</th>}</tr></thead>
+                {/* Colunas da mesma largura e uma linha por perfil: o valor termina no eixo da coluna e a vantagem começa nele. */}
+                <table className="w-full min-w-[1120px] table-fixed whitespace-nowrap text-[13px]">
+                  <colgroup><col className="w-[196px]" />{cols.map((c) => <col key={c.key} />)}{channel === 'instagram' && <col className="w-[64px]" />}</colgroup>
+                  <thead className="bg-surface-2 text-xs text-muted"><tr className="h-10"><th className="px-3 text-left">Perfil</th>{cols.map((c) => <th key={c.key} title={c.label} className="px-1 text-center">{SHORT_LABEL[c.key]}</th>)}{channel === 'instagram' && <th title="Posts no período" className="px-1 text-center">Posts</th>}</tr></thead>
                   <tbody className="divide-y divide-line">
                     {[own, ...rivals].map((p) => (
-                      <tr key={p.profileId} className={p.scope === 'proprio' ? 'bg-primary-soft/60' : ''}>
-                        <td className="p-2"><a href={p.url} target="_blank" rel="noopener noreferrer" className="font-semibold text-ink hover:text-primary">{label(p)}</a>{p.handle && <span className="block text-xs text-muted">@{p.handle}</span>}</td>
+                      <tr key={p.profileId} className={clsx('h-12', p.scope === 'proprio' && 'bg-primary-soft/60')}>
+                        <td className="truncate px-3" title={`${label(p)}${p.handle ? ' · @' + p.handle : ''}`}><a href={p.url} target="_blank" rel="noopener noreferrer" className="font-semibold text-ink hover:text-primary">{label(p)}</a>{p.handle && <span className="ml-2 text-xs text-muted">@{p.handle}</span>}</td>
                         {cols.map((c) => (
-                          <td key={c.key} className="p-2 text-right align-top">
-                            <span className="num">{fmtValue(c.key, p[c.key])}</span>
-                            {p.scope === 'concorrente' && <Adv v={advantage(own[c.key], p[c.key], c.kind)} kind={c.kind} className="block text-xs" />}
+                          <td key={c.key} className="px-1">
+                            <span className="grid grid-cols-2 items-baseline gap-2"><span className="num text-right text-ink">{fmtCell(c.key, p[c.key])}</span>{p.scope === 'concorrente' ? <Adv v={advantage(own[c.key], p[c.key], c.kind)} kind={c.kind} className="text-xs" /> : <span aria-hidden />}</span>
                           </td>
                         ))}
-                        {channel === 'instagram' && <td className={clsx('p-2 text-right num', p.posts > 0 && p.posts < MIN_POSTS_SAMPLE && 'text-warning-text')}>{p.posts}</td>}
+                        {channel === 'instagram' && <td title={p.posts > 0 && p.posts < MIN_POSTS_SAMPLE ? 'Poucos posts: médias pouco confiáveis' : undefined} className={clsx('num px-1 text-center', p.posts > 0 && p.posts < MIN_POSTS_SAMPLE ? 'font-semibold text-warning-text' : 'text-ink')}>{p.posts}</td>}
                       </tr>
                     ))}
                   </tbody>

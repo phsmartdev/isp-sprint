@@ -51,6 +51,19 @@ instalar_pacotes() {
   ok "Node $(node -v), pnpm $(pnpm -v), Nginx e cliente PostgreSQL prontos"
 }
 
+# Anexos do Marketing só entram depois do antivírus: sem o ClamAV, todo envio de arquivo é recusado.
+antivirus() {
+  command -v clamscan >/dev/null && ls /var/lib/clamav/*.c[vl]d >/dev/null 2>&1 && return 0
+  azul "Antivírus dos anexos (ClamAV)"
+  export DEBIAN_FRONTEND=noninteractive
+  if apt-get update -qq && apt-get install -y -qq clamav clamav-freshclam >/dev/null; then
+    systemctl stop clamav-freshclam 2>/dev/null || true
+    freshclam --quiet || true
+    systemctl enable --now clamav-freshclam >/dev/null 2>&1 || true
+  fi
+  if ls /var/lib/clamav/*.c[vl]d >/dev/null 2>&1; then ok "ClamAV pronto"; else aviso "ClamAV sem base de vírus: anexos do Marketing serão recusados até rodar 'freshclam'."; fi
+}
+
 # ----------------------------------------------------------------------------------------------- código
 baixar_codigo() {
   azul "Código do RevOps ($REPO, branch $BRANCH)"
@@ -254,7 +267,7 @@ server {
   server_name ${dominio:-_};
   ssl_certificate     $cert;
   ssl_certificate_key $key;
-  client_max_body_size 10m;
+  client_max_body_size 12m;
   root $APP_DIR/apps/web/dist;
   include /etc/nginx/snippets/revops-public-legacy.conf;
   add_header X-Content-Type-Options nosniff always;
@@ -267,6 +280,16 @@ server {
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header X-Real-IP \$remote_addr;
     proxy_read_timeout 120s;
+  }
+  # Endereços públicos do Marketing (Link na Bio e Brand Hub): a API responde, com limites e controle de acesso.
+  location ~ ^/(bio|brandhub)(/|\$) {
+    proxy_pass http://127.0.0.1:3333;
+    proxy_http_version 1.1;
+    proxy_set_header Host \$host;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_read_timeout 60s;
   }
   location /assets/ { expires 1y; add_header Cache-Control "public, immutable"; try_files \$uri =404; }
   location / { add_header Cache-Control "no-cache"; try_files \$uri /index.html; }
@@ -294,11 +317,13 @@ EOF
 # ----------------------------------------------------------------------------------------------- execução
 case "$MODO" in
   instalar)
-    instalar_pacotes; baixar_codigo; configurar; construir; servico; publicar_tela; web ;;
+    instalar_pacotes; baixar_codigo; configurar; construir; servico; publicar_tela; web; antivirus ;;
   atualizar)
     [ -f "$ENV_FILE" ] || erro "Ainda não instalado. Rode sem argumentos."
     cp "$ENV_FILE" /root/revops.env.bak
-    baixar_codigo; cp /root/revops.env.bak "$ENV_FILE"; construir; servico; publicar_tela; web ;;
+    # O próprio script pode ter mudado: baixa e recomeça já na versão nova.
+    if [ -z "${REVOPS_NOVO:-}" ]; then baixar_codigo; cp /root/revops.env.bak "$ENV_FILE"; REVOPS_NOVO=1 exec bash "$APP_DIR/deploy/vm/instalar-revops.sh" atualizar; fi
+    baixar_codigo; cp /root/revops.env.bak "$ENV_FILE"; construir; servico; publicar_tela; web; antivirus ;;
   *) erro "Uso: sudo bash $0 [atualizar]" ;;
 esac
 

@@ -1744,6 +1744,27 @@
       "when": 1797890104000,
       "tag": "0248_banda_custos_links",
       "breakpoints": true
+    },
+    {
+      "idx": 249,
+      "version": "7",
+      "when": 1797976504000,
+      "tag": "0249_marketing_conceito",
+      "breakpoints": true
+    },
+    {
+      "idx": 250,
+      "version": "7",
+      "when": 1798062904000,
+      "tag": "0250_brandhub_acessos",
+      "breakpoints": true
+    },
+    {
+      "idx": 251,
+      "version": "7",
+      "when": 1798149304000,
+      "tag": "0251_trafego_canais_abm",
+      "breakpoints": true
     }
   ]
 }

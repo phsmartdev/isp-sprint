@@ -89,3 +89,4 @@ export * from './beka';
 
 export * from './marketingStrategy';
 export * from './marketingScoreboard';
+export * from './adTraffic';

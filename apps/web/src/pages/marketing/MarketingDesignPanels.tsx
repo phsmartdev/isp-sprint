@@ -1,6 +1,7 @@
-import { BarChart3, CalendarDays, FileText, Globe, Hourglass, Layers, Mail, Radar, TrendingUp, Users, Eye, MousePointerClick, MessageSquare, type LucideIcon } from 'lucide-react';
+import { BarChart3, BatteryFull, CalendarDays, ExternalLink, Globe, Layers, Radar, Signal, Wifi, TrendingUp, Users, Eye, MousePointerClick, MessageSquare, type LucideIcon } from 'lucide-react';
 import { MARKETING_FORMATS, type MarketingClassification } from '@isp/domain';
 import { Chip, Button } from '../../components/ui/primitives';
+import { ChannelIcon } from './studio/shared';
 import type { DigitalRegistry } from './MarketingRegistry';
 
 export type InsightMetric={id:string;channel:string;profile:string;scope:string;startOn:string;endOn:string;metric:string;basis:string;value:number;method:string};
@@ -10,13 +11,6 @@ const date=(d:string|null)=>d?d.slice(0,10).split('-').reverse().join('/'):'—'
 
 export function DesignKpis({items,columns=4}:{columns?:3|4|5;items:{label:string;value:string|number;note?:string;icon?:LucideIcon}[]}){
  return <div className={'grid grid-cols-2 gap-3 md:grid-cols-3 '+(columns===5?'xl:grid-cols-5':columns===3?'xl:grid-cols-3':'xl:grid-cols-4')}>{items.map(({label,value,note,icon:Icon=BarChart3})=><div key={label} className="card p-2.5 flex gap-2 items-start min-w-0"><div className="shrink-0 rounded bg-primary-soft p-2 text-primary"><Icon size={19}/></div><div className="min-w-0"><div className="text-xs leading-tight text-muted">{label}</div><div className="num text-xl leading-tight font-bold text-ink">{value}</div>{note&&<p className="text-[10px] leading-tight text-muted">{note}</p>}</div></div>)}</div>;
-}
-export function EntryKpis({rows,kind}:{rows:DesignEntry[];kind:string}){
- const review=rows.filter(r=>r.state==='revisao');
- const all=rows.length;
- if(kind==='review')return <DesignKpis columns={3} items={[{label:'Aguardando aprovação',value:review.length,icon:Hourglass},{label:'Ajustes solicitados',value:rows.filter(r=>r.state==='ajustes').length,icon:Layers},{label:'Aprovados',value:rows.filter(r=>r.state==='aprovado').length,icon:FileText}]}/>;
- if(kind==='material')return <DesignKpis items={[{label:'Materiais oficiais',value:all,icon:FileText},{label:'Colaboradores',value:rows.filter(r=>r.audience==='colaborador').length,icon:Users},{label:'Clientes e parceiros',value:rows.filter(r=>r.audience==='externo').length,icon:Globe},{label:'Em revisão',value:review.length,icon:Hourglass}]}/>;
- return <DesignKpis items={[{label:'Blocos',value:all,icon:Layers},{label:'Em revisão',value:review.length,icon:Hourglass},{label:'Liberados',value:rows.filter(r=>r.state==='liberado').length,icon:Globe},{label:'Rascunhos',value:rows.filter(r=>r.state==='rascunho').length,icon:FileText}]}/>;
 }
 const colors=['#3769ae','#7c9abc','#a9b8c8','#3d8f88','#ae824e'];
 export function InsightSummary({rows,registry,publications=[],period,competitors,channel,metric,method,basis,onManage}:{rows:InsightMetric[];registry?:DigitalRegistry;publications?:DesignEntry[];period?:{startOn:string;endOn:string};competitors:boolean;channel:string;metric:string;method:string;basis:string;onManage:()=>void}){
@@ -71,19 +65,27 @@ export function InsightSummary({rows,registry,publications=[],period,competitors
  </div>;
 }
 
-export function BrandAudienceCards({rows,configured,onSelect}:{rows:DesignEntry[];configured:boolean;onSelect:(audience:string)=>void}){
- return <div className="grid gap-3 lg:grid-cols-2">{[{scope:'colaborador',title:'Portal de colaboradores',Icon:Users,caption:'Acervo restrito'},{scope:'externo',title:'Portal de clientes',Icon:Globe,caption:'Materiais externos'}].map(({scope,title,Icon,caption})=>{const items=rows.filter(r=>r.audience===scope);return <section className="card p-3" key={scope}><div className="flex items-center gap-3"><span className="rounded bg-primary-soft p-2 text-primary"><Icon size={23}/></span><div><div className="flex flex-wrap items-center gap-2"><b>{title}</b><Chip>{caption}</Chip></div><p className="text-xs text-muted">{scope==='colaborador'?'Materiais internos e identidade institucional':'Apresentações, catálogos e cases autorizados'}</p></div></div><div className="grid grid-cols-2 gap-2 mt-2"><div><b className="num text-xl">{items.length}</b><p className="text-xs text-muted">Materiais</p></div><div><b className="num text-xl">{items.filter(x=>x.state==='liberado').length}</b><p className="text-xs text-muted">Revisões liberadas</p></div></div><div className="flex justify-between gap-2 items-center border-t border-line mt-2 pt-2"><span className="text-xs text-muted">{configured?'Configuração disponível; confira a publicação abaixo.':'Ambiente externo não configurado'}</span><Button size="sm" onClick={()=>onSelect(scope)}>Ver materiais</Button></div></section>;})}</div>;
-}
-
-type BioPreviewRow=DesignEntry&{bioDetails?:{block:string;buttonLabel:string}|null};
+type BioPreviewRow=DesignEntry&{bioDetails?:{block:string;buttonLabel:string}|null;hidden?:boolean;mediaIds?:string[]};
 type BioPreviewDraft={title:string;description:string;link:string;bioDetails?:{block:string;buttonLabel:string}|null;file:{name:string;mime:string;data:string}|null};
-export function BioPreview({rows,draft,editingImage}:{rows:BioPreviewRow[];draft?:BioPreviewDraft|null;editingImage?:string}){
- const bio=rows.filter(r=>r.kind==='bio'&&r.state==='liberado').sort((a,b)=>a.position-b.position);
- const hero=bio.find(r=>r.bioDetails?.block==='destaque');
- const editingHero=draft?.bioDetails?.block==='destaque'||draft?.bioDetails?.block==='apresentacao';
- const featured=editingHero?draft:hero;
- const city=editingHero&&draft?.file?'data:'+draft.file.mime+';base64,'+draft.file.data:editingHero&&editingImage?editingImage:hero?.fileName?'/api/v1/marketing/studio/entries/'+hero.id+'/image':'/brand/bkt-bio-city-preview.jpg';
- return <section id="bio-phone-preview" className="rounded-lg bg-surface-2 p-3"><h2 className="font-bold mb-2 text-sm">Prévia em celular</h2><div className="mx-auto max-w-[310px] overflow-hidden rounded-[2rem] border-[7px] border-[#172a3e] bg-[#061b30] text-white shadow-lg"><div className="mx-auto h-1.5 w-14 rounded-full bg-white/30 my-3"/><div className="px-5 py-3"><img src="/brand/bkt-logo-white.png" alt="BKT" className="w-[104px] h-auto mb-5"/><div className="text-[23px] leading-tight font-bold">{featured?.title||'Tecnologia que sustenta o futuro de Sergipe'}</div><p className="text-xs text-[#bbd4e6] mt-2 mb-4">{featured?.description||'Conectividade, inovação e tecnologia para transformar negócios e cidades.'}</p><div className="rounded-lg bg-[#25cce9] px-3 py-2.5 text-center font-bold text-sm text-[#061b30]">{featured?.bioDetails?.buttonLabel||'Conheça a BKT'}</div></div><img className="w-full h-[144px] object-cover" src={city} alt="Imagem da cidade"/><div className="px-4 py-4 space-y-2">{bio.filter(r=>r!==hero).map(r=><div key={r.id} className="rounded-lg border border-white/25 bg-white/5 py-2.5 px-3 text-center font-semibold text-xs">{r.title}</div>)}{draft&&!editingHero&&<div className="rounded-lg border border-[#25cce9] bg-white/5 py-2.5 px-3 text-center font-semibold text-xs">{draft.title||'Novo bloco'}</div>}{!bio.length&&!draft&&<p className="text-xs text-[#bbd4e6] text-center">Os links liberados aparecem aqui.</p>}<div className="border-t border-white/20 pt-3 flex items-center justify-center gap-4 text-[#bbd4e6]"><Globe size={16}/><Mail size={16}/></div><p className="text-[10px] text-center text-[#bbd4e6]">BKT · Comunicação oficial</p></div></div><p className="text-xs text-muted mt-3">{draft?'Prévia da revisão em edição, não publicada.':'Prévia interna. Imagem e texto sugeridos até cadastrar e liberar o destaque.'}</p></section>;
+/** Celular com a página como ela sai publicada: blocos liberados na ordem, com o bloco em edição no lugar dele. */
+export function BioPreview({rows,draft,editingImage,editingId,profiles=[]}:{rows:BioPreviewRow[];draft?:BioPreviewDraft|null;editingImage?:string;editingId?:string;profiles?:{channel:string}[]}){
+ type Item={id:string;block:string;title:string;description:string;button:string;image:string|null};
+ const items:Item[]=rows.filter(r=>r.kind==='bio'&&!r.hidden&&(r.state==='liberado'||r.id===editingId)).sort((a,b)=>a.position-b.position).map(r=>({id:r.id,block:r.bioDetails?.block??'links',title:r.title,description:r.description,button:r.bioDetails?.buttonLabel??'Acessar',image:r.fileName?'/api/v1/marketing/studio/entries/'+r.id+'/image':null}));
+ if(draft){
+  const mine:Item={id:'draft',block:draft.bioDetails?.block??'links',title:draft.title||'Título do bloco',description:draft.description,button:draft.bioDetails?.buttonLabel||'Acessar',image:draft.file?'data:'+draft.file.mime+';base64,'+draft.file.data:editingImage??null};
+  const at=items.findIndex(i=>i.id===editingId);
+  if(at>=0)items[at]=mine;else if(['apresentacao','destaque'].includes(mine.block))items.unshift(mine);else items.push(mine);
+ }
+ const posts=rows.filter(r=>r.kind==='editorial'&&r.state==='publicado'&&r.link).sort((a,b)=>(b.publishedOn??'').localeCompare(a.publishedOn??'')).slice(0,3);
+ const open=<ExternalLink size={15} className="shrink-0"/>;
+ return <section id="bio-phone-preview" aria-label="Prévia em celular"><div className="mx-auto max-w-[340px] overflow-hidden border-[7px] border-[#c9d3de] bg-[#061b30] text-white shadow-lg" style={{borderRadius:40}}><div className="flex items-center justify-between px-7 pb-3 pt-4 text-xs font-semibold" aria-hidden><span className="num">09:41</span><span className="flex items-center gap-1.5"><Signal size={14}/><Wifi size={14}/><BatteryFull size={18}/></span></div>
+  <div className="min-h-[520px] space-y-4 px-5 pb-7 pt-2"><img src="/brand/bkt-logo-white.png" alt="BKT" className="h-auto w-[98px]"/>
+  {items.map(i=>['apresentacao','destaque'].includes(i.block)?<div key={i.id} className="space-y-3"><div className="break-words font-display text-[25px] font-bold leading-[1.18]">{i.title}</div>{i.description&&<p className="text-[13px] leading-snug text-[#c3d8e8]">{i.description}</p>}<div className="relative bg-[#33e1f7] px-10 py-2.5 text-center text-sm font-semibold text-[#061b30]">{i.button}<ExternalLink size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2"/></div>{i.image&&<img className="-mx-2.5 aspect-[2.9/1] w-[calc(100%+20px)] max-w-none object-cover" src={i.image} alt="Imagem da cidade"/>}</div>
+   :i.block==='ultimas_publicacoes'&&posts.length?<div key={i.id} className="space-y-2.5"><p className="text-base font-bold">{i.title}</p>{posts.map(p=><div key={p.id} className="flex items-center gap-3 border border-[#6d8294] p-1.5 pr-3 text-xs leading-snug">{p.mediaIds?.[0]&&<img src={'/api/v1/marketing/studio/entries/'+p.id+'/media/'+p.mediaIds[0]} alt="" className="h-11 w-[72px] object-cover"/>}<span className="min-w-0 flex-1 break-words pl-1">{p.title}</span>{open}</div>)}</div>
+   :i.block==='redes_sociais'&&profiles.length?<div key={i.id} className="flex justify-center gap-6 pt-2">{profiles.map(p=><span key={p.channel} title={p.channel} className="flex h-8 w-8 items-center justify-center bg-white p-1 text-[#14283d]"><ChannelIcon channel={p.channel} size={22}/></span>)}</div>
+   :<div key={i.id} className="flex items-center justify-between gap-3 border border-[#6d8294] px-3.5 py-2.5 text-[13px] font-medium"><span className="min-w-0 break-words">{i.title}</span>{open}</div>)}
+  {!items.length&&<p className="border border-dashed border-[#6d8294] p-5 text-center text-xs text-[#bbd4e6]">Os blocos liberados aparecem aqui.</p>}</div></div>
+  <p className="mt-3 text-center text-xs text-muted">{draft?'Prévia da revisão em edição, ainda não publicada.':'Mostra só o que já foi liberado.'}</p></section>;
 }
 
 /** Counts editorial publications rather than implying post-level performance from aggregate channel data. */
