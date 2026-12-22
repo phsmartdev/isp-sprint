@@ -14,3 +14,5 @@ playwright-report
 credentials.json
 credentials-*.json
 service-account*.json
+apps/web/dist.novo
+apps/web/dist.velho

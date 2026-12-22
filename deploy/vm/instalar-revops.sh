@@ -151,7 +151,8 @@ construir() {
   ( set -a; . "$ENV_FILE"; set +a; cd apps/api && node dist/vercel-setup.js ) || erro "Falha ao preparar o banco (veja a mensagem acima)."
   # a senha inicial do admin só precisa ser aplicada uma vez
   sed -i -e '/^ADMIN_RESET_\(EMAIL\|PASSWORD\)=/d' -e '/^DEMO_SEED_PASSWORD=/d' "$ENV_FILE"
-  pnpm --filter @isp/web build >/dev/null
+  # a tela é montada à parte e só entra no ar depois da API (publicar_tela)
+  pnpm --filter @isp/web exec vite build --outDir dist.novo --emptyOutDir >/dev/null
   pnpm --filter @isp/web exec vite build --config vite.portal.config.ts >/dev/null
   chown -R revops:revops "$APP_DIR"; chown root:revops "$ENV_FILE"; chmod 640 "$ENV_FILE"
   if [ -n "$(envget EXTERNAL_PUBLIC_URL)" ] && [ -d /var/www/revops-portal ]; then
@@ -176,6 +177,7 @@ Wants=network-online.target
 User=revops
 WorkingDirectory=$APP_DIR/apps/api
 EnvironmentFile=$ENV_FILE
+Environment=REVOPS_COMMIT=$(git -C "$APP_DIR" rev-parse --short=7 HEAD)
 ExecStart=/usr/bin/node dist/server.js
 Restart=always
 RestartSec=3
@@ -210,7 +212,21 @@ EOF
   systemctl restart $SVC
   for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:3333/health/live >/dev/null 2>&1 && break; sleep 1; done
   curl -fsS http://127.0.0.1:3333/health/live >/dev/null || { journalctl -u $SVC -n 40 --no-pager; erro "A API não subiu (log acima)."; }
-  ok "API no ar (porta 3333, só local)"
+  # confere se quem responde na porta é mesmo a versão recém-instalada
+  local quer no_ar; quer=$(git -C "$APP_DIR" rev-parse --short=7 HEAD)
+  no_ar=$(curl -fsS http://127.0.0.1:3333/health/version | sed -n 's/.*"commit":"\([^"]*\)".*/\1/p')
+  [ "$no_ar" = "$quer" ] || erro "A porta 3333 responde a versão '${no_ar:-antiga}', e não a $quer. Há outro processo com a API antiga: veja com 'ss -ltnp | grep 3333'. A tela não foi trocada."
+  ok "API no ar na versão $no_ar (porta 3333, só local)"
+}
+
+# A tela só troca depois de a API nova responder: tela nova com API antiga dá "Rota inexistente".
+publicar_tela() {
+  cd "$APP_DIR/apps/web"
+  [ -f dist.novo/index.html ] || erro "A tela nova não foi gerada."
+  rm -rf dist.velho
+  if [ -d dist ]; then mv dist dist.velho; fi
+  mv dist.novo dist; rm -rf dist.velho
+  ok "Tela publicada"
 }
 
 # ----------------------------------------------------------------------------------------------- nginx + https
@@ -278,11 +294,11 @@ EOF
 # ----------------------------------------------------------------------------------------------- execução
 case "$MODO" in
   instalar)
-    instalar_pacotes; baixar_codigo; configurar; construir; servico; web ;;
+    instalar_pacotes; baixar_codigo; configurar; construir; servico; publicar_tela; web ;;
   atualizar)
     [ -f "$ENV_FILE" ] || erro "Ainda não instalado. Rode sem argumentos."
     cp "$ENV_FILE" /root/revops.env.bak
-    baixar_codigo; cp /root/revops.env.bak "$ENV_FILE"; construir; servico; web ;;
+    baixar_codigo; cp /root/revops.env.bak "$ENV_FILE"; construir; servico; publicar_tela; web ;;
   *) erro "Uso: sudo bash $0 [atualizar]" ;;
 esac
 

@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { RefreshCw } from 'lucide-react';
 import { advantage, collectHealth, scoreboard, SCORE_METRICS, MIN_POSTS_SAMPLE, type ScoreMetric } from '@isp/domain';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { Button, Chip, Input } from '../../components/ui/primitives';
 
 type Prof = {
@@ -41,6 +41,11 @@ function Adv({ v, kind, className }: { v: number | null; kind: 'count' | 'rate';
   const tone = Math.abs(v) < (kind === 'rate' ? 0.005 : 0.5) ? 'text-muted' : v > 0 ? 'text-success-text' : 'text-danger-text';
   return <span className={clsx('num font-semibold', tone, className)}>{v > 0 ? '+' : ''}{n(v, kind === 'rate' ? 2 : 0)}{unit}</span>;
 }
+/** Motivo da falha em vez de um aviso genérico. 404 na rota = tela nova com a API ainda na versão anterior. */
+const reason = (e: unknown) => !(e instanceof ApiError) ? 'Sem resposta do servidor. Verifique a conexão e tente de novo.'
+  : e.status === 404 ? 'O servidor ainda está na versão anterior à desta tela. Conclua a atualização do RevOps (a API precisa reiniciar).'
+  : e.status === 429 ? 'Limite de três coletas por minuto. Aguarde um minuto e tente de novo.'
+  : e.status >= 500 ? `Erro interno do servidor (${e.status}). Confira se as migrações do banco foram aplicadas.` : e.message;
 const label = (p: Prof) => (p.scope === 'proprio' ? p.brand + ' (nós)' : p.brand);
 
 export function CompetitiveScoreboard({ channel, canCollect, from, to, onPeriod }: { channel: string; canCollect: boolean; from: string; to: string; onPeriod: (from: string, to: string) => void }) {
@@ -81,7 +86,7 @@ export function CompetitiveScoreboard({ channel, canCollect, from, to, onPeriod 
             {canCollect && <Button size="sm" variant="primary" icon={<RefreshCw size={14} />} loading={collect.isPending} onClick={() => collect.mutate()}>Coletar agora</Button>}
           </form>
         </div>
-        {collect.isError && <p role="alert" className="mt-3 text-sm text-danger">Não foi possível coletar agora. Tente de novo em um minuto.</p>}
+        {collect.isError && <p role="alert" className="mt-3 text-sm text-danger">Não foi possível coletar agora. {reason(collect.error)}</p>}
         {result && (
           <ul aria-live="polite" className="mt-3 divide-y divide-line border border-line text-sm">
             {result.map((r) => <li key={r.profileId} className="flex gap-2 px-3 py-2"><Chip tone={r.status === 'ok' ? 'green' : 'red'}>{r.status === 'ok' ? 'Coletado' : 'Falhou'}</Chip><span className="min-w-0"><b className="text-ink">{r.name}</b> <span className="text-muted">{r.message}</span></span></li>)}
@@ -89,7 +94,7 @@ export function CompetitiveScoreboard({ channel, canCollect, from, to, onPeriod 
         )}
       </section>
 
-      {q.isError ? <p role="alert" className="card p-4 text-sm text-danger">Não foi possível montar o placar. <button className="underline" onClick={() => void q.refetch()}>Tentar novamente</button></p>
+      {q.isError ? <p role="alert" className="card p-4 text-sm text-danger">Não foi possível montar o placar. {reason(q.error)} <button className="underline" onClick={() => void q.refetch()}>Tentar novamente</button></p>
         : q.isLoading ? <p className="card p-4 text-sm text-muted">Montando o placar…</p>
         : !own ? <p className="card p-4 text-sm text-muted">Cadastre o perfil da nossa marca nesta rede (Gerenciar perfis) para comparar com os concorrentes.</p>
         : !rivals.length ? <p className="card p-4 text-sm text-muted">Nenhum concorrente ativo nesta rede. Use "Adicionar concorrente".</p>

@@ -1723,6 +1723,13 @@
       "when": 1797890101000,
       "tag": "0245_marketing_meta_content",
       "breakpoints": true
+    },
+    {
+      "idx": 246,
+      "version": "7",
+      "when": 1797890102000,
+      "tag": "0246_marketing_connection_precision",
+      "breakpoints": true
     }
   ]
 }
