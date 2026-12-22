@@ -19,7 +19,7 @@ import { publicationTarget } from '../services/marketingPublicationProtocol';
 import { changePublication, enablePublication, publicationConfig, publicationStatus } from '../services/marketingPublicationWorker';
 import { entryInput, metricInput, nextState, approvalStageFor, initialApprovalStage, isMarketingManager, isMarketingSupervisor, trafficInput, validFile } from '../services/marketingStudio';
 import { socialConnections } from '../db/marketingSocial';
-import { collectSocial, resolveSocialConnection, socialChannels, socialConfig, instagramInsightPeriod } from '../services/marketingSocial';
+import { collectSocialReport, saveCollectIssues, resolveSocialConnection, socialChannels, socialConfig, instagramInsightPeriod } from '../services/marketingSocial';
 import { encryptSecret } from '../services/email';
 import { runAi } from '../services/ai/router';
 import { collectStudioMetrics } from '../services/marketingStudioCollectors';
@@ -306,13 +306,14 @@ export const marketingStudioRoutes=[
  defineRoute({method:'POST',url:'/marketing/studio/collect-social',summary:'Coletar indicadores oficiais de um perfil autorizado',...M,min:'equipe',body:z.object({channel:z.enum(socialChannels),profileId:z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/).optional(),period:instagramInsightPeriod.optional()}).refine(p=>!p.period||p.channel==='instagram','Consulta de período disponível para Instagram.'),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,body,req})=>{
   human(auth);const row=await resolveSocialConnection(app.db,auth.tenantId,body.channel,body.profileId);
   const current=and(eq(socialConnections.tenantId,auth.tenantId),eq(socialConnections.channel,body.channel),eq(socialConnections.profileId,row.profileId),eq(socialConnections.updatedAt,row.updatedAt));
-  const rows=await collectSocial(app.db,auth.tenantId,body.channel,row.profileId,body.period).catch(async err=>{await app.db.update(socialConnections).set({lastAttemptAt:new Date(),lastError:'Falha na consulta oficial'}).where(current);throw err;});
+  const {rows,issues}=await collectSocialReport(app.db,auth.tenantId,body.channel,row.profileId,body.period).catch(async err=>{await app.db.update(socialConnections).set({lastAttemptAt:new Date(),lastError:'Falha na consulta oficial'}).where(current);throw err;});
   await app.db.transaction(async tx=>{
    const [live]=await tx.select({profileId:socialConnections.profileId}).from(socialConnections).where(current).for('update');
    if(!live)throw studioConflict('A conexão mudou durante a consulta. Tente novamente.');
+   if(!body.period)await saveCollectIssues(tx,auth.tenantId,body.channel,row.profileId,issues);
    await tx.update(socialConnections).set({lastAttemptAt:new Date(),lastSuccessAt:rows.length?new Date():undefined,lastError:rows.length?null:'Nenhum indicador retornado'}).where(current);
    if(rows.length){await saveMetrics(tx,auth,rows,'api');await audit(tx,req,{action:'marketing.studio.coletar_canal',metadata:{channel:body.channel,profileId:row.profileId,count:rows.length,observations:rows}});}
-  });return {count:rows.length,message:body.period&&!rows.some(r=>r.basis==='periodo')?'A Meta não retornou insights para o período selecionado. Confira as permissões ou escolha outro período.':rows.length?'Indicadores recebidos.':'A fonte não retornou dados.'};
+  });return {count:rows.length,message:body.period&&!rows.some(r=>r.basis==='periodo')?'A Meta não retornou insights para o período selecionado. Confira as permissões ou escolha outro período.':rows.length?(issues.length?'Parte dos indicadores não veio. '+issues.map(i=>i.reason).join(' '):'Indicadores recebidos.'):'A fonte não retornou dados.'};
  }}),
  defineRoute({method:'POST',url:'/marketing/studio/collect',summary:'Consultar APIs oficiais de YouTube e Search Console',...M,min:'equipe',body:z.object({channel:z.enum(['youtube','search_console']),channelId:z.string().regex(/^UC[A-Za-z0-9_-]{22}$/).optional(),scope:z.enum(['proprio','concorrente']).default('proprio'),register:z.boolean().optional(),brandId:z.string().uuid().optional()}),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,req,body})=>{
   human(auth);if(body.register&&(!publisher(auth)||!atLeast(level(auth,'configuracoes'),'total')||body.channel!=='youtube'||body.scope!=='proprio'||!body.channelId))throw forbidden('Apenas a administração pode cadastrar um canal próprio pela integração.');const result=await collectStudioMetrics(app.db,auth.tenantId,body);

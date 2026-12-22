@@ -6,7 +6,7 @@ import { studioMetrics as m } from '../db/marketingStudio';
 import { instagramHandle } from './marketingCollect';
 
 /** Indicadores das nossas redes (só da marca própria: compartilhamentos, salvamentos e menções não são públicos nos concorrentes). */
-export const OWN_STATS = ['curtidas', 'comentarios', 'compartilhamentos', 'salvamentos', 'mencoes', 'alcance', 'visualizacoes'] as const;
+export const OWN_STATS = ['curtidas', 'comentarios', 'compartilhamentos', 'salvamentos', 'mencoes', 'alcance', 'visualizacoes', 'impressoes'] as const;
 const DAY = 86400000;
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 
@@ -14,7 +14,7 @@ type Row = { profile: string; metric: string; startOn: string; endOn: string; va
 
 /** Nosso perfil × concorrentes numa rede e período: seguidores, crescimento, posts e médias por post; mais as estatísticas das nossas redes. */
 export async function buildScoreboard(db: DbOrTx, tenantId: string, channel: string, from: string, to: string) {
-  const profiles = await db.select({ id: p.id, name: p.name, profileUrl: p.profileUrl, profileId: p.profileId, channel: p.channel, scope: e.scope, brand: e.name, lastCollectAt: p.lastCollectAt, lastCollectStatus: p.lastCollectStatus, lastCollectMessage: p.lastCollectMessage })
+  const profiles = await db.select({ id: p.id, name: p.name, profileUrl: p.profileUrl, profileId: p.profileId, channel: p.channel, scope: e.scope, brand: e.name, lastCollectAt: p.lastCollectAt, lastCollectStatus: p.lastCollectStatus, lastCollectMessage: p.lastCollectMessage, lastCollectIssues: p.lastCollectIssues })
     .from(p).innerJoin(e, and(eq(e.id, p.entityId), eq(e.tenantId, p.tenantId)))
     .where(and(eq(p.tenantId, tenantId), eq(p.active, true), eq(e.active, true)));
   const keys = (x: { id: string; profileId: string | null }) => [x.id, ...(x.profileId ? [x.profileId] : [])];
@@ -47,7 +47,7 @@ export async function buildScoreboard(db: DbOrTx, tenantId: string, channel: str
       posts: mine.length, postsPerWeek: channel === 'instagram' && anyPosts.some((r) => r.profileId === x.id) ? mine.length / weeks : null,
       likesPerPost: avg(likes, (r) => r.likes!), commentsPerPost: avg(comments, (r) => r.comments!), interactionsPerPost,
       engagementPct: interactionsPerPost !== null && followers ? (interactionsPerPost / followers) * 100 : null,
-      lastCollectAt: x.lastCollectAt?.toISOString() ?? null, lastCollectStatus: x.lastCollectStatus, lastCollectMessage: x.lastCollectMessage,
+      lastCollectAt: x.lastCollectAt?.toISOString() ?? null, lastCollectStatus: x.lastCollectStatus, lastCollectMessage: x.lastCollectMessage, issues: x.lastCollectIssues,
       lastPostsAt: mine.reduce<Date | null>((a, r) => (!a || r.collectedAt > a ? r.collectedAt : a), null)?.toISOString() ?? null,
       postsCollected: anyPosts.some((r) => r.profileId === x.id),
     };

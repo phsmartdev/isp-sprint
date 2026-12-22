@@ -34,6 +34,7 @@ describe('placar de vantagem', () => {
   });
   it('explica a coleta em linguagem simples', () => {
     const base = { postsCollected: true, lastCollectAt: '2026-12-21T09:00:00Z', lastStatus: 'ok', lastMessage: null, channel: 'instagram' };
+    expect(collectHealth({ ...base, posts: 14, missing: 1 }).level).toBe('parcial');
     expect(collectHealth({ ...base, posts: 2 }).level).toBe('pequena');
     expect(collectHealth({ ...base, posts: 0 }).level).toBe('sem_dados');
     expect(collectHealth({ ...base, posts: 14 }).level).toBe('ok');

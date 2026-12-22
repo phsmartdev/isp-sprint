@@ -1709,6 +1709,13 @@
       "when": 1797890000000,
       "tag": "0243_marketing_collect_status",
       "breakpoints": true
+    },
+    {
+      "idx": 244,
+      "version": "7",
+      "when": 1797890100000,
+      "tag": "0244_marketing_collect_issues",
+      "breakpoints": true
     }
   ]
 }

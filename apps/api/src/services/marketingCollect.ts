@@ -7,7 +7,7 @@ import { AppError } from '../http/errors';
 import { decryptSecret } from './email';
 import { CollectError, collectInstagramPosts } from './marketingCompetitivePosts';
 import { collectCompetitor } from './marketingCompetitors';
-import { collectSocial } from './marketingSocial';
+import { collectSocialReport, type SocialIssue } from './marketingSocial';
 
 export type CollectResult = { profileId: string; name: string; scope: string; status: 'ok' | 'erro'; message: string; posts: number | null };
 
@@ -48,21 +48,24 @@ export async function collectChannel(db: DB, tenantId: string, actorId: string, 
     .where(and(eq(p.tenantId, tenantId), eq(p.channel, channel), eq(p.active, true), eq(e.active, true))).limit(30);
   const results: CollectResult[] = [];
   for (const prof of profiles) {
-    const notes: string[] = []; let failed: string | null = null; let posts: number | null = null;
+    const notes: string[] = []; let failed: string | null = null; let posts: number | null = null; let issues: SocialIssue[] = [];
     if (prof.scope === 'concorrente') {
       try { notes.push((await collectCompetitor(db, tenantId, actorId, prof.id, allowed)).message); } catch (err) { failed = text(err); }
     } else if (channel === 'instagram' || channel === 'facebook' || channel === 'linkedin') {
       try {
-        const metrics = await ownMetrics(db, tenantId, actorId, channel, prof.profileId);
-        notes.push(metrics === null ? 'Sem conexão oficial para os indicadores da conta.' : metrics ? 'Indicadores da conta recebidos.' : 'A conta não retornou indicadores.');
-      } catch (err) { notes.push(text(err)); }
+        const own = await ownMetrics(db, tenantId, actorId, channel, prof.profileId);
+        if (!own) issues = [{ metrics: [], reason: 'Este perfil não está ligado a uma conexão oficial: confira o ID da conta em Conexões.' }];
+        else { issues = own.issues; notes.push(own.count ? 'Indicadores da conta recebidos.' : 'A conta não retornou indicadores.'); }
+      } catch (err) { issues = [{ metrics: [], reason: text(err) }]; }
+      // Sem posts para ler, a falha dos indicadores é a falha do perfil.
+      if (channel !== 'instagram' && !notes.length) failed = issues[0]?.reason ?? 'A consulta falhou.';
     }
     if (channel === 'instagram' && !failed) {
       try { posts = await collectInstagramProfilePosts(db, tenantId, allowed, prof); notes.push(posts + ' posts recentes lidos.'); } catch (err) { failed = text(err); }
     }
     const status = failed ? 'erro' : 'ok';
-    const message = (failed ?? notes.join(' ')).slice(0, 500);
-    await db.update(p).set({ lastCollectAt: new Date(), lastCollectStatus: status, lastCollectMessage: message }).where(and(eq(p.tenantId, tenantId), eq(p.id, prof.id)));
+    const message = (failed ?? [...notes, ...issues.map((x) => x.reason)].join(' ')).slice(0, 500);
+    await db.update(p).set({ lastCollectAt: new Date(), lastCollectStatus: status, lastCollectMessage: message, lastCollectIssues: issues }).where(and(eq(p.tenantId, tenantId), eq(p.id, prof.id)));
     results.push({ profileId: prof.id, name: prof.brand + ' · ' + prof.name, scope: prof.scope, status, message, posts });
   }
   return results;
@@ -73,9 +76,9 @@ async function ownMetrics(db: DbOrTx, tenantId: string, actorId: string, channel
   if (!profileId) return null;
   const [conn] = await db.select({ profileId: c.profileId }).from(c).where(and(eq(c.tenantId, tenantId), eq(c.channel, channel), eq(c.profileId, profileId))).limit(1);
   if (!conn) return null;
-  const data = await collectSocial(db, tenantId, channel, profileId);
+  const { rows: data, issues } = await collectSocialReport(db, tenantId, channel, profileId);
   for (const metric of data) await db.insert(m).values({ ...metric, tenantId, actorId, method: 'api' }).onConflictDoUpdate({ target: [m.tenantId, m.channel, m.profile, m.scope, m.startOn, m.endOn, m.metric, m.method, m.basis], set: { value: metric.value, source: metric.source, updatedAt: new Date(), actorId } });
-  return data.length;
+  return { count: data.length, issues };
 }
 
 /** Agendador diário: posts dos perfis próprios do Instagram que não casam com a conta conectada (via consulta de perfil). */

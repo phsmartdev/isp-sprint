@@ -14,14 +14,14 @@ type Prof = {
   profileId: string; scope: 'proprio' | 'concorrente'; brand: string; name: string; handle: string | null; url: string;
   followers: number | null; followersOn: string | null; growthPct: number | null; posts: number; postsPerWeek: number | null;
   likesPerPost: number | null; commentsPerPost: number | null; interactionsPerPost: number | null; engagementPct: number | null;
-  lastCollectAt: string | null; lastCollectStatus: string | null; lastCollectMessage: string | null; postsCollected: boolean;
+  lastCollectAt: string | null; lastCollectStatus: string | null; lastCollectMessage: string | null; postsCollected: boolean; issues?: { metrics: string[]; reason: string }[];
 };
 type Own = { profileId: string; channel: string; brand: string; name: string; startOn: string | null; endOn: string | null; stats: { metric: string; value: number; previous: number | null }[] };
 type Board = { channel: string; from: string; to: string; profiles: Prof[]; own: Own[] };
 type CollectResult = { profileId: string; name: string; status: 'ok' | 'erro'; message: string };
 
 const CHANNELS: Record<string, string> = { instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', youtube: 'YouTube', tiktok: 'TikTok', spotify: 'Spotify' };
-const STAT_LABEL: Record<string, string> = { curtidas: 'Curtidas', comentarios: 'Comentários', compartilhamentos: 'Compartilhamentos', salvamentos: 'Salvamentos', mencoes: 'Menções', alcance: 'Alcance', visualizacoes: 'Visualizações' };
+const STAT_LABEL: Record<string, string> = { curtidas: 'Curtidas', comentarios: 'Comentários', compartilhamentos: 'Compartilhamentos', salvamentos: 'Salvamentos', mencoes: 'Menções', alcance: 'Alcance', visualizacoes: 'Visualizações', impressoes: 'Impressões' };
 const day = (offset = 0) => new Date(Date.now() + offset * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Maceio' });
 const dt = (s: string | null) => (s ? new Date(s.length === 10 ? s + 'T12:00:00' : s).toLocaleDateString('pt-BR', { timeZone: 'America/Maceio', day: '2-digit', month: '2-digit' }) : '—');
 const when = (s: string | null) => (s ? new Date(s).toLocaleString('pt-BR', { timeZone: 'America/Maceio', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'nunca');
@@ -144,13 +144,13 @@ export function CompetitiveScoreboard({ channel, canCollect, from, to, onPeriod 
         <div className="grid gap-3 xl:grid-cols-[3fr_2fr]">
           <section className="card p-4">
             <h2 className="font-bold text-ink">Nossas redes</h2>
-            <p className="mb-3 text-xs text-muted">Só da nossa marca: compartilhamentos, salvamentos e menções não são públicos nos perfis dos concorrentes. Variação contra o período anterior de mesmo tamanho.</p>
+            <p className="mb-3 text-xs text-muted">Só da nossa marca: compartilhamentos, salvamentos e menções não são públicos nos perfis dos concorrentes. Variação contra o período anterior de mesmo tamanho. No Facebook, os números somam as publicações feitas no período.</p>
             {!ownStats.length ? <p className="py-6 text-center text-sm text-muted">Nenhum indicador de período recebido das nossas contas. Confira as conexões oficiais em Canais.</p> : (
               <div className="space-y-4">
                 {ownStats.map((o) => (
                   <div key={o.profileId}>
                     <p className="mb-1.5 text-xs font-semibold text-ink">{CHANNELS[o.channel] ?? o.channel}{o.name !== (CHANNELS[o.channel] ?? o.channel) ? ' · ' + o.name : ''} <span className="font-normal text-muted">{dt(o.startOn)} a {dt(o.endOn)}</span></p>
-                    <div className="grid grid-cols-2 border border-line sm:grid-cols-3">
+                    <div className={clsx('grid grid-cols-2 border border-line', o.stats.length % 4 === 0 ? 'sm:grid-cols-4' : 'sm:grid-cols-3')}>
                       {o.stats.map((s) => (
                         <div key={s.metric} className="border-b border-r border-line px-3 py-2">
                           <p className="text-2xs font-semibold text-muted">{STAT_LABEL[s.metric] ?? s.metric}</p>
@@ -170,13 +170,14 @@ export function CompetitiveScoreboard({ channel, canCollect, from, to, onPeriod 
             {!profiles.length ? <p className="text-sm text-muted">Nenhum perfil ativo nesta rede.</p> : (
               <ul className="divide-y divide-line border border-line">
                 {profiles.map((p) => {
-                  const h = collectHealth({ posts: p.posts, postsCollected: p.postsCollected, lastCollectAt: p.lastCollectAt, lastStatus: p.lastCollectStatus, lastMessage: p.lastCollectMessage, channel });
-                  const tone = h.level === 'ok' ? 'green' : h.level === 'pequena' ? 'orange' : h.level === 'nunca' ? 'neutral' : 'red';
-                  const tag = { ok: 'Ok', pequena: 'Amostra pequena', sem_dados: 'Sem posts', erro: 'Falhou', nunca: 'Não coletado' }[h.level];
+                  const h = collectHealth({ posts: p.posts, postsCollected: p.postsCollected, lastCollectAt: p.lastCollectAt, lastStatus: p.lastCollectStatus, lastMessage: p.lastCollectMessage, channel, missing: p.issues?.length ?? 0 });
+                  const tone = h.level === 'ok' ? 'green' : h.level === 'pequena' || h.level === 'parcial' ? 'orange' : h.level === 'nunca' ? 'neutral' : 'red';
+                  const tag = { ok: 'Ok', parcial: 'Incompleta', pequena: 'Amostra pequena', sem_dados: 'Sem posts', erro: 'Falhou', nunca: 'Não coletado' }[h.level];
                   return (
                     <li key={p.profileId} className="px-3 py-2.5 text-sm">
                       <div className="flex flex-wrap items-center justify-between gap-2"><b className="text-ink">{label(p)}{p.handle && <span className="font-normal text-muted"> · @{p.handle}</span>}</b><Chip tone={tone}>{tag}</Chip></div>
-                      <p className="mt-0.5 text-xs text-muted">{h.text} Última coleta: {when(p.lastCollectAt)}{p.followersOn ? ` · seguidores de ${dt(p.followersOn)}` : ''}.</p>
+                      {h.level === 'parcial' && <ul className="mt-1 space-y-1 text-xs">{p.issues!.map((x) => <li key={x.reason}>{x.metrics.length > 0 && <b className="text-ink">{x.metrics.map((k) => STAT_LABEL[k] ?? k).join(', ')}: </b>}<span className="text-muted">{x.reason}</span></li>)}</ul>}
+                      <p className="mt-0.5 text-xs text-muted">{h.level === 'parcial' ? (p.posts ? `${p.posts} posts no período. ` : '') : h.text + ' '}Última coleta: {when(p.lastCollectAt)}{p.followersOn ? ` · seguidores de ${dt(p.followersOn)}` : ''}.</p>
                     </li>
                   );
                 })}
