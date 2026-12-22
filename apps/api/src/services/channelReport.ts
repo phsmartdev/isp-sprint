@@ -12,10 +12,10 @@ import { ga4Property, getToken, marketingDigital, searchProperty } from './digit
  */
 export type Kpi = { key: string; label: string; value: number | null; previous: number | null; format: 'int' | 'pct' | 'pos' | 'dec' | 'dur'; lowerIsBetter?: boolean; note: string };
 export type ChannelReport = { channel: string; from: string; to: string; status: 'ready' | 'empty' | 'not_configured' | 'error'; message: string | null; kpis: Kpi[]; series: { label: string; format: Kpi['format']; points: { date: string; value: number }[] }[]; tables: { title: string; note?: string; columns: { label: string; format?: Kpi['format'] }[]; rows: (string | number | null)[][]; links?: (string | null)[] }[] };
-type Range = { from: string; to: string };
-const plus = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+export type Range = { from: string; to: string };
+export const plus = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 const span = (r: Range) => Math.round((Date.parse(r.to) - Date.parse(r.from)) / 86400000) + 1;
-const prior = (r: Range): Range => ({ from: plus(r.from, -span(r)), to: plus(r.from, -1) });
+export const prior = (r: Range): Range => ({ from: plus(r.from, -span(r)), to: plus(r.from, -1) });
 const br = (d: string) => d.split('-').reverse().slice(0, 2).join('/');
 const ratio = (a: number | null, b: number | null, k = 100) => (a === null || !b ? null : (k * a) / b);
 const blank = (channel: string, r: Range, status: ChannelReport['status'], message: string): ChannelReport => ({ channel, ...r, status, message, kpis: [], series: [], tables: [] });
@@ -63,6 +63,19 @@ async function analytics(row: typeof s.integrations.$inferSelect, r: Range): Pro
     series: [{ label: 'Sessões por dia', format: 'int', points: (daily?.rows ?? []).map((x) => ({ date: x.dimensionValues[0]!.value.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'), value: x.metricValues[0]!.value })) }],
     tables: [{ title: 'De onde vêm as visitas', columns: [{ label: 'Origem' }, { label: 'Sessões', format: 'int' }, { label: 'Engajadas', format: 'pct' }, { label: 'Eventos principais', format: 'int' }], rows: (sources?.rows ?? []).map((x) => [GROUPS[x.dimensionValues[0]!.value] ?? x.dimensionValues[0]!.value, x.metricValues[0]!.value, 100 * (x.metricValues[1]?.value ?? 0), x.metricValues[2]?.value ?? null]) }, { title: 'Páginas mais vistas', columns: [{ label: 'Página' }, { label: 'Visualizações', format: 'int' }, { label: 'Usuários', format: 'int' }, { label: 'Tempo médio', format: 'dur' }], rows: (pages?.rows ?? []).map((x) => [x.dimensionValues[0]!.value, x.metricValues[0]!.value, x.metricValues[1]?.value ?? null, x.metricValues[2]?.value ?? null]) }] };
 }
+
+/** Cliques de interesse no site: botões marcados, links que saem do site (WhatsApp, redes, portais) e arquivos baixados. */
+const INTEREST = { cta_click: 'Botões do site', click: 'Links que saem do site', file_download: 'Arquivos baixados' } as Record<string, string>;
+export async function siteInterest(db: DbOrTx, tenantId: string, r: Range) {
+  const [row] = await db.select().from(s.integrations).where(and(eq(s.integrations.tenantId, tenantId), eq(s.integrations.kind, 'ga4'), eq(s.integrations.enabled, true))).limit(1); if (!row) return null;
+  const hit = interestCache.get(tenantId), key = r.to + row.updatedAt.toISOString(); if (hit && hit.key === key && hit.until > Date.now()) return hit.parts;
+  const token = await getToken(row), names = Object.keys(INTEREST), dimensionFilter = { andGroup: { expressions: [{ filter: { fieldName: 'hostName', inListFilter: { values: ['grupobkt.com.br', 'www.grupobkt.com.br'], caseSensitive: false } } }, { filter: { fieldName: 'eventName', inListFilter: { values: names } } }] } };
+  const requests = [r, prior(r)].map((x) => ({ dateRanges: [{ startDate: x.from, endDate: x.to }], metrics: [{ name: 'eventCount' }], dimensions: [{ name: 'eventName' }], dimensionFilter, limit: '10' }));
+  const res = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${ga4Property(row.config.propertyId ?? '')}:batchRunReports`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12_000), headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ requests }) });
+  if (!res.ok) throw new Error('ga4'); const [now, old] = Ga.parse(await res.json()).reports, of = (x: typeof now, n: string) => x?.rows.find((v) => v.dimensionValues[0]?.value === n)?.metricValues[0]?.value ?? 0;
+  const parts = names.filter((n) => of(now, n) || of(old, n)).map((n) => ({ channel: 'ga4', label: INTEREST[n]!, value: of(now, n), previous: of(old, n), note: 'Google Analytics' })); interestCache.set(tenantId, { key, until: Date.now() + 15 * 60_000, parts }); return parts;
+}
+const interestCache = new Map<string, { key: string; until: number; parts: { channel: string; label: string; value: number; previous: number; note: string }[] }>();
 const GROUPS: Record<string, string> = { 'Organic Search': 'Busca orgânica', Direct: 'Direto', 'Organic Social': 'Redes sociais', 'Paid Social': 'Social pago', 'Paid Search': 'Busca paga', Referral: 'Outros sites', Email: 'E-mail', 'Organic Video': 'Vídeo', Display: 'Display', Unassigned: 'Não identificado', 'Cross-network': 'Google multicanal' };
 
 // ------------------------------------------------------------------ redes sociais e newsletter (indicadores guardados)
@@ -72,7 +85,7 @@ const INTERACT = ['curtidas', 'comentarios', 'compartilhamentos', 'salvamentos']
 /** `of`: soma dos primeiros dividida pelo segundo, na mesma janela. */
 export const SOCIAL_KPIS: Record<string, Def[]> = {
   instagram: [{ key: 'seguidores', label: 'Seguidores', metric: ['seguidores'], mode: 'estoque', primary: true }, { key: 'novos', label: 'Seguidores ganhos', metric: ['seguidores'], mode: 'novos' }, { key: 'alcance', label: 'Contas alcançadas', metric: ['alcance'], primary: true }, { key: 'visualizacoes', label: 'Visualizações', metric: ['visualizacoes'] }, { key: 'interacoes', label: 'Interações', metric: INTERACT }, { key: 'engajamento', label: 'Engajamento por alcance', of: [INTERACT, 'alcance'], format: 'pct' }, { key: 'salvos', label: 'Salvos e compartilhados', metric: ['salvamentos', 'compartilhamentos'] }, { key: 'cliques', label: 'Cliques no perfil', metric: ['cliques'] }],
-  facebook: [{ key: 'seguidores', label: 'Seguidores', metric: ['seguidores'], mode: 'estoque', primary: true }, { key: 'novos', label: 'Seguidores ganhos', metric: ['seguidores'], mode: 'novos' }, { key: 'posts', label: 'Publicações', metric: ['publicacoes'] }, { key: 'curtidas', label: 'Reações', metric: ['curtidas'], primary: true }, { key: 'comentarios', label: 'Comentários', metric: ['comentarios'] }, { key: 'compartilhamentos', label: 'Compartilhamentos', metric: ['compartilhamentos'] }],
+  facebook: [{ key: 'seguidores', label: 'Seguidores', metric: ['seguidores'], mode: 'estoque', primary: true }, { key: 'novos', label: 'Seguidores ganhos', metric: ['seguidores'], mode: 'novos' }, { key: 'visualizacoes', label: 'Visualizações', metric: ['visualizacoes'], primary: true }, { key: 'posts', label: 'Publicações', metric: ['publicacoes'] }, { key: 'curtidas', label: 'Reações', metric: ['curtidas'], primary: true }, { key: 'comentarios', label: 'Comentários', metric: ['comentarios'] }, { key: 'compartilhamentos', label: 'Compartilhamentos', metric: ['compartilhamentos'] }],
   linkedin: [{ key: 'seguidores', label: 'Seguidores da página', metric: ['seguidores'], mode: 'estoque', primary: true }, { key: 'novos', label: 'Seguidores ganhos', metric: ['seguidores'], mode: 'novos' }, { key: 'impressoes', label: 'Impressões', metric: ['impressoes'], primary: true }, { key: 'cliques', label: 'Cliques', metric: ['cliques'] }, { key: 'ctr', label: 'CTR', of: [['cliques'], 'impressoes'], format: 'pct' }, { key: 'engajamento', label: 'Engajamento por impressão', of: [['curtidas', 'comentarios', 'compartilhamentos', 'cliques'], 'impressoes'], format: 'pct' }],
   youtube: [{ key: 'inscritos', label: 'Inscritos', metric: ['inscritos'], mode: 'estoque', primary: true }, { key: 'novos', label: 'Inscritos ganhos', metric: ['inscritos'], mode: 'novos' }, { key: 'visualizacoes', label: 'Visualizações no período', metric: ['visualizacoes'], mode: 'acumulado', primary: true }, { key: 'videos', label: 'Vídeos publicados', metric: ['publicacoes'], mode: 'acumulado' }, { key: 'total', label: 'Visualizações do canal', metric: ['visualizacoes'], mode: 'estoque' }],
   tiktok: [{ key: 'seguidores', label: 'Seguidores', metric: ['seguidores'], mode: 'estoque', primary: true }, { key: 'novos', label: 'Seguidores ganhos', metric: ['seguidores'], mode: 'novos' }, { key: 'visualizacoes', label: 'Visualizações', metric: ['visualizacoes'], mode: 'acumulado', primary: true }, { key: 'curtidas', label: 'Curtidas', metric: ['curtidas'], mode: 'acumulado' }, { key: 'videos', label: 'Vídeos publicados', metric: ['publicacoes'], mode: 'acumulado' }],
@@ -80,8 +93,18 @@ export const SOCIAL_KPIS: Record<string, Def[]> = {
   newsletter: [{ key: 'inscritos', label: 'Assinantes', metric: ['inscritos'], mode: 'estoque', primary: true }, { key: 'novos', label: 'Assinantes ganhos', metric: ['inscritos'], mode: 'novos' }, { key: 'envios', label: 'E-mails entregues', metric: ['envios'] }, { key: 'aberturas', label: 'Taxa de abertura', of: [['aberturas'], 'envios'], format: 'pct', primary: true }, { key: 'cliques', label: 'Taxa de clique', of: [['cliques'], 'envios'], format: 'pct' }],
 };
 const single = (l: Row[]) => l.sort((a, b) => b.endOn.localeCompare(a.endOn) || Number(b.method === 'api') - Number(a.method === 'api'))[0] ?? null;
+/** O Facebook informa dia a dia: os dias do período viram uma janela só, para valer o total e não o último dia. */
+function joinDays(rows: Row[], r: Range): Row[] {
+  const out: Row[] = [];
+  for (const x of [r, prior(r)]) {
+    const by = new Map<string, Row[]>(); for (const v of rows) if (v.basis === 'periodo' && v.startOn === v.endOn && v.endOn >= x.from && v.endOn <= x.to) by.set(`${v.metric}|${v.method}`, [...(by.get(`${v.metric}|${v.method}`) ?? []), v]);
+    for (const l of by.values()) { const days = l.map((v) => v.endOn).sort(), first = days[0]!, last = days.at(-1)!; if (l.length > 1 && !rows.some((v) => v.metric === l[0]!.metric && v.basis === 'periodo' && v.startOn === x.from && v.endOn === x.to)) out.push({ ...l[0]!, startOn: first, endOn: last, value: l.reduce((n, v) => n + v.value, 0) }); }
+  }
+  return out;
+}
 /** Conta o que existe: janela igual à pedida ou, na falta dela, a mais recente dentro do período, sempre dizendo qual é. */
-export function socialKpis(channel: string, rows: Row[], r: Range): Kpi[] {
+export function socialKpis(channel: string, all: Row[], r: Range): Kpi[] {
+  const rows = [...joinDays(all, r), ...all];
   const level = (metric: string, until: string, after = '0000') => single(rows.filter((x) => x.metric === metric && x.basis !== 'periodo' && x.endOn <= until && x.endOn >= after));
   const windowOf = (metrics: string[], x: Range, exact = false) => { const l = rows.filter((v) => metrics.includes(v.metric) && v.basis === 'periodo' && v.startOn <= v.endOn); const same = l.find((v) => v.startOn === x.from && v.endOn === x.to); return same ?? (exact ? null : single(l.filter((v) => v.endOn >= x.from && v.endOn <= x.to))); };
   const sum = (metrics: string[], w: Range, method: string) => { const got = metrics.flatMap((k) => rows.find((v) => v.metric === k && v.basis === 'periodo' && v.startOn === w.from && v.endOn === w.to && v.method === method) ?? []); return got.length ? got.reduce((n, v) => n + v.value, 0) : null; };

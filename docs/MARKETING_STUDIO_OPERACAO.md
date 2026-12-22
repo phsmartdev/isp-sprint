@@ -153,3 +153,16 @@ A Bio deixou de passar por aprovação bloco a bloco. A página inteira é um ra
 - O link mostrado vem de `PUBLIC_URL`. Se ele for um IP, a tela avisa que não serve para o Instagram.
 
 Pautas, materiais e tráfego continuam com as aprovações de sempre.
+
+As redes sociais ficam sempre no rodapé branco da Bio, com as cores oficiais, em qualquer posição do bloco na lista.
+
+## Visão geral somando as redes (22/12/2026)
+`services/digitalOverview.ts` calcula os seis indicadores dos últimos 30 dias completos; cada total abre em parcelas por canal e lista o canal ligado que ainda não informou.
+
+- **Audiência:** último número de seguidores ou inscritos de cada perfil próprio ativo, mais a newsletter. As datas podem ser diferentes.
+- **Impressões:** visualizações ou impressões das publicações em todas as redes. O Facebook chega dia a dia e é somado.
+- **Publicações:** lista coletada no Instagram e no Facebook, contadores das outras redes, calendário quando a rede não informa, e artigos e cases novos do site.
+- **Visitas ao site:** sessões do GA4. **Engajamento no site:** sessões engajadas do GA4, em porcentagem.
+- **Cliques de interesse:** eventos `click` (links que saem do site), `file_download` e `cta_click` do GA4, mais os cliques de Instagram e LinkedIn. Os dois primeiros dependem da medição otimizada ligada no GA4. O `cta_click` só aparece se o site enviar esse evento.
+
+A variação só aparece quando todas as parcelas têm o período anterior.

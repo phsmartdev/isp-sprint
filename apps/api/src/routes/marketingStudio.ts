@@ -1,3 +1,4 @@
+import { digitalOverview } from '../services/digitalOverview';
 import { and, asc, desc, eq, gte, lte, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { atLeast, featureOn, mergeLevels, type AccessLevel } from '@isp/domain';
@@ -168,6 +169,7 @@ export const marketingStudioRoutes=[
   assertModuleOpen(auth,'campanhas','marketing.quadro');return app.db.select({id:s.mktCards.id,title:s.mktCards.title,code:s.mktCards.code,sprint:s.mktSprints.name}).from(s.mktCards).leftJoin(s.mktSprints,eq(s.mktSprints.id,s.mktCards.sprintId)).where(and(eq(s.mktCards.tenantId,auth.tenantId),isNull(s.mktCards.archivedAt),or(ownerScope(auth,'campanhas',s.mktCards),eq(s.mktCards.createdBy,auth.userId),sql`${auth.userId} = any(${s.mktCards.observerIds})`))).orderBy(desc(s.mktCards.updatedAt)).limit(200);
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/campaigns',summary:'Campanhas para vincular à pauta',...M,handler:async({app,auth})=>app.db.select({id:s.campaigns.id,name:s.campaigns.name,active:s.campaigns.active}).from(s.campaigns).where(eq(s.campaigns.tenantId,auth.tenantId)).orderBy(desc(s.campaigns.active),asc(s.campaigns.name)).limit(300)}),
+ defineRoute({method:'GET',url:'/marketing/studio/overview',summary:'Visão geral: audiência, impressões, site, publicações e cliques somando todas as redes',...M,handler:async({app,auth})=>digitalOverview(app.db,auth.tenantId)}),
  defineRoute({method:'GET',url:'/marketing/studio/channel-report',summary:'Indicadores próprios de um canal no período, com comparação',...M,query:z.object({channel:z.enum(['wordpress','ga4','search_console','instagram','facebook','linkedin','youtube','tiktok','spotify','newsletter']),from:z.string().date(),to:z.string().date(),profile:z.string().uuid().optional()}).refine(q=>q.from<=q.to&&Date.parse(q.to)-Date.parse(q.from)<400*86400000,'Escolha um período de até um ano.'),handler:async({app,auth,query})=>channelReport(app.db,auth.tenantId,query.channel,{from:query.from,to:query.to},query.profile)}),
  defineRoute({method:'GET',url:'/marketing/studio/accounts',summary:'Contas-alvo do ABM para vincular ao conteúdo',...M,handler:async({app,auth})=>{
   if(!featureOn('marketing.abm',auth.modules,auth.disabledFeatures,auth.access))return [];
