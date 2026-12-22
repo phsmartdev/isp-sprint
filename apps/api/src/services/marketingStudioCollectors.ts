@@ -45,7 +45,7 @@ export async function collectStudioMetrics(db:DbOrTx,tenantId:string,opts:{chann
  const startOn=daysAgo(32),endOn=daysAgo(3);let data;
  try{
   const token=await getToken(row,'https://www.googleapis.com/auth/webmasters.readonly');
-  const url='https://www.googleapis.com/webmasters/v3/sites/'+encodeURIComponent(await searchProperty(token,'grupobkt.com.br'))+'/searchAnalytics/query';
+  const url='https://www.googleapis.com/webmasters/v3/sites/'+encodeURIComponent(await searchProperty(row,token,'grupobkt.com.br'))+'/searchAnalytics/query';
   const res=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({startDate:startOn,endDate:endOn,rowLimit:1,dataState:'final'})});
   if(!res.ok)throw Error();data=z.object({rows:z.array(z.object({clicks:z.number().int().nonnegative().max(2147483647),impressions:z.number().int().nonnegative().max(2147483647)})).optional()}).parse(await res.json());
  }catch{throw unprocessable('Search Console indisponível. Autorize a conta de serviço do GA4 no Search Console e habilite a API.');}

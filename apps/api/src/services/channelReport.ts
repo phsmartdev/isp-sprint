@@ -33,7 +33,7 @@ const Sc = z.object({ rows: z.array(z.object({ keys: z.array(z.string()).optiona
 export const isBrandQuery = (q: string) => /\b(bkt|bktele|bk\s*tele(com)?|grupo\s*bk\w*)\b/i.test(q.normalize('NFD').replace(/\p{M}/gu, ''));
 async function searchConsole(row: typeof s.integrations.$inferSelect, r: Range): Promise<ChannelReport> {
   const before = prior(r), token = await getToken(row, 'https://www.googleapis.com/auth/webmasters.readonly');
-  const property = await searchProperty(token, 'grupobkt.com.br'), ask = async (x: Range, dimensions: string[], rowLimit = 1) => {
+  const property = await searchProperty(row, token, 'grupobkt.com.br'), ask = async (x: Range, dimensions: string[], rowLimit = 1) => {
     const res = await fetch('https://www.googleapis.com/webmasters/v3/sites/' + encodeURIComponent(property) + '/searchAnalytics/query', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ startDate: x.from, endDate: x.to, dimensions, rowLimit, dataState: 'final' }) });
     if (!res.ok) throw new Error('sc'); return Sc.parse(await res.json()).rows ?? [];
   };
