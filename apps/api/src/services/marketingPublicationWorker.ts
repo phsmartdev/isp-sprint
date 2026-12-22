@@ -1,9 +1,10 @@
-import { and, asc, eq, lte, or, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, lte, or, isNull, sql } from 'drizzle-orm';
 import { spawn } from 'node:child_process';
 import type { DB, DbOrTx } from '../db/client';
-import { studioEntries as e } from '../db/marketingStudio';
+import { studioEntries as e, studioMedia } from '../db/marketingStudio';
 import { marketingPublications as q } from '../db/marketingPublications';
-import { buildRelease } from './marketingStudio';
+import { digitalEntities, digitalProfiles } from '../db/marketingRegistry';
+import { buildRelease, type BioExtras } from './marketingStudio';
 import { publicationTargets, targetParts, signPublication, type PublicationTarget, type PublicationKind } from './marketingPublicationProtocol';
 const RETRY_MS=15_000, CLAIM_MS=90_000, RENEW_MS=120_000;
 type Transport={tenantId:string;host:string;port:string;user:string;identity:string;knownHosts:string;keyFile:string};
@@ -34,27 +35,50 @@ async function push(config:Transport,target:PublicationTarget,buffer:Buffer):Pro
   child.stdin.on('error',()=>{});child.stdin.end(buffer);
  });
 }
+/** Monta o pacote do destino só com o que está liberado. Usado na publicação e na prévia do RevOps. */
+export async function loadRelease(tx:DbOrTx,tenantId:string,target:PublicationTarget,now=new Date()){
+ const {audience,surface}=targetParts(target);
+ const cond=and(eq(e.tenantId,tenantId),eq(e.kind,surface),eq(e.audience,audience),eq(e.state,'liberado'),eq(e.approvalStage,'concluida'),eq(e.hidden,false));
+ const [size]=await tx.select({count:sql<string>`count(*)::text`,bytes:sql<string>`coalesce(sum(length(${e.fileData})),0)::text`}).from(e).where(cond);
+ if(Number(size?.count??0)>100||Number(size?.bytes??0)>32_000_000)throw new Error('Publication limit');
+ const rows=await tx.select().from(e).where(cond).orderBy(asc(e.position)).limit(101);
+ if(rows.length>100||rows.reduce((n,r)=>n+(r.fileData?.length??0),0)>32_000_000)throw new Error('Publication limit');
+ const extras:BioExtras={};
+ const firstImages=async(ids:string[])=>{
+  const list=ids.length?await tx.selectDistinctOn([studioMedia.entryId]).from(studioMedia).where(and(eq(studioMedia.tenantId,tenantId),inArray(studioMedia.entryId,ids))).orderBy(studioMedia.entryId,asc(studioMedia.position)):[];
+  return new Map(list.map(x=>[x.entryId,{name:x.fileName,mime:x.fileMime,data:x.fileData}]));
+ };
+ if(surface==='bio'){
+  const posts=await tx.select({id:e.id,title:e.title,link:e.link}).from(e).where(and(eq(e.tenantId,tenantId),eq(e.kind,'editorial'),eq(e.state,'publicado'),isNotNull(e.link))).orderBy(desc(e.publishedOn),desc(e.updatedAt)).limit(3);
+  const images=await firstImages(posts.map(p=>p.id));
+  extras.posts=posts.map(p=>({title:p.title,link:p.link!,image:images.get(p.id)??null}));
+  extras.profiles=(await tx.select({channel:digitalProfiles.channel,link:digitalProfiles.profileUrl}).from(digitalProfiles).innerJoin(digitalEntities,eq(digitalEntities.id,digitalProfiles.entityId)).where(and(eq(digitalProfiles.tenantId,tenantId),eq(digitalEntities.scope,'proprio'),eq(digitalEntities.active,true),eq(digitalProfiles.active,true))).orderBy(asc(digitalProfiles.createdAt)));
+  return buildRelease(rows,audience,surface,extras,now);
+ }
+ const covers=await firstImages(rows.map(r=>r.id));
+ return buildRelease(rows.map(r=>({...r,cover:covers.get(r.id)??null})),audience,surface,extras,now);
+}
+/** Início ou fim de um agendamento desde a última entrega: a página muda sem ninguém clicar em publicar. */
+async function scheduleCrossed(tx:DbOrTx,tenantId:string,since:Date|null,now:Date){
+ if(!since)return false;
+ const crossed=(c:typeof e.displayFrom|typeof e.displayUntil)=>and(gt(c,since),lte(c,now));
+ const [row]=await tx.select({id:e.id}).from(e).where(and(eq(e.tenantId,tenantId),eq(e.kind,'bio'),eq(e.state,'liberado'),or(crossed(e.displayFrom),crossed(e.displayUntil)))).limit(1);
+ return !!row;
+}
 type Claim={generation:number;sequence:number;kind:PublicationKind;buffer?:Buffer};
 async function prepare(db:DB,tenantId:string,target:PublicationTarget):Promise<Claim|null>{
  return db.transaction(async tx=>{
   const [row]=await tx.select().from(q).where(and(eq(q.tenantId,tenantId),eq(q.target,target),eq(q.enabled,true),or(isNull(q.nextAttemptAt),lte(q.nextAttemptAt,new Date())))).for('update');
   if(!row)return null;
-  const kind:PublicationKind=row.withdrawPending?'withdraw':row.deliveredGeneration===row.generation?'renew':'publish';
+  const due=!row.withdrawPending&&row.deliveredGeneration===row.generation&&target==='bio-public'&&await scheduleCrossed(tx,tenantId,row.lastDeliveryAt,new Date());
+  const kind:PublicationKind=row.withdrawPending?'withdraw':row.deliveredGeneration===row.generation&&!due?'renew':'publish';
   if(kind==='renew'&&row.lastDeliveryAt&&Date.now()-row.lastDeliveryAt.getTime()<RENEW_MS)return null;
   // Sequence is allocated under the same row lock that serializes content decisions.
   const sequence=row.sequence+1;
   if(!Number.isSafeInteger(sequence))throw new Error('Sequence exhausted');
   await tx.update(q).set({sequence,nextAttemptAt:new Date(Date.now()+CLAIM_MS)}).where(and(eq(q.tenantId,tenantId),eq(q.target,target)));
   let buffer:Buffer|undefined;
-  if(kind==='publish'){
-   const {audience,surface}=targetParts(target);
-   const cond=and(eq(e.tenantId,tenantId),eq(e.kind,surface),eq(e.audience,audience),eq(e.state,'liberado'),eq(e.approvalStage,'concluida'));
-   const [size]=await tx.select({count:sql<string>`count(*)::text`,bytes:sql<string>`coalesce(sum(length(${e.fileData})),0)::text`}).from(e).where(cond);
-   if(Number(size?.count??0)>100||Number(size?.bytes??0)>32_000_000)throw new Error('Publication limit');
-   const rows=await tx.select().from(e).where(cond).orderBy(asc(e.position)).limit(101);
-   if(rows.length>100||rows.reduce((n,r)=>n+(r.fileData?.length??0),0)>32_000_000)throw new Error('Publication limit');
-   buffer=buildRelease(rows,audience,surface);
-  }
+  if(kind==='publish')buffer=await loadRelease(tx,tenantId,target);
   return {generation:row.generation,sequence,kind,buffer};
  });
 }

@@ -15,14 +15,14 @@ def safe_names(z,target,key_path=PUBLIC_KEY,verify=verify_signature,now_ms=None)
     files={}
     for info in z.infolist():
         n=info.filename
-        if info.is_dir() and n in {"assets/","go/"}: continue
-        if info.is_dir() or n in files or not (n in {"index.html","style.css","release.json","release.sig","kit-bkt.zip"} or re.fullmatch(r"assets/[1-9][0-9]{0,2}\.(png|jpe?g|webp|pdf)",n) or re.fullmatch(r"go/[a-f0-9]{16}\.html",n)):
+        if info.is_dir() and n in {"assets/","go/","fonts/"}: continue
+        if info.is_dir() or n in files or not (n in {"index.html","style.css","release.json","release.sig","kit-bkt.zip","fonts/orbitron.woff2"} or re.fullmatch(r"assets/[1-9][0-9]{0,2}\.(png|jpe?g|webp|pdf)",n) or re.fullmatch(r"go/[a-f0-9]{16}\.html",n)):
             raise ValueError("Unexpected entry")
         mode=info.external_attr >> 16
         if stat.S_ISLNK(mode) or (mode and stat.S_IFMT(mode) not in (0,stat.S_IFREG)) or info.flag_bits&1 or info.file_size>MAX_BYTES:
             raise ValueError("Unsafe entry")
         files[n]=info
-    if not {"release.json","release.sig"}<=files.keys() or sum(x.file_size for x in files.values())>MAX_BYTES or len(files)>106:
+    if not {"release.json","release.sig"}<=files.keys() or sum(x.file_size for x in files.values())>MAX_BYTES or len(files)>220:
         raise ValueError("Invalid package")
     if files["release.json"].file_size>32768 or files["release.sig"].file_size>128: raise ValueError("Invalid manifest")
     raw=z.read(files["release.json"]); sig=base64.b64decode(z.read(files["release.sig"]),validate=True)
@@ -52,6 +52,10 @@ def safe_names(z,target,key_path=PUBLIC_KEY,verify=verify_signature,now_ms=None)
             ext=n.rsplit(".",1)[-1]
             with z.open(f) as stream: head=stream.read(12)
             if not ((ext=="png" and head.startswith(b"\x89PNG\r\n\x1a\n")) or (ext in ("jpg","jpeg") and head.startswith(b"\xff\xd8\xff")) or (ext=="webp" and head[:4]==b"RIFF" and head[8:12]==b"WEBP")): raise ValueError("Invalid Bio image")
+    if "fonts/orbitron.woff2" in payload:
+        if payload["fonts/orbitron.woff2"].file_size>65536: raise ValueError("Oversized font")
+        with z.open(payload["fonts/orbitron.woff2"]) as stream:
+            if stream.read(4)!=b"wOF2": raise ValueError("Invalid font")
     if "kit-bkt.zip" in payload and not any(n.startswith("assets/") for n in payload): raise ValueError("Kit without files")
     return files,manifest
 def write_state(dest,manifest,release):
