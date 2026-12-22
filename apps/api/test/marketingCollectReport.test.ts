@@ -6,6 +6,7 @@ import { competitivePosts } from '../src/db/marketingCompetitivePosts';
 import { studioMetrics } from '../src/db/marketingStudio';
 import { encryptSecret } from '../src/services/email';
 import { collectSocialReport } from '../src/services/marketingSocial';
+import { collectMarketingDaily } from '../src/services/marketingSocialCron';
 import { collectChannel } from '../src/services/marketingCollect';
 import { coverAddress, fetchCover } from '../src/services/marketingCompetitivePosts';
 import { login, makeApp } from './helpers';
@@ -26,7 +27,7 @@ afterEach(() => vi.unstubAllGlobals());
 afterAll(async () => {
   if (!ctx) return;
   await ctx.db.delete(competitivePosts).where(eq(competitivePosts.profileId, profileId));
-  await ctx.db.delete(studioMetrics).where(eq(studioMetrics.profile, '90003'));
+  for (const id of ['90001', '90002', '90003']) await ctx.db.delete(studioMetrics).where(eq(studioMetrics.profile, id));
   await ctx.db.delete(digitalProfiles).where(eq(digitalProfiles.entityId, entityId)); await ctx.db.delete(digitalEntities).where(eq(digitalEntities.id, entityId));
   for (const id of ['90001', '90002', '90003']) await ctx.db.delete(socialConnections).where(and(eq(socialConnections.tenantId, tenantId), eq(socialConnections.profileId, id)));
   await ctx.close();
@@ -70,6 +71,19 @@ describe('LinkedIn', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: URL) => url.pathname.includes('networkSizes') ? json({ firstDegreeSize: 42 }) : json({ elements: [day(5)], paging: { total: 30 } })));
     const r = await collectSocialReport(ctx.db, tenantId, 'linkedin', '90002');
     expect(periodo(r.rows)).toEqual([]); expect(r.issues[0]!.reason).toMatch(/só parte/);
+  });
+});
+describe('coleta diária', () => {
+  it('coleta a conexão salva uma única vez (updated_at do banco em milissegundos)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: URL) => {
+      const parts = url.pathname.split('/').slice(2);
+      if (url.hostname === 'api.linkedin.com') return url.pathname.includes('networkSizes') ? json({ firstDegreeSize: 1 }) : json({ elements: [] });
+      return parts.length === 1 ? json({ id: parts[0], followers_count: 10 }) : json({ data: [] });
+    }));
+    const first = await collectMarketingDaily(ctx.db, tenantId);
+    expect(first.attempted).toBeGreaterThanOrEqual(3);
+    const rows = await ctx.db.select({ id: socialConnections.profileId, ok: socialConnections.lastSuccessAt }).from(socialConnections).where(eq(socialConnections.tenantId, tenantId));
+    for (const id of ['90001', '90002', '90003']) expect(rows.find((r) => r.id === id)!.ok).not.toBeNull();
   });
 });
 describe('Instagram: motivo e capas', () => {
