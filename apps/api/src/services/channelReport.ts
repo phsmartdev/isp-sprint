@@ -4,7 +4,7 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { digitalEntities, digitalProfiles } from '../db/marketingRegistry';
 import { studioEntries as e, studioMetrics as m } from '../db/marketingStudio';
-import { ga4Property, getToken, marketingDigital } from './digitalMarketing';
+import { ga4Property, getToken, marketingDigital, searchProperty } from './digitalMarketing';
 
 /**
  * Relatório de um canal com os indicadores que existem naquele canal. Cada número diz de que janela é;
@@ -33,8 +33,8 @@ const Sc = z.object({ rows: z.array(z.object({ keys: z.array(z.string()).optiona
 export const isBrandQuery = (q: string) => /\b(bkt|bktele|bk\s*tele(com)?|grupo\s*bk\w*)\b/i.test(q.normalize('NFD').replace(/\p{M}/gu, ''));
 async function searchConsole(row: typeof s.integrations.$inferSelect, r: Range): Promise<ChannelReport> {
   const before = prior(r), token = await getToken(row, 'https://www.googleapis.com/auth/webmasters.readonly');
-  const ask = async (x: Range, dimensions: string[], rowLimit = 1) => {
-    const res = await fetch('https://www.googleapis.com/webmasters/v3/sites/' + encodeURIComponent('sc-domain:grupobkt.com.br') + '/searchAnalytics/query', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ startDate: x.from, endDate: x.to, dimensions, rowLimit, dataState: 'final' }) });
+  const property = await searchProperty(token, 'grupobkt.com.br'), ask = async (x: Range, dimensions: string[], rowLimit = 1) => {
+    const res = await fetch('https://www.googleapis.com/webmasters/v3/sites/' + encodeURIComponent(property) + '/searchAnalytics/query', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ startDate: x.from, endDate: x.to, dimensions, rowLimit, dataState: 'final' }) });
     if (!res.ok) throw new Error('sc'); return Sc.parse(await res.json()).rows ?? [];
   };
   const [[now], [old], daily, queries, oldQueries, pages] = await Promise.all([ask(r, []), ask(before, []), ask(r, ['date'], 400), ask(r, ['query'], 1000), ask(before, ['query'], 1000), ask(r, ['page'], 10)]);

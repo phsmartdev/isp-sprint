@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { decryptSecret } from './email';
-import { getToken } from './digitalMarketing';
+import { getToken, searchProperty } from './digitalMarketing';
 import { metricInput } from './marketingStudio';
 import { unprocessable } from '../http/errors';
 
@@ -45,10 +45,10 @@ export async function collectStudioMetrics(db:DbOrTx,tenantId:string,opts:{chann
  const startOn=daysAgo(32),endOn=daysAgo(3);let data;
  try{
   const token=await getToken(row,'https://www.googleapis.com/auth/webmasters.readonly');
-  const url='https://www.googleapis.com/webmasters/v3/sites/'+encodeURIComponent('sc-domain:grupobkt.com.br')+'/searchAnalytics/query';
+  const url='https://www.googleapis.com/webmasters/v3/sites/'+encodeURIComponent(await searchProperty(token,'grupobkt.com.br'))+'/searchAnalytics/query';
   const res=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({startDate:startOn,endDate:endOn,rowLimit:1,dataState:'final'})});
   if(!res.ok)throw Error();data=z.object({rows:z.array(z.object({clicks:z.number().int().nonnegative().max(2147483647),impressions:z.number().int().nonnegative().max(2147483647)})).optional()}).parse(await res.json());
- }catch{throw unprocessable('Search Console indisponível. Autorize a conta de serviço do GA4 na propriedade de domínio e habilite a API.');}
+ }catch{throw unprocessable('Search Console indisponível. Autorize a conta de serviço do GA4 no Search Console e habilite a API.');}
  const totals=data.rows?.[0];if(!totals)return [];
  return ([['cliques',totals.clicks],['impressoes',totals.impressions]] as const).map(([metric,value])=>metricInput.parse({channel:'search_console',profile:'grupobkt.com.br',scope:'proprio',startOn,endOn,metric,value,source:'https://search.google.com/search-console'}));
 }

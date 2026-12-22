@@ -82,6 +82,12 @@ export async function getToken(row: Row, scope: string = READ_SCOPE) {
   return z.object({access_token:z.string().min(1)}).parse(await res.json()).access_token;
 }
 
+/** Propriedade do Search Console que a conta de serviço enxerga. Vale a de Domínio ou a de endereço (https://): quem não mexe no DNS usa a segunda. */
+export async function searchProperty(token: string, host: string, preferred?: string): Promise<string> {
+  const bare = host.replace(/^www\./, ''), options = [...(preferred ? [preferred] : []), `sc-domain:${bare}`, `https://${bare}/`, `https://www.${bare}/`];
+  try { const res = await fetch('https://www.googleapis.com/webmasters/v3/sites', { redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { Authorization: `Bearer ${token}` } }); if (!res.ok) return options[0]!; const { siteEntry } = z.object({ siteEntry: z.array(z.object({ siteUrl: z.string(), permissionLevel: z.string() })).default([]) }).parse(await res.json()), mine = new Set(siteEntry.filter((x) => x.permissionLevel !== 'siteUnverifiedUser').map((x) => x.siteUrl)); return options.find((o) => mine.has(o)) ?? options[0]!; } catch { return options[0]!; }
+}
+
 async function readGa4(row: Row) {
   const property = ga4Property(row.config.propertyId ?? '');
   if (!row.secrets.privateKey) throw new Error('Chave privada não configurada.');
