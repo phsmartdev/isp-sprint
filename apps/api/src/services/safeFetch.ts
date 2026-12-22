@@ -11,6 +11,8 @@ export function publicIp(ip: string) {
   const v = isIP(ip); if (!v) return false; if (v === 4) return !blocked.check(ip, 'ipv4');
   const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip); if (m) return publicIp(m[1]!); return !/^::ffff:/i.test(ip) && !blocked.check(ip, 'ipv6');
 }
+/** Portais antigos ainda publicam em ISO-8859-1: sem isso, "São" vira lixo e o termo não é achado. */
+export function decodeBody(b: Buffer, type: string) { const head = b.subarray(0, 1500).toString('latin1'), cs = (/charset=\s*["']?([\w-]+)/i.exec(type) ?? /<\?xml[^>]*encoding=["']([\w-]+)/i.exec(head) ?? /<meta[^>]*charset=\s*["']?([\w-]+)/i.exec(head))?.[1] ?? 'utf-8'; try { return new TextDecoder(cs).decode(b); } catch { return b.toString('utf8'); } }
 export class UnsafeUrl extends Error {}
 export type Got = { status: number; headers: Record<string, string>; body: string; ms: number; truncated: boolean };
 export type Getter = (url: string, o?: { method?: 'GET' | 'HEAD'; headers?: Record<string, string>; maxBytes?: number; timeoutMs?: number }) => Promise<Got>;
@@ -31,7 +33,7 @@ export async function getPinned(url: URL, ip: { address: string; family: number 
     const res = await request(url, { method: o.method ?? 'GET', dispatcher: agent, signal: AbortSignal.timeout(timeout), headers: { 'user-agent': CRAWLER, accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.5', 'accept-encoding': 'identity', ...o.headers } });
     const ms = Date.now() - started, headers = Object.fromEntries(Object.entries(res.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : String(v ?? '')])), chunks: Buffer[] = []; let size = 0, truncated = false;
     for await (const c of res.body) { const b = c as Buffer; if (size + b.length > max) { chunks.push(b.subarray(0, max - size)); truncated = true; break; } size += b.length; chunks.push(b); }
-    return { status: res.statusCode, headers, body: Buffer.concat(chunks).toString('utf8'), ms, truncated };
+    return { status: res.statusCode, headers, body: decodeBody(Buffer.concat(chunks), headers['content-type'] ?? ''), ms, truncated };
   } finally { void agent.destroy(); }
 }
 export async function certificateDays(host: string): Promise<number | null> {

@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { visualResponses } from './marketing-fixtures';
 import { seoResponses } from './seo-fixtures';
+import { reputationResponses } from './reputation-fixtures';
 
-const responses={...visualResponses,...seoResponses};
+const responses={...visualResponses,...seoResponses,...reputationResponses};
 
 const screens = [
  ['visao-geral','/marketing/digital','Redes sociais'],
@@ -12,6 +13,11 @@ const screens = [
  ['seo-palavras','/marketing/digital/seo?aba=palavras','Palavras acompanhadas'],
  ['seo-paginas','/marketing/digital/seo?aba=paginas','Atualizar'],
  ['seo-auditoria','/marketing/digital/seo?aba=auditoria','Problemas encontrados'],
+ ['rep-geral','/marketing/digital/reputacao','Precisa de atenção'],
+ ['rep-mencoes','/marketing/digital/reputacao?aba=mencoes&mencao=m1','Exportar CSV'],
+ ['rep-concorrentes','/marketing/digital/reputacao?aba=concorrentes','Lado a lado'],
+ ['rep-termos','/marketing/digital/reputacao?aba=termos','Grupos de termos'],
+ ['rep-riscos','/marketing/digital/reputacao?aba=riscos','Quando avisar'],
  ['conteudos','/marketing/digital?tab=content','Conteúdos publicados'],
  ['concorrentes','/marketing/studio?tab=competitors','Comparativo por perfil'],
  ['bio','/marketing/studio?tab=bio','Destaque — Propriedades'],
@@ -121,4 +127,17 @@ test('SEO: filtra, abre a palavra, vê a prova do problema e manda para o quadro
  await page.getByRole('button',{name:'Auditoria técnica'}).click();await page.getByRole('button',{name:/Página importante bloqueada/}).click();await expect(page.getByText('Voltou uma vez.')).toBeVisible();await expect(page.getByRole('link',{name:/MKT-32/})).toBeVisible();await page.screenshot({path:info.outputPath('problema.png'),fullPage:true,animations:'disabled'});
  await page.getByRole('row',{name:/Página importante bloqueada/}).getByRole('button',{name:'Criar atividade'}).click();const dialog=page.getByRole('dialog',{name:'Nova atividade'});await expect(dialog.getByRole('button',{name:'Enviar para o quadro'})).toBeDisabled();await dialog.getByLabel('Responsável').selectOption('u1');await page.screenshot({path:info.outputPath('atividade.png'),animations:'disabled'});await dialog.getByRole('button',{name:'Enviar para o quadro'}).click();
  await expect(page.getByText('Atividade MKT-45 criada no Quadro do Marketing.')).toBeVisible();expect(sent[0]).toMatchObject({key:'problema:noindex',ownerId:'u1',priority:'alta',dueOn:null});expect(sent[0].briefing).toContain('https://grupobkt.com.br/nuvem');
+});
+
+test('reputação: filtra, revisa e cria atividade sem sair da tela',async ({page})=>{
+ const asked:string[]=[],sent:{url:string;body:unknown}[]=[];
+ page.on('request',r=>{if(/reputacao\/mencoes\?/.test(r.url()))asked.push(r.url());});
+ await page.route('**/api/v1/marketing/digital/reputacao/**',route=>{if(route.request().method()==='GET')return route.fallback();sent.push({url:new URL(route.request().url()).pathname,body:route.request().postDataJSON()});return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,code:46,read:120,found:14,dropped:3,samples:[],droppedSamples:[{title:'Outra BKT',url:'https://exemplo.com.br/x',reason:'Sem contexto por perto.'}]})});});
+ await page.setViewportSize({width:1440,height:900});await page.goto('/marketing/digital/reputacao');
+ await page.getByRole('button',{name:/^Negativas/}).click();await expect(page).toHaveURL(/aba=mencoes&ver=negativas/);expect(asked.at(-1)).toContain('chip=negativas');
+ await page.getByRole('combobox',{name:/^Marca/}).selectOption('BKT');await page.getByRole('combobox',{name:/^Risco/}).first().selectOption('critico');await expect.poll(()=>asked.at(-1)).toMatch(/brand=BKT.*risk=critico|risk=critico.*brand=BKT/);
+ const panel=page.getByRole('region',{name:'Detalhe da menção'});await expect(panel.getByText('Por que foi classificada assim')).toBeVisible();await expect(panel.getByRole('link',{name:'Abrir publicação original'})).toHaveAttribute('rel',/noopener/);await expect(panel.getByRole('button',{name:'Salvar'})).toBeDisabled();
+ await panel.getByRole('combobox',{name:/^Risco/}).selectOption('alto');await panel.getByRole('button',{name:'Salvar'}).click();await expect.poll(()=>sent.at(-1)).toMatchObject({url:'/api/v1/marketing/digital/reputacao/mencoes/m1',body:{risk:'alto',state:'nova'}});
+ await panel.getByRole('button',{name:'Criar atividade'}).click();const dialog=page.getByRole('dialog',{name:'Nova atividade'});await dialog.getByRole('combobox',{name:/^Responsável/}).selectOption('u1');await dialog.getByRole('button',{name:'Enviar para o quadro'}).click();await expect(page.getByText('Atividade MKT-46 criada no Quadro do Marketing.')).toBeVisible();expect(sent.at(-1)!.body).toMatchObject({kind:'mencao',id:'m1',priority:'critica'});
+ await page.getByRole('navigation',{name:'Seções de Reputação Digital'}).getByRole('button',{name:'Termos monitorados'}).click();await page.getByRole('button',{name:'Testar',exact:true}).click();await expect(page.getByText('Nas 120 publicações lidas em 7 dias')).toBeVisible();await page.getByRole('button',{name:'Ver o que foi descartado'}).click();await expect(page.getByText('Sem contexto por perto.')).toBeVisible();
 });

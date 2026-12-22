@@ -43,7 +43,7 @@ export function Table({ cols, rows, min = 460, empty }: { cols: Col[]; rows: { k
   if (!rows.length) return <p className="py-8 text-center text-sm text-muted">{empty}</p>;
   return <div className="scroll-thin relative overflow-x-auto"><table className="w-full text-left text-[13px] text-ink" style={{ minWidth: min }}><thead className="bg-surface-2 text-xs text-muted"><tr>{cols.map((c, i) => <th key={i} scope="col" className={clsx('whitespace-nowrap px-2.5 py-2 font-semibold', c.right && 'text-right', c.className)}>{c.label || <span className="sr-only">Ações</span>}</th>)}</tr></thead><tbody className="divide-y divide-line">{rows.map((r) => <tr key={r.key} className={clsx(r.on && 'bg-primary-soft/50')}>{r.cells.map((c, i) => <td key={i} className={clsx('px-2.5 py-2.5 align-middle', cols[i]?.right && 'num whitespace-nowrap text-right', cols[i]?.className)}>{c}</td>)}</tr>)}</tbody></table></div>;
 }
-export const Filter = ({ label, children }: { label: string; children: ReactNode }) => <label className="min-w-0 text-xs font-semibold text-ink">{label}<div className="mt-1">{children}</div></label>;
+export const Filter = ({ label, children }: { label: string; children: ReactNode }) => <label className="block min-w-0 text-xs font-semibold text-ink">{label}<div className="mt-1">{children}</div></label>;
 
 /** Cada fonte com problema diz o que houve e o que fazer. O que está parado por falta de cadastro leva à configuração. */
 export function Sources({ runs, only, canConfigure }: { runs: Run[]; only: string[]; canConfigure: boolean }) {
@@ -57,9 +57,10 @@ export function Act({ link, onClick, label = 'Criar atividade', primary }: { lin
   if (link && link.column !== 'concluido') return <Link to={`/marketing/quadro?tarefa=${link.cardId}`} className="inline-flex h-8 items-center whitespace-nowrap text-xs font-semibold text-primary-text hover:underline" title={link.title}>MKT-{link.code} · {MKT_COLUMN_LABELS[link.column]}</Link>;
   return <Button size="sm" variant={primary ? 'primary' : 'secondary'} className="!text-xs" onClick={onClick}>{label}</Button>;
 }
-export function ActivityModal({ site, people, activity, me, onClose }: { site: Site; people: { id: string; name: string }[]; activity: Activity; me: string; onClose: (code?: number) => void }) {
+/** `send` permite usar o mesmo formulário a partir de outra origem, como uma menção ou um alerta. */
+export function ActivityModal({ site, people, activity, me, onClose, send }: { site?: Site; send?: { path: string; body: object; key: string[] }; people: { id: string; name: string }[]; activity: Activity; me: string; onClose: (code?: number) => void }) {
   const qc = useQueryClient(), [f, setF] = useState({ title: activity.title.slice(0, 200), briefing: activity.briefing, ownerId: people.some((p) => p.id === me) ? me : '', dueOn: '', priority: activity.priority }), set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  const save = useMutation({ mutationFn: () => api<{ code: number }>(`${SEO_API}/atividade`, { method: 'POST', body: { ...f, site: site.id, key: activity.key, dueOn: f.dueOn || null } }), onSuccess: (r) => { void qc.invalidateQueries({ queryKey: SEO_KEY }); onClose(r.code); } });
+  const save = useMutation({ mutationFn: () => api<{ code: number }>(send?.path ?? `${SEO_API}/atividade`, { method: 'POST', body: { ...f, ...(send ? send.body : { site: site!.id, key: activity.key }), dueOn: f.dueOn || null } }), onSuccess: (r) => { void qc.invalidateQueries({ queryKey: send?.key ?? SEO_KEY }); onClose(r.code); } });
   return <Modal open onClose={() => onClose()} title="Nova atividade" footer={<><Button onClick={() => onClose()}>Cancelar</Button><Button variant="primary" loading={save.isPending} disabled={!f.ownerId || f.title.trim().length < 2} onClick={() => save.mutate()}>Enviar para o quadro</Button></>}>
     <div className="space-y-3 text-sm"><p className="text-muted">Entra no backlog do Quadro do Marketing. A liderança planeja na Sprint.</p>{save.isError && <p role="alert" className="text-danger-text">{save.error.message}</p>}
       <Filter label="Título"><Input value={f.title} maxLength={200} onChange={set('title')} /></Filter><Filter label="O que foi encontrado e quando está pronto"><Textarea rows={7} value={f.briefing} maxLength={8000} onChange={set('briefing')} /></Filter>
