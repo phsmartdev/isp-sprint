@@ -6,12 +6,12 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
-import { PAYBACK_TERMS, type PaybackByTerm, COST_IMPACTS, COST_IMPACT_LABELS, SERVICE_MONTHLY_CAP_CENTS, toCents, type CostImpact } from '@isp/domain';
+import { DEFAULT_COMPANY_OVERHEAD_MONTHLY_CENTS, DEFAULT_LINK_COSTS, linkServiceBandsOf, type LinkCosts, PAYBACK_TERMS, type PaybackByTerm, COST_IMPACTS, COST_IMPACT_LABELS, SERVICE_MONTHLY_CAP_CENTS, toCents, type CostImpact } from '@isp/domain';
 import { api, ApiError } from '../../lib/api';
 import { fmtBRL, fmtDate, fmtDateTime } from '../../lib/format';
 import { Button, Chip, FormField, Input, LoadingRows, Notice, Select } from '../../components/ui/primitives';
 import { useToast } from '../../components/ui/overlay';
-import { paybackHelp, viabilityHelp, ViabilityHelp } from './ViabilityHelp';
+import { linkCostsHelp, paybackHelp, viabilityHelp, ViabilityHelp } from './ViabilityHelp';
 
 const dec = (n: number | null | undefined) => (n === null || n === undefined ? '' : (n / 100).toFixed(2).replace('.', ',').replace(/,00$/, ''));
 const numOrNull = (s: string) => (s.trim() === '' ? null : toCents(s));
@@ -33,8 +33,11 @@ function NumInput({ id, value, onChange, label, suffix, int }: { id: string; val
 const ECON_KEYS = ['marginTargetBp', 'marginSuggestedBp', 'marginMaxBp', 'tmaAnnualBp', 'inflationAnnualBp', 'badDebtBp', 'commissionBp', 'variableExpenseBp', 'lossPrivateBp', 'lossPublicBp', 'contingencyCapexBp', 'contingencyOpexBp', 'serviceCostBp', 'overheadBp', 'incomeTaxBp', 'netMarginTargetBp', 'netMarginTargetPrivateBp', 'netMarginMinBp', 'netMarginMaxBp', 'netMarginMinPrivateBp', 'netMarginMaxPrivateBp', 'legacyOneTimeX100', 'legacyRecurringX100'] as const;
 type EconKey = (typeof ECON_KEYS)[number];
 type PaybackDraft = Record<(typeof PAYBACK_TERMS)[number], { private: number | null; public: number | null }>;
-type EconForm = Record<EconKey, number | null> & { paybackByTerm: PaybackDraft; horizonMaxMonths: number | null; paymentTermDays: number | null; blockOutsidePolicy: boolean; validFrom: string };
-type EconVersion = Record<EconKey, number | undefined> & { paybackByTerm?: PaybackByTerm; tmaMonthlyBp?: number; paybackMaxPrivate: number; paybackMaxPublic: number; horizonMaxMonths?: number; paymentTermDays?: number | null; blockOutsidePolicy: boolean };
+type LinkRateKey = keyof Omit<LinkCosts, 'serviceBands'>;
+type LinkCostsDraft = Record<LinkRateKey, number | null>;
+type LinkBandDraft = { maxMbps: number | null; minimumBaseCents: number | null };
+type EconForm = Record<EconKey, number | null> & { companyOverheadMonthlyCents: number | null; linkCosts: LinkCostsDraft; linkServiceBands: LinkBandDraft[]; paybackByTerm: PaybackDraft; horizonMaxMonths: number | null; paymentTermDays: number | null; blockOutsidePolicy: boolean; validFrom: string };
+type EconVersion = Record<EconKey, number | undefined> & { companyOverheadMonthlyCents?: number; linkCosts?: LinkCosts; paybackByTerm?: PaybackByTerm; tmaMonthlyBp?: number; paybackMaxPrivate: number; paybackMaxPublic: number; horizonMaxMonths?: number; paymentTermDays?: number | null; blockOutsidePolicy: boolean };
 type EconData = { current: (EconVersion & { id: string; validFrom: string }) | null; versions: { id: string; validFrom: string; createdAt: string; createdByName: string | null; values: EconVersion }[]; today: string };
 
 /** Campos em grupos, na ordem em que o cálculo os usa. */
@@ -50,7 +53,7 @@ const GROUPS: { title: string; desc: string; fields: Field[] }[] = [
   ] },
   { title: 'Acréscimos sobre os custos', desc: 'Folga somada aos custos informados na oportunidade.', fields: [
     { key: 'contingencyCapexBp', label: 'Sobre o investimento', hint: 'Somada ao investimento inicial (CAPEX)' },
-    { key: 'serviceCostBp', label: 'Inferência custo de serviço', hint: `Sobre o investimento-base dos serviços: na Instalação, uma vez; na Implantação, até ${fmtBRL(SERVICE_MONTHLY_CAP_CENTS)}/mês por negociação. Percentual independente da contingência; não incide no Fornecimento` },
+    { key: 'serviceCostBp', label: 'Inferência custo de serviço', hint: `Sobre o investimento-base dos serviços: na Instalação, uma vez; nas cestas mensais sem banda, até ${fmtBRL(SERVICE_MONTHLY_CAP_CENTS)}/mês por negociação. Percentual independente da contingência; não incide no Fornecimento` },
     { key: 'contingencyOpexBp', label: 'Sobre os custos mensais', hint: 'Somada aos custos operacionais (OPEX)' },
   ] },
   { title: 'Margem operacional e líquida', desc: 'Da margem de contribuição saem glosa e inadimplência; do resultado positivo, o IR/CSLL (não entra na nota fiscal: fica coberto pela margem).', fields: [
@@ -104,18 +107,33 @@ function EconEngine() {
     const c = q.data.current;
     const legacyPayback = { private: c?.paybackMaxPrivate ?? null, public: c?.paybackMaxPublic ?? null };
     const paybackByTerm = c?.paybackByTerm ?? { 12: legacyPayback, 24: legacyPayback, 36: legacyPayback };
-    setE({ paybackByTerm, ...(Object.fromEntries(ECON_KEYS.map((k) => [k, c?.[k] ?? (k === 'netMarginTargetPrivateBp' ? c?.netMarginTargetBp : undefined) ?? ({ marginTargetBp: 0, marginSuggestedBp: 0, marginMaxBp: 9999, serviceCostBp: 3500 } as Partial<Record<EconKey, number>>)[k] ?? null])) as Record<EconKey, number | null>), horizonMaxMonths: c?.horizonMaxMonths ?? null, paymentTermDays: c?.paymentTermDays ?? null, blockOutsidePolicy: c?.blockOutsidePolicy ?? true, validFrom: q.data.today });
+    setE({ companyOverheadMonthlyCents: c?.companyOverheadMonthlyCents ?? DEFAULT_COMPANY_OVERHEAD_MONTHLY_CENTS, linkCosts: { ...DEFAULT_LINK_COSTS, ...c?.linkCosts }, linkServiceBands: linkServiceBandsOf(c?.linkCosts?.serviceBands).map((b) => ({ ...b })), paybackByTerm, ...(Object.fromEntries(ECON_KEYS.map((k) => [k, c?.[k] ?? (k === 'netMarginTargetPrivateBp' ? c?.netMarginTargetBp : undefined) ?? ({ marginTargetBp: 0, marginSuggestedBp: 0, marginMaxBp: 9999, serviceCostBp: 3500 } as Partial<Record<EconKey, number>>)[k] ?? null])) as Record<EconKey, number | null>), horizonMaxMonths: c?.horizonMaxMonths ?? null, paymentTermDays: c?.paymentTermDays ?? null, blockOutsidePolicy: c?.blockOutsidePolicy ?? true, validFrom: q.data.today });
     setDirty(false);
   }, [q.data]);
   const m = useMutation({
-    mutationFn: (values: EconForm) => api('/admin/viability/econ', { method: 'POST', body: { ...values, commissionBp: 0, overheadBp: 0 } }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin', 'viability-econ'] }); qc.invalidateQueries({ queryKey: ['economics'] }); toast({ tone: 'success', message: 'Parâmetros publicados' }); },
+    mutationFn: ({ linkServiceBands, ...values }: EconForm) => api('/admin/viability/econ', { method: 'POST', body: { ...values, linkCosts: { ...values.linkCosts, serviceBands: linkServiceBands }, commissionBp: 0, overheadBp: 0 } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin', 'viability-econ'] }); qc.invalidateQueries({ queryKey: ['economics'] }); qc.invalidateQueries({ queryKey: ['business-health'] }); qc.invalidateQueries({ queryKey: ['business-impact'] }); toast({ tone: 'success', message: 'Parâmetros publicados' }); },
     onError: (err) => toast({ tone: 'error', message: errMsg(err) }),
   });
   if (!e || !q.data) return <section className="card p-5"><LoadingRows /></section>;
   const set = (v: Partial<EconForm>) => { setE((prev) => prev ? { ...prev, ...v } : prev); setDirty(true); };
   const missing = GROUPS.flatMap((g) => g.fields).filter((f) => !f.optional && e[f.key] == null).map((f) => f.label);
+  const linkFields: { key: LinkRateKey; label: string; suffix: string }[] = [
+    { key: 'transitCentsPerMbps', label: 'Trânsito IP sem proteção', suffix: 'R$/Mbps/mês' },
+    { key: 'protectedTransitCentsPerMbps', label: 'Trânsito IP com Anti-DDoS', suffix: 'R$/Mbps/mês' },
+    { key: 'publicIpMonthlyCents', label: 'IPv4 público', suffix: 'R$/IP/mês' },
+    { key: 'poleMonthlyCents', label: 'Aluguel de postes', suffix: 'R$/ponto/mês' },
+    { key: 'monthlyServiceBp', label: 'Inferência sobre custos mensais do link', suffix: '%' },
+  ];
+  const invalidBandLimits = e.linkServiceBands.slice(0, -1).some(({ maxMbps }, index) =>
+    maxMbps == null || maxMbps < 1 || (index === 1 ? maxMbps < (e.linkServiceBands[0]?.maxMbps ?? 0) : maxMbps <= (e.linkServiceBands[index - 1]?.maxMbps ?? 0)));
+  const invalidLinkCosts = linkFields.some(({ key }) => e.linkCosts[key] == null)
+    || invalidBandLimits || e.linkServiceBands.some((band) => band.minimumBaseCents == null);
+  const setLinkBand = (index: number, patch: Partial<LinkBandDraft>) => set({
+    linkServiceBands: e.linkServiceBands.map((band, pos) => pos === index ? { ...band, ...patch } : band),
+  });
   const bandValues = PAYBACK_TERMS.flatMap((term) => Object.values(e.paybackByTerm[term]));
+  const invalidCompanyOverhead = e.companyOverheadMonthlyCents == null || e.companyOverheadMonthlyCents < 0 || e.companyOverheadMonthlyCents > 1e12;
   const invalidPayback = bandValues.some((n) => n == null || !Number.isInteger(n) || n < 1 || n > 120);
   const privateMin = e.netMarginMinPrivateBp;
   const privateMax = e.netMarginMaxPrivateBp;
@@ -152,6 +170,33 @@ function EconEngine() {
         ))}
       </div>
 
+      <Group title="Custos dos links" desc="A proteção seleciona uma das tarifas de trânsito. A inferência usa o maior valor entre o subtotal mensal da cesta antes da contingência e a base mínima configurada.">
+        {linkFields.map(({ key, label, suffix }) => (
+          <FormField key={key} label={label} htmlFor={`ec-${key}`} labelAction={<ViabilityHelp label={label} pages={linkCostsHelp[key]} />}>
+            <NumInput id={`ec-${key}`} label={label} value={e.linkCosts[key]} suffix={suffix} onChange={(value) => set({ linkCosts: { ...e.linkCosts, [key]: value } })} />
+          </FormField>
+        ))}
+        <div className="col-span-full space-y-2">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            Base mínima mensal da inferência por faixa de banda
+            <ViabilityHelp label="Base mínima mensal por faixa" pages={viabilityHelp.linkServiceBands} />
+          </div>
+          {e.linkServiceBands.map((band, index) => (
+            <div key={index} className="grid grid-cols-2 items-end gap-2">
+              {index < e.linkServiceBands.length - 1
+                ? <FormField label={index === 0 ? 'Faixa 1 abaixo de' : `Faixa ${index + 1} até`} htmlFor={`link-max-${index}`}>
+                    <NumInput id={`link-max-${index}`} label={`Banda máxima da faixa ${index + 1}`} int suffix="Mbps" value={band.maxMbps} onChange={(maxMbps) => setLinkBand(index, { maxMbps })} />
+                  </FormField>
+                : <span className="pb-2 text-xs text-muted">Acima de {e.linkServiceBands[index - 1]?.maxMbps ?? '—'} Mbps</span>}
+              <FormField label={`Base mínima da faixa ${index + 1}`} htmlFor={`link-base-${index}`}>
+                <NumInput id={`link-base-${index}`} label={`Base mínima da faixa ${index + 1}`} suffix="R$/mês" value={band.minimumBaseCents} onChange={(minimumBaseCents) => setLinkBand(index, { minimumBaseCents })} />
+              </FormField>
+            </div>
+          ))}
+          {invalidBandLimits && <p className="text-xs text-danger">Informe os limites de banda em ordem crescente.</p>}
+        </div>
+      </Group>
+
       <fieldset className="mt-4 rounded-md border border-line p-4">
         <legend className="px-1 text-sm font-bold text-ink">Política de aprovação</legend>
         <p className="mb-3 text-xs text-muted">O teto de payback de Aluguel e Recorrência depende da vigência e do setor. O motor usa esse teto para precificar e checar o retorno na aprovação automática.</p>
@@ -176,14 +221,21 @@ function EconEngine() {
           <ViabilityHelp label="Bloquear o pedido de aprovação" pages={viabilityHelp.blockOutsidePolicy} />
         </div>
       </fieldset>
+      <fieldset className="mt-4 border border-line p-3">
+        <legend className="px-1 font-semibold text-ink">Saúde do negócio</legend>
+        <FormField label="Custo mensal da estrutura compartilhada da empresa" htmlFor="ec-company-overhead" hint="Valor vigente aplicado uma vez por mês no consolidado e nos dois cenários da oportunidade. Informe apenas gastos que ainda não estão nos contratos.">
+          <NumInput id="ec-company-overhead" label="Custo mensal da estrutura compartilhada da empresa" value={e.companyOverheadMonthlyCents} suffix="R$/mês" onChange={(value) => set({ companyOverheadMonthlyCents: value })} />
+        </FormField>
+      </fieldset>
       <div className="mt-4 flex flex-wrap items-end justify-between gap-3 border-t border-line pt-4">
         <FormField label="Vale a partir de" labelAction={<ViabilityHelp label="Vale a partir de" pages={viabilityHelp.validFrom} />} htmlFor="ec-from" hint="Hoje ou uma data futura"><Input id="ec-from" type="date" className="w-[170px]" min={q.data.today} value={e.validFrom} onChange={(ev) => set({ validFrom: ev.target.value })} /></FormField>
         <div className="flex flex-wrap items-center gap-3">
           {missing.length > 0 && <span className="max-w-md text-xs text-[#C2610C]">Falta: {missing.join(', ')} (0 é um valor válido).</span>}
+          {invalidCompanyOverhead && <span className="text-xs text-warning">Informe um custo mensal da estrutura entre zero e R$ 10 bilhões.</span>}
           {invalidPayback && <span className="max-w-md text-xs text-warning">Preencha os seis tetos de payback com números inteiros de 1 a 120 meses.</span>}
           {incompletePrivateRange && <span className="max-w-md text-xs text-warning">Preencha os dois limites privados ou deixe ambos em branco.</span>}
           {invalidPrivateRange && <span className="max-w-md text-xs text-warning">A margem esperada do setor privado deve ficar acima da mínima e abaixo da máxima.</span>}
-          <Button variant="primary" loading={m.isPending} disabled={!dirty || missing.length > 0 || invalidPayback || incompletePrivateRange || invalidPrivateRange} onClick={() => m.mutate(e)}>Publicar parâmetros</Button>
+          <Button variant="primary" loading={m.isPending} disabled={!dirty || missing.length > 0 || invalidCompanyOverhead || invalidPayback || invalidLinkCosts || incompletePrivateRange || invalidPrivateRange} onClick={() => m.mutate(e)}>Publicar parâmetros</Button>
         </div>
       </div>
 
@@ -192,7 +244,7 @@ function EconEngine() {
           <summary className="cursor-pointer font-semibold text-ink">Histórico de publicações ({q.data.versions.length})</summary>
           <div className="mt-2 overflow-x-auto">
             <table className="w-full min-w-[960px] text-xs">
-              <thead className="text-muted"><tr>{['Vigência', 'MC histórica piso/sug./teto', 'TMA', 'Desp. variáveis', 'Glosa priv./púb. · inadimp.', 'Contingência inv./mensal', 'Inferência custo de serviço', 'Desp. fixas históricas', 'IR/CSLL', 'Margem líq. púb./priv.', 'Faixa líq. púb./priv.', 'Payback púb./priv.', 'Publicado por'].map((h) => <th key={h} className="py-1 pr-3 text-left font-medium">{h}</th>)}</tr></thead>
+              <thead className="text-muted"><tr>{['Vigência', 'MC histórica piso/sug./teto', 'TMA', 'Desp. variáveis', 'Glosa priv./púb. · inadimp.', 'Contingência inv./mensal', 'Inferência custo de serviço', 'Desp. fixas históricas', 'Estrutura da empresa (R$/mês)', 'IR/CSLL', 'Margem líq. púb./priv.', 'Faixa líq. púb./priv.', 'Payback púb./priv.', 'Publicado por'].map((h) => <th key={h} className="py-1 pr-3 text-left font-medium">{h}</th>)}</tr></thead>
               <tbody>{q.data.versions.map((v) => (
                 <tr key={v.id} className="border-t border-line">
                   <td className="py-1 pr-3">{fmtDate(v.validFrom)}{cur?.id === v.id ? ' (em vigor)' : ''}</td>
@@ -203,6 +255,7 @@ function EconEngine() {
                   <td className="num py-1 pr-3">{p2(v.values.contingencyCapexBp)} / {p2(v.values.contingencyOpexBp)}</td>
                   <td className="num py-1 pr-3">{p2(v.values.serviceCostBp ?? 3500)}</td>
                   <td className="num py-1 pr-3">{p2(v.values.overheadBp)}</td>
+                  <td className="num py-1 pr-3">{fmtBRL(v.values.companyOverheadMonthlyCents)}</td>
                   <td className="num py-1 pr-3">{p2(v.values.incomeTaxBp)}</td>
                   <td className="num py-1 pr-3">{p2(v.values.netMarginTargetBp)} / {p2(v.values.netMarginTargetPrivateBp ?? v.values.netMarginTargetBp)}</td>
                   <td className="num py-1 pr-3">

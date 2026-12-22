@@ -677,6 +677,8 @@ export const opportunityItems = pgTable('opportunity_items', {
   unitCents: bigint('unit_cents', { mode: 'number' }).notNull(),
   /** Distingue valor não informado de zero explícito. */
   priceDefined: boolean('price_defined').notNull().default(true),
+  linkBandwidthMilliMbps: integer('link_bandwidth_milli_mbps'),
+  linkProtected: boolean('link_protected').notNull().default(false),
   basketKind: text('basket_kind'),
   referenceUnitCents: bigint('reference_unit_cents', { mode: 'number' }),
   discountCents: bigint('discount_cents', { mode: 'number' }).notNull().default(0),
@@ -2347,6 +2349,23 @@ export const contractAdjustmentRetros = pgTable('contract_adjustment_retros', {
   invoicedAt: ts('invoiced_at'),
   createdAt: createdAt(),
 }, (t) => ({ uq: uniqueIndex('contract_adjustment_retros_uq').on(t.adjustmentId, t.measurementId), statusCk: check('contract_adjustment_retros_status_ck', inList('status', ['pendente', 'faturado'])) }));
+
+/** Estimativas versionadas para a projeção gerencial de uma versão contratual. */
+export const businessContractEstimates = pgTable('business_contract_estimates', {
+  id: id(),
+  tenantId: tenantId(),
+  contractVersionId: uuid('contract_version_id').notNull().references(() => contractVersions.id),
+  costCents: bigint('cost_cents', { mode: 'number' }).notNull(),
+  fromMonth: text('from_month').notNull(),
+  toMonth: text('to_month').notNull(),
+  source: text('source').notNull(),
+  createdBy: uuid('created_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => ({
+  idx: index('business_contract_estimates_version_idx').on(t.tenantId, t.contractVersionId, t.createdAt),
+  costCk: check('business_contract_estimates_cost_ck', sql`${t.costCents} >= 0`),
+  periodCk: check('business_contract_estimates_period_ck', sql`${t.fromMonth} <= ${t.toMonth}`),
+}));
 
 /** Medição (evento de consumo). Revisão cria nova versão (mesmo grupo) e a anterior fica como substituída. */
 export const contractMeasurements = pgTable('contract_measurements', {

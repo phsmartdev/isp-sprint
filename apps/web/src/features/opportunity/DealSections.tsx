@@ -372,7 +372,7 @@ const CostLine = memo(function CostLine({ c, i, si, monthly, editable, listId, s
 });
 
 // ------------------------------------------------------------------ aba Viabilidade econômica
-export function SectionsEconomics({ oppId, footer }: { oppId: string; footer?: (r: EconResult | null, official: boolean) => ReactNode }) {
+export function SectionsEconomics({ oppId, footer, onImpact }: { oppId: string; onImpact?: () => void; footer?: (r: EconResult | null, official: boolean) => ReactNode }) {
   const toast = useToast();
   const qc = useQueryClient();
   const { econ, model } = useEconBase(oppId);
@@ -440,6 +440,7 @@ export function SectionsEconomics({ oppId, footer }: { oppId: string; footer?: (
         </div>
       </div>
       {official && d.stale && <Notice tone="warning">Produtos, tributos ou parâmetros mudaram depois que esta viabilidade foi salva. Confira e salve de novo: o pedido de aprovação exige o cálculo atualizado.</Notice>}
+      {onImpact && <Button size="sm" onClick={onImpact}>Impacto no negócio</Button>}
       {footer?.(r, official)}
 
       <div className="grid gap-4 lg:grid-cols-2">

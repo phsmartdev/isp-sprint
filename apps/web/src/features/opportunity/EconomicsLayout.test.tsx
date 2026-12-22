@@ -6,6 +6,7 @@ import { EconomicsResult, EconomicsTab } from './Economics';
 import { api } from '../../lib/api';
 import { moneyHidden, setMoneyHidden } from '../../lib/privacy';
 vi.mock('../../lib/api', async (original) => ({ ...await original<typeof import('../../lib/api')>(), api: vi.fn() }));
+vi.mock('../../auth/AuthProvider', () => ({ useAuth: () => ({ can: () => true, action: () => true }) }));
 const settings: EconSettings = { marginTargetBp: 2000, tmaMonthlyBp: 0, commissionBp: 0, lossPrivateBp: 0, lossPublicBp: 0, badDebtBp: 0, contingencyCapexBp: 0, contingencyOpexBp: 0, paybackMaxPrivate: 6, paybackMaxPublic: 12, blockOutsidePolicy: true, overheadBp: 0, incomeTaxBp: 0, netMarginTargetBp: 2000, netMarginMinBp: 900, netMarginMaxBp: 4100 };
 const baseInput: EconInput = { ...emptyEconInput(), termMonths: 12, capex: [{ description: 'Equipamento', kind: 'venda', impact: 'material', qtyMilli: 1000, unitCents: 90000 }, { description: 'Instalação', kind: 'servico', impact: 'servico', qtyMilli: 1000, unitCents: 100000 }, { description: 'Implantação', kind: 'recorrencia', qtyMilli: 1000, unitCents: 120000 }], opex: [{ description: 'Mensal', qtyMilli: 1000, unitCents: 10000, kind: 'recorrencia' }] };
 const items: EconItem[] = [
@@ -15,6 +16,11 @@ const items: EconItem[] = [
 ];
 const clients: QueryClient[] = [];
 let hidden: boolean;
+const volume = (net: number, recovery: number, minimum: number | null, structure: number | null) => ({
+  contributionCents: net, sharedInvestmentCents: recovery, additionalLinkCents: net + recovery,
+  circuitsToPositive: minimum, circuitsToCoverOverhead: structure,
+  months: [{ netCents: net, recoveryCents: recovery, operatingPerLinkCents: net + recovery, profitTaxBp: 0 }],
+});
 beforeEach(() => { hidden = moneyHidden(); setMoneyHidden(false); vi.mocked(api).mockReset(); vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => { cleanup(); clients.splice(0).forEach((c) => c.clear()); setMoneyHidden(hidden); vi.unstubAllGlobals(); });
 
@@ -42,6 +48,78 @@ function setup(selected: DealKind[] = ['venda', 'servico', 'recorrencia'], overr
 const panel = (name: string) => screen.getByRole('region', { name: 'Viabilidade — ' + name });
 
 describe('viabilidade global por cesta', () => {
+  it('abre o impacto consolidado ao lado do cálculo avançado', async () => {
+    setup(['recorrencia'], { scopedBaskets: { recorrencia: { termMonths: 12 } }, pricingMode: 'global' });
+    const basket = await screen.findByRole('region', { name: 'Viabilidade — Recorrência' });
+    const trigger = within(basket).getByRole('button', { name: 'Impacto no negócio' });
+    expect(trigger.parentElement?.textContent).toContain('Cálculo avançado');
+    expect(screen.queryByRole('dialog', { name: 'Impacto no negócio' })).toBeNull();
+    const before = { revenueCents: 4_650_000, resultCents: -320_000, marginPct: -7.6, companyOverheadCents: 1_560_000, contracts: 5, coveredContracts: 4 };
+    vi.mocked(api).mockResolvedValueOnce({ before, contracts: [], pending: 'start' } as never);
+    fireEvent.click(trigger);
+    const dialog = within(screen.getByRole('dialog', { name: 'Impacto no negócio' }));
+    await dialog.findByText('Informe a data prevista de início da negociação.');
+    vi.mocked(api).mockResolvedValueOnce({ before, contracts: [], scenario: { after: { ...before, resultCents: -260_232 }, resultDeltaCents: 59_768, marginDeltaPp: 2.11 },
+      links: volume(59_768, 0, 6, 27) } as never);
+    fireEvent.change(dialog.getByLabelText('Data prevista de início'), { target: { value: '2026-12-01' } });
+    await dialog.findByText('6 links equivalentes');
+    const linkCount = dialog.getByLabelText('Quantidade total de links') as HTMLInputElement;
+    expect(linkCount.value).toBe('6');
+    expect(dialog.getByText('Com esta venda').closest('tr')?.textContent).toContain('Déficit');
+    expect(dialog.getByText('Variação ao fechar esta venda').parentElement?.textContent).toContain('597,68');
+    expect(dialog.getByText('Saldo da carteira com 6 links').parentElement?.textContent).toContain('386,08');
+    fireEvent.change(linkCount, { target: { value: '5' } });
+    expect(dialog.getByText('Saldo da carteira com 5 links').parentElement?.textContent).toContain('211,60');
+    expect(dialog.getByText('Saldo da carteira com 5 links').parentElement?.textContent).toContain('Déficit');
+    fireEvent.click(dialog.getByRole('button', { name: 'Usar quantidade mínima' }));
+    expect(linkCount.value).toBe('6');
+  });
+  it('troca para a data iniciada e oferece a simulação para um circuito sem banda cadastrada', async () => {
+    setup(['recorrencia'], { scopedBaskets: { recorrencia: { termMonths: 12 } }, pricingMode: 'global' });
+    const before = { revenueCents: 0, resultCents: -8000, marginPct: null, companyOverheadCents: 8000, contracts: 0, coveredContracts: 0 };
+    vi.mocked(api).mockResolvedValueOnce({ before, contracts: [], pending: 'start' } as never);
+    fireEvent.click(await screen.findByRole('button', { name: 'Impacto no negócio' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Impacto no negócio' }));
+    await dialog.findByText('Informe a data prevista de início da negociação.');
+    vi.mocked(api).mockResolvedValueOnce({ before, contracts: [], pending: 'start' } as never);
+    fireEvent.click(dialog.getByLabelText('Esse negócio já começou'));
+    await dialog.findByText('Informe a data real de início da negociação.');
+    const scenario = { after: { ...before, resultCents: -4000 }, resultDeltaCents: 4000 };
+    vi.mocked(api).mockResolvedValueOnce({ before, contracts: [], scenario, canConfirmCircuit: true } as never);
+    fireEvent.change(dialog.getByLabelText('Data iniciada'), { target: { value: '2026-01-01' } });
+    const checkbox = await dialog.findByLabelText('O produto mensal desta oportunidade é um circuito de link');
+    vi.mocked(api).mockResolvedValueOnce({ before, contracts: [], scenario, canConfirmCircuit: true,
+      links: volume(4000, 0, 3, 2) } as never);
+    fireEvent.click(checkbox);
+    await dialog.findByText('3 links equivalentes');
+    expect((dialog.getByLabelText('Quantidade total de links') as HTMLInputElement).value).toBe('3');
+    expect(vi.mocked(api).mock.calls.some(([url]) => url.includes('start=2026-01-01')
+      && url.includes('started=true') && url.includes('confirmCircuit=true'))).toBe(true);
+  });
+  it('diferencia a perda da venda do superávit total e compartilha a implantação no simulador', async () => {
+    setup(['recorrencia'], { scopedBaskets: { recorrencia: { termMonths: 12 } }, pricingMode: 'global' });
+    const before = { revenueCents: 12_401_000, resultCents: 1_159_000, marginPct: 10.6, companyOverheadCents: 1_560_000, contracts: 5, coveredContracts: 4 };
+    vi.mocked(api).mockResolvedValueOnce({ before, contracts: [], pending: 'start' } as never);
+    fireEvent.click(await screen.findByRole('button', { name: 'Impacto no negócio' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Impacto no negócio' }));
+    await dialog.findByText('Informe a data prevista de início da negociação.');
+    vi.mocked(api).mockResolvedValueOnce({ before, contracts: [], startMonth: '2026-12', endMonth: '2027-11',
+      scenario: { after: { ...before, resultCents: 601_408 }, resultDeltaCents: -557_592 },
+      baskets: [{ items: ['Link'], monthly: true, phases: [
+        { phase: 'recovery', startMonth: '2026-12', endMonth: '2027-11', months: 12, resultCents: -557_592 },
+        { phase: 'after', startMonth: '2027-12', endMonth: '2028-11', months: 12, resultCents: 120_000 },
+      ] }],
+      links: volume(-557_592, 100_000, 1, null) } as never);
+    fireEvent.change(dialog.getByLabelText('Data prevista de início'), { target: { value: '2026-12-21' } });
+    await dialog.findByText(/Esta venda reduz o resultado da carteira em/);
+    expect(dialog.getByText(/A carteira ainda fica em superávit/)).toBeTruthy();
+    expect(dialog.getByText(/Período da carteira 12\/2026 a 11\/2027/)).toBeTruthy();
+    expect(dialog.getByText('12/2027 a 11/2028 · 12 meses').closest('tr')?.textContent).toContain('Superávit');
+    expect(dialog.getByText(/Recuperação da implantação no período/).textContent).toContain('1.000,00');
+    fireEvent.change(dialog.getByLabelText('Quantidade total de links'), { target: { value: '3' } });
+    expect(dialog.getByText('Saldo da carteira com 3 links').parentElement?.textContent).toContain('Déficit');
+    expect(dialog.getByText('Saldo da carteira com 3 links').parentElement?.textContent).toContain('3.137,76');
+  });
   it.each([[true, '20'], [false, '30']])('seleciona a margem recomendada do setor público=%s', async (publicSector, target) => {
     setup(['recorrencia'], { scopedBaskets: { recorrencia: { termMonths: 36 } } }, publicSector, { ...settings, netMarginTargetPrivateBp: 3000 });
     expect((await screen.findByLabelText('Margem líquida de Recorrência') as HTMLInputElement).value).toBe(target);
@@ -174,19 +252,19 @@ describe('viabilidade global por cesta', () => {
   });
   it('mostra o percentual configurado da inferência, sem confundir com a participação no preço', async () => {
     setup(['recorrencia'], { priceCents: 400000 });
-    await screen.findByText('35% da base');
+    await screen.findByText('35% da base de implantação');
     const row = within(panel('Recorrência')).getByText('(−) Inferência custo de serviço').parentElement!;
     expect(row.textContent).toContain('420,00');
-    expect(row.textContent).toContain('35% da base');
+    expect(row.textContent).toContain('35% da base de implantação');
     fireEvent.change(screen.getByLabelText('Preço da venda de Recorrência'), { target: { value: '8000' } });
     await waitFor(() => expect(within(panel('Recorrência')).getByText('As métricas abaixo vêm do preço da venda').parentElement?.textContent).toContain('8.000,00'));
     const updatedRow = within(panel('Recorrência')).getByText('(−) Inferência custo de serviço').parentElement!;
-    expect(updatedRow.textContent).toContain('35% da base');
+    expect(updatedRow.textContent).toContain('35% da base de implantação');
     expect(updatedRow.textContent).toContain('420,00');
   });
   it('mostra o custo limitado no painel e no cálculo avançado', async () => {
     setup(['recorrencia'], { capex: [{ description: 'Implantação', kind: 'recorrencia', impact: 'material', qtyMilli: 1000, unitCents: 800000 }] });
-    const warning = await screen.findByText('35% da base · teto mensal aplicado');
+    const warning = await screen.findByText('35% da base de implantação · teto mensal aplicado');
     expect(warning.parentElement?.textContent).toContain('2.000,00');
     fireEvent.click(within(panel('Recorrência')).getByRole('button', { name: 'Cálculo avançado' }));
     const dialog = screen.getByRole('dialog', { name: 'Cálculo avançado — Recorrência' });

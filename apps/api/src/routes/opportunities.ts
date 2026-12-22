@@ -23,7 +23,7 @@ import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { assertPortAvailable, portUsage } from '../services/ports';
-import { assertBranch, bumpVersion, detailsPatch, createOpportunity, loadOpportunity, opportunityDto, opportunityQuery, oppVisibility, planPrice, canEditOpportunity } from '../services/opportunities';
+import { assertBranch, bumpVersion, detailsPatch, createOpportunity, loadOpportunity, opportunityDisplayValue, opportunityDto, opportunityQuery, oppVisibility, planPrice, canEditOpportunity } from '../services/opportunities';
 import { assertAssignableUser, assertTenantRefs, level, ownerScope } from '../services/scope';
 import { audit } from '../services/audit';
 import { pctDelta } from '../services/metrics';
@@ -32,7 +32,7 @@ const SORTS = {
   updated_at: s.opportunities.updatedAt,
   created_at: s.opportunities.createdAt,
   title: s.opportunities.title,
-  value_cents: s.opportunities.valueCents,
+  value_cents: opportunityDisplayValue,
   next_action_at: s.opportunities.nextActionAt,
   stage: s.opportunities.stage,
 } as const;
@@ -109,8 +109,8 @@ export async function opportunityKpis(db: DbOrTx, auth: AuthContext, module: 'op
       select
         count(*) filter (where ${at?.past ? openAt(at.end) : sql`${s.opportunities.stage} not in ('ganha','perdida')`})::int open,
         count(*) filter (where ${openAt(at ? at.prevEnd : prevSameMoment)})::int open_prev,
-        coalesce(sum(${s.opportunities.valueCents}) filter (where ${at?.past ? openAt(at.end) : sql`${s.opportunities.stage} not in ('ganha','perdida')`}),0)::bigint value,
-        coalesce(sum(${s.opportunities.valueCents}) filter (where ${openAt(at ? at.prevEnd : prevSameMoment)}),0)::bigint value_prev,
+        coalesce(sum(${opportunityDisplayValue}) filter (where ${at?.past ? openAt(at.end) : sql`${s.opportunities.stage} not in ('ganha','perdida')`}),0)::bigint value,
+        coalesce(sum(${opportunityDisplayValue}) filter (where ${openAt(at ? at.prevEnd : prevSameMoment)}),0)::bigint value_prev,
         count(*) filter (where exists (select 1 from pipeline_stages ps where ps.pipeline_id = ${s.opportunities.pipelineId} and ps.key = ${s.opportunities.stage} and ps.kind = 'open' and ps.position > 0))::int working,
         count(*) filter (where ${s.opportunities.proposalStatus} = 'enviada' and ${s.opportunities.stage} not in ('ganha','perdida'))::int proposals,
         count(*) filter (where ${s.opportunities.wonAt} >= ${monthStart})::int won_mtd,
@@ -119,7 +119,7 @@ export async function opportunityKpis(db: DbOrTx, auth: AuthContext, module: 'op
   ).rows;
   return [
     { key: 'abertas', label: 'Oportunidades', value: r!.open, delta: pctDelta(r!.open, r!.open_prev), unit: 'count', formula: 'Oportunidades abertas agora × abertas no mesmo dia do mês anterior' },
-    { key: 'valor', label: 'Valor potencial', value: Number(r!.value), delta: pctDelta(Number(r!.value), Number(r!.value_prev)), unit: 'brl_cents', formula: 'Soma do valor mensal (preço do catálogo) das oportunidades abertas' },
+    { key: 'valor', label: 'Valor potencial', value: Number(r!.value), delta: pctDelta(Number(r!.value), Number(r!.value_prev)), unit: 'brl_cents', formula: 'Soma dos valores das oportunidades abertas. Nas cestas independentes, usa o preço de venda informado ou o sugerido salvo na viabilidade.' },
     { key: 'andamento', label: 'Em andamento', value: r!.working, delta: null, unit: 'count', formula: 'Abertas que já passaram da primeira etapa da jornada. Sem histórico de etapa para comparar.' },
     { key: 'propostas', label: 'Propostas enviadas', value: r!.proposals, delta: null, unit: 'count', formula: 'Abertas com proposta enviada e ainda sem resposta' },
     { key: 'vendas_mes', label: 'Vendas (mês)', value: r!.won_mtd, delta: pctDelta(r!.won_mtd, r!.won_prev_mtd), unit: 'count', formula: 'Vendas fechadas (ganho comercial) do dia 1 até hoje × mesmo intervalo do mês anterior. Não é contrato confirmado.' },
@@ -185,7 +185,7 @@ export const opportunityRoutes = [
       const cond = and(...where);
       const col = SORTS[query.sort];
       const [rows, [{ total } = { total: 0 }]] = await Promise.all([
-        opportunityQuery(app.db)
+        opportunityQuery(app.db, true)
           .where(cond)
           .orderBy(query.dir === 'asc' ? sql`${col} asc nulls last` : sql`${col} desc nulls last`, desc(s.opportunities.id))
           .limit(query.pageSize)
@@ -220,9 +220,9 @@ export const opportunityRoutes = [
       const colOf = sql<string>`case when ${s.opportunities.stage} = any(${openKeys}) then ${s.opportunities.stage} else coalesce((select x from (select ${closedFrom} as x) t where x = any(${openKeys})), ${lastOpen}) end`;
       // contagem e valor de TODAS as oportunidades da coluna; cards limitados por coluna (o quadro fica leve com milhares)
       const [totals, perStage] = await Promise.all([
-        app.db.select({ stage: colOf, n: sql<number>`count(*)::int`, v: sql<string>`coalesce(sum(${s.opportunities.valueCents}),0)::bigint` })
+        app.db.select({ stage: colOf, n: sql<number>`count(*)::int`, v: sql<string>`coalesce(sum(${opportunityDisplayValue}),0)::bigint` })
           .from(s.opportunities).innerJoin(s.contacts, eq(s.contacts.id, s.opportunities.contactId)).where(and(...where)).groupBy(sql`1`),
-        Promise.all(open.map((st) => opportunityQuery(app.db).where(and(...where, sql`${colOf} = ${st.key}`)).orderBy(desc(s.opportunities.updatedAt)).limit(PIPELINE_CARDS))),
+        Promise.all(open.map((st) => opportunityQuery(app.db, true).where(and(...where, sql`${colOf} = ${st.key}`)).orderBy(desc(s.opportunities.updatedAt)).limit(PIPELINE_CARDS))),
       ]);
       const rows = perStage.flat();
       const totalOf = new Map(totals.map((t) => [t.stage, { n: Number(t.n), v: Number(t.v) }]));
@@ -289,7 +289,7 @@ export const opportunityRoutes = [
     tag: 'Oportunidades',
     module: 'oportunidades',
     params: IdParams,
-    handler: async ({ app, auth, params }) => { const r = await loadOpportunity(app.db, auth, params.id); return { ...opportunityDto(r), canEdit: canEditOpportunity(auth, r.ownerId) }; },
+    handler: async ({ app, auth, params }) => { const r = await loadOpportunity(app.db, auth, params.id, true); return { ...opportunityDto(r), canEdit: canEditOpportunity(auth, r.ownerId) }; },
   }),
 
   defineRoute({

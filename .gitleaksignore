@@ -1,0 +1,2 @@
+# Falso positivo: rótulo da conta de demonstração da viabilidade, não é uma credencial.
+df1c48bd08953cc04ed07d348e017ac062b35e02:apps/api/src/services/viabilityDemo.ts:generic-api-key:10

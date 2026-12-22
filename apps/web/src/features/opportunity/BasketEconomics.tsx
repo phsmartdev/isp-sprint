@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { CATEGORY_LABELS, basketName, businessCash, businessStatement, categoryCosts, rateText, type BasketForm, type Category } from './basketPresentation';
-import { ECON_VERDICT_LABELS, netMarginRangeForSector, netMarginTargetForSector, econPaybackLimit, paybackMonths, type B2gResult, type EconBasketView, type EconInput, type EconItem, type EconResult, type EconSettings, type EconStatement } from '@isp/domain';
+import { usesMonthlyServiceBase, ECON_VERDICT_LABELS, netMarginRangeForSector, netMarginTargetForSector, econPaybackLimit, paybackMonths, type B2gResult, type EconBasketView, type EconInput, type EconItem, type EconResult, type EconSettings, type EconStatement } from '@isp/domain';
 import { fmtBRL } from '../../lib/format';
 import { Button, Chip, FormField, Input, Notice } from '../../components/ui/primitives';
 import { Modal } from '../../components/ui/overlay';
@@ -10,8 +10,8 @@ import { compactBRL, LineChart } from '../../components/charts/charts';
 const pct = (n: number | null | undefined) => n == null ? '—' : n.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%';
 const months = (n: number | null | undefined) => n == null ? 'Não se paga' : n <= 0 ? 'Imediato' : n.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' meses';
 const tone = (v: EconResult['verdict']) => v === 'viavel' ? 'green' as const : v === 'acima_faixa' || v === 'aguardando_sugerido' ? 'orange' as const : 'red' as const;
-type PanelProps = { view: EconBasketView; form: BasketForm; input: EconInput; settings: EconSettings; index: number; disabled: boolean; pending: boolean; invalid: boolean; targetInvalid: boolean; onChange: (p: Partial<BasketForm>) => void; onUse: () => void; onAdvanced: () => void; onItems: () => void };
-export function BasketPanel({ view, form, input, settings, index, disabled, pending, invalid, targetInvalid, onChange, onUse, onAdvanced, onItems }: PanelProps) {
+type PanelProps = { view: EconBasketView; form: BasketForm; input: EconInput; settings: EconSettings; index: number; disabled: boolean; pending: boolean; invalid: boolean; targetInvalid: boolean; onChange: (p: Partial<BasketForm>) => void; onUse: () => void; onAdvanced: () => void; onImpact?: () => void; onItems: () => void };
+export function BasketPanel({ view, form, input, settings, index, disabled, pending, invalid, targetInvalid, onChange, onUse, onAdvanced, onImpact, onItems }: PanelProps) {
   const r = view.result, e = view.evaluation, s = e.statement?.month;
   const monthly = e.mode === 'recorrente', name = basketName(view), proposed = r.decision?.basis === 'proposto';
   const key = view.cell?.basketKind ?? view.profile;
@@ -19,7 +19,7 @@ export function BasketPanel({ view, form, input, settings, index, disabled, pend
   const paybackLimit = view.cell?.paybackLimit ?? econPaybackLimit(input, settings, r.publicSector);
   const costs = categoryCosts(view, input, settings), N = monthly ? Math.max(1, e.term.N) : 1;
   const net = e.statement?.total.net, revenue = e.statement?.total.revenue ?? 0;
-  const row = (label: string, value: number | null | undefined, strong = false, inference = false) => <div key={label} className={clsx('flex items-start justify-between gap-3 border-b border-line px-4 py-1.5 text-xs', strong && 'bg-surface-2 font-bold')}><span>{label}</span><span className="num whitespace-nowrap">{value == null ? '—' : fmtBRL(value)}{value != null && (inference || (s?.revenue ?? 0) > 0) && <small title={inference && e.serviceMonthlyLimited ? 'Teto mensal compartilhado entre as cestas da negociação' : undefined} className="ml-2 inline-block min-w-12 text-right font-normal text-muted">{inference ? rateText(e.serviceCostBp ?? settings.serviceCostBp ?? 3500) + '% da base' + (e.serviceMonthlyLimited ? ' · teto mensal aplicado' : '') : pct(value / s!.revenue * 100)}</small>}</span></div>;
+  const row = (label: string, value: number | null | undefined, strong = false, inference = false) => <div key={label} className={clsx('flex items-start justify-between gap-3 border-b border-line px-4 py-1.5 text-xs', strong && 'bg-surface-2 font-bold')}><span>{label}</span><span className="num whitespace-nowrap">{value == null ? '—' : fmtBRL(value)}{value != null && (inference || (s?.revenue ?? 0) > 0) && <small title={inference && e.serviceMonthlyLimited ? 'Teto mensal compartilhado entre as cestas da negociação' : undefined} className="ml-2 inline-block min-w-12 text-right font-normal text-muted">{inference ? rateText(e.serviceCostBp ?? settings.serviceCostBp ?? 3500) + (e.linkServiceBaseCents != null && e.linkServiceBaseCents > e.opexBaseCents ? '% da base mínima de ' + fmtBRL(e.linkServiceBaseCents) : usesMonthlyServiceBase(e) ? '% dos custos mensais antes da contingência' : '% da base de implantação') + (e.serviceMonthlyLimited ? ' · teto mensal aplicado' : '') : pct(value / s!.revenue * 100)}</small>}</span></div>;
   return <section className="min-w-0 border border-line bg-surface" aria-label={'Viabilidade — ' + name}>
     <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3"><span className="grid h-6 w-6 place-items-center bg-ink text-xs font-bold text-white">{index + 1}</span><h3 className="text-sm font-bold text-ink">{name}</h3><span className="bg-primary-soft px-2 py-0.5 text-xs text-primary">{monthly ? e.term.N + ' meses' : e.term.d ? 'Recebe no mês ' + e.term.d : 'À vista'}</span><span className="min-w-0 flex-1 truncate text-xs text-muted">{r.items.map((i) => i.description).join(', ')}</span><Chip tone={tone(r.verdict)}>{ECON_VERDICT_LABELS[r.verdict]}</Chip></div>
     {view.cell && <div className="border-b border-line px-4 py-2 text-xs text-muted">
@@ -59,7 +59,7 @@ export function BasketPanel({ view, form, input, settings, index, disabled, pend
     </dl>}
     {r.warnings.filter((w) => w.includes('teto de payback')).map((w) => <p key={w} className="px-4 py-2 text-xs text-[#9A4F08]">{w}</p>)}
     </>}
-    <div className="flex flex-wrap gap-2 px-4 py-3"><Button size="sm" disabled={invalid} onClick={onAdvanced}>Cálculo avançado</Button></div>
+    <div className="flex flex-wrap gap-2 px-4 py-3"><Button size="sm" disabled={invalid} onClick={onAdvanced}>Cálculo avançado</Button>{onImpact && <Button size="sm" onClick={onImpact}>Impacto no negócio</Button>}</div>
   </section>;
 }
 export function BusinessOverview({ views, input, settings }: { views: EconBasketView[]; input: EconInput; settings: EconSettings }) {
