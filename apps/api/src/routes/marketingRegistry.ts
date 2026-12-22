@@ -10,6 +10,8 @@ import { digitalEntities as e, digitalProfiles as p } from '../db/marketingRegis
 import { socialConnections as c } from '../db/marketingSocial';
 import { entityCreate, entityUpdate, profileInput } from '../services/marketingRegistry';
 import { collectCompetitor } from '../services/marketingCompetitors';
+import { collectChannel } from '../services/marketingCollect';
+import { buildScoreboard } from '../services/marketingScoreboard';
 import { usersWithModule } from '../services/moduleAccess';
 import { audit } from '../services/audit';
 
@@ -60,6 +62,13 @@ async function setupBenchmark(db:DbOrTx,tenantId:string){
 }
 
 export const marketingRegistryRoutes=[
+ defineRoute({method:'GET',url:'/marketing/studio/registry/scoreboard',summary:'Placar da marca própria contra os concorrentes numa rede',...access,query:z.object({channel:z.string().max(20).default('instagram'),from:z.string().date(),to:z.string().date()}),handler:async({app,auth,query})=>{
+  if(query.from>query.to||Date.parse(query.to)-Date.parse(query.from)>93*86400000)throw unprocessable('Selecione um intervalo de até 93 dias.');
+  return buildScoreboard(app.db,auth.tenantId,query.channel,query.from,query.to);
+ }}),
+ defineRoute({method:'POST',url:'/marketing/studio/registry/collect',summary:'Coletar agora todos os perfis ativos de uma rede (nossos e concorrentes)',...access,min:'equipe',query:z.object({channel:z.string().max(20).default('instagram')}),rateLimit:()=>({max:3,timeWindow:'1 minute'}),handler:async({app,auth,query})=>{
+  human(auth);return {results:await collectChannel(app.db,auth.tenantId,auth.userId,query.channel,await usersWithModule(app.db,auth.tenantId,'marketing','campanhas'))};
+ }}),
  defineRoute({method:'GET',url:'/marketing/studio/registry/competitive-posts',summary:'Publicações públicas coletadas de marcas e concorrentes',...access,query:z.object({from:z.string().date(),to:z.string().date(),channel:z.enum(['instagram']).default('instagram')}),handler:async({app,auth,query})=>{
   const from=new Date(query.from+'T00:00:00-03:00'),to=new Date(query.to+'T23:59:59.999-03:00');
   if(from>to||to.getTime()-from.getTime()>93*86400000)throw unprocessable('Selecione um intervalo de até 93 dias.');

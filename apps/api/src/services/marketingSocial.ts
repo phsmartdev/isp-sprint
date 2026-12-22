@@ -29,7 +29,7 @@ export async function resolveSocialConnection(db:DbOrTx,tenantId:string,channel:
 // metric remains absent; never manufacture a zero or discard a valid snapshot.
 const instagramInsightMetrics=[
  ['reach','alcance'],['likes','curtidas'],['comments','comentarios'],
- ['profile_links_taps','cliques'],['views','visualizacoes'],
+ ['profile_links_taps','cliques'],['views','visualizacoes'],['shares','compartilhamentos'],['saves','salvamentos'],
 ] as const;
 export const instagramInsightPeriod=z.object({startOn:z.string().date(),endOn:z.string().date()}).refine(p=>p.startOn<=p.endOn&&p.endOn<new Date().toISOString().slice(0,10)&&Date.parse(p.endOn)-Date.parse(p.startOn)<30*86400000,'Escolha até 30 dias completos, encerrados antes de hoje.');
 type InsightPeriod=z.infer<typeof instagramInsightPeriod>;
@@ -56,8 +56,29 @@ async function collectInstagramInsights(c:{apiVersion:string;profileId:string;pr
  };
  const result=await request(instagramInsightMetrics);
  // Some versions/accounts reject one metric in a combined query.
- if(result.retry)return (await Promise.all(instagramInsightMetrics.map(metric=>request([metric])))).flatMap(x=>x.rows);
- return result.rows;
+ const rows=result.retry?(await Promise.all(instagramInsightMetrics.map(metric=>request([metric])))).flatMap(x=>x.rows):result.rows;
+ const mentions=await countInstagramMentions(c,headers,since,until);
+ if(mentions!==null)rows.push(metricInput.parse({channel:'instagram',profile:c.profileId,scope:'proprio',startOn,endOn,metric:'mencoes',basis:'periodo',value:mentions,source:c.profileUrl}));
+ return rows;
+}
+/** Menções = publicações de terceiros que marcaram a conta no período (aresta /tags). null quando a Meta não libera: nunca vira zero. */
+export async function countInstagramMentions(c:{apiVersion:string;profileId:string},headers:Record<string,string>,since:number,until:number):Promise<number|null>{
+ let url:URL|null=new URL('https://graph.facebook.com/'+c.apiVersion+'/'+c.profileId+'/tags');
+ url.search=new URLSearchParams({fields:'timestamp',limit:'100'}).toString();
+ let total=0;
+ for(let page=0;url&&page<5;page++){
+  try{
+   const response:Response=await fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(8000)});
+   if(!response.ok)return page?total:null;
+   const body=z.object({data:z.array(z.object({timestamp:z.string().optional()})).max(100),paging:z.object({next:z.string().url().optional()}).optional()}).safeParse(await response.json());
+   if(!body.success)return page?total:null;
+   let older=false;
+   for(const item of body.data.data){const t=Date.parse(item.timestamp??'');if(!Number.isFinite(t))continue;if(t<since){older=true;continue;}if(t<until)total++;}
+   const next:string|undefined=body.data.paging?.next;
+   url=!older&&next&&new URL(next).hostname==='graph.facebook.com'?new URL(next):null;
+  }catch{return page?total:null;}
+ }
+ return total;
 }
 
 export async function collectSocial(db:DbOrTx,tenantId:string,channel:SocialChannel,profileId?:string,period?:InsightPeriod):Promise<Metric[]>{

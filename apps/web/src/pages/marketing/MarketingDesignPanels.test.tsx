@@ -39,7 +39,8 @@ describe('Marketing: regressão das interfaces dos mockups',()=>{
   expect(screen.getByRole('heading',{name:'Publicações por formato'})).toBeTruthy();
   expect(screen.getByText('Carrossel')).toBeTruthy();
   rerender(<InsightSummary rows={[]} competitors channel="instagram" metric="" method="" basis="" onManage={vi.fn()}/>);
-  expect(screen.getByRole('heading',{name:'Comparativo de desempenho'})).toBeTruthy();
+  // O comparativo por perfil agora vive no placar de vantagem (CompetitiveScoreboard).
+  expect(screen.queryByRole('heading',{name:'Comparativo de desempenho'})).toBeNull();
   expect(screen.getByRole('heading',{name:'Perfis de referência'})).toBeTruthy();
  });
  it('prévia da Bio exibe a nova imagem e o CTA sem divulgar itens não liberados',()=>{
