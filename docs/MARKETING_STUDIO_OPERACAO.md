@@ -105,7 +105,7 @@ O benchmark inicial BKT é preparado sem credenciais e sem observações inventa
 
 Falha de rede ou limite: nova tentativa em 30 min, 1 h, 2 h… até o próximo horário. Falta de acesso: espera o próximo horário ou a chave ser salva de novo. O último dado bom nunca é apagado.
 
-**Google:** usa a conta de serviço do GA4 já cadastrada. Ela precisa ter acesso à propriedade no Search Console, com a Google Search Console API habilitada. O PageSpeed usa chave própria, gratuita, em Configurações › Integrações.
+**Google:** usa a conta de serviço do GA4 já cadastrada. Ela precisa ter acesso à propriedade no Search Console (de Domínio ou de endereço `https://`: o RevOps usa a que estiver autorizada, sem exigir DNS), com a Google Search Console API habilitada. O PageSpeed usa chave própria, gratuita, em Configurações › Integrações.
 
 **Rastreador** (`services/siteCrawler.ts`, `services/safeFetch.ts`): só lê os domínios cadastrados, segue o robots.txt, não executa scripts e identifica-se como `BKT-RevOps/1.0`. O DNS é conferido e a conexão usa o IP conferido; redes internas são recusadas. **Se a VM resolver o site para um IP interno (DNS interno da BKT), a auditoria é recusada com esse motivo.** Aponte o DNS da VM para o endereço público do site.
 
@@ -118,7 +118,9 @@ Falha de rede ou limite: nova tentativa em 30 min, 1 h, 2 h… até o próximo h
 ## Reputação Digital e alertas (22/12/2026, parte 2 de 3)
 **Onde:** Inteligência Digital › Reputação Digital (`/marketing/digital/reputacao`), no mesmo acesso "Inteligência Digital". Cinco divisões: Visão geral, Menções, Concorrentes e Share of Voice, Termos monitorados, Riscos e alertas.
 
-**Fontes** (`services/feedReader.ts`): RSS, Atom, Google Alertas em RSS e sitemap de notícias. Só com o endereço do site, o RevOps procura o feed anunciado e os endereços comuns. Sem feed, a fonte fica como "Falta configurar" e a tela diz o que fazer. Instagram e Facebook reaproveitam `mkt_meta_content`; menção apagada na rede sai daqui.
+**Fontes** (`services/feedReader.ts`): RSS, Atom, Google Alertas em RSS e sitemap de notícias. Só com o endereço do site, o RevOps procura o feed anunciado e os endereços comuns. Sem feed, a fonte fica como "Falta configurar" e a tela diz o que fazer. Instagram e Facebook reaproveitam `mkt_meta_content`; menção apagada na rede sai daqui. Comentário usa o link da publicação onde ele está.
+
+**Busca na web** (`services/webSearch.ts`): procura todos os nomes dos grupos ativos e os concorrentes no GDELT. Nome curto, como BKT, vai com as palavras de contexto. Usa o GDELT, índice aberto de notícias (sem chave, uso comercial permitido com citação, uma consulta a cada 6 s). A primeira busca volta 3 meses; as seguintes, 1 semana. Site com menção nossa confirmada é cadastrado como fonte (até 10 por rodada); sem RSS, fica pausado e a busca continua cobrindo. Site excluído por alguém não volta (`rep_settings.removed_hosts`). Portais em WordPress também são consultados pela busca própria, uma vez por conjunto de termos, para trazer notícia antiga.
 
 **Coleta** (`services/reputationWorker.ts`): a cada 4 horas por fonte (ajustável), uma por vez, até 40 matérias novas por rodada. Segue o robots.txt, passa pelo mesmo bloqueio de rede interna do SEO e identifica-se como `BKT-RevOps/1.0`. Falha: 1 h, 2 h, 4 h… até 24 h.
 
