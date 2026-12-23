@@ -15,14 +15,15 @@ test('CRM → funcionalidades: desligar e religar a viabilidade econômica', asy
   const list = await (await page.request.get('/api/v1/opportunities?pageSize=5')).json();
   const opp = list.items[0];
 
-  await page.goto('/settings/modulos');
+  await page.goto('/settings/modulos?modulo=crm&secao=funcionalidades');
   let crm = page.getByRole('region', { name: 'Módulo CRM', exact: true });
   const box = crm.getByLabel(/Viabilidade econômica \(motor financeiro/);
   await expect(box).toBeChecked();
   await box.uncheck();
-  await crm.getByLabel('Motivo da alteração').fill('Liberar a viabilidade econômica só depois do treinamento');
+  await page.getByRole('button', { name: 'Revisar e salvar' }).click();
+  await page.getByRole('dialog').getByLabel('Motivo').fill('Liberar a viabilidade econômica só depois do treinamento');
   const saved = page.waitForResponse((r) => r.url().includes('/admin/modules/crm') && r.request().method() === 'PUT');
-  await crm.getByRole('button', { name: 'Salvar CRM' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Salvar CRM' }).click();
   expect((await saved).status()).toBe(200);
 
   await page.goto(`/opportunities/${opp.id}`);
@@ -33,12 +34,13 @@ test('CRM → funcionalidades: desligar e religar a viabilidade econômica', asy
   await expect(page.getByText('Viabilidade econômica desligada')).toBeVisible();
   await expect(page.getByRole('link', { name: 'Financial Studio' })).toHaveCount(0);
 
-  await page.goto('/settings/modulos');
+  await page.goto('/settings/modulos?modulo=crm&secao=funcionalidades');
   crm = page.getByRole('region', { name: 'Módulo CRM', exact: true });
   await crm.getByLabel(/Viabilidade econômica \(motor financeiro/).check();
-  await crm.getByLabel('Motivo da alteração').fill('Treinamento concluído: viabilidade liberada');
+  await page.getByRole('button', { name: 'Revisar e salvar' }).click();
+  await page.getByRole('dialog').getByLabel('Motivo').fill('Treinamento concluído: viabilidade liberada');
   const saved2 = page.waitForResponse((r) => r.url().includes('/admin/modules/crm') && r.request().method() === 'PUT');
-  await crm.getByRole('button', { name: 'Salvar CRM' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Salvar CRM' }).click();
   expect((await saved2).status()).toBe(200);
   await page.goto(`/opportunities/${opp.id}`);
   await expect(page.getByRole('tab', { name: 'Viabilidade econômica' })).toBeVisible();

@@ -9,7 +9,7 @@ import { z } from 'zod';
 import {
   BRAND_SLOTS, ImageUpload, PasswordChange, PlanUpsert, SecurityUpdate, SourceUpsert, UserCreate, UserUpdate,
 } from '@isp/shared';
-import { defaultSectorRole, ADMIN_PROFILES, DEFAULT_ACCESS, MODULES, PROFILE_KEYS, PROFILE_LABELS, allowedLevels, type AccessLevel, type Module, type ProfileKey } from '@isp/domain';
+import { defaultSectorRole, ADMIN_PROFILES, DEFAULT_ACCESS, MODULES, PROFILE_KEYS, PROFILE_LABELS, allowedLevels, type AccessLevel, type Module, type ProfileKey, BUSINESS_MODULES, FEATURES, SENSITIVE_ACTION_LABELS, type SensitiveAction } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -94,6 +94,10 @@ const AUDIT_LABELS: Record<string, string> = {
   'user.update': 'Atualizou usuário',
   'user.password_reset': 'Gerou nova senha temporária',
   'security.update': 'Alterou nível de acesso',
+  'security.action': 'Alterou ação sensível',
+  'module.update': 'Alterou módulo',
+  'module.grant': 'Registrou regra de módulo',
+  'module.grant_revoked': 'Retirou regra de módulo',
   'plan.create': 'Cadastrou plano',
   'plan.update': 'Atualizou plano',
   'source.create': 'Cadastrou origem de lead',
@@ -116,11 +120,31 @@ const AUDIT_LABELS: Record<string, string> = {
   'profile.password': 'Trocou a própria senha',
 };
 
+/** Eventos da governança de acesso (filtro dos Logs e histórico de cada módulo). */
+const ACCESS_EVENTS = ['module.update', 'module.grant', 'module.grant_revoked', 'security.action', 'security.update'];
+function describeAccess(action: string, m: Record<string, any>) {
+  const until = (v: unknown) => (v ? ` até ${String(v).split('-').reverse().join('/')}` : ''), note = m.note ?? m.reason, why = note ? ` Motivo: ${note}` : '';
+  if (action === 'module.update') {
+    const a = m.from ?? {}, b = m.to ?? {}, was: string[] = a.disabledFeatures ?? [], now: string[] = b.disabledFeatures ?? [], name = (k: string) => (FEATURES.find((f) => f.key === k)?.label ?? k).replace(/ \(.*\)$/, ''), out: string[] = [];
+    if (a.enabled !== b.enabled) out.push(b.enabled ? 'Ligou na empresa' : 'Desligou na empresa');
+    if (a.mode !== b.mode) out.push(b.mode === 'liberados' ? 'Passou para só liberados' : 'Passou para todos os perfis com acesso');
+    const off = now.filter((k) => !was.includes(k)), on = was.filter((k) => !now.includes(k));
+    if (off.length) out.push(`Desligou: ${off.map(name).join(', ')}`);
+    if (on.length) out.push(`Ligou: ${on.map(name).join(', ')}`);
+    return `${out.join('. ') || 'Sem mudança'}.${why}`;
+  }
+  const who = m.subjectName ? ` ${m.subjectName}` : '', kind = m.subjectType === 'equipe' ? 'a equipe' : 'a pessoa';
+  if (action === 'module.grant') return `${m.effect === 'liberar' ? 'Liberou' : 'Bloqueou'} ${kind}${who}${until(m.validUntil)}${m.from ? ` (antes: ${m.from.effect === 'liberar' ? 'liberada' : 'bloqueada'}${until(m.from.validUntil)})` : ''}.${why}`;
+  if (action === 'module.grant_revoked') return `Retirou ${m.effect === 'liberar' ? 'a liberação' : 'o bloqueio'} de ${kind.slice(2)}${who}.${why}`;
+  return `${PROFILE_LABELS[m.profile as ProfileKey] ?? m.profile} · ${(SENSITIVE_ACTION_LABELS[m.action as SensitiveAction] ?? m.action).replace(/ \(.*\)$/, '')}: ${m.from ? 'permitida' : 'negada'} → ${m.to ? 'permitida' : 'negada'}.${why}`;
+}
+
 function describeAudit(action: string, metadata: Record<string, unknown> | null) {
   const label = AUDIT_LABELS[action] ?? action;
   const m = metadata ?? {};
   const details =
     action === 'security.update' ? `${m.profile} · ${m.module}: ${m.from} → ${m.to}`
+    : ACCESS_EVENTS.includes(action) ? describeAccess(action, m)
     : action === 'stage.rename' ? `Alterou nome de "${m.from}" para "${m.to}"`
     : action.startsWith('plan.') ? `${m.name ?? ''}${m.priceCents !== undefined ? ` - R$ ${(Number(m.priceCents) / 100).toFixed(2).replace('.', ',')}` : ''}`
     : action.startsWith('branding.') ? `Espaço: ${m.slot}`
@@ -636,17 +660,18 @@ export const adminRoutes = [
     summary: 'Logs do sistema (trilha de auditoria)',
     tag: 'Administração',
     ...ADMIN,
-    query: z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(25) }),
+    query: z.object({ page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(25), group: z.enum(['acesso']).optional(), module: z.enum(BUSINESS_MODULES).optional() }),
     handler: async ({ app, auth, query }) => {
+      const where = and(eq(s.auditLogs.tenantId, auth.tenantId), query.group || query.module ? inArray(s.auditLogs.action, ACCESS_EVENTS) : undefined, query.module ? and(eq(s.auditLogs.entityType, 'module'), eq(s.auditLogs.entityId, query.module)) : undefined);
       const rows = await app.db
-        .select({ id: s.auditLogs.id, action: s.auditLogs.action, metadata: s.auditLogs.metadata, entityType: s.auditLogs.entityType, createdAt: s.auditLogs.createdAt, requestId: s.auditLogs.requestId, actorId: s.auditLogs.actorId, actorName: s.users.name })
+        .select({ id: s.auditLogs.id, action: s.auditLogs.action, metadata: s.auditLogs.metadata, entityType: s.auditLogs.entityType, entityId: s.auditLogs.entityId, createdAt: s.auditLogs.createdAt, requestId: s.auditLogs.requestId, actorId: s.auditLogs.actorId, actorName: s.users.name })
         .from(s.auditLogs)
         .leftJoin(s.users, eq(s.users.id, s.auditLogs.actorId))
-        .where(eq(s.auditLogs.tenantId, auth.tenantId))
+        .where(where)
         .orderBy(desc(s.auditLogs.createdAt))
         .limit(query.pageSize)
         .offset((query.page - 1) * query.pageSize);
-      const [{ total } = { total: 0 }] = await app.db.select({ total: sql<number>`count(*)::int` }).from(s.auditLogs).where(eq(s.auditLogs.tenantId, auth.tenantId));
+      const [{ total } = { total: 0 }] = await app.db.select({ total: sql<number>`count(*)::int` }).from(s.auditLogs).where(where);
       return { items: rows.map((l) => ({ ...l, ...describeAudit(l.action, l.metadata ?? null) })), page: query.page, pageSize: query.pageSize, total };
     },
   }),

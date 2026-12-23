@@ -1,4 +1,4 @@
-import { HOME_MODELS, HOME_LABELS, type HomeModel } from '@isp/domain';
+import { BUSINESS_MODULES, HOME_MODELS, HOME_LABELS, type HomeModel } from '@isp/domain';
 import { useSearchParams } from 'react-router-dom';
 import { OrgChart } from './OrgChart';
 import { useSectors } from '../../lib/hooks';
@@ -604,7 +604,8 @@ export { AdminIntegrations } from './Integrations';
 
 // =================================================================== segurança
 type SecurityData = { profiles: { key: ProfileKey; users: number }[]; modules: { key: Module; allowed: AccessLevel[] }[]; matrix: Record<ProfileKey, Record<Module, AccessLevel>>; defaults: Record<ProfileKey, Record<Module, AccessLevel>> };
-const GROUPS = ['crm', 'marketing', 'contratos', 'projetos', 'relatorios', 'gestao_time', 'fundacao'] as const;
+/** Do catálogo: módulo novo entra sozinho (Recursos e Orçamento e Pessoas & Gestão estavam fora da lista fixa). */
+const GROUPS = [...BUSINESS_MODULES.filter((m) => Object.values(MODULE_OWNER).includes(m)), 'fundacao' as const];
 const LEVEL_TONE: Record<AccessLevel, string> = { nenhum: 'border-line bg-surface-2 text-muted', proprio: 'border-success/30 bg-success-soft text-[#15803D]', equipe: 'border-primary/30 bg-primary-soft text-primary', total: 'border-purple/30 bg-purple-soft text-purple' };
 
 export function AdminSecurity() {
@@ -804,11 +805,11 @@ function InstitutionalSeals() {
 
 // =================================================================== logs
 export function AdminLogs() {
-  const [page, setPage] = useState(1);
-  const q = useQuery({ queryKey: ['admin', 'logs', page], queryFn: () => api<{ items: { id: string; createdAt: string; actorId: string | null; actorName: string | null; label: string; details: string; requestId: string | null }[]; page: number; pageSize: number; total: number }>(`/admin/logs${qs({ page, pageSize: 25 })}`) });
+  const [page, setPage] = useState(1), [group, setGroup] = useState('');
+  const q = useQuery({ queryKey: ['admin', 'logs', page, group], queryFn: () => api<{ items: { id: string; createdAt: string; actorId: string | null; actorName: string | null; label: string; details: string; requestId: string | null }[]; page: number; pageSize: number; total: number }>(`/admin/logs${qs({ page, pageSize: 25, group: group || undefined })}`) });
   return (
     <section className="card overflow-hidden">
-      <div className="px-5 pb-3 pt-4"><h2 className="text-lg font-bold text-ink">Logs do sistema</h2><p className="text-sm text-muted">Registro imutável de logins, alterações de acesso, atribuições, encerramentos, exportações e consultas a fichas.</p></div>
+      <div className="flex flex-wrap items-end justify-between gap-3 px-5 pb-3 pt-4"><div><h2 className="text-lg font-bold text-ink">Logs do sistema</h2><p className="text-sm text-muted">Registro imutável de logins, alterações de acesso, atribuições, encerramentos, exportações e consultas a fichas.</p></div><div className="w-full sm:w-[240px]"><Select aria-label="Tipo de registro" value={group} onChange={(e) => { setGroup(e.target.value); setPage(1); }}><option value="">Todos os registros</option><option value="acesso">Módulos e permissões</option></Select></div></div>
       {q.isLoading ? <LoadingRows /> : q.isError ? <ErrorState error={q.error} /> : (
         <>
           <div className="overflow-x-auto">

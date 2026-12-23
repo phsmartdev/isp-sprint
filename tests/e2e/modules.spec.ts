@@ -19,51 +19,72 @@ test.afterAll(async ({ browser }) => {
   await page.close();
 });
 
-test('Módulos: desligar Atas some a aba e a rota; perfil Implantação vê só Contratos e Projetos, sem valores', async ({ page, browser }) => {
-  test.setTimeout(120_000);
-  await page.setViewportSize({ width: 1440, height: 900 });
+const H = (page: Page) => ({ origin: new URL(page.url()).origin });
+const NOTE = 'Teste E2E da central de módulos';
+
+test('Central de módulos: filtra, desliga funcionalidade com impacto e motivo, descarta, cria e retira regras, consulta matriz, prévia e auditoria', async ({ page }, info) => {
+  test.setTimeout(120_000); page.setDefaultTimeout(8_000);
   await login(page, 'carlos@yepnet.test');
-  const H = { origin: new URL(page.url()).origin };
-
+  // catálogo e filtros
   await page.goto('/settings/modulos');
-  const card = page.getByRole('region', { name: 'Módulo Contratos' });
-  await card.getByLabel('Atas de registro de preços').uncheck();
-  await card.getByLabel('Motivo da alteração').fill('Atas ficam para a segunda onda');
-  await card.getByRole('button', { name: 'Salvar Contratos' }).click();
-  await expect(page.getByText('Contratos: alteração salva')).toBeVisible();
-  await page.goto('/contracts');
-  await expect(page.getByRole('tab', { name: 'Painel' })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Atas de registro de preços' })).toHaveCount(0);
+  const cards = page.getByRole('group', { name: 'Situação dos módulos' });
+  await expect(cards.getByRole('button', { name: /9 Módulos de negócio/ })).toHaveAttribute('aria-pressed', 'true');
+  await cards.getByRole('button', { name: /Só liberados/ }).click();
+  await expect(page.getByRole('button', { name: 'Configurar Pessoas & Gestão' })).toBeVisible(); await expect(page.getByRole('button', { name: 'Configurar CRM' })).toHaveCount(0);
+  await cards.getByRole('button', { name: /Módulos de negócio/ }).click();
+  await page.getByLabel('Buscar módulo').fill('renovacoes'); await expect(page.getByRole('button', { name: /^Configurar / })).toHaveCount(1); await page.getByLabel('Buscar módulo').fill('');
+  // descartar alteração pendente ao sair, por aba e por link do menu
+  await page.getByRole('button', { name: 'Configurar Contratos' }).click(); await page.getByRole('tab', { name: 'Funcionalidades' }).click();
+  await page.getByLabel(/Atas de registro de preços/).uncheck();
+  await expect(page.getByText('1 alteração não salva')).toBeVisible(); await shot(page, 'modulo-funcionalidades');
+  await page.getByRole('tab', { name: 'Matriz de acesso' }).click(); await page.getByRole('dialog', { name: 'Descartar as alterações?' }).getByRole('button', { name: 'Cancelar' }).click();
+  await expect(page.getByLabel(/Atas de registro de preços/)).not.toBeChecked();
+  await page.getByRole('link', { name: 'Segurança', exact: true }).first().click(); await expect(page.getByRole('dialog', { name: 'Descartar as alterações?' })).toBeVisible(); await page.getByRole('button', { name: 'Cancelar' }).click(); await expect(page).toHaveURL(/modulos/);
+  // impacto, motivo e gravação
+  await page.getByRole('button', { name: 'Revisar e salvar' }).click(); const dlg = page.getByRole('dialog', { name: 'Revisar mudança em Contratos' });
+  await expect(dlg.getByText(/Muda o acesso de \d+ de \d+ pessoas/)).toBeVisible(); await expect(dlg.getByRole('button', { name: 'Salvar Contratos' })).toBeDisabled(); await shot(page, 'modulo-impacto');
+  expect((await page.request.get('/api/v1/arps')).status()).toBe(200);
+  await dlg.getByLabel('Motivo').fill(NOTE); await dlg.getByRole('button', { name: 'Salvar Contratos' }).click(); await expect(page.getByText('Contratos: alteração salva')).toBeVisible();
   expect((await page.request.get('/api/v1/arps')).status()).toBe(403);
-  await page.goto('/settings/modulos');
-  await page.getByRole('region', { name: 'Módulo Contratos' }).getByLabel('Atas de registro de preços').check();
-  await page.getByRole('region', { name: 'Módulo Contratos' }).getByLabel('Motivo da alteração').fill('Atas voltam para a primeira onda');
-  await page.getByRole('region', { name: 'Módulo Contratos' }).getByRole('button', { name: 'Salvar Contratos' }).click();
-  await expect(page.getByText('Contratos: alteração salva')).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Ações sensíveis por perfil' }).getByLabel('Ver valores financeiros (R$, faturamento, margem, comissão) para Implantação')).not.toBeChecked();
-  await shot(page, 'modulos');
+  await page.getByRole('tab', { name: 'Histórico' }).click(); await expect(page.getByText(/Desligou: Atas de registro de preços\. Motivo: Teste E2E/).first()).toBeVisible();
+  await page.goto('/contracts'); await expect(page.getByRole('heading', { name: 'Painel', exact: true })).toBeVisible(); await expect(page.getByRole('link', { name: 'Atas de Registro de Preço' })).toHaveCount(0);
+  // regras: liberar com validade, bloquear e retirar
+  const next = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  await page.goto('/settings/modulos?modulo=projetos&secao=regras');
+  for (const [effect, until] of [['liberar', next], ['bloquear', '']] as const) {
+    await page.getByRole('button', { name: 'Nova regra' }).click(); const g = page.getByRole('dialog');
+    await g.getByLabel('Para', { exact: true }).selectOption('usuario'); await g.getByLabel('Pessoa').selectOption({ label: 'Lucas Lima' });
+    await g.getByLabel('Regra', { exact: true }).selectOption(effect); await g.getByLabel('Válida até (opcional)').fill(until); await g.getByLabel('Motivo').fill(NOTE);
+    await g.getByRole('button', { name: 'Ver impacto' }).click(); await expect(g.getByText(effect === 'liberar' ? /Nenhuma das/ : /Muda o acesso de 1 de/)).toBeVisible(); await g.getByRole('button', { name: 'Registrar regra' }).click(); await expect(g).toHaveCount(0);
+    await expect(page.getByRole('list', { name: 'Regras' }).getByRole('listitem')).toHaveCount(1); // a nova entra no lugar da anterior
+    await expect(page.getByRole('list', { name: 'Regras' }).getByText(effect === 'liberar' ? /^Até/ : /^Sem prazo/)).toBeVisible();
+  }
+  // matriz e detalhe da célula
+  await page.getByRole('tab', { name: 'Matriz de acesso' }).click(); await page.getByLabel('Buscar pessoa').fill('lucas');
+  await page.getByRole('button', { name: /^Projetos, Lucas.*Bloqueado/ }).click(); await expect(page.getByRole('dialog').getByText(/Bloqueio da pessoa/)).toBeVisible(); await shot(page, 'matriz-celula'); await page.keyboard.press('Escape');
+  for (const v of ['Por perfil', 'Por equipe']) { await page.getByRole('button', { name: v }).click(); await expect(page.getByRole('table').getByRole('button').first()).toBeVisible(); await shot(page, `matriz-${v.slice(4)}`); }
+  // prévia
+  await page.getByRole('tab', { name: 'Prévia de acesso' }).click(); await page.getByLabel('Usuário').selectOption({ label: 'Lucas Lima' });
+  await page.getByLabel('Módulo', { exact: true }).selectOption('projetos'); await expect(page.getByRole('status').getByText('Acesso bloqueado')).toBeVisible(); await expect(page.getByRole('list', { name: 'Origem da decisão' }).getByText(new RegExp(`Bloqueado: ${NOTE}`))).toBeVisible(); await shot(page, 'previa');
+  await page.getByLabel('Módulo', { exact: true }).selectOption('crm'); await page.getByLabel('Funcionalidade').selectOption('crm.oportunidades'); await page.getByLabel('Ação sensível').selectOption('aprovar_viabilidade'); await expect(page.getByRole('status').getByText('Acesso bloqueado')).toBeVisible(); await page.getByLabel('Ação sensível').selectOption('exportar'); await expect(page.getByRole('status').getByText('Acesso permitido')).toBeVisible();
+  // retirar regra pela lista geral
+  await page.getByRole('tab', { name: 'Liberações e bloqueios' }).click(); await page.getByRole('button', { name: /^Retirar regra de Lucas/ }).click(); await page.getByRole('dialog').getByLabel('Motivo').fill(NOTE); await page.getByRole('dialog').getByRole('button', { name: 'Retirar regra' }).click(); await expect(page.getByRole('button', { name: /^Retirar regra de Lucas/ })).toHaveCount(0);
+  // ações sensíveis: desfazer e salvar em lote
+  await page.getByRole('tab', { name: 'Ações sensíveis' }).click(); const box = page.getByLabel('Exportar planilhas (CSV) para Operação'); await box.uncheck(); await page.getByRole('button', { name: 'Desfazer' }).click(); await expect(box).toBeChecked();
+  for (const want of [false, true]) { await box.setChecked(want); await page.getByRole('button', { name: 'Revisar e salvar' }).click(); const a = page.getByRole('dialog', { name: 'Revisar ações sensíveis' }); await expect(a.getByText(want ? 'Passam a poder' : 'Deixam de poder')).toBeVisible(); await a.getByLabel('Motivo').fill(NOTE); await a.getByRole('button', { name: 'Salvar permissões' }).click(); await expect(a).toHaveCount(0); }
+  // auditoria
+  await page.goto('/settings/logs'); await page.getByLabel('Tipo de registro').selectOption('acesso'); await expect(page.getByText(/Operação · Exportar planilhas: negada → permitida/).first()).toBeVisible(); await expect(page.getByText('Entrou no sistema')).toHaveCount(0);
+  // link antigo da configuração de Contratos
+  await page.goto('/settings/modulos?cfg=contratos'); await expect(page.getByRole('region', { name: 'Configuração do módulo Contratos' }).getByRole('heading', { name: 'Liberação por usuário' })).toBeVisible();
+  // edição concorrente: quem abriu antes não apaga a mudança do outro
+  await page.goto('/settings/modulos?modulo=produto'); await page.getByLabel(/Só equipes e pessoas liberadas/).check();
+  await page.request.put('/api/v1/admin/modules/produto', { headers: H(page), data: { enabled: false, mode: 'todos', disabledFeatures: [], note: NOTE } });
+  await page.getByRole('button', { name: 'Revisar e salvar' }).click(); await page.getByRole('dialog').getByLabel('Motivo').fill(NOTE); await page.getByRole('dialog').getByRole('button', { name: 'Salvar Produto' }).click(); await expect(page.getByText(/Outra pessoa mudou esta configuração/)).toBeVisible();
+  await page.request.put('/api/v1/admin/modules/produto', { headers: H(page), data: { enabled: true, mode: 'todos', disabledFeatures: [], note: NOTE } });
+  void info;
+});
 
-  // perfil Implantação
-  const email = `impl-e2e-${Date.now().toString(36)}@yepnet.test`;
-  const u = await (await page.request.post('/api/v1/admin/users', { headers: H, data: { name: 'Implantação E2E', email, profile: 'implantacao', sectors: ['implantacao'] } })).json();
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const p2 = await ctx.newPage();
-  await login(p2, email, u.temporaryPassword);
-  const nav = p2.getByRole('navigation', { name: 'Navegação principal' });
-  await expect(nav.getByRole('link', { name: /Gestão de Contratos/ })).toBeVisible();
-  await expect(nav.getByRole('button', { name: /Projetos/ }).or(nav.getByRole('link', { name: /Projetos/ })).first()).toBeVisible();
-  await expect(nav.getByRole('button', { name: /Comercial/ })).toHaveCount(0);
-  await expect(nav.getByRole('link', { name: /Sucesso do Cliente/ })).toHaveCount(0);
-  await expect(nav.getByRole('button', { name: /Marketing/ })).toHaveCount(0);
-  const list = await (await p2.request.get('/api/v1/contracts?pageSize=1')).json();
-  await p2.goto(`/contracts/${list.items[0].id}`);
-  await expect(p2.getByText('Valor mensal')).toBeVisible();
-  await expect(p2.getByText(/R\$\s?\d/)).toHaveCount(0);
-  await expect(p2.getByRole('button', { name: 'Pessoas e ABM' })).toHaveCount(0);
-  await p2.goto('/opportunities');
-  await expect(p2.getByText('Sem acesso a este módulo')).toBeVisible();
-  await p2.setViewportSize({ width: 390, height: 844 });
-  await p2.goto('/settings/profile');
-  expect(await p2.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await ctx.close();
+test('Quem não administra não abre a central nem as rotas dela', async ({ page }) => {
+  await login(page, 'lucas@yepnet.test'); await page.goto('/settings/modulos'); await expect(page.getByRole('tab', { name: 'Matriz de acesso' })).toHaveCount(0);
+  for (const u of ['modules', 'access-matrix', 'access-review', 'actions']) expect((await page.request.get(`/api/v1/admin/${u}`)).status()).toBe(403);
 });

@@ -173,7 +173,7 @@ export async function resolveSession(app: FastifyInstance, req: FastifyRequest):
   return buildAuth(app.db, row);
 }
 
-type UserBasics = { sessionId: string; userId: string; tenantId: string; name: string; email: string; jobTitle: string | null; sectors: string[] | null; sectorViewer?: boolean | null; sectorRole?: string | null; timezone: string; tenantName: string; ipBypass?: boolean };
+export type UserBasics = { sessionId: string; userId: string; tenantId: string; name: string; email: string; jobTitle: string | null; sectors: string[] | null; sectorViewer?: boolean | null; sectorRole?: string | null; timezone: string; tenantName: string; ipBypass?: boolean };
 
 /** Contexto de acesso de qualquer usuário ativo (ex.: conferir se a pessoa mencionada vê a negociação). */
 export async function authForUser(db: DB, tenantId: string, userId: string): Promise<AuthContext | null> {
@@ -187,7 +187,7 @@ export async function authForUser(db: DB, tenantId: string, userId: string): Pro
   return buildAuth(db, { ...row, sessionId: '' });
 }
 
-type AuthBundle = {
+export type AuthBundle = {
   roles: { key: string; roleId: string }[];
   policies: { roleId: string; module: string; level: string }[];
   memberships: { teamId: string; isLead: boolean }[];
@@ -218,7 +218,11 @@ async function authBundle(db: DB, userId: string, tenantId: string): Promise<Aut
 }
 
 async function buildAuth(db: DB, row: UserBasics): Promise<AuthContext> {
-  const { roles: roleRows, policies, memberships, members, tms, grants, actionRows } = await authBundle(db, row.userId, row.tenantId);
+  return resolveAuth(row, await authBundle(db, row.userId, row.tenantId));
+}
+
+/** A decisão de acesso, sem ir ao banco. É a única: vale para a sessão, a prévia, a matriz e a prévia de impacto. */
+export function resolveAuth(row: UserBasics, { roles: roleRows, policies, memberships, members, tms, grants, actionRows }: AuthBundle): AuthContext {
   const profileAccess = Object.fromEntries(
     MODULES.map((m) => [m, mergeLevels(policies.filter((p) => p.module === m).map((p) => p.level as AccessLevel))]),
   ) as Record<Module, AccessLevel>;

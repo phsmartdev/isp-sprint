@@ -1,0 +1,4813 @@
+{
+ "/admin/modules": {
+  "items": [
+   {
+    "key": "crm",
+    "label": "CRM",
+    "hint": "Oportunidades, propostas, aprovações, contas, atividades, Sucesso do Cliente e e-mail.",
+    "module": "crm",
+    "enabled": true,
+    "mode": "todos",
+    "disabledFeatures": [
+     "crm.quadro_tarefas"
+    ],
+    "saved": false,
+    "updatedAt": null,
+    "updatedByName": null,
+    "technical": [
+     "oportunidades",
+     "email"
+    ],
+    "features": [
+     {
+      "key": "crm.oportunidades",
+      "module": "crm",
+      "label": "Oportunidades, propostas e aprovações",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "oportunidades"
+      ],
+      "enforced": false,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.contas",
+      "module": "crm",
+      "label": "Lista e ficha de contas",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "clientes"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_financeiro",
+      "module": "crm",
+      "label": "Aba Financeiro da conta (faturas e títulos do IXC; os valores ainda pedem \"ver financeiro\" no perfil)",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "clientes"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_brindes",
+      "module": "crm",
+      "label": "Aba Brindes da conta (brindes, apoios e patrocínios enviados)",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "clientes"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.atividades",
+      "module": "crm",
+      "label": "Agenda de atividades comerciais",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "atividades"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.sucesso_cliente",
+      "module": "crm",
+      "label": "Sucesso do Cliente (jornadas, kickoff, pesquisas)",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "clientes"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.email",
+      "module": "crm",
+      "label": "E-mail corporativo",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "email"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.chamados",
+      "module": "crm",
+      "label": "Chamados no GLPI a partir da negociação",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "oportunidades"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.viabilidade",
+      "module": "crm",
+      "label": "Viabilidade econômica (motor financeiro, envelope fiscal, Financial Studio e decisão da viabilidade)",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "oportunidades"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_tarefas",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Comercial e Contratos (planejamento semanal, capacidade 70/20/10 e Sprint)",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "atividades"
+      ],
+      "enforced": true,
+      "state": "desligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_sucesso",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Sucesso do Cliente",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "atividades"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.projeto_licitacao",
+      "module": "crm",
+      "label": "Projeto de licitação (rito em etapas, planejamento, prazos pelo edital, RACI, aprovações e Gantt)",
+      "requires": [
+       "projetos"
+      ],
+      "within": null,
+      "levels": [
+       "oportunidades"
+      ],
+      "enforced": true,
+      "state": "dependencia",
+      "blockedBy": "projetos"
+     }
+    ],
+    "dependents": [
+     {
+      "key": "relatorios.comercial",
+      "module": "relatorios",
+      "label": "Relatórios e inteligência comercial",
+      "requires": [
+       "crm"
+      ],
+      "within": null,
+      "levels": [
+       "relatorios",
+       "inteligencia"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     }
+    ],
+    "grants": []
+   },
+   {
+    "key": "marketing",
+    "label": "Marketing",
+    "hint": "Leads, ABM e campanhas.",
+    "enabled": true,
+    "mode": "liberados",
+    "disabledFeatures": [
+     "marketing.seo"
+    ],
+    "saved": true,
+    "updatedAt": "2026-12-23T13:32:16.231Z",
+    "updatedByName": "Carlos Silva",
+    "technical": [
+     "leads",
+     "campanhas"
+    ],
+    "features": [
+     {
+      "key": "marketing.leads",
+      "module": "marketing",
+      "label": "Leads",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "leads"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.abm",
+      "module": "marketing",
+      "label": "ABM",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "clientes"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.campanhas",
+      "module": "marketing",
+      "label": "Campanhas",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "campanhas"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.trafego",
+      "module": "marketing",
+      "label": "Gestão de Tráfego Pago",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "campanhas"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.studio",
+      "module": "marketing",
+      "label": "Estúdio de Marketing (editorial, aprovações, materiais, Bio e indicadores)",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "campanhas"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.digital",
+      "module": "marketing",
+      "label": "Inteligência Digital",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "campanhas"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.seo",
+      "module": "marketing",
+      "label": "SEO na Inteligência Digital (Search Console, PageSpeed e auditoria do site; o Google precisa conseguir abrir o site)",
+      "requires": [],
+      "within": "marketing.digital",
+      "levels": [
+       "campanhas"
+      ],
+      "enforced": true,
+      "state": "desligada",
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.quadro",
+      "module": "marketing",
+      "label": "Quadro de tarefas do Marketing (Sprint, fura-fila, etiquetas, orçamento e brindes)",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "campanhas"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     }
+    ],
+    "dependents": [],
+    "grants": [
+     {
+      "id": "2c142b62-2393-4f9c-85ae-c5ef2c949af0",
+      "subjectType": "equipe",
+      "subjectId": "3175123f-d004-43bf-9101-188c2c5381ce",
+      "effect": "liberar",
+      "reason": "Time que cuida das campanhas",
+      "validUntil": null,
+      "expired": false,
+      "createdAt": "2026-12-23T13:32:16.264Z",
+      "createdByName": "Carlos Silva",
+      "subjectName": "Empresarial"
+     },
+     {
+      "id": "839524ea-d0cb-4dc4-9ccd-59980b1cbcb7",
+      "subjectType": "usuario",
+      "subjectId": "b4785f68-2d53-40b5-aca0-c70805e0e887",
+      "effect": "bloquear",
+      "reason": "Ainda em treinamento",
+      "validUntil": "2027-02-28",
+      "expired": false,
+      "createdAt": "2026-12-23T13:32:16.287Z",
+      "createdByName": "Carlos Silva",
+      "subjectName": "Lucas Lima"
+     }
+    ]
+   },
+   {
+    "key": "produto",
+    "label": "Produto",
+    "hint": "Catálogo de planos e produtos para consulta (o cadastro do catálogo é compartilhado e continua disponível para CRM e Contratos).",
+    "enabled": false,
+    "mode": "todos",
+    "disabledFeatures": [],
+    "saved": true,
+    "updatedAt": "2026-12-23T13:32:16.242Z",
+    "updatedByName": "Carlos Silva",
+    "technical": [],
+    "features": [
+     {
+      "key": "produto.quadro_tarefas",
+      "module": "produto",
+      "label": "Quadro de Tarefas do Produto",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "atividades"
+      ],
+      "enforced": true,
+      "state": "modulo_desligado",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "produto.catalogo",
+      "module": "produto",
+      "label": "Página de catálogo",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "oportunidades",
+       "contratos"
+      ],
+      "enforced": false,
+      "state": "modulo_desligado",
+      "blockedBy": "produto"
+     }
+    ],
+    "dependents": [],
+    "grants": []
+   },
+   {
+    "key": "gestao_time",
+    "label": "Gestão de Time",
+    "hint": "Metas, indicadores, apuração, intervenções e rituais.",
+    "module": "gestao_time",
+    "enabled": true,
+    "mode": "todos",
+    "disabledFeatures": [],
+    "saved": false,
+    "updatedAt": null,
+    "updatedByName": null,
+    "technical": [
+     "desempenho",
+     "resultados"
+    ],
+    "features": [
+     {
+      "key": "gestao_time.desempenho",
+      "module": "gestao_time",
+      "label": "Metas e indicadores",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "desempenho"
+      ],
+      "enforced": false,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "gestao_time.times",
+      "module": "gestao_time",
+      "label": "Apuração, intervenções e rituais",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "resultados"
+      ],
+      "enforced": false,
+      "state": "ligada",
+      "blockedBy": null
+     }
+    ],
+    "dependents": [],
+    "grants": []
+   },
+   {
+    "key": "contratos",
+    "label": "Contratos",
+    "hint": "Contratos, processos por setor, renovações, reajustes, atas e modelos.",
+    "module": "contratos",
+    "enabled": true,
+    "mode": "todos",
+    "disabledFeatures": [],
+    "saved": false,
+    "updatedAt": null,
+    "updatedByName": null,
+    "technical": [
+     "contratos"
+    ],
+    "features": [
+     {
+      "key": "contratos.contratos",
+      "module": "contratos",
+      "label": "Contratos",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "contratos"
+      ],
+      "enforced": false,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.atas",
+      "module": "contratos",
+      "label": "Atas de registro de preços",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "contratos"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.modelos",
+      "module": "contratos",
+      "label": "Modelos de contratos e propostas",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "contratos"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.cadastro_erp",
+      "module": "contratos",
+      "label": "Cadastro do contrato no IXC (Cadastro ERP: preparar, conferir e acompanhar)",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "contratos"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     }
+    ],
+    "dependents": [
+     {
+      "key": "relatorios.contratos",
+      "module": "relatorios",
+      "label": "Inteligência de contratos",
+      "requires": [
+       "contratos"
+      ],
+      "within": null,
+      "levels": [
+       "inteligencia"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     }
+    ],
+    "grants": [
+     {
+      "id": "4a72bf5c-6dc9-47e4-98ea-51b11914ea67",
+      "subjectType": "usuario",
+      "subjectId": "bbae5d61-419a-4f1a-af4c-8ec9a59d236f",
+      "effect": "bloquear",
+      "reason": "Não participa da operação de contratos",
+      "validUntil": null,
+      "expired": false,
+      "createdAt": "2026-12-23T13:32:16.300Z",
+      "createdByName": "Carlos Silva",
+      "subjectName": "Ana Souza"
+     }
+    ]
+   },
+   {
+    "key": "projetos",
+    "label": "Projetos",
+    "hint": "Projetos, marcos e o quadro de tarefas.",
+    "enabled": false,
+    "mode": "todos",
+    "disabledFeatures": [],
+    "saved": true,
+    "updatedAt": "2026-12-23T13:32:16.252Z",
+    "updatedByName": "Carlos Silva",
+    "technical": [
+     "projetos"
+    ],
+    "features": [
+     {
+      "key": "projetos.projetos",
+      "module": "projetos",
+      "label": "Projetos e marcos",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "projetos"
+      ],
+      "enforced": true,
+      "state": "modulo_desligado",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "projetos.tarefas",
+      "module": "projetos",
+      "label": "Quadro de tarefas",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "atividades"
+      ],
+      "enforced": true,
+      "state": "modulo_desligado",
+      "blockedBy": "projetos"
+     }
+    ],
+    "dependents": [
+     {
+      "key": "crm.projeto_licitacao",
+      "module": "crm",
+      "label": "Projeto de licitação (rito em etapas, planejamento, prazos pelo edital, RACI, aprovações e Gantt)",
+      "requires": [
+       "projetos"
+      ],
+      "within": null,
+      "levels": [
+       "oportunidades"
+      ],
+      "enforced": true,
+      "state": "dependencia",
+      "blockedBy": "projetos"
+     }
+    ],
+    "grants": []
+   },
+   {
+    "key": "relatorios",
+    "label": "Relatórios",
+    "hint": "Relatórios e Inteligência; cada seção depende do módulo de origem estar ligado.",
+    "module": "relatorios",
+    "enabled": true,
+    "mode": "todos",
+    "disabledFeatures": [],
+    "saved": false,
+    "updatedAt": null,
+    "updatedByName": null,
+    "technical": [
+     "relatorios",
+     "inteligencia"
+    ],
+    "features": [
+     {
+      "key": "relatorios.comercial",
+      "module": "relatorios",
+      "label": "Relatórios e inteligência comercial",
+      "requires": [
+       "crm"
+      ],
+      "within": null,
+      "levels": [
+       "relatorios",
+       "inteligencia"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "relatorios.contratos",
+      "module": "relatorios",
+      "label": "Inteligência de contratos",
+      "requires": [
+       "contratos"
+      ],
+      "within": null,
+      "levels": [
+       "inteligencia"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     }
+    ],
+    "dependents": [],
+    "grants": []
+   },
+   {
+    "key": "orcamento",
+    "label": "Recursos e Orçamento",
+    "hint": "Planejamento orçamentário por centro de custo, gastos, Budget Guardião, ferramentas, softwares, contratos, compras e indicadores de custo.",
+    "module": "orcamento",
+    "enabled": true,
+    "mode": "todos",
+    "disabledFeatures": [],
+    "saved": false,
+    "updatedAt": null,
+    "updatedByName": null,
+    "technical": [
+     "orcamento"
+    ],
+    "features": [
+     {
+      "key": "orcamento.planejamento",
+      "module": "orcamento",
+      "label": "Planejamento, gastos, Budget Guardião e indicadores de custo",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "orcamento"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.recursos",
+      "module": "orcamento",
+      "label": "Ferramentas, softwares, contratos, assinaturas, compras e fornecedores",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "orcamento"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     }
+    ],
+    "dependents": [],
+    "grants": []
+   },
+   {
+    "key": "pessoas_cultura",
+    "label": "Pessoas & Gestão",
+    "hint": "Pessoas & Gestão: Comunidade (Meu Espaço, feed, comunidades, reconhecimento e comunicados) e Feedback. Começa liberado só para quem a empresa escolher.",
+    "module": "pessoas_cultura",
+    "enabled": true,
+    "mode": "liberados",
+    "disabledFeatures": [],
+    "saved": false,
+    "updatedAt": null,
+    "updatedByName": null,
+    "technical": [
+     "pessoas"
+    ],
+    "features": [
+     {
+      "key": "pessoas_cultura.experiencia",
+      "module": "pessoas_cultura",
+      "label": "Comunidade: Meu Espaço, feed, comunidades, perfis, reconhecimento e comunicados",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "pessoas"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     },
+     {
+      "key": "pessoas_cultura.desenvolvimento",
+      "module": "pessoas_cultura",
+      "label": "Feedback: feedback situacional, 1:1 e desenvolvimento",
+      "requires": [],
+      "within": null,
+      "levels": [
+       "pessoas"
+      ],
+      "enforced": true,
+      "state": "ligada",
+      "blockedBy": null
+     }
+    ],
+    "dependents": [],
+    "grants": [
+     {
+      "id": "8cce8d68-2e65-4f7c-a47e-988af7f90d6a",
+      "subjectType": "equipe",
+      "subjectId": "350f6340-8e25-4414-a71a-113af39d7543",
+      "effect": "liberar",
+      "reason": "Piloto da Comunidade",
+      "validUntil": "2026-11-30",
+      "expired": true,
+      "createdAt": "2026-12-23T13:32:16.305Z",
+      "createdByName": "Carlos Silva",
+      "subjectName": "Governo"
+     }
+    ]
+   }
+  ]
+ },
+ "/admin/actions": {
+  "actions": [
+   {
+    "key": "ver_financeiro",
+    "label": "Ver valores financeiros (R$, faturamento, margem, comissão)"
+   },
+   {
+    "key": "exportar",
+    "label": "Exportar planilhas (CSV)"
+   },
+   {
+    "key": "validar_contrato",
+    "label": "Validar cadastro de contrato"
+   },
+   {
+    "key": "editar_valores_contrato",
+    "label": "Alterar valores de contrato"
+   },
+   {
+    "key": "arquivar",
+    "label": "Arquivar e excluir registros"
+   },
+   {
+    "key": "aprovar_viabilidade",
+    "label": "Aprovar ou devolver a viabilidade econômica (gestão e diretoria)"
+   }
+  ],
+  "profiles": [
+   {
+    "key": "administrador",
+    "label": "Administrador"
+   },
+   {
+    "key": "diretoria",
+    "label": "Diretoria"
+   },
+   {
+    "key": "gerencia",
+    "label": "Gerência"
+   },
+   {
+    "key": "supervisor",
+    "label": "Supervisão"
+   },
+   {
+    "key": "operacao",
+    "label": "Operação"
+   }
+  ],
+  "matrix": {
+   "administrador": {
+    "ver_financeiro": true,
+    "exportar": true,
+    "validar_contrato": true,
+    "editar_valores_contrato": true,
+    "arquivar": true,
+    "aprovar_viabilidade": true
+   },
+   "diretoria": {
+    "ver_financeiro": true,
+    "exportar": true,
+    "validar_contrato": true,
+    "editar_valores_contrato": true,
+    "arquivar": true,
+    "aprovar_viabilidade": true
+   },
+   "gerencia": {
+    "ver_financeiro": true,
+    "exportar": true,
+    "validar_contrato": true,
+    "editar_valores_contrato": true,
+    "arquivar": true,
+    "aprovar_viabilidade": true
+   },
+   "supervisor": {
+    "ver_financeiro": true,
+    "exportar": true,
+    "validar_contrato": true,
+    "editar_valores_contrato": true,
+    "arquivar": true,
+    "aprovar_viabilidade": false
+   },
+   "operacao": {
+    "ver_financeiro": true,
+    "exportar": true,
+    "validar_contrato": true,
+    "editar_valores_contrato": true,
+    "arquivar": true,
+    "aprovar_viabilidade": false
+   }
+  }
+ },
+ "/admin/access-review": {
+  "checkedAt": "2026-12-23T13:32:16.367Z",
+  "evaluated": 5,
+  "items": [
+   {
+    "code": "sem_liberacao",
+    "kind": "inconsistencia",
+    "module": "pessoas_cultura",
+    "title": "Pessoas & Gestão está em \"Só liberados\", mas ninguém foi liberado",
+    "detail": "O módulo não aparece para ninguém."
+   },
+   {
+    "code": "vencida_equipe",
+    "kind": "inconsistencia",
+    "module": "pessoas_cultura",
+    "title": "Pessoas & Gestão: 1 regra vencida de equipe",
+    "detail": "Não vale mais. Retire ou renove.",
+    "items": [
+     {
+      "id": "8cce8d68-2e65-4f7c-a47e-988af7f90d6a",
+      "name": "Governo"
+     }
+    ]
+   },
+   {
+    "code": "dependencia",
+    "kind": "inconsistencia",
+    "module": "crm",
+    "title": "Projeto de licitação (rito em etapas, planejamento, prazos pelo edital, RACI, aprovações e Gantt): ligada, mas parada",
+    "detail": "Depende de Projetos, que está desligado."
+   },
+   {
+    "code": "admin_unico",
+    "kind": "inconsistencia",
+    "title": "Só uma pessoa administra a plataforma",
+    "detail": "Se ela perder o acesso, ninguém consegue mudar permissões. Tenha pelo menos duas.",
+    "items": [
+     {
+      "id": "b0aab80b-ad2d-4f0c-ab2f-a6c6a7663b34",
+      "name": "Carlos Silva"
+     }
+    ]
+   },
+   {
+    "code": "acoes",
+    "kind": "intencional",
+    "title": "Administrador: 6 ações sensíveis liberadas",
+    "detail": "Ver valores financeiros · Exportar planilhas · Validar cadastro de contrato · Alterar valores de contrato · Arquivar e excluir registros · Aprovar ou devolver a viabilidade econômica"
+   },
+   {
+    "code": "acoes",
+    "kind": "intencional",
+    "title": "Diretoria: 6 ações sensíveis liberadas",
+    "detail": "Ver valores financeiros · Exportar planilhas · Validar cadastro de contrato · Alterar valores de contrato · Arquivar e excluir registros · Aprovar ou devolver a viabilidade econômica"
+   },
+   {
+    "code": "acoes",
+    "kind": "intencional",
+    "title": "Gerência: 6 ações sensíveis liberadas",
+    "detail": "Ver valores financeiros · Exportar planilhas · Validar cadastro de contrato · Alterar valores de contrato · Arquivar e excluir registros · Aprovar ou devolver a viabilidade econômica"
+   },
+   {
+    "code": "acoes",
+    "kind": "intencional",
+    "title": "Supervisão: 5 ações sensíveis liberadas",
+    "detail": "Ver valores financeiros · Exportar planilhas · Validar cadastro de contrato · Alterar valores de contrato · Arquivar e excluir registros"
+   },
+   {
+    "code": "acoes",
+    "kind": "intencional",
+    "title": "Operação: 5 ações sensíveis liberadas",
+    "detail": "Ver valores financeiros · Exportar planilhas · Validar cadastro de contrato · Alterar valores de contrato · Arquivar e excluir registros"
+   }
+  ]
+ },
+ "/admin/access-matrix?view=pessoa": {
+  "view": "pessoa",
+  "page": 1,
+  "pageSize": 12,
+  "total": 5,
+  "columns": [
+   {
+    "id": "bbae5d61-419a-4f1a-af4c-8ec9a59d236f",
+    "name": "Ana Souza",
+    "detail": "Supervisão",
+    "hasAvatar": false,
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 10,
+      "total": 11,
+      "reason": "todos"
+     },
+     "marketing": {
+      "kind": "integral",
+      "on": 7,
+      "total": 7,
+      "reason": "equipe_liberada"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "contratos": {
+      "kind": "bloqueado",
+      "on": 0,
+      "total": 4,
+      "reason": "pessoa_bloqueada"
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "relatorios": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 2,
+      "reason": "todos"
+     },
+     "orcamento": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "nao_liberado"
+     }
+    }
+   },
+   {
+    "id": "b0aab80b-ad2d-4f0c-ab2f-a6c6a7663b34",
+    "name": "Carlos Silva",
+    "detail": "Gerência",
+    "hasAvatar": false,
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 10,
+      "total": 11,
+      "reason": "todos"
+     },
+     "marketing": {
+      "kind": "sem",
+      "on": 0,
+      "total": 7,
+      "reason": "nao_liberado"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "contratos": {
+      "kind": "integral",
+      "on": 4,
+      "total": 4,
+      "reason": "todos"
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "relatorios": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "orcamento": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "nao_liberado"
+     }
+    }
+   },
+   {
+    "id": "b4785f68-2d53-40b5-aca0-c70805e0e887",
+    "name": "Lucas Lima",
+    "detail": "Operação",
+    "hasAvatar": false,
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 10,
+      "total": 11,
+      "reason": "todos"
+     },
+     "marketing": {
+      "kind": "bloqueado",
+      "on": 0,
+      "total": 7,
+      "reason": "pessoa_bloqueada"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "contratos": {
+      "kind": "integral",
+      "on": 4,
+      "total": 4,
+      "reason": "todos"
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "relatorios": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 2,
+      "reason": "todos"
+     },
+     "orcamento": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "todos"
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "nao_liberado"
+     }
+    }
+   },
+   {
+    "id": "0df41a1a-d2ec-4a7b-956a-a2f27b4ba76c",
+    "name": "Mariana Costa",
+    "detail": "Operação",
+    "hasAvatar": false,
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 10,
+      "total": 11,
+      "reason": "todos"
+     },
+     "marketing": {
+      "kind": "sem",
+      "on": 0,
+      "total": 7,
+      "reason": "nao_liberado"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "contratos": {
+      "kind": "integral",
+      "on": 4,
+      "total": 4,
+      "reason": "todos"
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "relatorios": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 2,
+      "reason": "todos"
+     },
+     "orcamento": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "todos"
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "nao_liberado"
+     }
+    }
+   },
+   {
+    "id": "7c8d5641-fe2c-439b-b0f3-469237ccd11d",
+    "name": "Rafael Mendes",
+    "detail": "Operação",
+    "hasAvatar": false,
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 10,
+      "total": 11,
+      "reason": "todos"
+     },
+     "marketing": {
+      "kind": "parcial",
+      "on": 2,
+      "total": 7,
+      "reason": "equipe_liberada"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "contratos": {
+      "kind": "integral",
+      "on": 4,
+      "total": 4,
+      "reason": "todos"
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "relatorios": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 2,
+      "reason": "todos"
+     },
+     "orcamento": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "todos"
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "nao_liberado"
+     }
+    }
+   }
+  ]
+ },
+ "/admin/access-matrix?view=perfil": {
+  "view": "perfil",
+  "columns": [
+   {
+    "id": "administrador",
+    "name": "Administrador",
+    "detail": "0 pessoas",
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 10,
+      "total": 11,
+      "reason": "todos"
+     },
+     "marketing": {
+      "kind": "integral",
+      "on": 7,
+      "total": 7,
+      "reason": "perfil_liberado"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "contratos": {
+      "kind": "integral",
+      "on": 4,
+      "total": 4,
+      "reason": "todos"
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "relatorios": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "orcamento": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "nao_liberado"
+     }
+    },
+    "levels": {
+     "crm": [
+      {
+       "module": "oportunidades",
+       "level": "total"
+      },
+      {
+       "module": "email",
+       "level": "total"
+      }
+     ],
+     "marketing": [
+      {
+       "module": "leads",
+       "level": "total"
+      },
+      {
+       "module": "campanhas",
+       "level": "total"
+      }
+     ],
+     "produto": [],
+     "gestao_time": [
+      {
+       "module": "desempenho",
+       "level": "total"
+      },
+      {
+       "module": "resultados",
+       "level": "total"
+      }
+     ],
+     "contratos": [
+      {
+       "module": "contratos",
+       "level": "total"
+      }
+     ],
+     "projetos": [
+      {
+       "module": "projetos",
+       "level": "total"
+      }
+     ],
+     "relatorios": [
+      {
+       "module": "relatorios",
+       "level": "total"
+      },
+      {
+       "module": "inteligencia",
+       "level": "total"
+      }
+     ],
+     "orcamento": [
+      {
+       "module": "orcamento",
+       "level": "total"
+      }
+     ],
+     "pessoas_cultura": [
+      {
+       "module": "pessoas",
+       "level": "total"
+      }
+     ]
+    },
+    "features": [
+     {
+      "key": "crm.oportunidades",
+      "module": "crm",
+      "label": "Oportunidades, propostas e aprovações",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.contas",
+      "module": "crm",
+      "label": "Lista e ficha de contas",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_financeiro",
+      "module": "crm",
+      "label": "Aba Financeiro da conta (faturas e títulos do IXC; os valores ainda pedem \"ver financeiro\" no perfil)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_brindes",
+      "module": "crm",
+      "label": "Aba Brindes da conta (brindes, apoios e patrocínios enviados)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.atividades",
+      "module": "crm",
+      "label": "Agenda de atividades comerciais",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.sucesso_cliente",
+      "module": "crm",
+      "label": "Sucesso do Cliente (jornadas, kickoff, pesquisas)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.email",
+      "module": "crm",
+      "label": "E-mail corporativo",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.chamados",
+      "module": "crm",
+      "label": "Chamados no GLPI a partir da negociação",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.viabilidade",
+      "module": "crm",
+      "label": "Viabilidade econômica (motor financeiro, envelope fiscal, Financial Studio e decisão da viabilidade)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_tarefas",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Comercial e Contratos (planejamento semanal, capacidade 70/20/10 e Sprint)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "desligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_sucesso",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Sucesso do Cliente",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.projeto_licitacao",
+      "module": "crm",
+      "label": "Projeto de licitação (rito em etapas, planejamento, prazos pelo edital, RACI, aprovações e Gantt)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "dependencia",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "marketing.leads",
+      "module": "marketing",
+      "label": "Leads",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.abm",
+      "module": "marketing",
+      "label": "ABM",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.campanhas",
+      "module": "marketing",
+      "label": "Campanhas",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.trafego",
+      "module": "marketing",
+      "label": "Gestão de Tráfego Pago",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.studio",
+      "module": "marketing",
+      "label": "Estúdio de Marketing (editorial, aprovações, materiais, Bio e indicadores)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.digital",
+      "module": "marketing",
+      "label": "Inteligência Digital",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.seo",
+      "module": "marketing",
+      "label": "SEO na Inteligência Digital (Search Console, PageSpeed e auditoria do site; o Google precisa conseguir abrir o site)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "desligada",
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.quadro",
+      "module": "marketing",
+      "label": "Quadro de tarefas do Marketing (Sprint, fura-fila, etiquetas, orçamento e brindes)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "produto.quadro_tarefas",
+      "module": "produto",
+      "label": "Quadro de Tarefas do Produto",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "produto.catalogo",
+      "module": "produto",
+      "label": "Página de catálogo",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "gestao_time.desempenho",
+      "module": "gestao_time",
+      "label": "Metas e indicadores",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "gestao_time.times",
+      "module": "gestao_time",
+      "label": "Apuração, intervenções e rituais",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.contratos",
+      "module": "contratos",
+      "label": "Contratos",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.atas",
+      "module": "contratos",
+      "label": "Atas de registro de preços",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.modelos",
+      "module": "contratos",
+      "label": "Modelos de contratos e propostas",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.cadastro_erp",
+      "module": "contratos",
+      "label": "Cadastro do contrato no IXC (Cadastro ERP: preparar, conferir e acompanhar)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "projetos.projetos",
+      "module": "projetos",
+      "label": "Projetos e marcos",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "projetos.tarefas",
+      "module": "projetos",
+      "label": "Quadro de tarefas",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "relatorios.comercial",
+      "module": "relatorios",
+      "label": "Relatórios e inteligência comercial",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "relatorios.contratos",
+      "module": "relatorios",
+      "label": "Inteligência de contratos",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.planejamento",
+      "module": "orcamento",
+      "label": "Planejamento, gastos, Budget Guardião e indicadores de custo",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.recursos",
+      "module": "orcamento",
+      "label": "Ferramentas, softwares, contratos, assinaturas, compras e fornecedores",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "pessoas_cultura.experiencia",
+      "module": "pessoas_cultura",
+      "label": "Comunidade: Meu Espaço, feed, comunidades, perfis, reconhecimento e comunicados",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "pessoas_cultura"
+     },
+     {
+      "key": "pessoas_cultura.desenvolvimento",
+      "module": "pessoas_cultura",
+      "label": "Feedback: feedback situacional, 1:1 e desenvolvimento",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "pessoas_cultura"
+     }
+    ]
+   },
+   {
+    "id": "diretoria",
+    "name": "Diretoria",
+    "detail": "0 pessoas",
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 10,
+      "total": 11,
+      "reason": "todos"
+     },
+     "marketing": {
+      "kind": "integral",
+      "on": 7,
+      "total": 7,
+      "reason": "perfil_liberado"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "contratos": {
+      "kind": "integral",
+      "on": 4,
+      "total": 4,
+      "reason": "todos"
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "relatorios": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "orcamento": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "nao_liberado"
+     }
+    },
+    "levels": {
+     "crm": [
+      {
+       "module": "oportunidades",
+       "level": "total"
+      },
+      {
+       "module": "email",
+       "level": "total"
+      }
+     ],
+     "marketing": [
+      {
+       "module": "leads",
+       "level": "total"
+      },
+      {
+       "module": "campanhas",
+       "level": "total"
+      }
+     ],
+     "produto": [],
+     "gestao_time": [
+      {
+       "module": "desempenho",
+       "level": "total"
+      },
+      {
+       "module": "resultados",
+       "level": "total"
+      }
+     ],
+     "contratos": [
+      {
+       "module": "contratos",
+       "level": "total"
+      }
+     ],
+     "projetos": [
+      {
+       "module": "projetos",
+       "level": "total"
+      }
+     ],
+     "relatorios": [
+      {
+       "module": "relatorios",
+       "level": "total"
+      },
+      {
+       "module": "inteligencia",
+       "level": "total"
+      }
+     ],
+     "orcamento": [
+      {
+       "module": "orcamento",
+       "level": "total"
+      }
+     ],
+     "pessoas_cultura": [
+      {
+       "module": "pessoas",
+       "level": "equipe"
+      }
+     ]
+    },
+    "features": [
+     {
+      "key": "crm.oportunidades",
+      "module": "crm",
+      "label": "Oportunidades, propostas e aprovações",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.contas",
+      "module": "crm",
+      "label": "Lista e ficha de contas",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_financeiro",
+      "module": "crm",
+      "label": "Aba Financeiro da conta (faturas e títulos do IXC; os valores ainda pedem \"ver financeiro\" no perfil)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_brindes",
+      "module": "crm",
+      "label": "Aba Brindes da conta (brindes, apoios e patrocínios enviados)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.atividades",
+      "module": "crm",
+      "label": "Agenda de atividades comerciais",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.sucesso_cliente",
+      "module": "crm",
+      "label": "Sucesso do Cliente (jornadas, kickoff, pesquisas)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.email",
+      "module": "crm",
+      "label": "E-mail corporativo",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.chamados",
+      "module": "crm",
+      "label": "Chamados no GLPI a partir da negociação",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.viabilidade",
+      "module": "crm",
+      "label": "Viabilidade econômica (motor financeiro, envelope fiscal, Financial Studio e decisão da viabilidade)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_tarefas",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Comercial e Contratos (planejamento semanal, capacidade 70/20/10 e Sprint)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "desligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_sucesso",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Sucesso do Cliente",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.projeto_licitacao",
+      "module": "crm",
+      "label": "Projeto de licitação (rito em etapas, planejamento, prazos pelo edital, RACI, aprovações e Gantt)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "dependencia",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "marketing.leads",
+      "module": "marketing",
+      "label": "Leads",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.abm",
+      "module": "marketing",
+      "label": "ABM",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.campanhas",
+      "module": "marketing",
+      "label": "Campanhas",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.trafego",
+      "module": "marketing",
+      "label": "Gestão de Tráfego Pago",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.studio",
+      "module": "marketing",
+      "label": "Estúdio de Marketing (editorial, aprovações, materiais, Bio e indicadores)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.digital",
+      "module": "marketing",
+      "label": "Inteligência Digital",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.seo",
+      "module": "marketing",
+      "label": "SEO na Inteligência Digital (Search Console, PageSpeed e auditoria do site; o Google precisa conseguir abrir o site)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "desligada",
+      "blockedBy": null
+     },
+     {
+      "key": "marketing.quadro",
+      "module": "marketing",
+      "label": "Quadro de tarefas do Marketing (Sprint, fura-fila, etiquetas, orçamento e brindes)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "produto.quadro_tarefas",
+      "module": "produto",
+      "label": "Quadro de Tarefas do Produto",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "produto.catalogo",
+      "module": "produto",
+      "label": "Página de catálogo",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "gestao_time.desempenho",
+      "module": "gestao_time",
+      "label": "Metas e indicadores",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "gestao_time.times",
+      "module": "gestao_time",
+      "label": "Apuração, intervenções e rituais",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.contratos",
+      "module": "contratos",
+      "label": "Contratos",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.atas",
+      "module": "contratos",
+      "label": "Atas de registro de preços",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.modelos",
+      "module": "contratos",
+      "label": "Modelos de contratos e propostas",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.cadastro_erp",
+      "module": "contratos",
+      "label": "Cadastro do contrato no IXC (Cadastro ERP: preparar, conferir e acompanhar)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "projetos.projetos",
+      "module": "projetos",
+      "label": "Projetos e marcos",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "projetos.tarefas",
+      "module": "projetos",
+      "label": "Quadro de tarefas",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "relatorios.comercial",
+      "module": "relatorios",
+      "label": "Relatórios e inteligência comercial",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "relatorios.contratos",
+      "module": "relatorios",
+      "label": "Inteligência de contratos",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.planejamento",
+      "module": "orcamento",
+      "label": "Planejamento, gastos, Budget Guardião e indicadores de custo",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.recursos",
+      "module": "orcamento",
+      "label": "Ferramentas, softwares, contratos, assinaturas, compras e fornecedores",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "pessoas_cultura.experiencia",
+      "module": "pessoas_cultura",
+      "label": "Comunidade: Meu Espaço, feed, comunidades, perfis, reconhecimento e comunicados",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "pessoas_cultura"
+     },
+     {
+      "key": "pessoas_cultura.desenvolvimento",
+      "module": "pessoas_cultura",
+      "label": "Feedback: feedback situacional, 1:1 e desenvolvimento",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "pessoas_cultura"
+     }
+    ]
+   },
+   {
+    "id": "gerencia",
+    "name": "Gerência",
+    "detail": "1 pessoa",
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 10,
+      "total": 11,
+      "reason": "todos"
+     },
+     "marketing": {
+      "kind": "sem",
+      "on": 0,
+      "total": 7,
+      "reason": "nao_liberado"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "contratos": {
+      "kind": "integral",
+      "on": 4,
+      "total": 4,
+      "reason": "todos"
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "relatorios": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "orcamento": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "nao_liberado"
+     }
+    },
+    "levels": {
+     "crm": [
+      {
+       "module": "oportunidades",
+       "level": "total"
+      },
+      {
+       "module": "email",
+       "level": "total"
+      }
+     ],
+     "marketing": [
+      {
+       "module": "leads",
+       "level": "total"
+      },
+      {
+       "module": "campanhas",
+       "level": "total"
+      }
+     ],
+     "produto": [],
+     "gestao_time": [
+      {
+       "module": "desempenho",
+       "level": "total"
+      },
+      {
+       "module": "resultados",
+       "level": "total"
+      }
+     ],
+     "contratos": [
+      {
+       "module": "contratos",
+       "level": "total"
+      }
+     ],
+     "projetos": [
+      {
+       "module": "projetos",
+       "level": "total"
+      }
+     ],
+     "relatorios": [
+      {
+       "module": "relatorios",
+       "level": "total"
+      },
+      {
+       "module": "inteligencia",
+       "level": "total"
+      }
+     ],
+     "orcamento": [
+      {
+       "module": "orcamento",
+       "level": "total"
+      }
+     ],
+     "pessoas_cultura": [
+      {
+       "module": "pessoas",
+       "level": "equipe"
+      }
+     ]
+    },
+    "features": [
+     {
+      "key": "crm.oportunidades",
+      "module": "crm",
+      "label": "Oportunidades, propostas e aprovações",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.contas",
+      "module": "crm",
+      "label": "Lista e ficha de contas",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_financeiro",
+      "module": "crm",
+      "label": "Aba Financeiro da conta (faturas e títulos do IXC; os valores ainda pedem \"ver financeiro\" no perfil)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_brindes",
+      "module": "crm",
+      "label": "Aba Brindes da conta (brindes, apoios e patrocínios enviados)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.atividades",
+      "module": "crm",
+      "label": "Agenda de atividades comerciais",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.sucesso_cliente",
+      "module": "crm",
+      "label": "Sucesso do Cliente (jornadas, kickoff, pesquisas)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.email",
+      "module": "crm",
+      "label": "E-mail corporativo",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.chamados",
+      "module": "crm",
+      "label": "Chamados no GLPI a partir da negociação",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.viabilidade",
+      "module": "crm",
+      "label": "Viabilidade econômica (motor financeiro, envelope fiscal, Financial Studio e decisão da viabilidade)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_tarefas",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Comercial e Contratos (planejamento semanal, capacidade 70/20/10 e Sprint)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "desligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_sucesso",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Sucesso do Cliente",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.projeto_licitacao",
+      "module": "crm",
+      "label": "Projeto de licitação (rito em etapas, planejamento, prazos pelo edital, RACI, aprovações e Gantt)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "dependencia",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "marketing.leads",
+      "module": "marketing",
+      "label": "Leads",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.abm",
+      "module": "marketing",
+      "label": "ABM",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.campanhas",
+      "module": "marketing",
+      "label": "Campanhas",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.trafego",
+      "module": "marketing",
+      "label": "Gestão de Tráfego Pago",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.studio",
+      "module": "marketing",
+      "label": "Estúdio de Marketing (editorial, aprovações, materiais, Bio e indicadores)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.digital",
+      "module": "marketing",
+      "label": "Inteligência Digital",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.seo",
+      "module": "marketing",
+      "label": "SEO na Inteligência Digital (Search Console, PageSpeed e auditoria do site; o Google precisa conseguir abrir o site)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.quadro",
+      "module": "marketing",
+      "label": "Quadro de tarefas do Marketing (Sprint, fura-fila, etiquetas, orçamento e brindes)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "produto.quadro_tarefas",
+      "module": "produto",
+      "label": "Quadro de Tarefas do Produto",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "produto.catalogo",
+      "module": "produto",
+      "label": "Página de catálogo",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "gestao_time.desempenho",
+      "module": "gestao_time",
+      "label": "Metas e indicadores",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "gestao_time.times",
+      "module": "gestao_time",
+      "label": "Apuração, intervenções e rituais",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.contratos",
+      "module": "contratos",
+      "label": "Contratos",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.atas",
+      "module": "contratos",
+      "label": "Atas de registro de preços",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.modelos",
+      "module": "contratos",
+      "label": "Modelos de contratos e propostas",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.cadastro_erp",
+      "module": "contratos",
+      "label": "Cadastro do contrato no IXC (Cadastro ERP: preparar, conferir e acompanhar)",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "projetos.projetos",
+      "module": "projetos",
+      "label": "Projetos e marcos",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "projetos.tarefas",
+      "module": "projetos",
+      "label": "Quadro de tarefas",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "relatorios.comercial",
+      "module": "relatorios",
+      "label": "Relatórios e inteligência comercial",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "relatorios.contratos",
+      "module": "relatorios",
+      "label": "Inteligência de contratos",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.planejamento",
+      "module": "orcamento",
+      "label": "Planejamento, gastos, Budget Guardião e indicadores de custo",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.recursos",
+      "module": "orcamento",
+      "label": "Ferramentas, softwares, contratos, assinaturas, compras e fornecedores",
+      "on": true,
+      "level": "total",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "pessoas_cultura.experiencia",
+      "module": "pessoas_cultura",
+      "label": "Comunidade: Meu Espaço, feed, comunidades, perfis, reconhecimento e comunicados",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "pessoas_cultura"
+     },
+     {
+      "key": "pessoas_cultura.desenvolvimento",
+      "module": "pessoas_cultura",
+      "label": "Feedback: feedback situacional, 1:1 e desenvolvimento",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "pessoas_cultura"
+     }
+    ]
+   },
+   {
+    "id": "supervisor",
+    "name": "Supervisão",
+    "detail": "1 pessoa",
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 10,
+      "total": 11,
+      "reason": "todos"
+     },
+     "marketing": {
+      "kind": "sem",
+      "on": 0,
+      "total": 7,
+      "reason": "nao_liberado"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "contratos": {
+      "kind": "integral",
+      "on": 4,
+      "total": 4,
+      "reason": "todos"
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "relatorios": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "orcamento": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "nao_liberado"
+     }
+    },
+    "levels": {
+     "crm": [
+      {
+       "module": "oportunidades",
+       "level": "equipe"
+      },
+      {
+       "module": "email",
+       "level": "equipe"
+      }
+     ],
+     "marketing": [
+      {
+       "module": "leads",
+       "level": "equipe"
+      },
+      {
+       "module": "campanhas",
+       "level": "equipe"
+      }
+     ],
+     "produto": [],
+     "gestao_time": [
+      {
+       "module": "desempenho",
+       "level": "equipe"
+      },
+      {
+       "module": "resultados",
+       "level": "equipe"
+      }
+     ],
+     "contratos": [
+      {
+       "module": "contratos",
+       "level": "equipe"
+      }
+     ],
+     "projetos": [
+      {
+       "module": "projetos",
+       "level": "equipe"
+      }
+     ],
+     "relatorios": [
+      {
+       "module": "relatorios",
+       "level": "equipe"
+      },
+      {
+       "module": "inteligencia",
+       "level": "equipe"
+      }
+     ],
+     "orcamento": [
+      {
+       "module": "orcamento",
+       "level": "proprio"
+      }
+     ],
+     "pessoas_cultura": [
+      {
+       "module": "pessoas",
+       "level": "equipe"
+      }
+     ]
+    },
+    "features": [
+     {
+      "key": "crm.oportunidades",
+      "module": "crm",
+      "label": "Oportunidades, propostas e aprovações",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.contas",
+      "module": "crm",
+      "label": "Lista e ficha de contas",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_financeiro",
+      "module": "crm",
+      "label": "Aba Financeiro da conta (faturas e títulos do IXC; os valores ainda pedem \"ver financeiro\" no perfil)",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_brindes",
+      "module": "crm",
+      "label": "Aba Brindes da conta (brindes, apoios e patrocínios enviados)",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.atividades",
+      "module": "crm",
+      "label": "Agenda de atividades comerciais",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.sucesso_cliente",
+      "module": "crm",
+      "label": "Sucesso do Cliente (jornadas, kickoff, pesquisas)",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.email",
+      "module": "crm",
+      "label": "E-mail corporativo",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.chamados",
+      "module": "crm",
+      "label": "Chamados no GLPI a partir da negociação",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.viabilidade",
+      "module": "crm",
+      "label": "Viabilidade econômica (motor financeiro, envelope fiscal, Financial Studio e decisão da viabilidade)",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_tarefas",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Comercial e Contratos (planejamento semanal, capacidade 70/20/10 e Sprint)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "desligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_sucesso",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Sucesso do Cliente",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.projeto_licitacao",
+      "module": "crm",
+      "label": "Projeto de licitação (rito em etapas, planejamento, prazos pelo edital, RACI, aprovações e Gantt)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "dependencia",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "marketing.leads",
+      "module": "marketing",
+      "label": "Leads",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.abm",
+      "module": "marketing",
+      "label": "ABM",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.campanhas",
+      "module": "marketing",
+      "label": "Campanhas",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.trafego",
+      "module": "marketing",
+      "label": "Gestão de Tráfego Pago",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.studio",
+      "module": "marketing",
+      "label": "Estúdio de Marketing (editorial, aprovações, materiais, Bio e indicadores)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.digital",
+      "module": "marketing",
+      "label": "Inteligência Digital",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.seo",
+      "module": "marketing",
+      "label": "SEO na Inteligência Digital (Search Console, PageSpeed e auditoria do site; o Google precisa conseguir abrir o site)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.quadro",
+      "module": "marketing",
+      "label": "Quadro de tarefas do Marketing (Sprint, fura-fila, etiquetas, orçamento e brindes)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "produto.quadro_tarefas",
+      "module": "produto",
+      "label": "Quadro de Tarefas do Produto",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "produto.catalogo",
+      "module": "produto",
+      "label": "Página de catálogo",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "gestao_time.desempenho",
+      "module": "gestao_time",
+      "label": "Metas e indicadores",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "gestao_time.times",
+      "module": "gestao_time",
+      "label": "Apuração, intervenções e rituais",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.contratos",
+      "module": "contratos",
+      "label": "Contratos",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.atas",
+      "module": "contratos",
+      "label": "Atas de registro de preços",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.modelos",
+      "module": "contratos",
+      "label": "Modelos de contratos e propostas",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.cadastro_erp",
+      "module": "contratos",
+      "label": "Cadastro do contrato no IXC (Cadastro ERP: preparar, conferir e acompanhar)",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "projetos.projetos",
+      "module": "projetos",
+      "label": "Projetos e marcos",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "projetos.tarefas",
+      "module": "projetos",
+      "label": "Quadro de tarefas",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "relatorios.comercial",
+      "module": "relatorios",
+      "label": "Relatórios e inteligência comercial",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "relatorios.contratos",
+      "module": "relatorios",
+      "label": "Inteligência de contratos",
+      "on": true,
+      "level": "equipe",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.planejamento",
+      "module": "orcamento",
+      "label": "Planejamento, gastos, Budget Guardião e indicadores de custo",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.recursos",
+      "module": "orcamento",
+      "label": "Ferramentas, softwares, contratos, assinaturas, compras e fornecedores",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "pessoas_cultura.experiencia",
+      "module": "pessoas_cultura",
+      "label": "Comunidade: Meu Espaço, feed, comunidades, perfis, reconhecimento e comunicados",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "pessoas_cultura"
+     },
+     {
+      "key": "pessoas_cultura.desenvolvimento",
+      "module": "pessoas_cultura",
+      "label": "Feedback: feedback situacional, 1:1 e desenvolvimento",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "pessoas_cultura"
+     }
+    ]
+   },
+   {
+    "id": "operacao",
+    "name": "Operação",
+    "detail": "3 pessoas",
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 10,
+      "total": 11,
+      "reason": "todos"
+     },
+     "marketing": {
+      "kind": "sem",
+      "on": 0,
+      "total": 7,
+      "reason": "nao_liberado"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "reason": "todos"
+     },
+     "contratos": {
+      "kind": "integral",
+      "on": 4,
+      "total": 4,
+      "reason": "todos"
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "empresa_desligou"
+     },
+     "relatorios": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 2,
+      "reason": "todos"
+     },
+     "orcamento": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "todos"
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "reason": "nao_liberado"
+     }
+    },
+    "levels": {
+     "crm": [
+      {
+       "module": "oportunidades",
+       "level": "proprio"
+      },
+      {
+       "module": "email",
+       "level": "proprio"
+      }
+     ],
+     "marketing": [
+      {
+       "module": "leads",
+       "level": "proprio"
+      },
+      {
+       "module": "campanhas",
+       "level": "nenhum"
+      }
+     ],
+     "produto": [],
+     "gestao_time": [
+      {
+       "module": "desempenho",
+       "level": "proprio"
+      },
+      {
+       "module": "resultados",
+       "level": "proprio"
+      }
+     ],
+     "contratos": [
+      {
+       "module": "contratos",
+       "level": "proprio"
+      }
+     ],
+     "projetos": [
+      {
+       "module": "projetos",
+       "level": "proprio"
+      }
+     ],
+     "relatorios": [
+      {
+       "module": "relatorios",
+       "level": "proprio"
+      },
+      {
+       "module": "inteligencia",
+       "level": "nenhum"
+      }
+     ],
+     "orcamento": [
+      {
+       "module": "orcamento",
+       "level": "nenhum"
+      }
+     ],
+     "pessoas_cultura": [
+      {
+       "module": "pessoas",
+       "level": "proprio"
+      }
+     ]
+    },
+    "features": [
+     {
+      "key": "crm.oportunidades",
+      "module": "crm",
+      "label": "Oportunidades, propostas e aprovações",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.contas",
+      "module": "crm",
+      "label": "Lista e ficha de contas",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_financeiro",
+      "module": "crm",
+      "label": "Aba Financeiro da conta (faturas e títulos do IXC; os valores ainda pedem \"ver financeiro\" no perfil)",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.conta_brindes",
+      "module": "crm",
+      "label": "Aba Brindes da conta (brindes, apoios e patrocínios enviados)",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.atividades",
+      "module": "crm",
+      "label": "Agenda de atividades comerciais",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.sucesso_cliente",
+      "module": "crm",
+      "label": "Sucesso do Cliente (jornadas, kickoff, pesquisas)",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.email",
+      "module": "crm",
+      "label": "E-mail corporativo",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.chamados",
+      "module": "crm",
+      "label": "Chamados no GLPI a partir da negociação",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.viabilidade",
+      "module": "crm",
+      "label": "Viabilidade econômica (motor financeiro, envelope fiscal, Financial Studio e decisão da viabilidade)",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_tarefas",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Comercial e Contratos (planejamento semanal, capacidade 70/20/10 e Sprint)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "desligada",
+      "blockedBy": null
+     },
+     {
+      "key": "crm.quadro_sucesso",
+      "module": "crm",
+      "label": "Quadro de Tarefas do Sucesso do Cliente",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "crm.projeto_licitacao",
+      "module": "crm",
+      "label": "Projeto de licitação (rito em etapas, planejamento, prazos pelo edital, RACI, aprovações e Gantt)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "dependencia",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "marketing.leads",
+      "module": "marketing",
+      "label": "Leads",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.abm",
+      "module": "marketing",
+      "label": "ABM",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.campanhas",
+      "module": "marketing",
+      "label": "Campanhas",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.trafego",
+      "module": "marketing",
+      "label": "Gestão de Tráfego Pago",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.studio",
+      "module": "marketing",
+      "label": "Estúdio de Marketing (editorial, aprovações, materiais, Bio e indicadores)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.digital",
+      "module": "marketing",
+      "label": "Inteligência Digital",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.seo",
+      "module": "marketing",
+      "label": "SEO na Inteligência Digital (Search Console, PageSpeed e auditoria do site; o Google precisa conseguir abrir o site)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "marketing.quadro",
+      "module": "marketing",
+      "label": "Quadro de tarefas do Marketing (Sprint, fura-fila, etiquetas, orçamento e brindes)",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "marketing"
+     },
+     {
+      "key": "produto.quadro_tarefas",
+      "module": "produto",
+      "label": "Quadro de Tarefas do Produto",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "produto.catalogo",
+      "module": "produto",
+      "label": "Página de catálogo",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "produto"
+     },
+     {
+      "key": "gestao_time.desempenho",
+      "module": "gestao_time",
+      "label": "Metas e indicadores",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "gestao_time.times",
+      "module": "gestao_time",
+      "label": "Apuração, intervenções e rituais",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.contratos",
+      "module": "contratos",
+      "label": "Contratos",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.atas",
+      "module": "contratos",
+      "label": "Atas de registro de preços",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.modelos",
+      "module": "contratos",
+      "label": "Modelos de contratos e propostas",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "contratos.cadastro_erp",
+      "module": "contratos",
+      "label": "Cadastro do contrato no IXC (Cadastro ERP: preparar, conferir e acompanhar)",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "projetos.projetos",
+      "module": "projetos",
+      "label": "Projetos e marcos",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "projetos.tarefas",
+      "module": "projetos",
+      "label": "Quadro de tarefas",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "projetos"
+     },
+     {
+      "key": "relatorios.comercial",
+      "module": "relatorios",
+      "label": "Relatórios e inteligência comercial",
+      "on": true,
+      "level": "proprio",
+      "cause": null,
+      "blockedBy": null
+     },
+     {
+      "key": "relatorios.contratos",
+      "module": "relatorios",
+      "label": "Inteligência de contratos",
+      "on": false,
+      "level": "nenhum",
+      "cause": "perfil",
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.planejamento",
+      "module": "orcamento",
+      "label": "Planejamento, gastos, Budget Guardião e indicadores de custo",
+      "on": false,
+      "level": "nenhum",
+      "cause": "perfil",
+      "blockedBy": null
+     },
+     {
+      "key": "orcamento.recursos",
+      "module": "orcamento",
+      "label": "Ferramentas, softwares, contratos, assinaturas, compras e fornecedores",
+      "on": false,
+      "level": "nenhum",
+      "cause": "perfil",
+      "blockedBy": null
+     },
+     {
+      "key": "pessoas_cultura.experiencia",
+      "module": "pessoas_cultura",
+      "label": "Comunidade: Meu Espaço, feed, comunidades, perfis, reconhecimento e comunicados",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "pessoas_cultura"
+     },
+     {
+      "key": "pessoas_cultura.desenvolvimento",
+      "module": "pessoas_cultura",
+      "label": "Feedback: feedback situacional, 1:1 e desenvolvimento",
+      "on": false,
+      "level": "nenhum",
+      "cause": "modulo",
+      "blockedBy": "pessoas_cultura"
+     }
+    ]
+   }
+  ]
+ },
+ "/admin/access-matrix?view=equipe": {
+  "view": "equipe",
+  "page": 1,
+  "pageSize": 12,
+  "total": 3,
+  "columns": [
+   {
+    "id": "3175123f-d004-43bf-9101-188c2c5381ce",
+    "name": "Empresarial",
+    "detail": "2 pessoas",
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 2,
+      "total": 2,
+      "rule": null
+     },
+     "marketing": {
+      "kind": "parcial",
+      "on": 2,
+      "total": 2,
+      "rule": "liberar"
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "rule": null
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "rule": null
+     },
+     "contratos": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 2,
+      "rule": null
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "rule": null
+     },
+     "relatorios": {
+      "kind": "parcial",
+      "on": 2,
+      "total": 2,
+      "rule": null
+     },
+     "orcamento": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 2,
+      "rule": null
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "rule": null
+     }
+    }
+   },
+   {
+    "id": "350f6340-8e25-4414-a71a-113af39d7543",
+    "name": "Governo",
+    "detail": "1 pessoa",
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 1,
+      "rule": null
+     },
+     "marketing": {
+      "kind": "sem",
+      "on": 0,
+      "total": 1,
+      "rule": null
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 1,
+      "rule": null
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 1,
+      "total": 1,
+      "rule": null
+     },
+     "contratos": {
+      "kind": "integral",
+      "on": 1,
+      "total": 1,
+      "rule": null
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 1,
+      "rule": null
+     },
+     "relatorios": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 1,
+      "rule": null
+     },
+     "orcamento": {
+      "kind": "sem",
+      "on": 0,
+      "total": 1,
+      "rule": null
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 1,
+      "rule": null
+     }
+    }
+   },
+   {
+    "id": "d653ad76-7150-4b3e-bbf1-0f12a36beb2c",
+    "name": "Residencial",
+    "detail": "2 pessoas",
+    "cells": {
+     "crm": {
+      "kind": "parcial",
+      "on": 2,
+      "total": 2,
+      "rule": null
+     },
+     "marketing": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 2,
+      "rule": null
+     },
+     "produto": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "rule": null
+     },
+     "gestao_time": {
+      "kind": "integral",
+      "on": 2,
+      "total": 2,
+      "rule": null
+     },
+     "contratos": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 2,
+      "rule": null
+     },
+     "projetos": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "rule": null
+     },
+     "relatorios": {
+      "kind": "parcial",
+      "on": 2,
+      "total": 2,
+      "rule": null
+     },
+     "orcamento": {
+      "kind": "parcial",
+      "on": 1,
+      "total": 2,
+      "rule": null
+     },
+     "pessoas_cultura": {
+      "kind": "sem",
+      "on": 0,
+      "total": 2,
+      "rule": null
+     }
+    }
+   }
+  ]
+ },
+ "/admin/access-preview/b4785f68-2d53-40b5-aca0-c70805e0e887": {
+  "profiles": [
+   "operacao"
+  ],
+  "modules": {
+   "crm": {
+    "enabled": true,
+    "reason": "todos"
+   },
+   "marketing": {
+    "enabled": false,
+    "reason": "pessoa_bloqueada"
+   },
+   "produto": {
+    "enabled": false,
+    "reason": "empresa_desligou"
+   },
+   "gestao_time": {
+    "enabled": true,
+    "reason": "todos"
+   },
+   "contratos": {
+    "enabled": true,
+    "reason": "todos"
+   },
+   "projetos": {
+    "enabled": false,
+    "reason": "empresa_desligou"
+   },
+   "relatorios": {
+    "enabled": true,
+    "reason": "todos"
+   },
+   "orcamento": {
+    "enabled": true,
+    "reason": "todos"
+   },
+   "pessoas_cultura": {
+    "enabled": false,
+    "reason": "nao_liberado"
+   }
+  },
+  "access": {
+   "inicio": "proprio",
+   "leads": "nenhum",
+   "oportunidades": "proprio",
+   "clientes": "proprio",
+   "atividades": "proprio",
+   "relatorios": "proprio",
+   "campanhas": "nenhum",
+   "contratos": "proprio",
+   "projetos": "nenhum",
+   "desempenho": "proprio",
+   "resultados": "proprio",
+   "inteligencia": "nenhum",
+   "email": "proprio",
+   "orcamento": "nenhum",
+   "pessoas": "nenhum",
+   "configuracoes": "nenhum"
+  },
+  "profileAccess": {
+   "inicio": "proprio",
+   "leads": "proprio",
+   "oportunidades": "proprio",
+   "clientes": "proprio",
+   "atividades": "proprio",
+   "relatorios": "proprio",
+   "campanhas": "nenhum",
+   "contratos": "proprio",
+   "projetos": "proprio",
+   "desempenho": "proprio",
+   "resultados": "proprio",
+   "inteligencia": "nenhum",
+   "email": "proprio",
+   "orcamento": "nenhum",
+   "pessoas": "proprio",
+   "configuracoes": "nenhum"
+  },
+  "actions": {
+   "ver_financeiro": true,
+   "exportar": true,
+   "validar_contrato": true,
+   "editar_valores_contrato": true,
+   "arquivar": true,
+   "aprovar_viabilidade": false
+  },
+  "disabledFeatures": [
+   "crm.quadro_tarefas",
+   "marketing.seo"
+  ],
+  "home": {
+   "primary": "comercial",
+   "available": [
+    "comercial"
+   ],
+   "isCsm": false,
+   "access": {
+    "comercial": true,
+    "abm": false,
+    "sprint": false,
+    "cs": true,
+    "agenda": true
+   },
+   "finance": true,
+   "scopes": {
+    "comercial": "proprio",
+    "abm": "proprio",
+    "sprint": "nenhum",
+    "sucesso_cliente": "proprio",
+    "geral": "proprio"
+   }
+  },
+  "features": [
+   {
+    "key": "crm.oportunidades",
+    "module": "crm",
+    "label": "Oportunidades, propostas e aprovações",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "crm.contas",
+    "module": "crm",
+    "label": "Lista e ficha de contas",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "crm.conta_financeiro",
+    "module": "crm",
+    "label": "Aba Financeiro da conta (faturas e títulos do IXC; os valores ainda pedem \"ver financeiro\" no perfil)",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "crm.conta_brindes",
+    "module": "crm",
+    "label": "Aba Brindes da conta (brindes, apoios e patrocínios enviados)",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "crm.atividades",
+    "module": "crm",
+    "label": "Agenda de atividades comerciais",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "crm.sucesso_cliente",
+    "module": "crm",
+    "label": "Sucesso do Cliente (jornadas, kickoff, pesquisas)",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "crm.email",
+    "module": "crm",
+    "label": "E-mail corporativo",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "crm.chamados",
+    "module": "crm",
+    "label": "Chamados no GLPI a partir da negociação",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "crm.viabilidade",
+    "module": "crm",
+    "label": "Viabilidade econômica (motor financeiro, envelope fiscal, Financial Studio e decisão da viabilidade)",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "crm.quadro_tarefas",
+    "module": "crm",
+    "label": "Quadro de Tarefas do Comercial e Contratos (planejamento semanal, capacidade 70/20/10 e Sprint)",
+    "on": false,
+    "level": "nenhum",
+    "cause": "desligada",
+    "blockedBy": null
+   },
+   {
+    "key": "crm.quadro_sucesso",
+    "module": "crm",
+    "label": "Quadro de Tarefas do Sucesso do Cliente",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "crm.projeto_licitacao",
+    "module": "crm",
+    "label": "Projeto de licitação (rito em etapas, planejamento, prazos pelo edital, RACI, aprovações e Gantt)",
+    "on": false,
+    "level": "nenhum",
+    "cause": "dependencia",
+    "blockedBy": "projetos"
+   },
+   {
+    "key": "marketing.leads",
+    "module": "marketing",
+    "label": "Leads",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "marketing"
+   },
+   {
+    "key": "marketing.abm",
+    "module": "marketing",
+    "label": "ABM",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "marketing"
+   },
+   {
+    "key": "marketing.campanhas",
+    "module": "marketing",
+    "label": "Campanhas",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "marketing"
+   },
+   {
+    "key": "marketing.trafego",
+    "module": "marketing",
+    "label": "Gestão de Tráfego Pago",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "marketing"
+   },
+   {
+    "key": "marketing.studio",
+    "module": "marketing",
+    "label": "Estúdio de Marketing (editorial, aprovações, materiais, Bio e indicadores)",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "marketing"
+   },
+   {
+    "key": "marketing.digital",
+    "module": "marketing",
+    "label": "Inteligência Digital",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "marketing"
+   },
+   {
+    "key": "marketing.seo",
+    "module": "marketing",
+    "label": "SEO na Inteligência Digital (Search Console, PageSpeed e auditoria do site; o Google precisa conseguir abrir o site)",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "marketing"
+   },
+   {
+    "key": "marketing.quadro",
+    "module": "marketing",
+    "label": "Quadro de tarefas do Marketing (Sprint, fura-fila, etiquetas, orçamento e brindes)",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "marketing"
+   },
+   {
+    "key": "produto.quadro_tarefas",
+    "module": "produto",
+    "label": "Quadro de Tarefas do Produto",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "produto"
+   },
+   {
+    "key": "produto.catalogo",
+    "module": "produto",
+    "label": "Página de catálogo",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "produto"
+   },
+   {
+    "key": "gestao_time.desempenho",
+    "module": "gestao_time",
+    "label": "Metas e indicadores",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "gestao_time.times",
+    "module": "gestao_time",
+    "label": "Apuração, intervenções e rituais",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "contratos.contratos",
+    "module": "contratos",
+    "label": "Contratos",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "contratos.atas",
+    "module": "contratos",
+    "label": "Atas de registro de preços",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "contratos.modelos",
+    "module": "contratos",
+    "label": "Modelos de contratos e propostas",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "contratos.cadastro_erp",
+    "module": "contratos",
+    "label": "Cadastro do contrato no IXC (Cadastro ERP: preparar, conferir e acompanhar)",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "projetos.projetos",
+    "module": "projetos",
+    "label": "Projetos e marcos",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "projetos"
+   },
+   {
+    "key": "projetos.tarefas",
+    "module": "projetos",
+    "label": "Quadro de tarefas",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "projetos"
+   },
+   {
+    "key": "relatorios.comercial",
+    "module": "relatorios",
+    "label": "Relatórios e inteligência comercial",
+    "on": true,
+    "level": "proprio",
+    "cause": null,
+    "blockedBy": null
+   },
+   {
+    "key": "relatorios.contratos",
+    "module": "relatorios",
+    "label": "Inteligência de contratos",
+    "on": false,
+    "level": "nenhum",
+    "cause": "perfil",
+    "blockedBy": null
+   },
+   {
+    "key": "orcamento.planejamento",
+    "module": "orcamento",
+    "label": "Planejamento, gastos, Budget Guardião e indicadores de custo",
+    "on": false,
+    "level": "nenhum",
+    "cause": "perfil",
+    "blockedBy": null
+   },
+   {
+    "key": "orcamento.recursos",
+    "module": "orcamento",
+    "label": "Ferramentas, softwares, contratos, assinaturas, compras e fornecedores",
+    "on": false,
+    "level": "nenhum",
+    "cause": "perfil",
+    "blockedBy": null
+   },
+   {
+    "key": "pessoas_cultura.experiencia",
+    "module": "pessoas_cultura",
+    "label": "Comunidade: Meu Espaço, feed, comunidades, perfis, reconhecimento e comunicados",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "pessoas_cultura"
+   },
+   {
+    "key": "pessoas_cultura.desenvolvimento",
+    "module": "pessoas_cultura",
+    "label": "Feedback: feedback situacional, 1:1 e desenvolvimento",
+    "on": false,
+    "level": "nenhum",
+    "cause": "modulo",
+    "blockedBy": "pessoas_cultura"
+   }
+  ],
+  "teams": [
+   {
+    "id": "d653ad76-7150-4b3e-bbf1-0f12a36beb2c",
+    "name": "Residencial",
+    "lead": false
+   }
+  ],
+  "rules": [
+   {
+    "id": "839524ea-d0cb-4dc4-9ccd-59980b1cbcb7",
+    "module": "marketing",
+    "subjectType": "usuario",
+    "subjectName": "Lucas Lima",
+    "effect": "bloquear",
+    "reason": "Ainda em treinamento",
+    "validUntil": "2027-02-28",
+    "expired": false
+   }
+  ]
+ },
+ "/admin/logs?module=marketing": {
+  "items": [
+   {
+    "id": "a22f5acc-a3e8-4bfd-8cea-162e31a79d85",
+    "action": "module.grant",
+    "metadata": {
+     "from": null,
+     "effect": "bloquear",
+     "reason": "Ainda em treinamento",
+     "subjectId": "b4785f68-2d53-40b5-aca0-c70805e0e887",
+     "validUntil": "2027-02-28",
+     "subjectName": "Lucas Lima",
+     "subjectType": "usuario"
+    },
+    "entityType": "module",
+    "entityId": "marketing",
+    "createdAt": "2026-12-23T13:32:16.288Z",
+    "requestId": "19acd989-886d-4eb7-9422-b9dc649fb159",
+    "actorId": "b0aab80b-ad2d-4f0c-ab2f-a6c6a7663b34",
+    "actorName": "Carlos Silva",
+    "label": "Registrou regra de módulo",
+    "details": "Bloqueou a pessoa Lucas Lima até 28/02/2027. Motivo: Ainda em treinamento"
+   },
+   {
+    "id": "04f99213-abe2-4780-9883-3433229d065d",
+    "action": "module.grant",
+    "metadata": {
+     "from": null,
+     "effect": "liberar",
+     "reason": "Time que cuida das campanhas",
+     "subjectId": "3175123f-d004-43bf-9101-188c2c5381ce",
+     "validUntil": null,
+     "subjectName": "Empresarial",
+     "subjectType": "equipe"
+    },
+    "entityType": "module",
+    "entityId": "marketing",
+    "createdAt": "2026-12-23T13:32:16.265Z",
+    "requestId": "37e9f57e-2800-402c-b3b4-8eea0245d4e9",
+    "actorId": "b0aab80b-ad2d-4f0c-ab2f-a6c6a7663b34",
+    "actorName": "Carlos Silva",
+    "label": "Registrou regra de módulo",
+    "details": "Liberou a equipe Empresarial. Motivo: Time que cuida das campanhas"
+   },
+   {
+    "id": "da4a2670-88d4-4ffd-9f3a-70e8dabda3d2",
+    "action": "module.update",
+    "metadata": {
+     "to": {
+      "mode": "liberados",
+      "enabled": true,
+      "disabledFeatures": [
+       "marketing.seo"
+      ]
+     },
+     "from": {
+      "mode": "todos",
+      "enabled": true,
+      "disabledFeatures": [
+       "marketing.seo"
+      ]
+     },
+     "note": "Primeira onda com o time de Marketing"
+    },
+    "entityType": "module",
+    "entityId": "marketing",
+    "createdAt": "2026-12-23T13:32:16.229Z",
+    "requestId": "5bd9a76b-85ee-433c-a1e7-75661b999614",
+    "actorId": "b0aab80b-ad2d-4f0c-ab2f-a6c6a7663b34",
+    "actorName": "Carlos Silva",
+    "label": "Alterou módulo",
+    "details": "Passou para só liberados. Motivo: Primeira onda com o time de Marketing"
+   }
+  ],
+  "page": 1,
+  "pageSize": 25,
+  "total": 3
+ },
+ "/admin/security": {
+  "profiles": [
+   {
+    "key": "administrador",
+    "users": 0
+   },
+   {
+    "key": "diretoria",
+    "users": 0
+   },
+   {
+    "key": "gerencia",
+    "users": 1
+   },
+   {
+    "key": "supervisor",
+    "users": 1
+   },
+   {
+    "key": "operacao",
+    "users": 3
+   }
+  ],
+  "modules": [
+   {
+    "key": "inicio",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "leads",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "oportunidades",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "clientes",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "atividades",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "relatorios",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "campanhas",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "contratos",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "projetos",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "desempenho",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "resultados",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "inteligencia",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "email",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "orcamento",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "pessoas",
+    "allowed": [
+     "nenhum",
+     "proprio",
+     "equipe",
+     "total"
+    ]
+   },
+   {
+    "key": "configuracoes",
+    "allowed": [
+     "nenhum",
+     "total"
+    ]
+   }
+  ],
+  "matrix": {
+   "administrador": {
+    "inicio": "total",
+    "leads": "total",
+    "oportunidades": "total",
+    "clientes": "total",
+    "atividades": "total",
+    "relatorios": "total",
+    "campanhas": "total",
+    "contratos": "total",
+    "projetos": "total",
+    "desempenho": "total",
+    "resultados": "total",
+    "inteligencia": "total",
+    "email": "total",
+    "orcamento": "total",
+    "pessoas": "total",
+    "configuracoes": "total"
+   },
+   "diretoria": {
+    "inicio": "total",
+    "leads": "total",
+    "oportunidades": "total",
+    "clientes": "total",
+    "atividades": "total",
+    "relatorios": "total",
+    "campanhas": "total",
+    "contratos": "total",
+    "projetos": "total",
+    "desempenho": "total",
+    "resultados": "total",
+    "inteligencia": "total",
+    "email": "total",
+    "orcamento": "total",
+    "pessoas": "equipe",
+    "configuracoes": "total"
+   },
+   "gerencia": {
+    "inicio": "total",
+    "leads": "total",
+    "oportunidades": "total",
+    "clientes": "total",
+    "atividades": "total",
+    "relatorios": "total",
+    "campanhas": "total",
+    "contratos": "total",
+    "projetos": "total",
+    "desempenho": "total",
+    "resultados": "total",
+    "inteligencia": "total",
+    "email": "total",
+    "orcamento": "total",
+    "pessoas": "equipe",
+    "configuracoes": "total"
+   },
+   "supervisor": {
+    "inicio": "equipe",
+    "leads": "equipe",
+    "oportunidades": "equipe",
+    "clientes": "equipe",
+    "atividades": "equipe",
+    "relatorios": "equipe",
+    "campanhas": "equipe",
+    "contratos": "equipe",
+    "projetos": "equipe",
+    "desempenho": "equipe",
+    "resultados": "equipe",
+    "inteligencia": "equipe",
+    "email": "equipe",
+    "orcamento": "proprio",
+    "pessoas": "equipe",
+    "configuracoes": "nenhum"
+   },
+   "operacao": {
+    "inicio": "proprio",
+    "leads": "proprio",
+    "oportunidades": "proprio",
+    "clientes": "proprio",
+    "atividades": "proprio",
+    "relatorios": "proprio",
+    "campanhas": "nenhum",
+    "contratos": "proprio",
+    "projetos": "proprio",
+    "desempenho": "proprio",
+    "resultados": "proprio",
+    "inteligencia": "nenhum",
+    "email": "proprio",
+    "orcamento": "nenhum",
+    "pessoas": "proprio",
+    "configuracoes": "nenhum"
+   }
+  },
+  "defaults": {
+   "administrador": {
+    "inicio": "total",
+    "leads": "total",
+    "oportunidades": "total",
+    "clientes": "total",
+    "atividades": "total",
+    "relatorios": "total",
+    "campanhas": "total",
+    "contratos": "total",
+    "projetos": "total",
+    "desempenho": "total",
+    "resultados": "total",
+    "inteligencia": "total",
+    "email": "total",
+    "orcamento": "total",
+    "pessoas": "total",
+    "configuracoes": "total"
+   },
+   "operacao": {
+    "inicio": "proprio",
+    "leads": "proprio",
+    "oportunidades": "proprio",
+    "clientes": "proprio",
+    "atividades": "proprio",
+    "relatorios": "proprio",
+    "campanhas": "nenhum",
+    "contratos": "proprio",
+    "projetos": "proprio",
+    "desempenho": "proprio",
+    "resultados": "proprio",
+    "inteligencia": "nenhum",
+    "email": "proprio",
+    "orcamento": "nenhum",
+    "pessoas": "proprio",
+    "configuracoes": "nenhum"
+   },
+   "supervisor": {
+    "inicio": "equipe",
+    "leads": "equipe",
+    "oportunidades": "equipe",
+    "clientes": "equipe",
+    "atividades": "equipe",
+    "relatorios": "equipe",
+    "campanhas": "equipe",
+    "contratos": "equipe",
+    "projetos": "equipe",
+    "desempenho": "equipe",
+    "resultados": "equipe",
+    "inteligencia": "equipe",
+    "email": "equipe",
+    "orcamento": "proprio",
+    "pessoas": "equipe",
+    "configuracoes": "nenhum"
+   },
+   "diretoria": {
+    "inicio": "total",
+    "leads": "total",
+    "oportunidades": "total",
+    "clientes": "total",
+    "atividades": "total",
+    "relatorios": "total",
+    "campanhas": "total",
+    "contratos": "total",
+    "projetos": "total",
+    "desempenho": "total",
+    "resultados": "total",
+    "inteligencia": "total",
+    "email": "total",
+    "orcamento": "total",
+    "pessoas": "equipe",
+    "configuracoes": "total"
+   },
+   "gerencia": {
+    "inicio": "total",
+    "leads": "total",
+    "oportunidades": "total",
+    "clientes": "total",
+    "atividades": "total",
+    "relatorios": "total",
+    "campanhas": "total",
+    "contratos": "total",
+    "projetos": "total",
+    "desempenho": "total",
+    "resultados": "total",
+    "inteligencia": "total",
+    "email": "total",
+    "orcamento": "total",
+    "pessoas": "equipe",
+    "configuracoes": "total"
+   }
+  }
+ },
+ "impact": {
+  "module": "crm",
+  "current": {
+   "enabled": true,
+   "mode": "todos",
+   "disabledFeatures": [
+    "crm.quadro_tarefas"
+   ]
+  },
+  "proposed": {
+   "enabled": false,
+   "mode": "todos",
+   "disabledFeatures": []
+  },
+  "evaluated": 5,
+  "confirmed": {
+   "affected": 5,
+   "lose": {
+    "total": 5,
+    "items": [
+     {
+      "id": "bbae5d61-419a-4f1a-af4c-8ec9a59d236f",
+      "name": "Ana Souza",
+      "service": false,
+      "features": 11,
+      "whole": true
+     },
+     {
+      "id": "b0aab80b-ad2d-4f0c-ab2f-a6c6a7663b34",
+      "name": "Carlos Silva",
+      "service": false,
+      "features": 11,
+      "whole": true
+     },
+     {
+      "id": "b4785f68-2d53-40b5-aca0-c70805e0e887",
+      "name": "Lucas Lima",
+      "service": false,
+      "features": 11,
+      "whole": true
+     },
+     {
+      "id": "0df41a1a-d2ec-4a7b-956a-a2f27b4ba76c",
+      "name": "Mariana Costa",
+      "service": false,
+      "features": 11,
+      "whole": true
+     },
+     {
+      "id": "7c8d5641-fe2c-439b-b0f3-469237ccd11d",
+      "name": "Rafael Mendes",
+      "service": false,
+      "features": 11,
+      "whole": true
+     }
+    ]
+   },
+   "gain": {
+    "total": 0,
+    "items": []
+   },
+   "teams": [
+    {
+     "id": "3175123f-d004-43bf-9101-188c2c5381ce",
+     "name": "Empresarial",
+     "people": 2,
+     "affected": 2
+    },
+    {
+     "id": "350f6340-8e25-4414-a71a-113af39d7543",
+     "name": "Governo",
+     "people": 1,
+     "affected": 1
+    },
+    {
+     "id": "d653ad76-7150-4b3e-bbf1-0f12a36beb2c",
+     "name": "Residencial",
+     "people": 2,
+     "affected": 2
+    }
+   ],
+   "features": [
+    {
+     "key": "crm.oportunidades",
+     "label": "Oportunidades, propostas e aprovações",
+     "module": "crm",
+     "external": false,
+     "lose": 5,
+     "gain": 0
+    },
+    {
+     "key": "crm.contas",
+     "label": "Lista e ficha de contas",
+     "module": "crm",
+     "external": false,
+     "lose": 5,
+     "gain": 0
+    },
+    {
+     "key": "crm.conta_financeiro",
+     "label": "Aba Financeiro da conta (faturas e títulos do IXC; os valores ainda pedem \"ver financeiro\" no perfil)",
+     "module": "crm",
+     "external": false,
+     "lose": 5,
+     "gain": 0
+    },
+    {
+     "key": "crm.conta_brindes",
+     "label": "Aba Brindes da conta (brindes, apoios e patrocínios enviados)",
+     "module": "crm",
+     "external": false,
+     "lose": 5,
+     "gain": 0
+    },
+    {
+     "key": "crm.atividades",
+     "label": "Agenda de atividades comerciais",
+     "module": "crm",
+     "external": false,
+     "lose": 5,
+     "gain": 0
+    },
+    {
+     "key": "crm.sucesso_cliente",
+     "label": "Sucesso do Cliente (jornadas, kickoff, pesquisas)",
+     "module": "crm",
+     "external": false,
+     "lose": 5,
+     "gain": 0
+    },
+    {
+     "key": "crm.email",
+     "label": "E-mail corporativo",
+     "module": "crm",
+     "external": false,
+     "lose": 5,
+     "gain": 0
+    },
+    {
+     "key": "crm.chamados",
+     "label": "Chamados no GLPI a partir da negociação",
+     "module": "crm",
+     "external": false,
+     "lose": 5,
+     "gain": 0
+    },
+    {
+     "key": "crm.viabilidade",
+     "label": "Viabilidade econômica (motor financeiro, envelope fiscal, Financial Studio e decisão da viabilidade)",
+     "module": "crm",
+     "external": false,
+     "lose": 5,
+     "gain": 0
+    },
+    {
+     "key": "crm.quadro_sucesso",
+     "label": "Quadro de Tarefas do Sucesso do Cliente",
+     "module": "crm",
+     "external": false,
+     "lose": 5,
+     "gain": 0
+    },
+    {
+     "key": "relatorios.comercial",
+     "label": "Relatórios e inteligência comercial",
+     "module": "relatorios",
+     "external": true,
+     "lose": 5,
+     "gain": 0
+    }
+   ]
+  },
+  "estimated": {
+   "silent": {
+    "total": 0,
+    "items": []
+   },
+   "expiring": 0
+  },
+  "rules": []
+ },
+ "users": [
+  {
+   "id": "bbae5d61-419a-4f1a-af4c-8ec9a59d236f",
+   "name": "Ana Souza"
+  },
+  {
+   "id": "b0aab80b-ad2d-4f0c-ab2f-a6c6a7663b34",
+   "name": "Carlos Silva"
+  },
+  {
+   "id": "b4785f68-2d53-40b5-aca0-c70805e0e887",
+   "name": "Lucas Lima"
+  },
+  {
+   "id": "0df41a1a-d2ec-4a7b-956a-a2f27b4ba76c",
+   "name": "Mariana Costa"
+  },
+  {
+   "id": "7c8d5641-fe2c-439b-b0f3-469237ccd11d",
+   "name": "Rafael Mendes"
+  }
+ ],
+ "teams": [
+  {
+   "id": "3175123f-d004-43bf-9101-188c2c5381ce",
+   "name": "Empresarial"
+  },
+  {
+   "id": "350f6340-8e25-4414-a71a-113af39d7543",
+   "name": "Governo"
+  },
+  {
+   "id": "d653ad76-7150-4b3e-bbf1-0f12a36beb2c",
+   "name": "Residencial"
+  }
+ ],
+ "lucas": "b4785f68-2d53-40b5-aca0-c70805e0e887"
+}
