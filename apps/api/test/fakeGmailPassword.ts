@@ -7,7 +7,8 @@ export function fakeGmailPassword(appPassword = 'abcdefghijklmnop') {
   let uid = 0, gid = 1000n;
   const sent: (OutMail & { user: string; messageId: string })[] = [];
   const box = (u: string) => { let b = boxes.get(u); if (!b) { b = { uidValidity: '777', msgs: [] }; boxes.set(u, b); } return b; };
-  const check = (p: string) => { if (p !== appPassword) throw new GmailPasswordError('O Gmail recusou o acesso. Use a senha de app de 16 letras (myaccount.google.com/apppasswords), não a senha normal da conta.', true); };
+  /** servidor manual: aceita 'senha-do-servidor' */
+  const check = (p: string, srv?: unknown) => { if (srv && p === 'senha-do-servidor') return; if (p !== appPassword) throw new GmailPasswordError('O Gmail recusou o acesso. Use a senha de app de 16 letras (myaccount.google.com/apppasswords), não a senha normal da conta.', true); };
   const add = (user: string, m: { from: string; to: string; subject: string; text: string; inReplyTo?: string | null; rfcId?: string; labels?: string[]; at?: number }) => {
     const b = box(user);
     const rfcId = m.rfcId ?? `<${randomBytes(6).toString('hex')}@remetente.test>`;
@@ -17,10 +18,11 @@ export function fakeGmailPassword(appPassword = 'abcdefghijklmnop') {
     b.msgs.push({ uid: ++uid, emailId: gid.toString(16), threadId: parent?.threadId ?? gid.toString(16), labels: m.labels ?? ['\\Inbox'], internalDate: new Date(m.at ?? Date.now()), raw: Buffer.from(raw), rfcId });
     return rfcId;
   };
+  const servers: (import('@isp/domain').MailServer | null)[] = [];
   const gateway: GmailPasswordGateway = {
-    async verify(_u, p) { check(p); },
-    async fetch(user, p, o) {
-      check(p);
+    async verify(_u, p, srv) { servers.push(srv ?? null); check(p, srv); },
+    async fetch(user, p, o, srv) {
+      check(p, srv);
       const b = box(user);
       const incremental = !!o.afterUid && o.uidValidity === b.uidValidity;
       const list = (incremental ? b.msgs.filter((m) => m.uid > o.afterUid!) : b.msgs.filter((m) => m.internalDate >= o.since)).slice(0, o.max);
@@ -40,5 +42,5 @@ export function fakeGmailPassword(appPassword = 'abcdefghijklmnop') {
       return { messageId };
     },
   };
-  return { gateway, sent, deliver: add };
+  return { gateway, sent, servers, deliver: add };
 }

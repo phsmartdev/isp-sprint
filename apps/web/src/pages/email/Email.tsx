@@ -10,7 +10,8 @@ import clsx from 'clsx';
 import { ArrowLeft, Inbox, Link2, Mail, Paperclip, RefreshCw, Search, Send, UserRound } from 'lucide-react';
 import {
   MAILBOX_KIND_LABELS, MAILBOX_STATUS_LABELS, MAIL_PRIORITIES, MAIL_PRIORITY_LABELS, SLA_LABELS, THREAD_STATUSES, THREAD_STATUS_LABELS,
-  type MailboxKind, type MailboxStatus, type MailPriority, type SlaState, type ThreadStatus,
+  GMAIL_SERVER, MAIL_SECURITY, MAIL_SECURITY_LABELS, defaultPort, isGmailServer, mailServerErrors,
+  type MailboxKind, type MailboxStatus, type MailPriority, type MailServer, type SlaState, type ThreadStatus,
 } from '@isp/domain';
 import { api, qs } from '../../lib/api';
 import { fmtDateTime, fmtRelativeShort } from '../../lib/format';
@@ -368,25 +369,57 @@ const CONNECT_MSG: Record<string, { tone: 'info' | 'warning'; text: string }> = 
   google_desligado: { tone: 'warning', text: 'A integração com o Google não está configurada no servidor.' },
 };
 
-/** Conexão do Gmail pessoal com senha de app (IMAP/SMTP do Gmail), sem depender do Google Cloud. */
+/**
+ * Conexão da caixa pessoal por IMAP/SMTP, sem Google Cloud nem liberação no Workspace: Gmail com senha de app (padrão)
+ * ou o servidor de qualquer provedor, informado à mão (servidor, porta, segurança, usuário e senha).
+ */
 function AppPasswordConnect({ boxId, address }: { boxId: string; address: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [pwd, setPwd] = useState('');
+  const gmailAddr = /@(gmail|googlemail)\.com$/i.test(address);
+  const [manual, setManual] = useState(false);
+  const [srv, setSrv] = useState<MailServer>({ ...GMAIL_SERVER, username: address });
+  const set = (p: Partial<MailServer>) => setSrv((v) => ({ ...v, ...p }));
+  const errs = manual ? mailServerErrors(srv) : [];
+  const gmail = !manual || isGmailServer(srv);
   const go = useMutation({
-    mutationFn: () => api<{ ok: boolean; sync: { ok: boolean; stored: number; error: string | null } }>(`/mail/mailboxes/${boxId}/app-password`, { method: 'POST', body: { password: pwd } }),
-    onSuccess: (r) => { setPwd(''); void qc.invalidateQueries({ queryKey: ['mail'] }); toast({ tone: r.sync.ok ? 'success' : 'error', message: r.sync.ok ? `Gmail conectado. ${r.sync.stored} mensagem(ns) trazida(s).` : `Conectado, mas a leitura falhou: ${r.sync.error}` }); },
+    mutationFn: () => api<{ ok: boolean; sync: { ok: boolean; stored: number; error: string | null } }>(`/mail/mailboxes/${boxId}/app-password`, { method: 'POST', body: { password: pwd, server: manual ? srv : null } }),
+    onSuccess: (r) => { setPwd(''); void qc.invalidateQueries({ queryKey: ['mail'] }); toast({ tone: r.sync.ok ? 'success' : 'error', message: r.sync.ok ? `Caixa conectada. ${r.sync.stored} mensagem(ns) trazida(s).` : `Conectada, mas a leitura falhou: ${r.sync.error}` }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   const letters = pwd.replace(/\s+/g, '');
+  const ready = gmail ? letters.length === 16 : pwd.length > 0;
+  const id = (k: string) => `bx-${k}-${boxId}`;
+  const sec = (kind: 'imap' | 'smtp') => {
+    const key = kind === 'imap' ? 'imapSecurity' : 'smtpSecurity', port = kind === 'imap' ? 'imapPort' : 'smtpPort';
+    return <div role="radiogroup" aria-label={`Segurança ${kind.toUpperCase()}`} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1">{MAIL_SECURITY.map((x) => <label key={x} className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink"><input type="radio" className="h-4 w-4 accent-primary" name={id(`${kind}-sec`)} checked={srv[key] === x} onChange={() => set({ [key]: x, [port]: defaultPort(kind, x) } as Partial<MailServer>)} />{MAIL_SECURITY_LABELS[x]}</label>)}</div>;
+  };
   return (
-    <div className="space-y-2 border-t border-line pt-3">
-      <p className="text-sm text-text">Conectar com <b>senha de app</b> do Gmail</p>
-      <p className="text-xs text-muted">Crie em <a className="font-semibold text-primary hover:underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">myaccount.google.com/apppasswords</a> entrando com {address} (precisa da verificação em duas etapas). São 16 letras; não é a senha normal da conta.</p>
-      <div className="flex flex-wrap gap-2">
-        <Input aria-label={`Senha de app de ${address}`} type="password" autoComplete="off" className="min-w-0 flex-1" placeholder="abcd efgh ijkl mnop" value={pwd} onChange={(e) => setPwd(e.target.value)} />
-        <Button size="sm" variant="primary" disabled={letters.length !== 16} loading={go.isPending} onClick={() => go.mutate()}>Conectar com senha de app</Button>
+    <div className="space-y-3 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-text">Conectar com <b>{manual ? 'servidor e senha' : 'senha de app do Gmail'}</b></p>
+        <button type="button" className="text-sm font-semibold text-primary hover:underline" aria-expanded={manual} onClick={() => setManual((v) => !v)}>{manual ? 'Usar o Gmail com senha de app' : 'Configuração manual (IMAP/SMTP)'}</button>
       </div>
+      {manual ? (
+        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_110px]">
+          <FormField label="Servidor de entrada (IMAP)" htmlFor={id('ih')} hint="Para ler as mensagens. Gmail: imap.gmail.com"><Input id={id('ih')} value={srv.imapHost} onChange={(e) => set({ imapHost: e.target.value })} placeholder="imap.provedor.com.br" /></FormField>
+          <FormField label="Porta" htmlFor={id('ip')}><Input id={id('ip')} inputMode="numeric" value={String(srv.imapPort || '')} onChange={(e) => set({ imapPort: Number(e.target.value.replace(/\D/g, '')) })} /></FormField>
+          <div className="sm:col-span-2"><p className="mb-1 text-sm font-semibold text-ink">Segurança da entrada</p>{sec('imap')}</div>
+          <FormField label="Servidor de saída (SMTP)" htmlFor={id('sh')} hint="Para responder pelo RevOps. Gmail: smtp.gmail.com"><Input id={id('sh')} value={srv.smtpHost} onChange={(e) => set({ smtpHost: e.target.value })} placeholder="smtp.provedor.com.br" /></FormField>
+          <FormField label="Porta" htmlFor={id('sp')}><Input id={id('sp')} inputMode="numeric" value={String(srv.smtpPort || '')} onChange={(e) => set({ smtpPort: Number(e.target.value.replace(/\D/g, '')) })} /></FormField>
+          <div className="sm:col-span-2"><p className="mb-1 text-sm font-semibold text-ink">Segurança da saída</p>{sec('smtp')}</div>
+          <FormField label="Usuário" htmlFor={id('us')} hint="Em geral, o próprio endereço." className="sm:col-span-2"><Input id={id('us')} autoComplete="off" value={srv.username ?? ''} onChange={(e) => set({ username: e.target.value })} /></FormField>
+        </div>
+      ) : (
+        <p className="text-xs text-muted">Crie em <a className="font-semibold text-primary hover:underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">myaccount.google.com/apppasswords</a> entrando com {address} (precisa da verificação em duas etapas). São 16 letras; não é a senha normal da conta.{!gmailAddr && ' Vale também para conta do Google Workspace da empresa.'}</p>
+      )}
+      {errs.length > 0 && <p className="text-sm text-danger-text">{errs[0]}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Input aria-label={`Senha de ${address}`} type="password" autoComplete="off" className="min-w-0 flex-1" placeholder={gmail ? 'Senha de app: abcd efgh ijkl mnop' : 'Senha da caixa'} value={pwd} onChange={(e) => setPwd(e.target.value)} />
+        <Button size="sm" variant="primary" disabled={!ready || errs.length > 0} loading={go.isPending} onClick={() => go.mutate()}>Conectar</Button>
+      </div>
+      {manual && gmail && <p className="text-xs text-muted">No Gmail, mesmo pelo servidor manual, a senha é a de app (16 letras).</p>}
     </div>
   );
 }
@@ -431,10 +464,10 @@ export function MailboxesPage() {
             <Button variant="primary" disabled={!domainOk} loading={create.isPending && !create.variables} onClick={() => create.mutate(undefined)}>Conectar meu Gmail</Button>
           </div>
         )}
-        {privates.length < 2 && (
+        {privates.length < 3 && (
           <div className="card flex flex-col items-start gap-2 p-4">
-            <h2 className="text-md font-bold text-ink">Meu Gmail particular</h2>
-            <p className="text-sm text-muted">Conecte também uma conta Gmail sua fora do domínio da empresa (ex.: @gmail.com). Só você vê esta caixa; o Google pede para entrar com essa mesma conta.</p>
+            <h2 className="text-md font-bold text-ink">Outra caixa minha</h2>
+            <p className="text-sm text-muted">Conecte também uma caixa sua fora do domínio da empresa: um Gmail (@gmail.com) ou de outro provedor, pelo servidor e senha. Só você vê esta caixa.</p>
             <div className="flex w-full flex-wrap gap-2">
               <Input aria-label="Endereço do Gmail particular" type="email" className="min-w-0 flex-1" placeholder="seu.nome@gmail.com" value={privateAddr} onChange={(e) => setPrivateAddr(e.target.value)} />
               <Button variant="primary" disabled={!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(privateAddr.trim())} loading={create.isPending && !!create.variables} onClick={() => create.mutate(privateAddr.trim())}>Conectar Gmail particular</Button>
@@ -444,7 +477,7 @@ export function MailboxesPage() {
         {d.items.map((b) => (
           <article key={b.id} className="card space-y-2 p-4" aria-label={`Caixa ${b.address}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0"><h2 className="truncate text-md font-bold text-ink">{b.kind === 'pessoal' ? (b.address.toLowerCase() === d.me.email.toLowerCase() ? 'Meu e-mail corporativo' : 'Meu Gmail particular') : b.displayName ?? b.address}</h2><p className="truncate text-sm text-muted">{b.address}</p></div>
+              <div className="min-w-0"><h2 className="truncate text-md font-bold text-ink">{b.kind === 'pessoal' ? (b.address.toLowerCase() === d.me.email.toLowerCase() ? 'Meu e-mail corporativo' : /@(gmail|googlemail)\.com$/i.test(b.address) ? 'Meu Gmail particular' : 'Minha outra caixa') : b.displayName ?? b.address}</h2><p className="truncate text-sm text-muted">{b.address}</p></div>
               <div className="flex gap-1.5"><Chip>{MAILBOX_KIND_LABELS[b.kind]}</Chip><Chip tone={b.status === 'conectada' ? 'green' : b.status === 'erro' ? 'red' : 'neutral'}>{MAILBOX_STATUS_LABELS[b.status]}</Chip></div>
             </div>
             {b.lastError && <Notice tone="warning">{b.lastError}</Notice>}

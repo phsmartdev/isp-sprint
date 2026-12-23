@@ -6,53 +6,65 @@
 import { ImapFlow } from 'imapflow';
 import { simpleParser, type AddressObject } from 'mailparser';
 import nodemailer from 'nodemailer';
+import { createHash } from 'node:crypto';
+import { GMAIL_SERVER, isGmailServer, type MailServer } from '@isp/domain';
 
 export type ImapMsg = { uid: number; emailId: string; threadId: string; labels: string[]; internalDate: Date; raw: Buffer };
 export type ImapFetch = { uidValidity: string; lastUid: number; messages: ImapMsg[] };
 export type OutMail = { from: string; fromName?: string | null; to: string[]; cc?: string[]; subject: string; text: string; html?: string; attachments?: { filename: string; content: Buffer; contentType: string; cid?: string }[]; inReplyTo?: string | null; references?: string | null };
+/** `srv` vazio = servidores do Gmail. */
 export type GmailPasswordGateway = {
-  verify(user: string, pass: string): Promise<void>;
-  fetch(user: string, pass: string, opts: { since: Date; afterUid?: number; uidValidity?: string; max: number }): Promise<ImapFetch>;
-  send(user: string, pass: string, mail: OutMail): Promise<{ messageId: string }>;
-  /** Fonte original (RFC 822) de uma mensagem pelo id do Gmail (hexadecimal). */
-  fetchRaw(user: string, pass: string, emailIdHex: string): Promise<Buffer | null>;
+  verify(user: string, pass: string, srv?: MailServer | null): Promise<void>;
+  fetch(user: string, pass: string, opts: { since: Date; afterUid?: number; uidValidity?: string; max: number }, srv?: MailServer | null): Promise<ImapFetch>;
+  send(user: string, pass: string, mail: OutMail, srv?: MailServer | null): Promise<{ messageId: string }>;
+  /** Fonte original (RFC 822) de uma mensagem pelo id (hexadecimal). */
+  fetchRaw(user: string, pass: string, emailIdHex: string, srv?: MailServer | null): Promise<Buffer | null>;
 };
 
 export class GmailPasswordError extends Error {
   constructor(message: string, public auth = false) { super(message); }
 }
 
-const IMAP = { host: 'imap.gmail.com', port: 993, secure: true } as const;
-const SMTP = { host: 'smtp.gmail.com', port: 465, secure: true } as const;
+const imapOf = (v: MailServer) => ({ host: v.imapHost.trim(), port: v.imapPort, secure: v.imapSecurity === 'ssl', doSTARTTLS: v.imapSecurity === 'starttls' ? true : v.imapSecurity === 'nenhuma' ? false : undefined });
+const smtpOf = (v: MailServer) => ({ host: v.smtpHost.trim(), port: v.smtpPort, secure: v.smtpSecurity === 'ssl', requireTLS: v.smtpSecurity === 'starttls', ignoreTLS: v.smtpSecurity === 'nenhuma' });
+const srvOf = (v?: MailServer | null) => v ?? GMAIL_SERVER;
+/** Fora do Gmail não há id de mensagem/conversa do provedor: o id sai da pasta (UIDVALIDITY e UID) e a conversa, da primeira mensagem da corrente. */
+const genericId = (uidValidity: string, uid: number) => ((BigInt(uidValidity) << 32n) | BigInt(uid)).toString(16);
+const threadKey = (raw: Buffer) => { const head = raw.subarray(0, 64_000).toString('latin1').split(/\r?\n\r?\n/)[0]!.replace(/\r?\n[ \t]+/g, ' '); const get = (n: string) => new RegExp(`^${n}:\\s*(.+)$`, 'im').exec(head)?.[1]?.trim() ?? '';
+  const root = (get('References').match(/<[^>]+>/g) ?? [])[0] ?? (get('In-Reply-To').match(/<[^>]+>/) ?? [])[0] ?? get('Message-ID'); return root ? createHash('sha1').update(root.toLowerCase()).digest('hex').slice(0, 16) : null; };
 /** ids do Gmail em hexadecimal, como a Gmail API devolve */
 const hex = (v: unknown) => { try { return BigInt(String(v)).toString(16); } catch { return String(v ?? ''); } };
 
 function friendly(e: unknown): GmailPasswordError {
   const m = (e as { responseText?: string; message?: string }).responseText ?? (e as Error).message ?? String(e);
   if (/AUTHENTICATIONFAILED|Invalid credentials|535|Username and Password not accepted|authentication failed/i.test(m)) {
-    return new GmailPasswordError('O Gmail recusou o acesso. Use a senha de app de 16 letras (myaccount.google.com/apppasswords), não a senha normal da conta.', true);
+    return new GmailPasswordError('O servidor recusou o usuário ou a senha. No Gmail, use a senha de app de 16 letras (myaccount.google.com/apppasswords), não a senha normal da conta.', true);
   }
   if (/Web login required|Application-specific password required/i.test(m)) return new GmailPasswordError('O Gmail pede senha de app: ligue a verificação em duas etapas e crie uma em myaccount.google.com/apppasswords.', true);
   if (/IMAP access is disabled|\[ALERT\].*IMAP/i.test(m)) return new GmailPasswordError('O acesso IMAP está desligado nesta conta Gmail. Ligue em Gmail → Configurações → Encaminhamento e POP/IMAP.', true);
-  if (/ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|timeout/i.test(m)) return new GmailPasswordError('Não foi possível falar com o Gmail agora. Tente de novo em instantes.');
+  if (/ENOTFOUND|EAI_AGAIN/i.test(m)) return new GmailPasswordError('Servidor de e-mail não encontrado: confira o endereço do servidor.');
+  if (/ECONNREFUSED/i.test(m)) return new GmailPasswordError('O servidor de e-mail recusou a conexão: confira a porta e a segurança (SSL ou TLS).');
+  if (/ETIMEDOUT|timeout/i.test(m)) return new GmailPasswordError('O servidor de e-mail não respondeu: confira a porta e se o RevOps consegue sair para ela na rede.');
+  if (/wrong version number|SSL routines|certificate/i.test(m)) return new GmailPasswordError('A segurança não confere com a porta: em geral SSL vai com 993/465 e TLS (STARTTLS) com 143/587.');
   return new GmailPasswordError(m.slice(0, 300));
 }
 
-const client = (user: string, pass: string) => new ImapFlow({ ...IMAP, auth: { user, pass }, logger: false, socketTimeout: 60_000, greetingTimeout: 15_000, connectionTimeout: 15_000 } as ConstructorParameters<typeof ImapFlow>[0]);
+const client = (user: string, pass: string, srv?: MailServer | null) => new ImapFlow({ ...imapOf(srvOf(srv)), auth: { user: srvOf(srv).username || user, pass }, logger: false, socketTimeout: 60_000, greetingTimeout: 15_000, connectionTimeout: 15_000 } as ConstructorParameters<typeof ImapFlow>[0]);
 
 const realGateway: GmailPasswordGateway = {
-  async verify(user, pass) {
-    const c = client(user, pass);
+  async verify(user, pass, srv) {
+    const c = client(user, pass, srv);
     try { await c.connect(); } catch (e) { throw friendly(e); } finally { await c.logout().catch(() => undefined); }
-    const t = nodemailer.createTransport({ ...SMTP, auth: { user, pass }, connectionTimeout: 15_000 });
+    const t = nodemailer.createTransport({ ...smtpOf(srvOf(srv)), auth: { user: srvOf(srv).username || user, pass }, connectionTimeout: 15_000 });
     try { await t.verify(); } catch (e) { throw friendly(e); }
   },
-  async fetch(user, pass, opts) {
-    const c = client(user, pass);
+  async fetch(user, pass, opts, srv) {
+    const c = client(user, pass, srv), gmail = isGmailServer(srv);
     try {
       await c.connect();
       const boxes = await c.list();
-      const all = boxes.find((b) => b.specialUse === '\\All')?.path ?? 'INBOX';
+      // Gmail: "Todos os e-mails"; outro servidor: a caixa de entrada
+      const all = (gmail && boxes.find((b) => b.specialUse === '\\All')?.path) || 'INBOX';
       const lock = await c.getMailboxLock(all, { readOnly: true });
       try {
         const mb = c.mailbox as { uidValidity: bigint | number; uidNext: number };
@@ -67,8 +79,9 @@ const realGateway: GmailPasswordGateway = {
         }
         const messages: ImapMsg[] = [];
         if (uids.length) {
-          for await (const m of c.fetch(uids.join(','), { uid: true, source: true, internalDate: true, threadId: true, labels: true }, { uid: true })) {
-            messages.push({ uid: m.uid, emailId: hex(m.emailId), threadId: hex(m.threadId ?? m.emailId), labels: [...(m.labels ?? [])], internalDate: new Date(m.internalDate ?? Date.now()), raw: m.source as Buffer });
+          for await (const m of c.fetch(uids.join(','), { uid: true, source: true, internalDate: true, ...(gmail ? { threadId: true, labels: true } : {}) }, { uid: true })) {
+            const raw = m.source as Buffer, id = gmail && m.emailId ? hex(m.emailId) : genericId(uidValidity, m.uid);
+            messages.push({ uid: m.uid, emailId: id, threadId: gmail && m.emailId ? hex(m.threadId ?? m.emailId) : threadKey(raw) ?? id, labels: gmail ? [...(m.labels ?? [])] : ['\\Inbox'], internalDate: new Date(m.internalDate ?? Date.now()), raw });
           }
         }
         const lastUid = uids.length ? Math.max(...uids, opts.afterUid ?? 0) : opts.afterUid && opts.uidValidity === uidValidity ? opts.afterUid : Math.max(0, (mb.uidNext ?? 1) - 1);
@@ -76,13 +89,20 @@ const realGateway: GmailPasswordGateway = {
       } finally { lock.release(); }
     } catch (e) { throw e instanceof GmailPasswordError ? e : friendly(e); } finally { await c.logout().catch(() => undefined); }
   },
-  async fetchRaw(user, pass, emailIdHex) {
-    const c = client(user, pass);
+  async fetchRaw(user, pass, emailIdHex, srv) {
+    const c = client(user, pass, srv), gmail = isGmailServer(srv);
     try {
       await c.connect();
-      const all = (await c.list()).find((b) => b.specialUse === '\\All')?.path ?? 'INBOX';
+      const all = (gmail && (await c.list()).find((b) => b.specialUse === '\\All')?.path) || 'INBOX';
       const lock = await c.getMailboxLock(all, { readOnly: true });
       try {
+        if (!gmail) {
+          // id = UIDVALIDITY << 32 | UID; outra validade = a pasta foi recriada e o id não vale mais
+          const n = (() => { try { return BigInt(`0x${emailIdHex}`); } catch { return null; } })(), mb = c.mailbox as { uidValidity: bigint | number };
+          if (n === null || String(n >> 32n) !== String(mb.uidValidity)) return null;
+          const m = await c.fetchOne(String(Number(n & 0xffffffffn)), { source: true }, { uid: true });
+          return m && m.source ? (m.source as Buffer) : null;
+        }
         const dec = (() => { try { return BigInt(`0x${emailIdHex}`).toString(); } catch { return null; } })();
         if (!dec) return null;
         const uids = (await c.search({ emailId: dec } as Parameters<typeof c.search>[0], { uid: true })) || [];
@@ -92,8 +112,8 @@ const realGateway: GmailPasswordGateway = {
       } finally { lock.release(); }
     } catch (e) { throw e instanceof GmailPasswordError ? e : friendly(e); } finally { await c.logout().catch(() => undefined); }
   },
-  async send(user, pass, m) {
-    const t = nodemailer.createTransport({ ...SMTP, auth: { user, pass }, connectionTimeout: 15_000, socketTimeout: 30_000 });
+  async send(user, pass, m, srv) {
+    const t = nodemailer.createTransport({ ...smtpOf(srvOf(srv)), auth: { user: srvOf(srv).username || user, pass }, connectionTimeout: 15_000, socketTimeout: 30_000 });
     try {
       const info = await t.sendMail({ from: m.fromName ? { name: m.fromName, address: m.from } : m.from, to: m.to, cc: m.cc?.length ? m.cc : undefined, subject: m.subject, text: m.text, html: m.html, attachments: m.attachments, inReplyTo: m.inReplyTo ?? undefined, references: m.references ?? undefined });
       return { messageId: String(info.messageId) };

@@ -1842,6 +1842,13 @@
       "when": 1799186104000,
       "tag": "0263_evidencias_orcamento",
       "breakpoints": true
+    },
+    {
+      "idx": 263,
+      "version": "7",
+      "when": 1799272504000,
+      "tag": "0264_caixa_servidor_manual",
+      "breakpoints": true
     }
   ]
 }

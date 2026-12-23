@@ -218,3 +218,29 @@ export function folderErrors(x: { name: string; def: FolderDef }) {
   for (const c of x.def.conditions) if (!c.value.trim()) e.push('Preencha o valor de cada condição.');
   return e;
 }
+
+/**
+ * Caixa por servidor próprio (23/12/2026): IMAP para ler e SMTP para enviar, com usuário e senha — o espelho da caixa
+ * sem depender do Google Workspace. Sem servidor informado, valem os do Gmail (senha de app).
+ */
+export const MAIL_SECURITY = ['ssl', 'starttls', 'nenhuma'] as const;
+export type MailSecurity = (typeof MAIL_SECURITY)[number];
+export const MAIL_SECURITY_LABELS: Record<MailSecurity, string> = { ssl: 'SSL', starttls: 'TLS (STARTTLS)', nenhuma: 'Nenhuma' };
+export type MailServer = { imapHost: string; imapPort: number; imapSecurity: MailSecurity; smtpHost: string; smtpPort: number; smtpSecurity: MailSecurity; username: string | null };
+export const GMAIL_SERVER: MailServer = { imapHost: 'imap.gmail.com', imapPort: 993, imapSecurity: 'ssl', smtpHost: 'smtp.gmail.com', smtpPort: 465, smtpSecurity: 'ssl', username: null };
+/** Porta usual de cada segurança, para sugerir ao trocar. */
+export const defaultPort = (kind: 'imap' | 'smtp', sec: MailSecurity) => (kind === 'imap' ? (sec === 'ssl' ? 993 : 143) : sec === 'ssl' ? 465 : sec === 'starttls' ? 587 : 25);
+const HOST = /^(?=.{3,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
+/** Problemas do servidor informado (vazio = ok). Rede interna fica de fora: o servidor não pode ser usado para sondar a rede. */
+export function mailServerErrors(v: MailServer) {
+  const out: string[] = [];
+  for (const [k, label] of [['imapHost', 'Servidor de entrada (IMAP)'], ['smtpHost', 'Servidor de saída (SMTP)']] as const) {
+    const h = v[k].trim().toLowerCase();
+    if (!HOST.test(h)) out.push(`${label}: informe um endereço como imap.provedor.com.br.`);
+    else if (/^(localhost|.*\.local|.*\.internal)$/.test(h) || /^\d+(\.\d+){3}$/.test(h)) out.push(`${label}: use o nome do servidor na internet, não um IP ou endereço interno.`);
+  }
+  for (const [k, label] of [['imapPort', 'Porta IMAP'], ['smtpPort', 'Porta SMTP']] as const) if (!Number.isInteger(v[k]) || v[k] < 1 || v[k] > 65535) out.push(`${label} inválida.`);
+  return out;
+}
+/** É o Gmail? (aí valem os ids de mensagem e de conversa do próprio Gmail) */
+export const isGmailServer = (v: MailServer | null | undefined) => !v || /(^|\.)gmail\.com$|(^|\.)googlemail\.com$/i.test(v.imapHost.trim());
