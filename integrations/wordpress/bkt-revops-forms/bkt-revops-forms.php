@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BKT RevOps Forms
  * Description: Envia os formulários de contato do site (formulários do tema, Contact Form 7, Elementor Pro, WPForms e Gravity Forms) para o CRM BKT RevOps. O contato entra como lead ou já como oportunidade na etapa configurada no RevOps.
- * Version: 1.6.0
+ * Version: 1.7.0
  * Author: BKT Soluções e Tecnologia
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -25,6 +25,7 @@ final class BKT_RevOps_Forms {
 	public static function init() {
 		add_action('init', [__CLASS__, 'remember_utm']);
 		add_action('wp_head', [__CLASS__, 'google_tag'], 1);
+		add_action('init', [__CLASS__, 'google_file'], 0);
 		add_action('admin_menu', [__CLASS__, 'menu']);
 		add_action('admin_init', [__CLASS__, 'register']);
 		add_action('admin_post_bkt_revops_test', [__CLASS__, 'send_test']);
@@ -73,8 +74,34 @@ final class BKT_RevOps_Forms {
 
 	/** Prova para o Google que a conta do RevOps pode ler o Search Console deste site. O código é público. */
 	public static function google_tag() {
-		$code = self::opts()['google'];
-		if (is_string($code) && preg_match('/^[A-Za-z0-9_-]{10,120}$/', $code)) echo '<meta name="google-site-verification" content="' . esc_attr($code) . '" />' . "\n";
+		$code = self::google_parts(self::opts()['google'])['code'];
+		if ($code) echo '<meta name="google-site-verification" content="' . esc_attr($code) . '" />' . "\n";
+	}
+
+	/** Segundo caminho aceito pelo Google: o endereço /google….html, sem cache e sem criar arquivo no servidor. */
+	public static function google_file() {
+		$file = self::google_parts(self::opts()['google'])['file'];
+		$path = wp_parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+		if (!$file || $path !== rtrim((string) wp_parse_url(home_url('/'), PHP_URL_PATH), '/') . '/' . $file) return;
+		if (!defined('DONOTCACHEPAGE')) define('DONOTCACHEPAGE', true);
+		nocache_headers();
+		status_header(200);
+		header('Content-Type: text/html; charset=utf-8');
+		echo 'google-site-verification: ' . esc_html($file);
+		exit;
+	}
+
+	/** O campo aceita o código, a marcação completa ou o código seguido do nome do arquivo. */
+	private static function google_parts($v) {
+		$v = is_string($v) ? trim($v) : '';
+		if (preg_match('/content=["\']([^"\']+)["\']/', $v, $m)) $v = $m[1];
+		$out = ['code' => '', 'file' => '', 'ok' => true];
+		foreach (preg_split('/\s+/', $v, -1, PREG_SPLIT_NO_EMPTY) as $p) {
+			if (!$out['file'] && preg_match('/^google[a-z0-9]{8,64}\.html$/', $p)) $out['file'] = $p;
+			elseif (!$out['code'] && preg_match('/^[A-Za-z0-9_-]{10,120}$/', $p)) $out['code'] = $p;
+			else $out['ok'] = false;
+		}
+		return $out;
 	}
 
 	/* ---------------------------------------------------------------- formulário do tema */
@@ -153,9 +180,9 @@ final class BKT_RevOps_Forms {
 				add_settings_error(self::OPT, 'news_url', 'Endereço da newsletter inválido. Copie o "Endereço para o site" em Marketing → Canais → Newsletter → Configurar.');
 				$news = $cur['news_url'];
 			}
-			$google = trim((string) ($in['google'] ?? ''));
-			if (preg_match('/content=["\']([^"\']+)["\']/', $google, $m)) $google = $m[1];
-			if ($google !== '' && !preg_match('/^[A-Za-z0-9_-]{10,120}$/', $google)) {
+			$parts = self::google_parts($in['google'] ?? '');
+			$google = trim($parts['code'] . ' ' . $parts['file']);
+			if (!$parts['ok']) {
 				add_settings_error(self::OPT, 'google', 'Código do Google inválido. Copie o código em Marketing → Inteligência Digital → SEO → Liberar acesso.');
 				$google = $cur['google'];
 			}

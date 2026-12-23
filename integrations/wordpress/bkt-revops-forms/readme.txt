@@ -1,7 +1,7 @@
 === BKT RevOps Forms ===
 Requires at least: 5.8
 Requires PHP: 7.4
-Stable tag: 1.5.0
+Stable tag: 1.7.0
 
 Envia os formulários de contato do site para o CRM BKT RevOps.
 
@@ -41,3 +41,7 @@ O endereço do RevOps é secreto e fica só no servidor do site (nunca aparece n
 Campos de senha ou cartão e caixinhas de consentimento nunca são enviados. Envio com a armadilha anti-robô
 preenchida (campo "não preencha") é descartado. Se o RevOps estiver fora do ar, o envio é guardado e
 o site tenta de novo a cada hora (até 24 vezes). O registro dos últimos envios fica na tela do plugin.
+
+== Confirmação por arquivo (versão 1.7) ==
+O "Código do Google" copiado do RevOps agora traz também o nome de um arquivo (google….html). O plugin
+responde nesse endereço, sem criar arquivo no servidor. O Google aceita qualquer um dos dois caminhos.
