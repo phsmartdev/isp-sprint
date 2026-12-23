@@ -13,6 +13,8 @@
  * Contrato: a API também recebe tipo_contrato (CIRCUITOS/P2P), tipo_sla, metas e contatos técnico e administrativo.
  * Sem tipo_contrato, tipo_sla e contatos o Zenith responde 400, e o proxy dele troca o motivo por uma página genérica do Apache.
  */
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import type { DbOrTx } from '../db/client';
 import { unprocessable } from '../http/errors';
@@ -32,7 +34,7 @@ const isProd = () => process.env.NODE_ENV === 'production';
 /** Em produção: só https e nunca rede interna (o servidor não pode ser usado para sondar a rede). */
 export function assertZenithUrl(raw: string): string {
   let u: URL;
-  try { u = new URL(raw.trim()); } catch { throw unprocessable('Endereço do Zenith inválido.', [{ path: 'baseUrl', message: 'Use o endereço completo, ex.: https://zenith.bktele.com.br' }]); }
+  try { u = new URL(raw.trim()); } catch { throw unprocessable('Endereço do Zenith inválido.', [{ path: 'baseUrl', message: 'Use o endereço completo, ex.: https://api.zenith.bktele.com.br' }]); }
   const host = u.hostname.toLowerCase();
   if (isProd()) {
     const priv = host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || isIP(host) === 6
@@ -40,7 +42,7 @@ export function assertZenithUrl(raw: string): string {
     if (u.protocol !== 'https:') throw unprocessable('O Zenith precisa estar em https.');
     if (priv) throw unprocessable('O Zenith precisa estar acessível pela internet.');
   } else if (!/^https?:$/.test(u.protocol)) throw unprocessable('Endereço do Zenith inválido.');
-  return `${u.origin}${u.pathname.replace(/\/+$/, '').replace(/\/api$/, '')}`;
+  return `${u.origin}${u.pathname.replace(/\/+$/, '').replace(/\/api(\/docs)?$/, '')}`;
 }
 
 export async function zenithConfig(db: DbOrTx, tenantId: string, opts: { requireEnabled?: boolean } = {}): Promise<ZenithCfg> {
@@ -62,12 +64,35 @@ function jwtExp(t: string) {
   catch { return Date.now() + 240_000; }
 }
 
-async function zfetch(url: string, init: RequestInit) {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 20_000);
-  try { return await fetch(url, { ...init, redirect: 'manual', signal: ctl.signal }); }
-  catch (e) { throw new ZenithError((e as Error).name === 'AbortError' ? 'O Zenith não respondeu a tempo.' : 'Não foi possível falar com o Zenith (endereço fora do ar ou inacessível pelo servidor).'); }
-  finally { clearTimeout(t); }
+type ZResponse = { status: number; ok: boolean; text: () => Promise<string> };
+/**
+ * Pedido de servidor para servidor, com os mesmos cabeçalhos do documento do Zenith. O `fetch` do Node acrescenta sozinho
+ * cabeçalhos de navegador (sec-fetch-mode, accept-language), e o Zenith recusa a conta de serviço em login de navegador.
+ */
+function zfetch(url: string, init: { method: string; headers: Record<string, string>; body?: string }) {
+  return new Promise<ZResponse>((resolve, reject) => {
+    const down = () => reject(new ZenithError('Não foi possível falar com o Zenith (endereço fora do ar ou inacessível pelo servidor).')), late = () => { req.destroy(); reject(new ZenithError('O Zenith não respondeu a tempo.')); };
+    const limit = setTimeout(late, 20_000);
+    const req = (url.startsWith('https:') ? httpsRequest : httpRequest)(url, { method: init.method, headers: { 'user-agent': 'RevOps-BKT (servidor)', ...init.headers, ...(init.body !== undefined ? { 'content-length': String(Buffer.byteLength(init.body)) } : {}) } }, (res) => {
+      const parts: Buffer[] = [], status = res.statusCode ?? 0;
+      res.on('data', (c: Buffer) => parts.push(c)); res.on('error', () => { clearTimeout(limit); down(); });
+      res.on('end', () => { clearTimeout(limit); const raw = Buffer.concat(parts).toString('utf8'); resolve({ status, ok: status >= 200 && status < 300, text: async () => raw }); });
+    });
+    req.on('error', () => { clearTimeout(limit); down(); }); req.end(init.body);
+  });
+}
+
+/** Por que o login não trouxe o token, em palavras de quem configura. Só os nomes dos campos aparecem, nunca os valores. */
+export function authProblem(status: number, body: Record<string, unknown> | null) {
+  const detail = typeof body?.detail === 'string' ? ` Resposta do Zenith: ${body.detail.slice(0, 200)}` : '';
+  if (status >= 300 && status < 400) return 'O endereço do Zenith redireciona para outro. Use https://api.zenith.bktele.com.br em Configurações → Integrações.';
+  if (!body) return `O endereço respondeu uma página, não a API do Zenith (código ${status}). Use https://api.zenith.bktele.com.br em Configurações → Integrações. Se já estiver assim, o time do Zenith precisa conferir o bloqueio por IP do servidor.`;
+  const keys = Object.keys(body);
+  if (keys.some((k) => /2fa|mfa|otp|totp|two_factor/i.test(k)) || /2fa|dois fatores|two.factor|otp/i.test(detail)) return `O Zenith pediu a verificação em duas etapas para este usuário. A conta de integração precisa estar liberada dela para o IP do servidor.${detail}`;
+  if (/interativo|interface web/i.test(detail)) return `O Zenith tratou o pedido como login de navegador. O RevOps chama /api/auth/token/ de servidor para servidor, como no documento: peça ao time do Zenith para conferir no log por que esta conta de serviço caiu nessa regra.${detail}`;
+  if (status === 403) return `O Zenith bloqueou o acesso. Confira com o time do Zenith se o IP de saída do servidor está liberado.${detail}`;
+  if (status === 400 || status === 401) return `O Zenith recusou o usuário ou a senha de integração.${detail}`;
+  return status < 300 ? `O Zenith aceitou o pedido, mas não devolveu o token de acesso (campos recebidos: ${keys.slice(0, 8).join(', ') || 'nenhum'}).${detail}` : `O Zenith recusou a autenticação (código ${status}).${detail}`;
 }
 
 async function token(c: ZenithCfg, fresh = false) {
@@ -75,8 +100,10 @@ async function token(c: ZenithCfg, fresh = false) {
   const hit = tokens.get(k);
   if (!fresh && hit && hit.exp > Date.now() + 30_000) return hit.access;
   const r = await zfetch(`${c.baseUrl}/api/auth/token/`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ username: c.username, password: c.password }) });
-  const j = (await r.json().catch(() => ({}))) as { access?: string; detail?: string };
-  if (!r.ok || !j.access) throw new ZenithError(r.status === 401 || r.status === 400 ? 'O Zenith recusou o usuário ou a senha de integração.' : `O Zenith recusou a autenticação (${j.detail ?? r.status}).`);
+  const raw = await r.text().catch(() => '');
+  let j: { access?: string; detail?: string } | null = null;
+  try { const v: unknown = JSON.parse(raw); if (v && typeof v === 'object') j = v; } catch { /* página, não a API */ }
+  if (!r.ok || !j?.access) throw new ZenithError(authProblem(r.status, j as Record<string, unknown> | null));
   tokens.set(k, { access: j.access, exp: jwtExp(j.access) });
   return j.access;
 }

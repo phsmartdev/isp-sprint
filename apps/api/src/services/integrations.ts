@@ -80,7 +80,7 @@ export const INTEGRATION_SPECS: Record<IntegrationKind, { name: string; descript
     receivesLeads: false,
     status: 'Envio de clientes e contratos · API do Zenith 2.16',
     fields: [
-      { key: 'baseUrl', label: 'Endereço do Zenith', hint: 'Ex.: https://zenith.bktele.com.br (precisa estar acessível pela internet)' },
+      { key: 'baseUrl', label: 'Endereço do Zenith', hint: 'Ex.: https://api.zenith.bktele.com.br. O Zenith só aceita o IP de saída do servidor que estiver liberado lá.' },
       { key: 'username', label: 'Usuário de integração' },
       { key: 'password', label: 'Senha do usuário de integração', secret: true },
     ],
