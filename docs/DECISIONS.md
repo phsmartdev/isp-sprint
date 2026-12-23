@@ -741,6 +741,8 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 - **Segurança:** só leitura. O servidor recusa toda rota que não seja de uma tela marcada, inclusive rota nova. Sem tela marcada, nada abre. Valores em R$ começam ocultos. A sessão dura 30 dias e cai ao desativar o usuário ou trocar a senha.
 - **Consequência:** relatório novo precisa entrar no catálogo com as chamadas que faz; um teste confere se elas existem. Orçamento ficou de fora: o acesso dele é por centro de custo.
 
+Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e inteiro: a tela ajusta o tamanho (de 1,4 a 0,65 da escala da TV) e, quando nem assim cabe de forma legível, vira partes paradas, cortadas só entre blocos, antes de passar ao próximo relatório. O tempo definido vale para cada parte. Regra em `apps/web/src/lib/roomFit.ts`.
+
 ## ADR-106 — Papéis próprios do orçamento, desligados até a ativação (23/12/2026)
 - **Contexto:** o acesso ao orçamento vinha dos perfis do sistema, sem Diretoria única nem Liderança restrita a um centro; gravação, saldo e auditoria não eram uma operação só.
 - **Decisão:** papéis em `budget_access`, lidos pela mesma `resolveAuth` da sessão. Regra ligada pela empresa, com prévia de impacto. Toda escrita do orçamento roda em transação (`atomicWrites`) e o saldo é travado antes da conferência.
