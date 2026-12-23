@@ -171,3 +171,11 @@ test('SEO: libera o Search Console com o código no site',async({page},info)=>{
  const box=page.getByRole('dialog',{name:'Liberar o Search Console'});await box.getByRole('button',{name:'Gerar código'}).click();await expect(box.getByLabel('Código',{exact:true})).toHaveValue('AbC_123-exemplo');await box.getByRole('button',{name:'Conferir e liberar'}).click();await expect(box.getByRole('alert')).toContainText('ainda não encontrou');
  await page.screenshot({path:info.outputPath('desktop.png')});await box.getByRole('button',{name:'Conferir e liberar'}).click();await expect(box.getByRole('status')).toContainText('Acesso liberado');
 });
+
+test('reputação: adiciona menção por link e abre os 12 meses',async ({page},info)=>{
+ const asked:string[]=[];page.on('request',r=>{if(/reputacao\/mencoes\?/.test(r.url()))asked.push(r.url());});
+ await page.route('**/api/v1/marketing/digital/reputacao/mencoes/links',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({items:[{url:'https://exemplo.com.br/a',ok:true,title:'Exemplo: matéria encontrada',message:'Adicionada.'},{url:'https://exemplo.com.br/b',ok:false,title:null,message:'O texto não cita nenhum termo monitorado.'}]})}));
+ await page.goto('/marketing/digital/reputacao?aba=mencoes');await page.screenshot({path:info.outputPath('mencoes.png')});await page.getByRole('button',{name:'Ver os 12 meses'}).click();
+ await expect.poll(()=>{const u=new URL(asked.at(-1)!);return Math.round((Date.parse(u.searchParams.get('to')!)-Date.parse(u.searchParams.get('from')!))/86400000);}).toBe(364);await expect(page.getByRole('button',{name:'Ver os 12 meses'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Adicionar por link'}).click();const box=page.getByRole('dialog');await box.getByRole('textbox').fill('https://exemplo.com.br/a\nhttps://exemplo.com.br/b');await box.getByRole('button',{name:'Adicionar',exact:true}).click();await expect(box.getByText('Não entrou')).toBeVisible();await page.screenshot({path:info.outputPath('links.png')});
+});
