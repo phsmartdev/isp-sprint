@@ -47,6 +47,7 @@ export * from './timeline';
 export * from './stageFunnel';
 export * from './budget';
 export * from './budgetLedger';
+export * from './budgetAccess';
 export * from './budgetEfficiency';
 export * from './ixc';
 export * from './finance';

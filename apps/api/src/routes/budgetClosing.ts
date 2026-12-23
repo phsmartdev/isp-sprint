@@ -5,7 +5,7 @@
  */
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { defineRoute } from '../http/route';
+import { atomicWrites, defineRoute } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
@@ -14,8 +14,8 @@ import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { sendEmail } from '../services/email';
 import { publicLink } from '../services/alerts';
-import { decidesStages, effectiveCostCenters, isBudgetAdmin, logBudget } from '../services/budget';
-import { closingSnapshot, notifyBudget, reportRecipients, type ClosingSnapshot, type ClosingTotals } from '../services/budgetClosing';
+import { decidesStages, effectiveCostCenters, isBudgetDirector, logBudget } from '../services/budget';
+import { closingSnapshot, deciders, notifyBudget, reportRecipients, type ClosingSnapshot, type ClosingTotals } from '../services/budgetClosing';
 import { budgetReportSubject, budgetReportText, renderBudgetReport } from '../services/budgetReport';
 import { visibleCostCenters } from './budgetCentral';
 
@@ -23,7 +23,7 @@ const M = { module: 'orcamento' as const, tag: 'Orçamento' };
 const MonthParams = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mês no formato AAAA-MM') });
 const STATUS_LABEL: Record<string, string> = { aberto: 'Aberto', em_conferencia: 'Em conferência', aguardando_validacao: 'Aguardando validação', fechado: 'Fechado', reaberto: 'Reaberto excepcionalmente' };
 const TRANSITIONS: Record<string, string[]> = { aberto: ['em_conferencia'], reaberto: ['em_conferencia'], em_conferencia: ['aguardando_validacao', 'aberto'], aguardando_validacao: ['fechado', 'em_conferencia'], fechado: ['reaberto'] };
-const isDirector = (auth: AuthContext) => auth.profiles.includes('diretoria') && decidesStages(auth).includes('diretoria');
+const isDirector = (auth: AuthContext) => isBudgetDirector(auth) && decidesStages(auth).includes('diretoria');
 const canConduct = (auth: AuthContext) => decidesStages(auth).length > 0 || auth.sectors.includes('financeiro');
 const prevMonth = (m: string) => { const i = Number(m.slice(0, 4)) * 12 + Number(m.slice(5)) - 2; return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`; };
 
@@ -31,6 +31,11 @@ async function closingRow(db: DbOrTx, tenantId: string, month: string, lock = fa
   await db.insert(s.budgetClosings).values({ tenantId, month }).onConflictDoNothing();
   const q = db.select().from(s.budgetClosings).where(and(eq(s.budgetClosings.tenantId, tenantId), eq(s.budgetClosings.month, month))).limit(1);
   return (lock ? await q.for('update') : await q)[0]!;
+}
+/** Leitura não grava: competência sem registro aparece como aberta. */
+async function readClosing(db: DbOrTx, tenantId: string, month: string) {
+  const [r] = await db.select().from(s.budgetClosings).where(and(eq(s.budgetClosings.tenantId, tenantId), eq(s.budgetClosings.month, month))).limit(1);
+  return r ?? { id: null, tenantId, month, status: 'aberto', snapshot: null, submittedBy: null, submittedAt: null, closedBy: null, closedAt: null, reopenedBy: null, reopenedAt: null, reopenReason: null, rowVersion: 1, createdAt: null, updatedAt: null };
 }
 /** Recorta a fotografia ao que a pessoa vê (centros do escopo) e recompõe os totais. */
 function scoped(snap: ClosingSnapshot, ccIds: string[]): ClosingSnapshot {
@@ -91,7 +96,7 @@ export async function runBudgetReports(db: DbOrTx, config: Config, tenantId: str
   return { prepared, sent };
 }
 
-export const budgetClosingRoutes = [
+export const budgetClosingRoutes = atomicWrites([
   defineRoute({
     method: 'GET', url: '/budget/closings', summary: 'Fechamentos do ano: situação de cada competência e o resumo gravado', ...M,
     query: z.object({ year: z.coerce.number().int().min(2020).max(2100) }),
@@ -106,14 +111,14 @@ export const budgetClosingRoutes = [
   defineRoute({
     method: 'GET', url: '/budget/closings/:month', summary: 'Demonstrativo da competência (gravado se fechada; ao vivo se aberta), por centro e consolidado, com os disparos do relatório', ...M, params: MonthParams,
     handler: async ({ app, auth, params }) => {
-      const c = await closingRow(app.db, auth.tenantId, params.month);
+      const c = await readClosing(app.db, auth.tenantId, params.month);
       const ccs = await visibleCostCenters(app.db, auth);
       const full = c.status === 'fechado' && c.snapshot ? (c.snapshot as ClosingSnapshot) : await closingSnapshot(app.db, auth.tenantId, params.month);
       // só os centros que a pessoa vê (inclusive Diretoria e Financeiro)
       const snap = scoped(full, ccs.map((x) => x.id));
-      const dispatches = canConduct(auth) || isDirector(auth) ? await app.db.select({ id: s.budgetReportDispatches.id, email: s.budgetReportDispatches.email, role: s.budgetReportDispatches.role, status: s.budgetReportDispatches.status, attempts: s.budgetReportDispatches.attempts, lastError: s.budgetReportDispatches.lastError, sentAt: s.budgetReportDispatches.sentAt, createdAt: s.budgetReportDispatches.createdAt, name: s.users.name })
+      const dispatches = c.id && (canConduct(auth) || isDirector(auth)) ? await app.db.select({ id: s.budgetReportDispatches.id, email: s.budgetReportDispatches.email, role: s.budgetReportDispatches.role, status: s.budgetReportDispatches.status, attempts: s.budgetReportDispatches.attempts, lastError: s.budgetReportDispatches.lastError, sentAt: s.budgetReportDispatches.sentAt, createdAt: s.budgetReportDispatches.createdAt, name: s.users.name })
         .from(s.budgetReportDispatches).innerJoin(s.users, eq(s.users.id, s.budgetReportDispatches.userId)).where(eq(s.budgetReportDispatches.closingId, c.id)).orderBy(desc(s.budgetReportDispatches.createdAt)) : [];
-      const events = await app.db.select({ summary: s.budgetEvents.summary, at: s.budgetEvents.createdAt, actor: s.users.name }).from(s.budgetEvents).leftJoin(s.users, eq(s.users.id, s.budgetEvents.actorId)).where(and(eq(s.budgetEvents.tenantId, auth.tenantId), eq(s.budgetEvents.entity, 'fechamento'), eq(s.budgetEvents.entityId, c.id))).orderBy(desc(s.budgetEvents.createdAt));
+      const events = !c.id ? [] : await app.db.select({ summary: s.budgetEvents.summary, at: s.budgetEvents.createdAt, actor: s.users.name }).from(s.budgetEvents).leftJoin(s.users, eq(s.users.id, s.budgetEvents.actorId)).where(and(eq(s.budgetEvents.tenantId, auth.tenantId), eq(s.budgetEvents.entity, 'fechamento'), eq(s.budgetEvents.entityId, c.id))).orderBy(desc(s.budgetEvents.createdAt));
       return { closing: { ...c, snapshot: undefined, label: STATUS_LABEL[c.status], live: c.status !== 'fechado' }, snapshot: snap, dispatches, events, can: { conduct: canConduct(auth), validate: isDirector(auth) && c.submittedBy !== auth.userId, reopen: isDirector(auth), next: TRANSITIONS[c.status] ?? [] } };
     },
   }),
@@ -135,8 +140,7 @@ export const budgetClosingRoutes = [
         await tx.update(s.budgetClosings).set(set).where(eq(s.budgetClosings.id, c.id));
         await tx.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'fechamento', entityId: c.id, action: body.to, summary: `Competência ${params.month}: ${STATUS_LABEL[c.status]} → ${STATUS_LABEL[body.to]}${body.reason ? `. ${body.reason}` : ''}.`, data: { from: c.status, to: body.to, reason: body.reason ?? null }, actorId: auth.userId });
         if (body.to === 'aguardando_validacao') {
-          const dirs = await tx.select({ id: s.users.id }).from(s.users).innerJoin(s.userRoles, eq(s.userRoles.userId, s.users.id)).innerJoin(s.roles, eq(s.roles.id, s.userRoles.roleId)).where(and(eq(s.users.tenantId, auth.tenantId), eq(s.roles.key, 'diretoria'), eq(s.users.active, true)));
-          await notifyBudget(tx, auth.tenantId, dirs.map((d) => d.id), { event: 'fechamento_validacao', title: `Fechamento de ${params.month} aguardando a sua validação`, link: '/orcamento?t=fechamento', key: `fech:${c.id}:validar:${c.rowVersion}`, actorId: auth.userId });
+          await notifyBudget(tx, auth.tenantId, await deciders(tx, auth.tenantId, 'diretoria'), { event: 'fechamento_validacao', title: `Fechamento de ${params.month} aguardando a sua validação`, link: '/orcamento?t=fechamento', key: `fech:${c.id}:validar:${c.rowVersion}`, actorId: auth.userId });
         }
         if (body.to === 'fechado') {
           const ccs = (await effectiveCostCenters(tx, auth.tenantId)).filter((x) => x.active);
@@ -198,4 +202,4 @@ export const budgetClosingRoutes = [
       return { sent, failed };
     },
   }),
-];
+], ['/budget/closings/:month/reports/send']);

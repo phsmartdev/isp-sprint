@@ -5637,6 +5637,28 @@ export const costCenters = pgTable('cost_centers', {
   updatedAt: updatedAt(),
 }, (t) => ({ uq: uniqueIndex('cost_centers_uq').on(t.tenantId, t.code), teamUq: uniqueIndex('cost_centers_team_uq').on(t.teamId), parentIdx: index('cost_centers_parent_idx').on(t.parentId), kindCk: check('cost_centers_kind_ck', inList('kind', ['area', 'setor', 'centro'])) }));
 
+/** Papel da pessoa no orçamento (vale só com a regra ativa em budget_access_settings). Uma Diretoria por empresa; Liderança em um centro só. */
+export const budgetAccess = pgTable('budget_access', {
+  tenantId: tenantId(),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  role: text('role').notNull(),
+  costCenterIds: uuid('cost_center_ids').array().notNull().default(sql`'{}'::uuid[]`),
+  canConfigure: boolean('can_configure').notNull().default(false),
+  grantedBy: uuid('granted_by').references(() => users.id),
+  grantedAt: ts('granted_at').notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.tenantId, t.userId] }), directorUq: uniqueIndex('budget_access_director_uq').on(t.tenantId).where(sql`role = 'diretoria'`), roleCk: check('budget_access_role_ck', inList('role', ['diretoria', 'gestao', 'lideranca'])),
+  centersCk: check('budget_access_centers_ck', sql`case role when 'diretoria' then cardinality(cost_center_ids) = 0 when 'gestao' then cardinality(cost_center_ids) >= 1 else cardinality(cost_center_ids) = 1 and not can_configure end`),
+}));
+/** Sem linha ou sem enforced_at, vale a regra anterior (perfis do sistema). */
+export const budgetAccessSettings = pgTable('budget_access_settings', {
+  tenantId: uuid('tenant_id').primaryKey().references(() => tenants.id),
+  enforcedAt: ts('enforced_at'),
+  enforcedBy: uuid('enforced_by').references(() => users.id),
+  version: integer('version').notNull().default(0),
+  updatedAt: updatedAt(),
+});
+
 /** Planejamento trimestral de um centro de custo (validado pela Diretoria). */
 export const budgetPlans = pgTable('budget_plans', {
   id: id(),

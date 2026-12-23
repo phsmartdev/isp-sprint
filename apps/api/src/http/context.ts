@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import {
-  BUSINESS_MODULES, DEFAULT_ACTIONS, MODULES, SENSITIVE_ACTIONS, defaultTenantModule, gateAccess, mergeLevels, moduleDecision,
+  BUDGET_ACCESS_LEVEL, type BudgetGrant, BUSINESS_MODULES, DEFAULT_ACTIONS, MODULES, SENSITIVE_ACTIONS, defaultTenantModule, gateAccess, mergeLevels, moduleDecision,
   type AccessLevel, type BusinessModule, type ModuleDecision, type ModuleGrant, type Module, type ReleaseMode, type Sector, type SensitiveAction, SECTOR_ROLES, type SectorRole } from '@isp/domain';
 import type { DB } from '../db/client';
 import type { Config } from '../config';
@@ -21,6 +21,8 @@ export type AuthContext = {
   profiles: string[];
   /** Nível efetivo por módulo (maior nível entre os perfis do usuário). */
   access: Record<Module, AccessLevel>;
+  /** Papel no orçamento quando a regra própria está ativa; null = valem os perfis. */
+  budget: BudgetGrant | null;
   /** Times dos quais o usuário participa. */
   teamIds: string[];
   /** Usuários visíveis no nível "Equipe": membros dos times que ele LIDERA + ele mesmo. */
@@ -195,6 +197,8 @@ export type AuthBundle = {
   tms: { module: string; enabled: boolean; mode: string; disabledFeatures: string[] }[];
   grants: { module: string; subjectType: string; subjectId: string; effect: string; validUntil: string | null }[];
   actionRows: { roleId: string; action: string; allowed: boolean }[];
+  /** papel no orçamento: null = regra desligada (valem os perfis) */
+  budget: BudgetGrant | null;
 };
 
 /**
@@ -213,7 +217,9 @@ async function authBundle(db: DB, userId: string, tenantId: string): Promise<Aut
       coalesce((select json_agg(json_build_object('module', module, 'enabled', enabled, 'mode', mode, 'disabledFeatures', disabled_features)) from tenant_modules where tenant_id = ${tenantId}), '[]') as tms,
       coalesce((select json_agg(json_build_object('module', module, 'subjectType', subject_type, 'subjectId', subject_id, 'effect', effect, 'validUntil', valid_until))
                   from module_grants where tenant_id = ${tenantId} and (subject_id = ${userId} or subject_id in (select team_id from my_teams))), '[]') as grants,
-      coalesce((select json_agg(json_build_object('roleId', role_id, 'action', action, 'allowed', allowed)) from action_policies where role_id in (select id from my_roles)), '[]') as "actionRows"`);
+      coalesce((select json_agg(json_build_object('roleId', role_id, 'action', action, 'allowed', allowed)) from action_policies where role_id in (select id from my_roles)), '[]') as "actionRows",
+      (select json_build_object('role', a.role, 'costCenterIds', coalesce(a.cost_center_ids, '{}'), 'canConfigure', coalesce(a.can_configure, false))
+         from budget_access_settings bs left join budget_access a on a.tenant_id = bs.tenant_id and a.user_id = ${userId} where bs.tenant_id = ${tenantId} and bs.enforced_at is not null) as budget`);
   return r.rows[0]!;
 }
 
@@ -222,10 +228,12 @@ async function buildAuth(db: DB, row: UserBasics): Promise<AuthContext> {
 }
 
 /** A decisão de acesso, sem ir ao banco. É a única: vale para a sessão, a prévia, a matriz e a prévia de impacto. */
-export function resolveAuth(row: UserBasics, { roles: roleRows, policies, memberships, members, tms, grants, actionRows }: AuthBundle): AuthContext {
+export function resolveAuth(row: UserBasics, { roles: roleRows, policies, memberships, members, tms, grants, actionRows, budget }: AuthBundle): AuthContext {
   const profileAccess = Object.fromEntries(
     MODULES.map((m) => [m, mergeLevels(policies.filter((p) => p.module === m).map((p) => p.level as AccessLevel))]),
   ) as Record<Module, AccessLevel>;
+  // regra do orçamento ativa: o papel atribuído decide o nível no módulo; sem papel, sem acesso
+  if (budget) profileAccess.orcamento = budget.role ? BUDGET_ACCESS_LEVEL[budget.role] : 'nenhum';
 
 
   // módulos de negócio: teto da empresa + liberação por equipe ou pessoa
@@ -255,6 +263,7 @@ export function resolveAuth(row: UserBasics, { roles: roleRows, policies, member
     profiles: roleRows.map((r) => r.key),
     access: gateAccess(profileAccess, modules),
     profileAccess,
+    budget,
     ipBypass: !!row.ipBypass,
     modules,
     moduleReasons: Object.fromEntries(BUSINESS_MODULES.map((m) => [m, decisions[m].reason])) as Record<BusinessModule, ModuleDecision['reason']>,

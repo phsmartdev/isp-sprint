@@ -16,6 +16,7 @@ import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
+import { assertNotBudgetDirector } from './budgetAccess';
 import { notifyUserAccess } from '../services/alerts';
 import { decodeImage } from '../services/images';
 import { hashPassword, verifyPassword } from '../auth/password';
@@ -98,6 +99,7 @@ const AUDIT_LABELS: Record<string, string> = {
   'module.update': 'Alterou módulo',
   'module.grant': 'Registrou regra de módulo',
   'module.grant_revoked': 'Retirou regra de módulo',
+  'budget.access': 'Alterou papéis do orçamento',
   'plan.create': 'Cadastrou plano',
   'plan.update': 'Atualizou plano',
   'source.create': 'Cadastrou origem de lead',
@@ -121,7 +123,7 @@ const AUDIT_LABELS: Record<string, string> = {
 };
 
 /** Eventos da governança de acesso (filtro dos Logs e histórico de cada módulo). */
-const ACCESS_EVENTS = ['module.update', 'module.grant', 'module.grant_revoked', 'security.action', 'security.update'];
+const ACCESS_EVENTS = ['budget.access', 'module.update', 'module.grant', 'module.grant_revoked', 'security.action', 'security.update'];
 function describeAccess(action: string, m: Record<string, any>) {
   const until = (v: unknown) => (v ? ` até ${String(v).split('-').reverse().join('/')}` : ''), note = m.note ?? m.reason, why = note ? ` Motivo: ${note}` : '';
   if (action === 'module.update') {
@@ -133,6 +135,7 @@ function describeAccess(action: string, m: Record<string, any>) {
     if (on.length) out.push(`Ligou: ${on.map(name).join(', ')}`);
     return `${out.join('. ') || 'Sem mudança'}.${why}`;
   }
+  if (action === 'budget.access') { const n = (x: any) => ['diretoria', 'gestao', 'lideranca'].map((r) => (x?.rows ?? []).filter((y: any) => y.role === r).length); const [d, g, l] = n(m.to); return `${m.from?.enforced !== m.to?.enforced ? (m.to?.enforced ? 'Ativou a regra própria. ' : 'Desligou a regra própria. ') : ''}${d} Diretoria, ${g} Gestão, ${l} Liderança.${why}`; }
   const who = m.subjectName ? ` ${m.subjectName}` : '', kind = m.subjectType === 'equipe' ? 'a equipe' : 'a pessoa';
   if (action === 'module.grant') return `${m.effect === 'liberar' ? 'Liberou' : 'Bloqueou'} ${kind}${who}${until(m.validUntil)}${m.from ? ` (antes: ${m.from.effect === 'liberar' ? 'liberada' : 'bloqueada'}${until(m.from.validUntil)})` : ''}.${why}`;
   if (action === 'module.grant_revoked') return `Retirou ${m.effect === 'liberar' ? 'a liberação' : 'o bloqueio'} de ${kind.slice(2)}${who}.${why}`;
@@ -278,6 +281,7 @@ export const adminRoutes = [
     handler: async ({ app, auth, params, body, req }) => {
       await app.db.transaction(async (tx) => {
         const u = await userRow(tx, auth, params.id);
+        if (body.active === false) await assertNotBudgetDirector(tx, auth.tenantId, params.id);
         if (params.id === auth.userId && (body.active === false || (body.profile && !ADMIN_PROFILES.includes(body.profile)))) {
           throw unprocessable('Você não pode remover o próprio acesso de administração nem se desativar.');
         }
@@ -319,12 +323,14 @@ export const adminRoutes = [
     handler: async ({ app, auth, params, req }) => {
       if (params.id === auth.userId) throw unprocessable('Você não pode excluir o próprio usuário.');
       const u = await userRow(app.db, auth, params.id);
+      await assertNotBudgetDirector(app.db, auth.tenantId, u.id);
       if (u.service) throw unprocessable('Usuário de webservice: exclua em Configurações → Webservice (API).');
       const mode = await app.db.transaction(async (tx) => {
         // 1) tenta apagar de vez (usuário sem histórico); qualquer vínculo com registros desfaz só este passo (savepoint)
         try {
           await tx.transaction(async (sp) => {
             await sp.delete(s.sessions).where(eq(s.sessions.userId, u.id));
+            await sp.delete(s.budgetAccess).where(eq(s.budgetAccess.userId, u.id));
             await sp.delete(s.teamMemberships).where(eq(s.teamMemberships.userId, u.id));
             await sp.delete(s.userRoles).where(eq(s.userRoles.userId, u.id));
             await sp.delete(s.userAvatars).where(eq(s.userAvatars.userId, u.id));

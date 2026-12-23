@@ -13,6 +13,7 @@ import { fmtBRL, fmtDate } from '../../lib/format';
 import { useUrlState } from '../../lib/hooks';
 import { Button, EmptyState, FormField, Input, LoadingRows, Select, Textarea } from '../../components/ui/primitives';
 import { ConfirmDialog, Drawer, Modal, useToast } from '../../components/ui/overlay';
+import { useAuth } from '../../auth/AuthProvider';
 import { AccountSelect, BudgetShell, CcSelect, NoLaunchCenter, Stat, errMsg, launchCenters, useStructure, type Structure } from '../../features/budget/shared';
 
 const toCents = (v: string) => Math.round(Number(String(v).replace(/\./g, '').replace(',', '.')) * 100) || 0;
@@ -273,6 +274,8 @@ export function BudgetPurchasesPage() {
 }
 
 function PurchaseModal({ st, p, onClose }: { st: Structure; p: Partial<Purchase>; onClose: () => void }) {
+  // com os papéis do orçamento ativos, a Liderança pede e quem confere é a Gestão; a assinatura é só da Diretoria
+  const role = useAuth().me?.budgetRole, asks = role === 'lideranca', signs = role ? role === 'diretoria' : st.admin;
   const [v, setV] = useState({ costCenterId: p.costCenterId ?? '', accountId: p.accountId ?? '', title: p.title ?? '', specification: p.specification ?? '', kind: p.kind ?? 'consumo', estimated: money(p.estimatedCents), neededBy: p.neededBy ?? '', status: p.status ?? 'solicitado', financeCheck: !!p.financeCheck, legalReview: !!p.legalReview, directorSigned: !!p.directorSigned, directorRelease: p.directorRelease ?? '' });
   const [quotes, setQuotes] = useState<Quote[]>(p.quotes ?? []);
   const [nq, setNq] = useState({ supplier: '', amount: '', days: '' });
@@ -313,9 +316,9 @@ function PurchaseModal({ st, p, onClose }: { st: Structure; p: Partial<Purchase>
               </div>
             </fieldset>
             <div className="space-y-2 sm:col-span-2">
-              <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.financeCheck} onChange={(e) => setV({ ...v, financeCheck: e.target.checked })} />Checagem prévia com o Financeiro feita</label>
-              {p.kind === 'especifica' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.legalReview} onChange={(e) => setV({ ...v, legalReview: e.target.checked })} />Contrato ou termo analisado pelo Jurídico</label>}
-              {p.kind === 'especifica' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.directorSigned} disabled={!st.admin} onChange={(e) => setV({ ...v, directorSigned: e.target.checked })} />Assinado pela Diretoria Comercial{!st.admin ? ' (só a Diretoria marca)' : ''}</label>}
+              <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.financeCheck} disabled={asks} onChange={(e) => setV({ ...v, financeCheck: e.target.checked })} />Checagem prévia com o Financeiro feita</label>
+              {p.kind === 'especifica' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.legalReview} disabled={asks} onChange={(e) => setV({ ...v, legalReview: e.target.checked })} />Contrato ou termo analisado pelo Jurídico</label>}
+              {p.kind === 'especifica' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.directorSigned} disabled={!signs} onChange={(e) => setV({ ...v, directorSigned: e.target.checked })} />Assinado pela Diretoria Comercial{!signs ? ' (só a Diretoria marca)' : ''}</label>}
               {p.kind === 'especifica' && !v.directorSigned && <Input aria-label="Liberação por escrito" placeholder="Ou: liberação formal por escrito (e-mail/WhatsApp de quem, quando)" value={v.directorRelease} onChange={(e) => setV({ ...v, directorRelease: e.target.value })} />}
             </div>
             {p.pending && p.pending.length > 0 && <p className="text-xs text-[#C2610C] sm:col-span-2">Para marcar como comprado falta: {p.pending.join(' · ')}</p>}

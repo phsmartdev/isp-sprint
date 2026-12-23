@@ -26,6 +26,8 @@ import { intelligenceRoutes } from './routes/intelligence';
 import { businessHealthRoutes } from './routes/businessHealth';
 import { stageFunnelRoutes } from './routes/stageFunnel';
 import { budgetRoutes } from './routes/budget';
+import { budgetAccessRoutes } from './routes/budgetAccess';
+import { syncsCostCenters } from './services/budget';
 import { budgetCentralRoutes } from './routes/budgetCentral';
 import { budgetEfficiencyRoutes } from './routes/budgetEfficiency';
 import { budgetClosingRoutes } from './routes/budgetClosing';
@@ -358,7 +360,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...abmLinkRoutes,
     ...surveyRoutes,
     ...mailRoutes,
-    ...moduleRoutes,
+    ...syncsCostCenters(moduleRoutes),
     ...projectGovernanceRoutes,
     ...glpiRoutes,
     ...ixcRoutes,
@@ -412,7 +414,8 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...campaignRoutes,
     ...dataAdminRoutes,
     ...proposalRoutes,
-    ...adminRoutes,
+    ...syncsCostCenters(adminRoutes),
+    ...budgetAccessRoutes,
     ...mcpRoutes,
   ]);
   app.get(`${API_PREFIX}/openapi.json`, async () => buildOpenApi(routeRegistry));

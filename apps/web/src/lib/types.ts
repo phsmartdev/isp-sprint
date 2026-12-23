@@ -1,4 +1,4 @@
-import type { BusinessModule, Sector, SensitiveAction, ViabilityResult } from '@isp/domain';
+import type { BudgetAccessRole, BusinessModule, Sector, SensitiveAction, ViabilityResult } from '@isp/domain';
 import type { AccessLevel, ActivityPriority, ActivityType, CoverageStatus, ContractRequestStatus, CustomerLifecycle, LeadStatus, Module, OpportunityReason, OpportunityStage, ProposalStatus, Segment } from '@isp/domain';
 
 export type Me = {
@@ -8,6 +8,8 @@ export type Me = {
   /** pode ver o organograma (Administração ou autorizado) */
   orgChart?: boolean;
   access: Record<Module, AccessLevel>;
+  /** papel no orçamento, quando a regra própria está ativa (null = valem os perfis) */
+  budgetRole?: BudgetAccessRole | null;
   teamIds: string[];
   teamMemberIds: string[];
   sectors: Sector[];

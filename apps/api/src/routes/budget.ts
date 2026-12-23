@@ -8,7 +8,7 @@ import {
   ACCOUNT_NATURES, DEFAULT_ACCOUNTS, withHierarchy, descendantsOf, DEFAULT_BUDGET_AREA, DEFAULT_BUDGET_SECTORS, COST_CENTER_KINDS, hierarchyError, type CostCenterKind, EXECUTION_BAND_INFO, ITEM_TYPES, PAYMENT_METHODS, accountCodeError, guardianRoute, monthsOfQuarter,
   needsJustification, deviationPct, parentCode, planStatusOf, quarterLabel, quarterOfMonth, resourceMonths, sameItemConflict, spendCheck, type LineStatus, type PlanStatus,
 } from '@isp/domain';
-import { defineRoute, IdParams } from '../http/route';
+import { atomicWrites, defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
@@ -17,7 +17,7 @@ import { budgetGovernance } from '../services/budgetGovernance';
 import { todayIn } from '../services/vacations';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
-import { nextLineCode, accountsOf, availableFor, budgetCan, budgetRole, categoryOf, costCentersOf, decidesStages, isBudgetAdmin, canManageBudgetStructure, isBudgetRestricted, loadCostCenter, costCenterRole, assertCostCenterPeople, logBudget, quarterNumbers, totals } from '../services/budget';
+import { lockBalance, nextLineCode, accountsOf, availableFor, budgetCan, budgetRole, categoryOf, costCentersOf, decidesStages, isBudgetAdmin, canManageBudgetStructure, ensureTeamCostCenters, isBudgetRestricted, loadCostCenter, roleInCenter, assertCostCenterPeople, logBudget, quarterNumbers, totals } from '../services/budget';
 import { groupBy } from '../services/group';
 import { assertOpenPeriod } from '../services/budgetClosing';
 import { detectAttachment } from './sprint';
@@ -48,6 +48,12 @@ async function planOf(db: DbOrTx, auth: AuthContext, ccId: string, year: number,
   if (n) return n;
   const [again] = await db.select().from(s.budgetPlans).where(and(eq(s.budgetPlans.costCenterId, ccId), eq(s.budgetPlans.year, year), eq(s.budgetPlans.quarter, quarter))).limit(1);
   return again!;
+}
+
+/** Leitura não grava: trimestre sem planejamento aparece como rascunho vazio, sem criar registro. */
+async function readPlan(db: DbOrTx, ccId: string, year: number, quarter: number) {
+  const [p] = await db.select().from(s.budgetPlans).where(and(eq(s.budgetPlans.costCenterId, ccId), eq(s.budgetPlans.year, year), eq(s.budgetPlans.quarter, quarter))).limit(1);
+  return p ?? { id: null, costCenterId: ccId, year, quarter, status: 'rascunho', note: null, submittedAt: null, submittedBy: null, decidedAt: null, decidedBy: null };
 }
 
 async function syncPlanStatus(db: DbOrTx, planId: string) {
@@ -95,7 +101,7 @@ async function assertHierarchy(db: DbOrTx, tenantId: string, id: string | null, 
   }
 }
 
-export const budgetRoutes = [
+export const budgetRoutes = atomicWrites([
   // ------------------------------------------------------------------ estrutura
   defineRoute({
     method: 'GET', url: '/budget/structure', summary: 'Plano de contas (hierarquia), centros de custo visíveis, fornecedores e pessoas', tag: 'Orçamento', ...M,
@@ -113,7 +119,7 @@ export const budgetRoutes = [
       return {
         admin: canManageBudgetStructure(auth),
         accounts,
-        costCenters: ccs.map((c) => ({ ...c, leaderName: c.leaderId ? name.get(c.leaderId) ?? null : null, memberNames: c.memberIds.map((m) => name.get(m) ?? ''), ownerNames: c.ownerIds.map((m) => name.get(m) ?? ''), executorNames: c.executorIds.map((m) => name.get(m) ?? ''), myRole: isBudgetAdmin(auth) ? 'dono' : costCenterRole(c, auth.userId) })),
+        costCenters: ccs.map((c) => ({ ...c, ...(auth.budget?.role === 'lideranca' ? { alertPct: null, blockPct: null, guardianReserveCents: null } : {}), leaderName: c.leaderId ? name.get(c.leaderId) ?? null : null, memberNames: c.memberIds.map((m) => name.get(m) ?? ''), ownerNames: c.ownerIds.map((m) => name.get(m) ?? ''), executorNames: c.executorIds.map((m) => name.get(m) ?? ''), myRole: isBudgetAdmin(auth) ? 'dono' : roleInCenter(auth, c) })),
         // cadastro de todos os centros (só para o nível Total, na aba da estrutura); visible = vê os valores
         allCostCenters: allCcs?.map((c) => ({ ...c, inheritedOwnerNames: (effAll.get(c.id)?.ownerIds ?? []).filter((o) => !c.ownerIds.includes(o) && o !== c.leaderId && !(c.kind === 'setor' && c.executorIds.includes(o))).map((o) => name.get(o) ?? ''), leaderName: c.leaderId ? name.get(c.leaderId) ?? null : null, memberNames: c.memberIds.map((m) => name.get(m) ?? ''), ownerNames: c.ownerIds.map((m) => name.get(m) ?? ''), executorNames: c.executorIds.map((m) => name.get(m) ?? ''), visible: ccs.some((x) => x.id === c.id) })) ?? null,
         suppliers, users,
@@ -135,6 +141,7 @@ export const budgetRoutes = [
           byCode.set(d.code, n!.id); accounts++;
         }
         ccs = await ensureBudgetHierarchy(tx, auth.tenantId);
+        await ensureTeamCostCenters(tx, auth.tenantId);
         await logBudget(tx, auth, null, 'estrutura', null, 'criada', `Estrutura sugerida criada: ${accounts} conta(s) e ${ccs} centro(s) de custo.`);
         return { accounts, costCenters: ccs };
       });
@@ -266,9 +273,9 @@ export const budgetRoutes = [
     query: Q.extend({ costCenterId: uuid }),
     handler: async ({ app, auth, query }) => {
       const cc = await loadCostCenter(app.db, auth, query.costCenterId);
-      const plan = await planOf(app.db, auth, cc.id, query.year, query.quarter);
+      const plan = await readPlan(app.db, cc.id, query.year, query.quarter);
       const months = monthsOfQuarter(query.year, query.quarter);
-      const lines = await app.db.select().from(s.budgetLines).where(and(eq(s.budgetLines.planId, plan.id), isNull(s.budgetLines.deletedAt))).orderBy(asc(s.budgetLines.month), asc(s.budgetLines.createdAt));
+      const lines = !plan.id ? [] : await app.db.select().from(s.budgetLines).where(and(eq(s.budgetLines.planId, plan.id), isNull(s.budgetLines.deletedAt))).orderBy(asc(s.budgetLines.month), asc(s.budgetLines.createdAt));
       const adjustments = await app.db.select().from(s.budgetAdjustments).where(and(eq(s.budgetAdjustments.costCenterId, cc.id), eq(s.budgetAdjustments.year, query.year), eq(s.budgetAdjustments.quarter, query.quarter))).orderBy(desc(s.budgetAdjustments.createdAt));
       const from = `${months[0]}-01`, until = query.quarter === 4 ? `${query.year + 1}-01-01` : `${query.year}-${String(query.quarter * 3 + 1).padStart(2, '0')}-01`;
       const expenses = await app.db.select({ id: s.budgetExpenses.id, accountId: s.budgetExpenses.accountId, lineId: s.budgetExpenses.lineId, occurredOn: s.budgetExpenses.occurredOn, description: s.budgetExpenses.description, amountCents: s.budgetExpenses.amountCents, supplierId: s.budgetExpenses.supplierId, paymentMethod: s.budgetExpenses.paymentMethod, financeCheck: s.budgetExpenses.financeCheck, docName: s.budgetExpenses.docName, status: s.budgetExpenses.status, cancelReason: s.budgetExpenses.cancelReason, createdBy: s.budgetExpenses.createdBy, createdAt: s.budgetExpenses.createdAt })
@@ -282,7 +289,7 @@ export const budgetRoutes = [
         const rs = desc.flatMap((id) => byAcc.get(id) ?? []);
         return { accountId: a.id, ...totals(rs), byMonth: months.map((m) => ({ month: m, ...totals(rs.filter((r) => r.month === m)) })) };
       }).filter((r) => r.approved || r.pending || r.draft || r.adjusted || r.adjustPending || r.realized);
-      const role = costCenterRole(cc, auth.userId);
+      const role = roleInCenter(auth, cc);
       const canEdit = isBudgetAdmin(auth) || role === 'dono';
       const canExecute = isBudgetAdmin(auth) || role !== null;
       return { costCenter: cc, plan, months, lines, adjustments, expenses, accounts: accRows, total: totals(rows), canEdit, canExecute, myRole: role, admin: isBudgetAdmin(auth), can: budgetCan(auth), label: quarterLabel(query.year, query.quarter) };
@@ -295,6 +302,7 @@ export const budgetRoutes = [
     body: LineBody.extend({ costCenterId: uuid }),
     handler: async ({ app, auth, body, req, reply }) => {
       const cc = await loadCostCenter(app.db, auth, body.costCenterId, 'planejar');
+      await assertOpenPeriod(app.db, auth.tenantId, body.month);
       const year = Number(body.month.slice(0, 4)), quarter = quarterOfMonth(body.month);
       const plan = await planOf(app.db, auth, cc.id, year, quarter);
       if (plan.status === 'em_aprovacao') throw unprocessable('O planejamento está com a Diretoria. Aguarde a decisão para incluir itens.');
@@ -318,6 +326,8 @@ export const budgetRoutes = [
       const [l] = await app.db.select().from(s.budgetLines).where(and(eq(s.budgetLines.id, params.id), eq(s.budgetLines.tenantId, auth.tenantId), isNull(s.budgetLines.deletedAt))).limit(1);
       if (!l) throw notFound();
       const cc = await loadCostCenter(app.db, auth, l.costCenterId, 'planejar');
+      await assertOpenPeriod(app.db, auth.tenantId, l.month);
+      if (body.month) await assertOpenPeriod(app.db, auth.tenantId, body.month);
       if (l.status !== 'rascunho' && l.status !== 'recusado') throw unprocessable('Item enviado ou aprovado não muda. Depois de aprovado, ajustes vão pelo Budget Guardião.');
       if (body.month && quarterOfMonth(body.month) !== quarterOfMonth(l.month)) throw unprocessable('O mês precisa ser do mesmo trimestre.');
       if (body.accountId) await leafAccount(app.db, auth.tenantId, body.accountId);
@@ -334,6 +344,7 @@ export const budgetRoutes = [
       if (!l) throw notFound();
       const cc = await loadCostCenter(app.db, auth, l.costCenterId, 'planejar');
       if (isBudgetRestricted(auth)) throw forbidden(SUPERVISION);
+      await assertOpenPeriod(app.db, auth.tenantId, l.month);
       if (l.status === 'aprovado' || l.status === 'em_aprovacao') throw unprocessable('Item enviado ou aprovado não sai do planejamento; use o Budget Guardião para reduzir.');
       await app.db.update(s.budgetLines).set({ deletedAt: new Date() }).where(eq(s.budgetLines.id, l.id));
       await logBudget(app.db, auth, cc.id, 'item', l.id, 'retirado', `${cc.code}: item “${l.what}” retirado do planejamento.`);
@@ -348,6 +359,8 @@ export const budgetRoutes = [
       const cc = await loadCostCenter(app.db, auth, body.costCenterId, 'planejar');
       const plan = await planOf(app.db, auth, cc.id, body.year, body.quarter);
       if (plan.status === 'em_aprovacao' || plan.status === 'aprovado') throw unprocessable('Planejamento enviado ou aprovado: inclua pelo Budget Guardião.');
+      // uma importação por vez neste plano: dois cliques não criam o mesmo item duas vezes
+      await app.db.execute(sql`select pg_advisory_xact_lock(hashtext(${`importar:${plan.id}`}))`);
       const months = monthsOfQuarter(body.year, body.quarter);
       const res = await app.db.select().from(s.resourceContracts).where(and(eq(s.resourceContracts.costCenterId, cc.id), eq(s.resourceContracts.status, 'ativo')));
       const existing = await app.db.select({ resourceId: s.budgetLines.resourceId, month: s.budgetLines.month }).from(s.budgetLines).where(and(eq(s.budgetLines.planId, plan.id), isNull(s.budgetLines.deletedAt)));
@@ -394,18 +407,20 @@ export const budgetRoutes = [
       if (body.decision !== 'aprovar' && !body.note) throw unprocessable('Explique o motivo para o líder do centro de custo.', [{ path: 'note', message: 'Obrigatório' }]);
       const [plan] = await app.db.select().from(s.budgetPlans).where(and(eq(s.budgetPlans.id, body.planId), eq(s.budgetPlans.tenantId, auth.tenantId))).limit(1);
       if (!plan) throw notFound();
-      const [cc] = await app.db.select().from(s.costCenters).where(eq(s.costCenters.id, plan.costCenterId)).limit(1);
+      const cc = await loadCostCenter(app.db, auth, plan.costCenterId);
       const whole = !body.lineIds.length;
       const r = await app.db.transaction(async (tx) => {
         const role = budgetRole(auth);
-        const target = and(eq(s.budgetLines.planId, plan.id), isNull(s.budgetLines.deletedAt), eq(s.budgetLines.status, 'em_aprovacao'), inArray(sql`coalesce(${s.budgetLines.approvalStage}, 'diretoria')`, stages), whole ? sql`true` : inArray(s.budgetLines.id, body.lineIds));
+        const target = and(eq(s.budgetLines.planId, plan.id), isNull(s.budgetLines.deletedAt), eq(s.budgetLines.status, 'em_aprovacao'), inArray(sql`coalesce(${s.budgetLines.approvalStage}, 'diretoria')`, stages), whole ? sql`true` : inArray(s.budgetLines.id, body.lineIds),
+          // quem pediu não decide o próprio item
+          sql`${s.budgetLines.createdBy} is distinct from ${auth.userId} and ${s.budgetLines.ownerId} is distinct from ${auth.userId}`);
         // a Gerência aprova o que a liderança lançou e envia à Diretoria; a Diretoria dá a aprovação final
         const forward = body.decision === 'aprovar' && role === 'gerencia';
         const status = forward ? 'em_aprovacao' : body.decision === 'aprovar' ? 'aprovado' : body.decision === 'recusar' ? 'recusado' : 'rascunho';
         const approvalState = forward ? 'em_analise' : status === 'aprovado' ? 'aprovado' : status === 'recusado' ? 'rejeitado' : 'em_revisao';
         const approvedFields = status === 'aprovado' ? { approvedCents: sql`${s.budgetLines.amountCents}`, firstApprovedCents: sql`coalesce(${s.budgetLines.firstApprovedCents}, ${s.budgetLines.amountCents})`, approvedQtyMilli: sql`${s.budgetLines.qtyMilli}` } : {};
         const upd = await tx.update(s.budgetLines).set({ status, approvalState, ...approvedFields, approvalStage: forward ? 'diretoria' : null, decisionNote: body.note ?? null, decidedBy: auth.userId, decidedAt: new Date(), updatedAt: new Date(), rowVersion: sql`${s.budgetLines.rowVersion} + 1` }).where(target!).returning({ amount: s.budgetLines.amountCents, what: s.budgetLines.what });
-        if (!upd.length) throw unprocessable('Nenhum item aguardando decisão.');
+        if (!upd.length) throw unprocessable('Nenhum item aguardando a sua decisão. Quem pediu não decide o próprio item.');
         if (body.decision === 'devolver') await tx.update(s.budgetPlans).set({ status: 'devolvido', decidedAt: new Date(), decidedBy: auth.userId, updatedAt: new Date() }).where(eq(s.budgetPlans.id, plan.id));
         else await tx.update(s.budgetPlans).set({ decidedAt: new Date(), decidedBy: auth.userId }).where(eq(s.budgetPlans.id, plan.id));
         const st = body.decision === 'devolver' ? 'devolvido' : await syncPlanStatus(tx, plan.id);
@@ -428,6 +443,8 @@ export const budgetRoutes = [
       const cc = await loadCostCenter(app.db, auth, body.costCenterId, 'planejar');
       await leafAccount(app.db, auth.tenantId, body.accountId);
       const year = Number(body.month.slice(0, 4)), quarter = quarterOfMonth(body.month);
+      await assertOpenPeriod(app.db, auth.tenantId, body.month);
+      await lockBalance(app.db, cc.id, year, quarter);
       const { rows } = await quarterNumbers(app.db, auth.tenantId, year, quarter, [cc.id]);
       const t = totals(rows);
       if (!t.approved) throw unprocessable('O trimestre ainda não tem planejamento aprovado. Planeje e envie à Diretoria.');
@@ -451,8 +468,18 @@ export const budgetRoutes = [
     method: 'POST', url: '/budget/adjustments/:id/decide', summary: 'Diretoria decide o Budget Guardião pedido pela Gerência', tag: 'Orçamento', ...M, params: IdParams,
     body: z.object({ approve: z.boolean(), note: z.string().trim().max(1000).nullable().optional() }),
     handler: async ({ app, auth, params, body, req }) => {
-      if (budgetRole(auth) !== 'diretoria') throw forbidden('Só a Diretoria decide o Budget Guardião.');
+      if (!decidesStages(auth).includes('diretoria')) throw forbidden('Só a Diretoria decide o Budget Guardião.');
       if (!body.approve && !body.note) throw unprocessable('Explique a recusa.', [{ path: 'note', message: 'Obrigatório' }]);
+      const [ask] = await app.db.select().from(s.budgetAdjustments).where(and(eq(s.budgetAdjustments.id, params.id), eq(s.budgetAdjustments.tenantId, auth.tenantId))).for('update').limit(1);
+      if (!ask || ask.status !== 'pendente') throw unprocessable('Ajuste não está aguardando decisão.');
+      if (ask.requestedBy === auth.userId) throw forbidden('Quem pediu não decide o próprio Budget Guardião.');
+      if (body.approve) {
+        await assertOpenPeriod(app.db, auth.tenantId, ask.month);
+        await lockBalance(app.db, ask.costCenterId, ask.year, ask.quarter);
+        // redução: o saldo pode ter sido gasto depois do pedido
+        const free = ask.deltaCents < 0 ? await availableFor(app.db, auth.tenantId, ask.costCenterId, ask.accountId, ask.year, ask.quarter) : 0;
+        if (free + ask.deltaCents < 0 && ask.deltaCents < 0) throw unprocessable(`O saldo mudou desde o pedido: há ${brl(Math.max(0, free))} livres nesta conta.`);
+      }
       const [a] = await app.db.update(s.budgetAdjustments).set({ status: body.approve ? 'aprovado' : 'recusado', decidedBy: auth.userId, decidedAt: new Date(), decisionNote: body.note ?? null })
         .where(and(eq(s.budgetAdjustments.id, params.id), eq(s.budgetAdjustments.tenantId, auth.tenantId), eq(s.budgetAdjustments.status, 'pendente'))).returning();
       if (!a) throw unprocessable('Ajuste não está aguardando decisão.');
@@ -472,6 +499,8 @@ export const budgetRoutes = [
       await leafAccount(app.db, auth.tenantId, body.fromAccountId);
       await leafAccount(app.db, auth.tenantId, body.toAccountId);
       const year = Number(body.month.slice(0, 4)), quarter = quarterOfMonth(body.month);
+      await assertOpenPeriod(app.db, auth.tenantId, body.month);
+      await lockBalance(app.db, cc.id, year, quarter);
       const { rows } = await quarterNumbers(app.db, auth.tenantId, year, quarter, [cc.id]);
       const from = totals(rows.filter((r) => r.account === body.fromAccountId));
       if (from.available < body.amountCents) throw unprocessable(`A conta de origem tem ${brl(Math.max(0, from.available))} de saldo no trimestre.`);
@@ -508,7 +537,8 @@ export const budgetRoutes = [
         if (l.accountId !== body.accountId) throw unprocessable('O gasto precisa estar na mesma conta do item planejado.');
       }
       const year = Number(body.occurredOn.slice(0, 4)), quarter = quarterOfMonth(body.occurredOn.slice(0, 7));
-      const available = await availableFor(app.db, auth.tenantId, cc.id, body.accountId, year, quarter);
+      await lockBalance(app.db, cc.id, year, quarter);
+      const available = await availableFor(app.db, auth.tenantId, cc.id, body.accountId, year, quarter, body.lineId);
       const chk = spendCheck(available, body.amountCents);
       if (!chk.ok) throw unprocessable(`Sem saldo aprovado nesta conta no ${quarterLabel(year, quarter)} (disponível ${brl(Math.max(0, available))}; faltam ${brl(chk.missingCents)}). Acione o Budget Guardião.`, [{ path: 'amountCents', message: 'guardiao' }]);
       let doc: { name: string; mime: string; size: number; data: Buffer } | null = null;
@@ -534,11 +564,12 @@ export const budgetRoutes = [
     method: 'POST', url: '/budget/expenses/:id/cancel', summary: 'Cancela gasto lançado errado (motivo obrigatório; fica registrado)', tag: 'Orçamento', ...M, params: IdParams,
     body: z.object({ reason: z.string().trim().min(5).max(500) }),
     handler: async ({ app, auth, params, body }) => {
-      const [e] = await app.db.select().from(s.budgetExpenses).where(and(eq(s.budgetExpenses.id, params.id), eq(s.budgetExpenses.tenantId, auth.tenantId))).limit(1);
+      const [e] = await app.db.select().from(s.budgetExpenses).where(and(eq(s.budgetExpenses.id, params.id), eq(s.budgetExpenses.tenantId, auth.tenantId))).for('update').limit(1);
       if (!e) throw notFound();
       const cc = await loadCostCenter(app.db, auth, e.costCenterId, 'executar');
       if (isBudgetRestricted(auth)) throw forbidden(SUPERVISION);
       if (e.status === 'cancelado') throw unprocessable('Gasto já cancelado.');
+      await assertOpenPeriod(app.db, auth.tenantId, e.occurredOn.slice(0, 7));
       await app.db.update(s.budgetExpenses).set({ status: 'cancelado', cancelReason: body.reason, cancelledAt: new Date(), cancelledBy: auth.userId }).where(eq(s.budgetExpenses.id, e.id));
       await logBudget(app.db, auth, cc.id, 'gasto', e.id, 'cancelado', `${cc.code}: gasto “${e.description}” (−${brl(e.amountCents)}) cancelado: ${body.reason}`);
       return { ok: true };
@@ -551,6 +582,32 @@ export const budgetRoutes = [
       if (!e || !e.docData) throw notFound('Sem comprovante.');
       await loadCostCenter(app.db, auth, e.costCenterId);
       return reply.header('content-type', e.docMime ?? 'application/octet-stream').header('content-disposition', `attachment; filename="${encodeURIComponent(e.docName ?? 'comprovante')}"`).send(e.docData);
+    },
+  }),
+
+  defineRoute({
+    method: 'GET', url: '/budget/movements', summary: 'Movimentações do trimestre: por conta, o limite autorizado, o realizado, o comprometido e o saldo; as despesas lançadas e o que está autorizado para executar. Sem o planejamento', tag: 'Orçamento', ...M,
+    query: Q.extend({ costCenterId: uuid.optional(), page: z.coerce.number().int().min(1).max(10_000).default(1), pageSize: z.coerce.number().int().min(1).max(100).default(25) }),
+    handler: async ({ app, auth, query }) => {
+      const ccs = (await costCentersOf(app.db, auth)).filter((c) => c.kind !== 'area' && (!query.costCenterId || c.id === query.costCenterId)), ids = ccs.map((c) => c.id);
+      const { rows, months } = await quarterNumbers(app.db, auth.tenantId, query.year, query.quarter, ids);
+      const name = new Map((await accountsOf(app.db, auth.tenantId)).map((a) => [a.id, a])), pick = (rs: typeof rows) => { const t = totals(rs); return { limitCents: t.planned, realizedCents: t.realized, committedCents: t.committed, availableCents: t.available }; };
+      const from = `${months[0]}-01`, until = query.quarter === 4 ? `${query.year + 1}-01-01` : `${query.year}-${String(query.quarter * 3 + 1).padStart(2, '0')}-01`, e = s.budgetExpenses, l = s.budgetLines;
+      const where = and(eq(e.tenantId, auth.tenantId), ids.length ? inArray(e.costCenterId, ids) : sql`false`, sql`${e.occurredOn} >= ${from} and ${e.occurredOn} < ${until}`);
+      const [items, [n], open] = await Promise.all([
+        app.db.select({ id: e.id, costCenterId: e.costCenterId, accountId: e.accountId, occurredOn: e.occurredOn, description: e.description, amountCents: e.amountCents, status: e.status, cancelReason: e.cancelReason, docName: e.docName, createdBy: s.users.name }).from(e).leftJoin(s.users, eq(s.users.id, e.createdBy)).where(where).orderBy(desc(e.occurredOn), desc(e.createdAt)).limit(query.pageSize).offset((query.page - 1) * query.pageSize),
+        app.db.select({ n: sql<number>`count(*)::int` }).from(e).where(where),
+        // o que já foi aprovado e pode ser executado: nome, teto e saldo (nada de justificativa, prioridade ou valor pedido)
+        ids.length ? app.db.select({ id: l.id, code: l.code, what: l.what, costCenterId: l.costCenterId, accountId: l.accountId, month: l.month, ceilingCents: sql<number>`coalesce(${l.limitCents}, ${l.approvedCents}, 0)`.mapWith(Number), realizedCents: sql<number>`coalesce((select sum(x.amount_cents) from budget_expenses x where x.line_id = "budget_lines"."id" and x.status = 'valido'), 0)`.mapWith(Number) }).from(l)
+          .where(and(eq(l.tenantId, auth.tenantId), inArray(l.costCenterId, ids), inArray(l.month, months), eq(l.status, 'aprovado'), isNull(l.deletedAt), sql`${l.executionState} <> 'encerrado'`)).orderBy(asc(l.month), asc(l.what)) : [],
+      ]);
+      const label = (id: string) => ({ accountId: id, accountCode: name.get(id)?.code ?? '', accountName: name.get(id)?.name ?? '' }), code = new Map(ccs.map((c) => [c.id, c.code]));
+      return {
+        label: quarterLabel(query.year, query.quarter), costCenters: ccs.map((c) => ({ id: c.id, code: c.code, name: c.name })), total: pick(rows),
+        accounts: [...groupBy(rows, (r) => `${r.cc}|${r.account}`)].map(([k, rs]) => ({ costCenterId: k.split('|')[0]!, costCenterCode: code.get(rs[0]!.cc) ?? '', ...label(rs[0]!.account), ...pick(rs) })).filter((r) => r.limitCents || r.realizedCents || r.committedCents).sort((a, b) => a.costCenterCode.localeCompare(b.costCenterCode) || a.accountCode.localeCompare(b.accountCode, 'pt-BR', { numeric: true })),
+        authorized: open.map((o) => ({ ...o, ...label(o.accountId), costCenterCode: code.get(o.costCenterId) ?? '', availableCents: o.ceilingCents - o.realizedCents })).filter((o) => o.availableCents > 0),
+        expenses: { items: items.map((i) => ({ ...i, ...label(i.accountId), costCenterCode: code.get(i.costCenterId) ?? '' })), page: query.page, pageSize: query.pageSize, total: n?.n ?? 0 },
+      };
     },
   }),
 
@@ -638,10 +695,10 @@ export const budgetRoutes = [
     handler: async ({ app, auth, query }) => {
       const ccs = await costCentersOf(app.db, auth, true);
       const ids = query.costCenterId ? ccs.filter((c) => c.id === query.costCenterId).map((c) => c.id) : ccs.map((c) => c.id);
-      const where = and(eq(s.budgetEvents.tenantId, auth.tenantId), ids.length ? inArray(s.budgetEvents.costCenterId, ids) : sql`false`);
+      const where = and(eq(s.budgetEvents.tenantId, auth.tenantId), ids.length ? inArray(s.budgetEvents.costCenterId, ids) : sql`false`, auth.budget?.role === 'lideranca' ? inArray(s.budgetEvents.entity, ['gasto', 'ativo', 'software', 'contrato', 'assinatura', 'compra']) : undefined);
       const items = await app.db.select({ id: s.budgetEvents.id, costCenterId: s.budgetEvents.costCenterId, entity: s.budgetEvents.entity, action: s.budgetEvents.action, summary: s.budgetEvents.summary, createdAt: s.budgetEvents.createdAt, actor: s.users.name })
         .from(s.budgetEvents).leftJoin(s.users, eq(s.users.id, s.budgetEvents.actorId)).where(where).orderBy(desc(s.budgetEvents.createdAt)).limit(query.limit);
       return { items };
     },
   }),
-];
+]);

@@ -15,14 +15,14 @@ import {
   ceilingOf, coarseStatus, consolidateBudget, costCenterAlert, decisionOutcome, executionCheck, isApproved, lineFigures, lineFinancial, milliToQty, payableSituation, planStatusOf, qtyToMilli, quarterOfMonth,
   splitInstallments, totalCents, type ApprovalState, type ExecutionState, type LineStatus, type PaymentInput, type PlanStatus,
 } from '@isp/domain';
-import { defineRoute, IdParams } from '../http/route';
+import { atomicWrites, defineRoute, IdParams } from '../http/route';
 import { conflict, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
-import { accountsOf, costCenterRole, costCentersOf, canManageBudgetStructure, decidesStages, effectiveCostCenter, effectiveCostCenters, isBudgetAdmin, isFinance, loadCostCenter, seesCostCenter, logBudget, nextLineCode } from '../services/budget';
+import { accountsOf, roleInCenter, isBudgetDirector, isBudgetManager, canConfigureBudget, canManageBudgetStructure, decidesStages, effectiveCostCenter, effectiveCostCenters, isBudgetAdmin, isFinance, loadCostCenter, seesCostCenter, logBudget, nextLineCode } from '../services/budget';
 import { groupBy } from '../services/group';
 import { todayIn } from '../services/vacations';
 import { assertOpenPeriod, checkCostCenterLimit, deciders, notifyBudget } from '../services/budgetClosing';
@@ -43,7 +43,7 @@ type CC = typeof s.costCenters.$inferSelect;
 // ------------------------------------------------------------------ acesso
 /** O que a pessoa faz num centro de custo (o backend decide; a tela só reflete). */
 export function ccAccess(auth: AuthContext, c: CC) {
-  const role = costCenterRole(c, auth.userId);
+  const role = roleInCenter(auth, c);
   const oversees = c.managerId === auth.userId || c.directorId === auth.userId;
   const admin = isBudgetAdmin(auth);
   // só quem está no centro e tem perfil de liderança vê; o resto decide o que faz dentro dele
@@ -53,7 +53,6 @@ export function ccAccess(auth: AuthContext, c: CC) {
   return { see, plan: see && leaf && (admin || role === 'dono'), execute: see && leaf && (admin || role !== null), oversees: see && oversees };
 }
 export async function visibleCostCenters(db: DbOrTx, auth: AuthContext) {
-  await costCentersOf(db, auth); // garante os centros dos times
   const all = (await effectiveCostCenters(db, auth.tenantId)).filter((c) => c.active);
   return all.filter((c) => ccAccess(auth, c).see);
 }
@@ -65,9 +64,9 @@ export async function loadLine(db: DbOrTx, auth: AuthContext, id: string, lock =
   if (!c || !ccAccess(auth, c).see) throw notFound('Lançamento não encontrado.');
   return { l, c, access: ccAccess(auth, c) };
 }
-const stageOf = (auth: AuthContext) => (auth.profiles.includes('diretoria') || auth.profiles.includes('gerencia') ? 'diretoria' : 'gerencia');
+const stageOf = (auth: AuthContext) => (isBudgetDirector(auth) || isBudgetManager(auth) ? 'diretoria' : 'gerencia');
 /** Pode decidir agora: aguardando decisão; ou, para a Diretoria, a proposta ainda não enviada (planejado). */
-const decidableNow = (auth: AuthContext, l: Line) => DECIDABLE_STATES.includes(l.approvalState as ApprovalState) || (l.approvalState === 'planejado' && auth.profiles.includes('diretoria') && decidesStages(auth).includes('diretoria'));
+const decidableNow = (auth: AuthContext, l: Line) => DECIDABLE_STATES.includes(l.approvalState as ApprovalState) || (l.approvalState === 'planejado' && isBudgetDirector(auth) && decidesStages(auth).includes('diretoria'));
 const canDecide = (auth: AuthContext, l: Line) => {
   const st = decidesStages(auth);
   return st.includes((l.approvalStage ?? 'diretoria') as 'gerencia' | 'diretoria') && l.createdBy !== auth.userId && l.ownerId !== auth.userId;
@@ -183,7 +182,7 @@ async function evidencePolicy(db: DbOrTx, tenantId: string) {
   return parsed.success ? parsed.data : emptyEvidence();
 }
 const requiredKinds = (rules: EvidenceRules, expenseType: string) => rules[expenseType as keyof EvidenceRules] ?? [];
-export const budgetCentralRoutes = [
+export const budgetCentralRoutes = atomicWrites([
   defineRoute({
     method: 'POST', url: '/budget/central/update-drafts', summary: 'Atualiza os valores unitários de rascunhos em lote com controle de versão', ...M,
     body: z.object({ costCenterId: uuid, items: z.array(z.object({ id: uuid, rowVersion: z.number().int().positive(), unitCents: cents })).min(1).max(120) }).refine((x) => new Set(x.items.map((i) => i.id)).size === x.items.length, 'Lançamento repetido no lote.'),
@@ -210,12 +209,12 @@ export const budgetCentralRoutes = [
   }),
   defineRoute({
     method: 'GET', url: '/budget/evidence-policy', summary: 'Documentos obrigatórios por natureza de despesa', ...M,
-    handler: async ({ app, auth }) => ({ rules: await evidencePolicy(app.db, auth.tenantId), canEdit: canManageBudgetStructure(auth) && (auth.profiles.includes('diretoria') || auth.profiles.includes('administrador')) }),
+    handler: async ({ app, auth }) => ({ rules: await evidencePolicy(app.db, auth.tenantId), canEdit: canManageBudgetStructure(auth) && (canConfigureBudget(auth)) }),
   }),
   defineRoute({
     method: 'PUT', url: '/budget/evidence-policy', summary: 'Publica a política de comprovação com histórico', ...M, min: 'total', body: EvidencePolicy,
     handler: async ({ app, auth, body }) => {
-      if (!canManageBudgetStructure(auth) || !auth.profiles.some((p) => p === 'diretoria' || p === 'administrador')) throw forbidden('Somente Diretoria ou Administração configura documentos obrigatórios.');
+      if (!canManageBudgetStructure(auth) || !canConfigureBudget(auth)) throw forbidden('Somente Diretoria ou Administração configura documentos obrigatórios.');
       await app.db.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'politica_comprovacao', action: 'alterada', summary: 'Política de comprovação publicada', data: body, actorId: auth.userId });
       return { rules: body };
     },
@@ -297,7 +296,7 @@ export const budgetCentralRoutes = [
       const guardianApproved = adj.filter((a) => a.kind === 'guardiao' && (a.status === 'aprovado' || a.status === 'registrado')).reduce((t, a) => t + a.deltaCents, 0);
       const excessApproved = adj.filter((a) => a.kind === 'excedente' && a.status === 'aprovado').reduce((t, a) => t + a.deltaCents, 0);
       const guardianPending = adj.filter((a) => (a.kind === 'guardiao' || a.kind === 'excedente') && a.status === 'pendente').reduce((t, a) => t + a.deltaCents, 0);
-      const globalVisible = auth.profiles.includes('diretoria') && !query.costCenterId;
+      const globalVisible = isBudgetDirector(auth) && !query.costCenterId;
       const globalIncluded = globalVisible && ['global', 'hibrida'].includes(policy.reserveMode);
       const localIncluded = ['centro', 'hibrida'].includes(policy.reserveMode);
       const reserve = !globalIncluded && !localIncluded ? null : (globalIncluded ? policy.globalReserveCents ?? 0 : 0) + (localIncluded ? ccs.filter((c) => ccIds.includes(c.id)).reduce((t, c) => t + (c.guardianReserveCents ?? 0), 0) : 0);
@@ -357,7 +356,7 @@ export const budgetCentralRoutes = [
         })),
         accounts: accounts.map((a) => ({ id: a.id, parentId: a.parentId, code: a.code, name: a.name, leaf: a.leaf, level: a.level, nature: a.nature, active: a.active })),
         options: { costCenters: ccs.map((c) => ({ id: c.id, code: c.code, name: c.name })), users, suppliers, projects, campaigns },
-        can: { decide: decidesStages(auth).length > 0, finance: isFinance(auth), admin: isBudgetAdmin(auth), director: auth.profiles.includes('diretoria') },
+        can: { decide: decidesStages(auth).length > 0, finance: isFinance(auth), admin: isBudgetAdmin(auth), director: isBudgetDirector(auth) },
       };
     },
   }),
@@ -395,7 +394,7 @@ export const budgetCentralRoutes = [
         can: {
           edit: editable, submit: editable, decide: decidableNow(auth, l) && canDecide(auth, l), ask: decidesStages(auth).length > 0 && l.approvalState !== 'rascunho',
           answer: access.plan || l.ownerId === auth.userId || l.createdBy === auth.userId, execute: access.execute && isApproved(l.approvalState as ApprovalState) && l.executionState !== 'encerrado',
-          finance: isFinance(auth), guardian: access.plan && isApproved(l.approvalState as ApprovalState), decideGuardian: auth.profiles.includes('diretoria') && decidesStages(auth).includes('diretoria'),
+          finance: isFinance(auth), guardian: access.plan && isApproved(l.approvalState as ApprovalState), decideGuardian: isBudgetDirector(auth) && decidesStages(auth).includes('diretoria'),
         },
       };
     },
@@ -516,7 +515,7 @@ export const budgetCentralRoutes = [
         await notifyBudget(tx, auth.tenantId, [q.askedBy], { event: 'respondido', title: `Resposta recebida: ${l.code} ${l.what}`, body: body.answer, link: '/orcamento?t=central', key: `resposta:${q.id}`, actorId: auth.userId });
       } else {
         const cc = await loadCostCenter(tx, auth, q.costCenterId);
-        if (!(costCenterRole(cc, auth.userId) === 'dono' || q.toUserId === auth.userId || isBudgetAdmin(auth))) throw forbidden('Quem responde é o Dono do orçamento do centro.');
+        if (!(roleInCenter(auth, cc) === 'dono' || q.toUserId === auth.userId || isBudgetAdmin(auth))) throw forbidden('Quem responde é o Dono do orçamento do centro.');
         await tx.update(s.budgetQuestions).set({ status: 'respondido', answer: body.answer, answeredBy: auth.userId, answeredAt: new Date() }).where(eq(s.budgetQuestions.id, q.id));
         await logBudget(tx, auth, cc.id, 'centro', cc.id, 'respondido', `${cc.code}: resposta ao questionamento consolidado: ${body.answer}`);
       }
@@ -529,6 +528,7 @@ export const budgetCentralRoutes = [
       const [q] = await app.db.select().from(s.budgetQuestions).where(and(eq(s.budgetQuestions.id, params.id), eq(s.budgetQuestions.tenantId, auth.tenantId))).limit(1);
       if (!q) throw notFound();
       if (!decidesStages(auth).length) throw forbidden('Quem resolve é quem aprova.');
+      await loadCostCenter(app.db, auth, q.costCenterId);
       if (q.status === 'aberto' && q.blocking) throw unprocessable('Aguarde a resposta do responsável antes de resolver.');
       await app.db.update(s.budgetQuestions).set({ status: 'resolvido', resolvedBy: auth.userId, resolvedAt: new Date() }).where(eq(s.budgetQuestions.id, q.id));
       return { ok: true };
@@ -554,7 +554,7 @@ export const budgetCentralRoutes = [
           if (!canDecide(auth, l)) return { blocked: l.createdBy === auth.userId || l.ownerId === auth.userId ? 'Quem pediu não decide o próprio lançamento.' : 'Está na alçada de outra pessoa.' };
           const [{ open }] = await tx.select({ open: sql<number>`count(*)::int` }).from(s.budgetQuestions).where(and(eq(s.budgetQuestions.lineId, l.id), eq(s.budgetQuestions.status, 'aberto'), eq(s.budgetQuestions.blocking, true))) as [{ open: number }];
           if (open && it.decision !== 'rejeitar' && it.decision !== 'revisao') return { blocked: 'Há questionamento obrigatório sem resposta.' };
-          const forward = l.approvalStage === 'gerencia' && !auth.profiles.includes('diretoria') && (it.decision === 'aprovar' || it.decision === 'aprovar_parcial' || it.decision === 'aprovar_condicoes');
+          const forward = l.approvalStage === 'gerencia' && !isBudgetDirector(auth) && (it.decision === 'aprovar' || it.decision === 'aprovar_parcial' || it.decision === 'aprovar_condicoes');
           if (forward) {
             await tx.update(s.budgetLines).set({ approvalState: 'em_analise', approvalStage: 'diretoria', decisionNote: it.note ?? null, updatedAt: new Date(), rowVersion: l.rowVersion + 1 }).where(eq(s.budgetLines.id, l.id));
             await notifyBudget(tx, auth.tenantId, await deciders(tx, auth.tenantId, 'diretoria'), { event: 'aprovacao_pedida', title: `Orçamento recomendado pela Gerência: ${l.code} ${l.what}`, link: '/orcamento?t=central', key: `pedido:${l.id}:${l.rowVersion}`, actorId: auth.userId });
@@ -668,7 +668,7 @@ export const budgetCentralRoutes = [
     method: 'POST', url: '/budget/guardian/:id/decide', summary: 'Diretoria decide o excedente do lançamento: aprova (todo ou parte) consumindo a reserva com trava, ou recusa', ...M, params: IdParams,
     body: z.object({ decision: z.enum(['aprovar', 'recusar']), approvedCents: cents.nullable().optional(), note: z.string().trim().max(1000).nullable().optional() }),
     handler: async ({ app, auth, params, body, req }) => {
-      if (!(auth.profiles.includes('diretoria') && decidesStages(auth).includes('diretoria'))) throw forbidden('O Budget Guardião é decidido pela Diretoria.');
+      if (!(isBudgetDirector(auth) && decidesStages(auth).includes('diretoria'))) throw forbidden('O Budget Guardião é decidido pela Diretoria.');
       if (body.decision === 'recusar' && !body.note) throw unprocessable('Explique a recusa.', [{ path: 'note', message: 'Obrigatório' }]);
       const r = await app.db.transaction(async (tx) => {
         // trava a política e o centro: duas decisões simultâneas não consomem a mesma reserva
@@ -790,7 +790,7 @@ export const budgetCentralRoutes = [
     method: 'POST', url: '/budget/payments/:id/reconcile', summary: 'Financeiro concilia o pagamento com o extrato', ...M, params: IdParams,
     handler: async ({ app, auth, params }) => {
       if (!isFinance(auth)) throw forbidden('Conciliação é do setor Financeiro.');
-      const [p] = await app.db.select().from(s.budgetPayments).where(and(eq(s.budgetPayments.id, params.id), eq(s.budgetPayments.tenantId, auth.tenantId))).limit(1);
+      const [p] = await app.db.select().from(s.budgetPayments).where(and(eq(s.budgetPayments.id, params.id), eq(s.budgetPayments.tenantId, auth.tenantId))).for('update').limit(1);
       if (!p) throw notFound();
       if (p.reconciledAt) return { ok: true };
       const { l } = await loadLine(app.db, auth, p.lineId);
@@ -830,7 +830,7 @@ export const budgetCentralRoutes = [
     method: 'PUT', url: '/budget/policy', summary: 'Política do orçamento: % de alerta e de bloqueio e a reserva do Budget Guardião (global, por centro ou híbrida). Sem valor, nada é presumido', ...M, min: 'total',
     body: z.object({ reportAutoSend: z.boolean().default(false), reportRequireApproval: z.boolean().default(true), alertPct: z.number().int().min(1).max(500).nullable(), blockPct: z.number().int().min(1).max(500).nullable(), reserveMode: z.enum(['nenhuma', 'global', 'centro', 'hibrida']), globalReserveCents: cents0.nullable(), centers: z.array(z.object({ id: uuid, alertPct: z.number().int().min(1).max(500).nullable(), blockPct: z.number().int().min(1).max(500).nullable(), guardianReserveCents: cents0.nullable() })).max(200).default([]) }),
     handler: async ({ app, auth, body }) => {
-      if (!auth.profiles.includes('diretoria') && !auth.profiles.includes('administrador')) throw forbidden('A política do orçamento é definida pela Diretoria (ou configurada pelo Administrador).');
+      if (!canConfigureBudget(auth)) throw forbidden('A política do orçamento é definida pela Diretoria (ou configurada pelo Administrador).');
       if (body.alertPct !== null && body.blockPct !== null && body.alertPct > body.blockPct) throw unprocessable('O alerta precisa vir antes do bloqueio.');
       return app.db.transaction(async (tx) => {
         const cur = await policyOf(tx, auth.tenantId);
@@ -847,7 +847,7 @@ export const budgetCentralRoutes = [
     handler: async ({ app, auth }) => {
       const p = await policyOf(app.db, auth.tenantId);
       const ccs = await visibleCostCenters(app.db, auth);
-      return { ...p, globalReserveCents: canManageBudgetStructure(auth) ? p.globalReserveCents : null, centers: ccs.map((c) => ({ id: c.id, code: c.code, name: c.name, alertPct: c.alertPct, blockPct: c.blockPct, guardianReserveCents: c.guardianReserveCents })), canEdit: auth.profiles.includes('diretoria') || auth.profiles.includes('administrador') };
+      return { ...p, globalReserveCents: canManageBudgetStructure(auth) ? p.globalReserveCents : null, centers: ccs.map((c) => ({ id: c.id, code: c.code, name: c.name, alertPct: c.alertPct, blockPct: c.blockPct, guardianReserveCents: c.guardianReserveCents })), canEdit: canConfigureBudget(auth) };
     },
   }),
-];
+]);

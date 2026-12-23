@@ -30,6 +30,7 @@ export type NavLeaf = {
   /** aba da Gestão de Contratos que o item abre (segue a permissão da aba por perfil) */ contractTab?: ContractTab;
   section?: 'digital';
   /** só para quem pode ver o organograma */ orgChart?: true;
+  /** nome do item para a Liderança do orçamento; null = ela não vê */ leaderLabel?: string | null;
 };
 export type NavGroup = { key: string; label: string; icon: ReactNode; children: NavLeaf[] };
 export type NavEntry = NavLeaf | NavGroup;
@@ -100,10 +101,10 @@ export const NAV: NavEntry[] = [
     { to: '/tarefas', label: 'Tarefas', module: 'atividades', feature: 'projetos.tarefas' },
   ] },
   { key: 'orcamento', label: 'Recursos e Orçamento', icon: <Wallet className={ICON} />, children: [
-    { to: '/orcamento', label: 'Planejamento orçamentário', module: 'orcamento', feature: 'orcamento.planejamento' },
+    { to: '/orcamento', label: 'Planejamento orçamentário', leaderLabel: 'Movimentações', module: 'orcamento', feature: 'orcamento.planejamento' },
     { to: '/orcamento/recursos', label: 'Ferramentas, softwares e contratos', module: 'orcamento', feature: 'orcamento.recursos' },
     { to: '/orcamento/compras', label: 'Compras e fornecedores', module: 'orcamento', feature: 'orcamento.recursos' },
-    { to: '/orcamento/indicadores', label: 'Demonstrativo da governança', module: 'orcamento', feature: 'orcamento.planejamento' },
+    { to: '/orcamento/indicadores', label: 'Demonstrativo da governança', leaderLabel: null, module: 'orcamento', feature: 'orcamento.planejamento' },
   ] },
   { to: '/reports', label: 'Relatórios', icon: <BarChart3 className={ICON} />, module: 'relatorios', feature: 'relatorios.comercial' },
   { to: '/intelligence', label: 'Inteligência', icon: <Lightbulb className={ICON} />, module: 'inteligencia', feature: ['relatorios.comercial', 'relatorios.contratos'] },
@@ -159,8 +160,9 @@ function SettingsMenu({ onNavigate }: { onNavigate?: () => void }) {
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { can, feature, me } = useAuth();
+  const leader = me?.budgetRole === 'lideranca';
   const contractTabs = useQuery({ queryKey: ['contracts', 'view'], enabled: can('contratos'), queryFn: () => api<{ tabs: ContractTab[] }>('/contracts/view'), staleTime: 60_000 }).data?.tabs;
-  const show = (n: NavLeaf) => can(n.module) && navFeatureOn(n.feature, feature) && (!n.contractTab || !contractTabs || contractTabs.includes(n.contractTab)) && (!n.orgChart || !!me?.orgChart);
+  const show = (n: NavLeaf) => can(n.module) && navFeatureOn(n.feature, feature) && (!n.contractTab || !contractTabs || contractTabs.includes(n.contractTab)) && (!n.orgChart || !!me?.orgChart) && !(leader && n.leaderLabel === null);
   const loc = useLocation();
   // itens com ?t= (submenus de Contratos) comparam também a aba; "Contratos" vale para as demais abas e para as fichas
   const currentTab = new URLSearchParams(loc.search).get('t');
@@ -215,7 +217,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                           {(() => {
                             const cls = (on: boolean) => clsx('relative flex items-center gap-2 px-2.5 py-[7px] text-[13px] leading-snug transition-colors', on ? 'bg-white/[0.06] font-medium text-white before:absolute before:-left-[13px] before:inset-y-1 before:w-[2px] before:bg-lime' : 'text-white/60 hover:bg-white/[0.04] hover:text-white');
                             const inner = <>
-                              <span className="min-w-0 flex-1">{c.label}</span>
+                              <span className="min-w-0 flex-1">{(leader && c.leaderLabel) || c.label}</span>
                               {waiting(c.badge) > 0 && <span className="num rounded-full bg-white px-2 py-0.5 text-xs font-bold text-navy" aria-label={`${waiting(c.badge)} aguardando sua decisão`}>{waiting(c.badge)}</span>}
                             </>;
                             // submenus de Contratos: a aba (?t=) decide qual está ativo, não só o caminho

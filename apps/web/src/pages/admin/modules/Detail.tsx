@@ -13,8 +13,9 @@ import { Rules } from './Rules';
 import { ImpactView, MIN_NOTE, NoteField, PendingBar, SituationChip, configOf, nameOf, sameConfig, shortLabel, useDirty, useImpact, useLeave, useRefreshPolicies, type Config, type Feature, type ModuleRow } from './shared';
 
 const ContractSettings = lazy(() => import('../ContractSettings').then((m) => ({ default: m.AdminContractSettings })));
+const BudgetAccess = lazy(() => import('./BudgetAccess').then((m) => ({ default: m.BudgetAccess })));
 /** Módulos com configuração própria (os links antigos `?cfg=<módulo>` abrem aqui). */
-export const OWN_SETTINGS: readonly BusinessModule[] = ['contratos'];
+export const OWN_SETTINGS: readonly BusinessModule[] = ['contratos', 'orcamento'];
 export type SectionKey = 'disponibilidade' | 'funcionalidades' | 'regras' | 'dependencias' | 'historico' | 'config';
 
 export function Detail({ m, items, section, onSection, onBack }: { m: ModuleRow; items: ModuleRow[]; section: SectionKey; onSection: (s: SectionKey) => void; onBack: () => void }) {
@@ -35,7 +36,7 @@ export function Detail({ m, items, section, onSection, onBack }: { m: ModuleRow;
     {section === 'regras' && <Rules items={items} module={m} />}
     {section === 'dependencias' && <Dependencies m={m} items={items} />}
     {section === 'historico' && <History m={m} />}
-    {section === 'config' && <Suspense fallback={<div className="card"><LoadingRows /></div>}><div id={`cfg-${m.key}`} role="region" aria-label={`Configuração do módulo ${m.label}`}><ContractSettings /></div></Suspense>}
+    {section === 'config' && <Suspense fallback={<div className="card"><LoadingRows /></div>}><div id={`cfg-${m.key}`} role="region" aria-label={`Configuração do módulo ${m.label}`}>{m.key === 'orcamento' ? <BudgetAccess /> : <ContractSettings />}</div></Suspense>}
     <PendingBar count={diff}><Button onClick={() => { setEdit(null); setNote(''); }}>Desfazer</Button><Button variant="primary" onClick={() => setReview(true)}>Revisar e salvar</Button></PendingBar>
     {review && edit && <Modal open size="lg" onClose={() => setReview(false)} title={`Revisar mudança em ${m.label}`} footer={<><Button onClick={() => setReview(false)}>Voltar</Button><Button variant="primary" disabled={note.trim().length < MIN_NOTE || !impact.data} loading={save.isPending} onClick={() => save.mutate()}>Salvar {m.label}</Button></>}><div className="space-y-4"><ImpactView q={impact} /><NoteField id="md-note" value={note} onChange={setNote} /></div></Modal>}
   </div>;

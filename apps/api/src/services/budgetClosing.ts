@@ -6,7 +6,7 @@
  * - Avisos no sino, sem duplicar (chave por evento).
  */
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { payableSituation, type PaymentInput, isApproverSectorRole } from '@isp/domain';
+import { payableSituation, type BudgetGrant, type PaymentInput, isApproverSectorRole } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { unprocessable } from '../http/errors';
@@ -83,11 +83,14 @@ export type Recipient = { userId: string; name: string; email: string; role: 're
 /** Quem recebe o relatório e com qual escopo: Diretoria e Financeiro veem todos; gestor, os centros sob sua gestão; responsável, os seus. */
 export async function reportRecipients(db: DbOrTx, tenantId: string): Promise<Recipient[]> {
   const ccs = (await effectiveCostCenters(db, tenantId)).filter((c) => c.active);
+  const rule = await budgetRule(db, tenantId);
   const users = await db.select({ id: s.users.id, name: s.users.name, email: s.users.email, sectors: s.users.sectors, sectorRole: s.users.sectorRole }).from(s.users).where(and(eq(s.users.tenantId, tenantId), eq(s.users.active, true)));
   const roles = await db.select({ userId: s.userRoles.userId, key: s.roles.key }).from(s.userRoles).innerJoin(s.roles, eq(s.roles.id, s.userRoles.roleId)).where(inArray(s.userRoles.userId, users.length ? users.map((u) => u.id) : ['00000000-0000-0000-0000-000000000000']));
   const all = ccs.map((c) => c.id);
   const out: Recipient[] = [];
   for (const u of users) {
+    // regra própria ativa: Diretoria recebe tudo; Gestão, os centros dela; Liderança não recebe o relatório
+    if (rule) { const g = rule.get(u.id); if (g?.role === 'diretoria' || g?.role === 'gestao') out.push({ userId: u.id, name: u.name, email: u.email, role: g.role === 'diretoria' ? 'diretoria' : 'gestor', costCenterIds: g.role === 'diretoria' ? all : all.filter((id) => g.costCenterIds.includes(id)) }); continue; }
     const prof = roles.filter((r) => r.userId === u.id).map((r) => r.key);
     if (prof.includes('diretoria')) { out.push({ userId: u.id, name: u.name, email: u.email, role: 'diretoria', costCenterIds: all }); continue; }
     const ownScope = ccs.filter((c) => seesCostCenter({ userId: u.id, profiles: prof }, c));
@@ -100,15 +103,30 @@ export async function reportRecipients(db: DbOrTx, tenantId: string): Promise<Re
   return out;
 }
 
+/** Papéis do orçamento por pessoa, ou null quando a regra própria não está ativa. */
+export async function budgetRule(db: DbOrTx, tenantId: string): Promise<Map<string, BudgetGrant> | null> {
+  const [on] = await db.select({ at: s.budgetAccessSettings.enforcedAt }).from(s.budgetAccessSettings).where(eq(s.budgetAccessSettings.tenantId, tenantId)).limit(1);
+  if (!on?.at) return null;
+  return new Map((await db.select().from(s.budgetAccess).where(eq(s.budgetAccess.tenantId, tenantId))).map((r) => [r.userId, { role: r.role as BudgetGrant['role'], costCenterIds: r.costCenterIds, canConfigure: r.canConfigure }]));
+}
+/** Avisos que a Liderança recebe com a regra ativa: só do que ela executa. Aprovações, limites e fechamento ficam com Gestão e Diretoria. */
+const LEADER_EVENTS = ['pagamento_realizado', 'pagamento_a_vencer', 'pagamento_vencido'];
+
 /** Aviso no sino (um por chave): quem recebe, título curto e o link que abre o item. */
 export async function notifyBudget(db: DbOrTx, tenantId: string, userIds: (string | null | undefined)[], ev: { event: string; title: string; body?: string | null; link: string; key: string; actorId?: string | null }) {
-  const ids = [...new Set(userIds.filter((x): x is string => !!x && x !== ev.actorId))];
+  let ids = [...new Set(userIds.filter((x): x is string => !!x && x !== ev.actorId))];
+  if (!ids.length) return 0;
+  // o aviso traz valores: com a regra ativa, só chega a quem tem papel no orçamento
+  const rule = await budgetRule(db, tenantId);
+  if (rule) ids = ids.filter((id) => { const r = rule.get(id)?.role; return r === 'diretoria' || r === 'gestao' || (r === 'lideranca' && LEADER_EVENTS.includes(ev.event)); });
   if (!ids.length) return 0;
   const rows = await db.insert(s.userNotifications).values(ids.map((userId) => ({ tenantId, userId, module: 'orcamento', event: ev.event, title: ev.title.slice(0, 200), body: ev.body ?? null, link: ev.link, actorId: ev.actorId ?? null, dedupeKey: `orc:${ev.key}` }))).onConflictDoNothing().returning({ id: s.userNotifications.id });
   return rows.length;
 }
 /** Quem decide numa etapa (Gerência ou Diretoria), com cargo Diretoria, Gestão ou Liderança no setor. */
 export async function deciders(db: DbOrTx, tenantId: string, stage: 'gerencia' | 'diretoria', costCenterIds?: string[]) {
+  const rule = await budgetRule(db, tenantId);
+  if (rule) return [...rule].filter(([, g]) => g.role === 'diretoria' || (stage === 'gerencia' && g.role === 'gestao' && (costCenterIds ?? []).every((id) => g.costCenterIds.includes(id)))).map(([id]) => id);
   const rows = await db.select({ id: s.users.id, key: s.roles.key, sectorRole: s.users.sectorRole }).from(s.users).innerJoin(s.userRoles, eq(s.userRoles.userId, s.users.id)).innerJoin(s.roles, eq(s.roles.id, s.userRoles.roleId))
     .where(and(eq(s.users.tenantId, tenantId), eq(s.users.active, true), inArray(s.roles.key, stage === 'gerencia' ? ['gerencia', 'diretoria'] : ['diretoria'])));
   // Gerência recebe apenas decisões dos centros que pode consultar.

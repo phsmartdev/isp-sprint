@@ -16,7 +16,7 @@ export type Account = { id: string; parentId: string | null; code: string; name:
 export type CostCenter = { id: string; code: string; name: string; kind?: 'area' | 'setor' | 'centro'; parentId?: string | null; inheritedOwnerNames?: string[]; directorId?: string | null; teamId?: string | null; leaderId: string | null; leaderName: string | null; ownerIds?: string[]; executorIds?: string[]; ownerNames?: string[]; executorNames?: string[]; myRole?: 'dono' | 'execucao' | null; memberIds: string[]; memberNames: string[]; active: boolean };
 export type Supplier = { id: string; name: string; document: string | null; category: string | null; email: string | null; phone: string | null; notes: string | null; advantages?: string | null; active: boolean };
 export type Structure = { admin: boolean; accounts: Account[]; costCenters: CostCenter[]; /** cadastro de todos os centros (nível Total) */ allCostCenters?: (CostCenter & { visible: boolean })[] | null; suppliers: Supplier[]; users: { id: string; name: string; profiles?: string[] }[] };
-export type Totals = { approved: number; pending: number; draft: number; adjusted: number; adjustPending: number; realized: number; planned: number; available: number; pct: number | null; over: boolean; band: ExecutionBand | null };
+export type Totals = { approved: number; pending: number; draft: number; adjusted: number; adjustPending: number; realized: number; /** contratado e ainda não pago: já saiu do disponível */ committed?: number; planned: number; available: number; pct: number | null; over: boolean; band: ExecutionBand | null };
 
 export const useStructure = () => useQuery({ queryKey: ['budget', 'structure'], queryFn: () => api<Structure>('/budget/structure'), staleTime: 30_000 });
 export const errMsg = (e: unknown) => (e as { detail?: string; message?: string })?.detail ?? (e as Error)?.message ?? 'Não foi possível concluir.';
@@ -105,12 +105,13 @@ const NAV = [
 ];
 /** Cabeçalho comum das telas do módulo, com a navegação entre as seções. */
 export function BudgetShell({ subtitle, actions, children }: { subtitle: string; actions?: ReactNode; children: ReactNode }) {
+  const leader = useAuth().me?.budgetRole === 'lideranca', nav = leader ? NAV.filter((n) => n.to !== '/orcamento/indicadores').map((n) => (n.end ? { ...n, label: 'Movimentações' } : n)) : NAV;
   return (
     <div className="w-full">
       <PageHeader icon={<Wallet className="h-9 w-9" strokeWidth={2.2} />} title="Recursos e Orçamento" subtitle={subtitle} actions={actions} />
       <nav aria-label="Seções de Recursos e Orçamento" className="scroll-thin mb-5 overflow-x-auto border-b border-line">
         <ul className="flex min-w-max gap-6">
-          {NAV.map((n) => (
+          {nav.map((n) => (
             <li key={n.to}>
               <NavLink to={n.to} end={n.end} className={({ isActive }) => clsx('-mb-px block border-b-2 pb-3 pt-1 text-md font-semibold', isActive ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink')}>{n.label}</NavLink>
             </li>

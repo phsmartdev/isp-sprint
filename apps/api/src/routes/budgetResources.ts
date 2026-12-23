@@ -5,12 +5,12 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { ASSET_CATEGORIES, ASSET_STATUS, CURRENCIES, PAYMENT_METHODS, PURCHASE_KINDS, PURCHASE_STATUS, RESOURCE_KINDS, RESOURCE_PERIODS, bookValueCents, monthlyBrlCents, purchasePending } from '@isp/domain';
-import { defineRoute, IdParams } from '../http/route';
+import { atomicWrites, defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
-import { costCentersOf, canManageBudgetStructure, isBudgetAdmin, loadCostCenter, logBudget } from '../services/budget';
+import { decidesStages, isBudgetDirector, costCentersOf, canManageBudgetStructure, isBudgetAdmin, loadCostCenter, logBudget } from '../services/budget';
 import { supplierHistory, supplierUsage } from '../services/supplierHistory';
 import { todayIn } from '../services/vacations';
 
@@ -43,7 +43,7 @@ function noSecrets(...texts: (string | null | undefined)[]) {
   if (texts.some((t) => t && /(senha|password|passwd|pwd)\s*[:=]/i.test(t))) throw unprocessable('Não registre senha aqui. Credenciais ficam só no cofre de senhas corporativo (Vault); informe apenas a referência.');
 }
 
-export const budgetResourceRoutes = [
+export const budgetResourceRoutes = atomicWrites([
   // ------------------------------------------------------------------ fornecedores
   defineRoute({
     method: 'GET', url: '/budget/suppliers', summary: 'Fornecedores', tag: 'Orçamento', ...M,
@@ -73,7 +73,7 @@ export const budgetResourceRoutes = [
     handler: async ({ app, auth, params }) => {
       const [f] = await app.db.select().from(s.suppliers).where(and(eq(s.suppliers.id, params.id), eq(s.suppliers.tenantId, auth.tenantId))).limit(1);
       if (!f) throw notFound('Fornecedor não encontrado.');
-      const global = auth.profiles.includes('diretoria');
+      const global = isBudgetDirector(auth);
       const scope = global ? undefined : (await costCentersOf(app.db, auth, true)).map((c) => c.id);
       const usage = canManageBudgetStructure(auth) ? await supplierUsage(app.db, auth.tenantId, f.id) : { total: 0, used: [] };
       return { supplier: f, ...(await supplierHistory(app.db, auth.tenantId, f.id, todayIn(auth.timezone), scope)), usage, canDelete: canManageBudgetStructure(auth) && usage.total === 0 };
@@ -187,11 +187,11 @@ export const budgetResourceRoutes = [
   // ------------------------------------------------------------------ compras
   defineRoute({
     method: 'GET', url: '/budget/purchases', summary: 'Pedidos de compra com o que falta pela política (Financeiro, cotação, Jurídico, Diretoria)', tag: 'Orçamento', ...M,
-    query: z.object({ costCenterId: uuid.optional() }),
+    query: z.object({ costCenterId: uuid.optional(), mine: z.enum(['1']).optional() }),
     handler: async ({ app, auth, query }) => {
       const ccs = (await costCentersOf(app.db, auth, true)).filter((c) => !query.costCenterId || c.id === query.costCenterId);
       if (!ccs.length) return { items: [] };
-      const rows = await app.db.select({ p: s.purchaseRequests, requester: s.users.name }).from(s.purchaseRequests).leftJoin(s.users, eq(s.users.id, s.purchaseRequests.requestedBy)).where(inArray(s.purchaseRequests.costCenterId, ccs.map((c) => c.id))).orderBy(desc(s.purchaseRequests.createdAt));
+      const rows = await app.db.select({ p: s.purchaseRequests, requester: s.users.name }).from(s.purchaseRequests).leftJoin(s.users, eq(s.users.id, s.purchaseRequests.requestedBy)).where(and(inArray(s.purchaseRequests.costCenterId, ccs.map((c) => c.id)), query.mine ? eq(s.purchaseRequests.requestedBy, auth.userId) : undefined)).orderBy(desc(s.purchaseRequests.createdAt));
       return { items: rows.map(({ p, requester }) => ({ ...p, requesterName: requester, pending: ['cancelado', 'recebido', 'comprado'].includes(p.status) ? [] : purchasePending({ kind: p.kind as 'consumo', financeCheck: p.financeCheck, legalReview: p.legalReview, directorSigned: p.directorSigned || !!p.directorRelease, quotes: p.quotes.length }) })) };
     },
   }),
@@ -212,10 +212,12 @@ export const budgetResourceRoutes = [
       directorSigned: z.boolean().optional(), directorRelease: z.string().trim().max(500).nullable().optional(), specification: z.string().trim().min(10).max(4000).optional(), estimatedCents: z.number().int().positive().optional(),
     }),
     handler: async ({ app, auth, params, body }) => {
-      const [cur] = await app.db.select().from(s.purchaseRequests).where(and(eq(s.purchaseRequests.id, params.id), eq(s.purchaseRequests.tenantId, auth.tenantId))).limit(1);
+      const [cur] = await app.db.select().from(s.purchaseRequests).where(and(eq(s.purchaseRequests.id, params.id), eq(s.purchaseRequests.tenantId, auth.tenantId))).for('update').limit(1);
       if (!cur) throw notFound();
       const cc = await loadCostCenter(app.db, auth, cur.costCenterId, 'executar');
-      if ((body.directorSigned !== undefined && body.directorSigned !== cur.directorSigned) && !isBudgetAdmin(auth)) throw unprocessable('Só a Diretoria marca a assinatura. Sem ela, registre a liberação por escrito (e-mail ou WhatsApp).');
+      if ((body.directorSigned !== undefined && body.directorSigned !== cur.directorSigned) && !(auth.budget ? decidesStages(auth).includes('diretoria') : isBudgetAdmin(auth))) throw unprocessable('Só a Diretoria marca a assinatura. Sem ela, registre a liberação por escrito (e-mail ou WhatsApp).');
+      // regra própria ativa: quem pediu (e a Liderança) não registra as conferências da própria compra
+      if (auth.budget && (auth.budget.role === 'lideranca' || cur.requestedBy === auth.userId) && ((['financeCheck', 'legalReview', 'directorSigned'] as const).some((k) => body[k] !== undefined && body[k] !== cur[k]) || (body.directorRelease !== undefined && body.directorRelease !== cur.directorRelease))) throw forbidden('Quem pediu não registra as conferências da própria compra. Peça à Gestão ou à Diretoria.');
       const next = { ...cur, ...body };
       if (body.status && ['comprado', 'recebido'].includes(body.status)) {
         const pend = purchasePending({ kind: next.kind as 'consumo', financeCheck: next.financeCheck, legalReview: next.legalReview, directorSigned: next.directorSigned || !!next.directorRelease, quotes: next.quotes.length });
@@ -228,4 +230,4 @@ export const budgetResourceRoutes = [
       return p;
     },
   }),
-];
+]);

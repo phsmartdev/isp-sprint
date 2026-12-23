@@ -12,7 +12,7 @@ import { monthlyBrlCents, complianceKpis } from '@isp/domain';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
-import { accountsOf, costCentersOf, quarterNumbers, totals, type Row } from './budget';
+import { accountsOf, costCentersOf, isBudgetDirector, quarterNumbers, totals, type Row } from './budget';
 import { closingSnapshot } from './budgetClosing';
 import { complianceData } from '../routes/giftCompliance';
 import { isComplete } from './giftCompliance';
@@ -73,7 +73,7 @@ export async function budgetGovernance(db: DbOrTx, auth: AuthContext, q: { year:
 
   // ------------------------------------------------------------------ brindes
   const giftLines = lines.filter((l) => l.giftItemId);
-  const globalInventory = auth.profiles.includes('diretoria') && !q.costCenterId;
+  const globalInventory = isBudgetDirector(auth) && !q.costCenterId;
   const items = globalInventory ? await db.select({ stock: s.giftItems.stock, unit: s.giftItems.unitCostCents, min: s.giftItems.minStock, active: s.giftItems.active }).from(s.giftItems).where(eq(s.giftItems.tenantId, auth.tenantId)) : [];
   const deliveries = globalInventory ? await db.select({ total: s.giftDeliveries.totalCents, contactId: s.giftDeliveries.contactId }).from(s.giftDeliveries).where(and(eq(s.giftDeliveries.tenantId, auth.tenantId), gte(s.giftDeliveries.occurredOn, from), lte(s.giftDeliveries.occurredOn, to), isNull(s.giftDeliveries.cancelledAt))) : [];
 
