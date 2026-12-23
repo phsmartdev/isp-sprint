@@ -44,7 +44,7 @@ const VIEWS = [
 ] as const;
 type View = (typeof VIEWS)[number]['key'];
 
-/** Trocar o endereço (caixa desconectada e sem conversas) e excluir a própria caixa pessoal. */
+/** Trocar o endereço (caixa pessoal desconectada e sem conversas) e excluir a caixa. */
 function BoxManage({ box }: { box: MailboxRow }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -64,13 +64,13 @@ function BoxManage({ box }: { box: MailboxRow }) {
         </div>
       ) : confirm ? (
         <div className="flex flex-wrap items-center gap-2" role="alert">
-          <p className="text-sm text-ink">Excluir a caixa {box.address}? As conversas dela saem do RevOps (no Gmail nada muda).</p>
+          <p className="text-sm text-ink">Excluir a caixa {box.address}? Ela e as conversas dela somem de todas as telas do RevOps. Ficam guardadas só para auditoria, e no Gmail nada muda.</p>
           <Button size="sm" variant="danger" loading={remove.isPending} onClick={() => remove.mutate()}>Excluir caixa</Button>
           <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>Cancelar</Button>
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          {box.status === 'desconectada' && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Trocar endereço</Button>}
+          {box.kind === 'pessoal' && box.status === 'desconectada' && <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Trocar endereço</Button>}
           <Button size="sm" variant="ghost" className="text-danger" onClick={() => setConfirm(true)}>Excluir caixa</Button>
         </div>
       )}
@@ -459,7 +459,7 @@ export function MailboxesPage() {
               </div>
             )}
             {b.kind === 'pessoal' && b.status !== 'conectada' && b.status !== 'pausada' && <AppPasswordConnect boxId={b.id} address={b.address} />}
-            {b.kind === 'pessoal' && <BoxManage box={b} />}
+            {(b.kind === 'pessoal' || d.canConfigure) && <BoxManage box={b} />}
           </article>
         ))}
       </div>
