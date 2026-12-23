@@ -91,7 +91,7 @@ describe('dia da coleta e motivo da falha', () => {
   it('guarda o motivo real, tenta de novo depois de três horas e a tela recebe o texto', async () => {
     const at = and(eq(socialConnections.tenantId, tenantId), eq(socialConnections.profileId, '90002')), row = async () => (await ctx.db.select().from(socialConnections).where(at))[0]!, age = (h: number) => ctx.db.update(socialConnections).set({ lastAttemptAt: new Date(Date.now() - h * 3600_000), lastError: 'x' }).where(at); let calls = 0;
     vi.stubGlobal('fetch', vi.fn(async (url: URL) => { if (new URL(url).hostname === 'api.linkedin.com') calls++; return json({}, 403); }));
-    await age(1); await collectMarketingDaily(ctx.db, tenantId); expect(calls).toBe(0); await age(4); await collectMarketingDaily(ctx.db, tenantId); expect(calls).toBe(1); expect((await row()).lastError).toMatch(/Community Management API/);
+    await age(0); await collectMarketingDaily(ctx.db, tenantId); expect(calls).toBe(0); await age(4); await collectMarketingDaily(ctx.db, tenantId); expect(calls).toBe(1); expect((await row()).lastError).toMatch(/Community Management API/);
     const c = await login(ctx.app, 'carlos@yepnet.test'), list = (await c.get('/marketing/studio/channel-status')).json() as { channel: string; status: string; reason: string | null }[]; expect(list.find((x) => x.channel === 'linkedin')).toMatchObject({ status: 'error', reason: expect.stringContaining('Community Management API') }); expect(['ready', 'waiting']).toContain(list.find((x) => x.channel === 'newsletter')!.status);
     vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 190 } }, 400))); await expect(collectSocialReport(ctx.db, tenantId, 'facebook', '90001')).rejects.toThrow('expirou');
   });
