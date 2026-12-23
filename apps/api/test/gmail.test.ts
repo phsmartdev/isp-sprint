@@ -234,6 +234,9 @@ describe('Gmail: visibilidade, atendimento e resposta', () => {
     // o endereço fica livre para cadastrar de novo
     const again = ok(await lucas.post('/mail/mailboxes', { kind: 'pessoal', address: certo }), 201).json();
     ok(await lucas.del(`/mail/mailboxes/${again.id}`));
+    // a mesma caixa de novo devolve a existente; a de outra pessoa explica de quem é
+    const mineAgain = ok(await lucas.post('/mail/mailboxes', { kind: 'pessoal', address: `p2-${stamp}@gmail.com` }), 201).json(); expect(ok(await lucas.post('/mail/mailboxes', { kind: 'pessoal', address: `p2-${stamp}@gmail.com` })).json()).toMatchObject({ id: mineAgain.id, existing: true });
+    const taken = await carlos.post('/mail/mailboxes', { kind: 'pessoal', address: `p2-${stamp}@gmail.com` }); expect(taken.statusCode).toBe(422); expect(taken.json().detail).toMatch(/caixa pessoal de/); ok(await lucas.del(`/mail/mailboxes/${mineAgain.id}`));
     // caixa compartilhada: só quem tem Configurações total exclui; o endereço fica livre e a caixa some da lista
     const shared = `alertas-${stamp}@${SHARED.split('@')[1]}`, sb = ok(await carlos.post('/mail/mailboxes', { kind: 'compartilhada', address: shared }), 201).json();
     expect((await lucas.del(`/mail/mailboxes/${sb.id}`)).statusCode).toBe(404); ok(await carlos.del(`/mail/mailboxes/${sb.id}`));
@@ -287,6 +290,14 @@ describe('Gmail: visibilidade, atendimento e resposta', () => {
       expect(row).toMatchObject({ provider: 'gmail_senha', status: 'conectada' });
       expect(row!.app_password_enc).toMatch(/^v1:/);
       expect(JSON.stringify(ok(await rafael.get('/mail/mailboxes')).json())).not.toMatch(/abcdefgh/);
+      // servidor informado à mão (corporativo de outro provedor): senha comum, servidor e usuário guardados; IP interno recusado
+      const corp = `rafa.corp.${stamp}@provedor-ficticio.test`, cb = ok(await rafael.post('/mail/mailboxes', { kind: 'pessoal', address: corp }), 201).json();
+      const srv = { imapHost: 'mail.provedor-ficticio.test', imapPort: 993, imapSecurity: 'ssl', smtpHost: 'smtp.provedor-ficticio.test', smtpPort: 587, smtpSecurity: 'starttls', username: corp };
+      expect((await rafael.post(`/mail/mailboxes/${cb.id}/app-password`, { password: 'senha-do-servidor', server: { ...srv, imapHost: '10.0.0.5' } })).statusCode).toBe(422);
+      expect(ok(await rafael.post(`/mail/mailboxes/${cb.id}/app-password`, { password: 'senha-do-servidor', server: srv })).json().ok).toBe(true);
+      expect(fake.servers.at(-1)).toMatchObject({ imapHost: 'mail.provedor-ficticio.test', smtpPort: 587, smtpSecurity: 'starttls' });
+      expect((await ctx.db.execute(sql`select server->>'imapHost' h, status from mailboxes where id = ${cb.id}`)).rows[0]).toMatchObject({ h: 'mail.provedor-ficticio.test', status: 'conectada' });
+      ok(await rafael.del(`/mail/mailboxes/${cb.id}`));
       const t = (await threads(rafael, `mailboxId=${box.id}&status=todas`)).find((x) => x.subject === `Orçamento por senha ${stamp}`)!;
       expect(t).toBeTruthy();
       ok(await rafael.post(`/mail/threads/${t.id}/reply`, { text: 'Segue o orçamento.' }));

@@ -13,7 +13,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { and, asc, desc, eq, inArray, sql, type SQL, isNull } from 'drizzle-orm';
 import { z } from 'zod';
 import {
-  MAIL_PRIORITIES, MAIL_SCOPES, OPEN_THREAD, ROUTING_MODES, RULE_FIELDS, RULE_OPS, THREAD_STATUSES, atLeast, domainAllowed, evaluateRules, isEmail,
+  MAIL_PRIORITIES, MAIL_SCOPES, MAIL_SECURITY, isGmailServer, mailServerErrors, OPEN_THREAD, ROUTING_MODES, RULE_FIELDS, RULE_OPS, THREAD_STATUSES, atLeast, domainAllowed, evaluateRules, isEmail,
   buildEml, emlFilename, conditionsMatch, folderErrors, mailSettingsErrors, queueErrors, replySubject, type FolderDef, ruleErrors, slaState, threadTransitionError, type MailRuleDef, type ThreadStatus,
 } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
@@ -227,13 +227,20 @@ export const mailRoutes = [
       const particular = body.kind === 'pessoal' && address !== auth.email.toLowerCase();
       if (body.kind === 'compartilhada' && !canConfigure(auth)) throw forbidden('Só quem tem acesso total em Configurações cadastra caixas compartilhadas.');
       if (!isEmail(address)) throw unprocessable('Informe o endereço da caixa.');
+      const [dup] = await app.db.select({ id: s.mailboxes.id, kind: s.mailboxes.kind, ownerId: s.mailboxes.ownerId, deletedAt: s.mailboxes.deletedAt, owner: s.users.name }).from(s.mailboxes).leftJoin(s.users, eq(s.users.id, s.mailboxes.ownerId))
+        .where(and(eq(s.mailboxes.tenantId, auth.tenantId), eq(s.mailboxes.address, address))).limit(1);
+      if (dup) {
+        // a própria caixa já existe: devolve a mesma, para seguir conectando
+        if (dup.kind === body.kind && dup.ownerId === (body.kind === 'pessoal' ? auth.userId : null) && !dup.deletedAt) { reply.code(200); return { id: dup.id, existing: true }; }
+        // excluída de um jeito antigo (antes de liberar o endereço): libera agora
+        if (dup.deletedAt) await app.db.update(s.mailboxes).set({ address: `excluida-${dup.id.slice(0, 8)}-${address}`.slice(0, 250) }).where(eq(s.mailboxes.id, dup.id));
+        else throw unprocessable(dup.kind === 'compartilhada' ? `${address} já está cadastrada como caixa compartilhada. Quem tem acesso total em Configurações pode excluí-la em E-mail → Caixas.` : `${address} já está conectada como caixa pessoal de ${dup.owner ?? 'outra pessoa'}. Ela precisa excluir a caixa dela primeiro (E-mail → Caixas → Excluir caixa).`);
+      }
       if (particular) {
         const mine = await app.db.select({ id: s.mailboxes.id }).from(s.mailboxes).where(and(eq(s.mailboxes.tenantId, auth.tenantId), eq(s.mailboxes.kind, 'pessoal'), eq(s.mailboxes.ownerId, auth.userId), isNull(s.mailboxes.deletedAt)));
         if (mine.length >= 3) throw unprocessable('Cada pessoa conecta no máximo 3 caixas pessoais.');
       }
       if (!particular && !domainAllowed(address, st.allowedDomains)) throw unprocessable(st.allowedDomains.length ? `Só caixas dos domínios da empresa (${st.allowedDomains.join(', ')}).` : 'Configure antes os domínios da empresa em Configurações → E-mail.');
-      const [dup] = await app.db.select({ id: s.mailboxes.id }).from(s.mailboxes).where(and(eq(s.mailboxes.tenantId, auth.tenantId), eq(s.mailboxes.address, address))).limit(1);
-      if (dup) throw unprocessable('Esta caixa já está cadastrada.');
       const [b] = await app.db.insert(s.mailboxes).values({ tenantId: auth.tenantId, kind: body.kind, address, displayName: body.displayName ?? (body.kind === 'pessoal' ? auth.name : null), ownerId: body.kind === 'pessoal' ? auth.userId : null, createdBy: auth.userId }).returning();
       await audit(app.db, req, { action: 'mail.mailbox_created', entityType: 'mailbox', entityId: b!.id, metadata: { kind: body.kind, particular } });
       reply.code(201);
@@ -330,20 +337,25 @@ export const mailRoutes = [
     },
   }),
   defineRoute({
-    method: 'POST', url: '/mail/mailboxes/:id/app-password', summary: 'Conecta a caixa pessoal com a senha de app do Gmail (IMAP/SMTP, sem Google Cloud); a senha fica cifrada', tag: 'E-mail', module: 'email', params: IdParams,
-    body: z.object({ password: z.string().trim().min(8).max(64) }),
+    method: 'POST', url: '/mail/mailboxes/:id/app-password', summary: 'Conecta a caixa pessoal por IMAP/SMTP com usuário e senha: Gmail com senha de app (padrão) ou qualquer servidor informado à mão. Sem Google Cloud; a senha fica cifrada', tag: 'E-mail', module: 'email', params: IdParams,
+    body: z.object({
+      password: z.string().min(1).max(200),
+      server: z.object({ imapHost: z.string().trim().max(253), imapPort: z.number().int(), imapSecurity: z.enum(MAIL_SECURITY), smtpHost: z.string().trim().max(253), smtpPort: z.number().int(), smtpSecurity: z.enum(MAIL_SECURITY), username: z.string().trim().max(200).nullable().optional() }).nullable().optional(),
+    }),
     rateLimit: () => ({ max: 10, timeWindow: '10 minutes' }),
     handler: async ({ app, auth, req, params, body }) => {
       const [b] = await app.db.select().from(s.mailboxes).where(and(eq(s.mailboxes.id, params.id), eq(s.mailboxes.tenantId, auth.tenantId))).limit(1);
       if (!b || b.kind !== 'pessoal' || b.ownerId !== auth.userId) throw notFound('Caixa não encontrada.');
-      const pass = normalizeAppPassword(body.password);
-      if (!/^[a-z]{16}$/i.test(pass)) throw unprocessable('A senha de app do Gmail tem 16 letras (o Google mostra em 4 grupos de 4). Copie de myaccount.google.com/apppasswords.', [{ path: 'password', message: '16 letras' }]);
-      try { await gmailPassword().verify(b.address, pass); } catch (e) {
-        throw unprocessable(e instanceof GmailPasswordError ? e.message : 'O Gmail não aceitou a conexão.', [{ path: 'password', message: 'Recusada pelo Gmail' }]);
+      const server = body.server ? { ...body.server, imapHost: body.server.imapHost.toLowerCase(), smtpHost: body.server.smtpHost.toLowerCase(), username: body.server.username?.trim() || null } : null;
+      if (server) { const errs = mailServerErrors(server); if (errs.length) throw unprocessable(errs.join(' '), [{ path: 'server', message: errs[0]! }]); }
+      const gmail = isGmailServer(server), pass = gmail ? normalizeAppPassword(body.password) : body.password;
+      if (gmail && !/^[a-z]{16}$/i.test(pass)) throw unprocessable('A senha de app do Gmail tem 16 letras (o Google mostra em 4 grupos de 4). Copie de myaccount.google.com/apppasswords.', [{ path: 'password', message: '16 letras' }]);
+      try { await gmailPassword().verify(b.address, pass, server); } catch (e) {
+        throw unprocessable(e instanceof GmailPasswordError ? e.message : 'O servidor de e-mail não aceitou a conexão.', [{ path: 'password', message: 'Recusada pelo servidor' }]);
       }
       // trocar de forma de conexão recomeça a leitura (os ids de mensagem são os do Gmail nos dois casos)
-      await app.db.update(s.mailboxes).set({ provider: 'gmail_senha', appPasswordEnc: encryptSecret(pass), refreshTokenEnc: null, accessTokenEnc: null, accessExpiresAt: null, grantedScopes: null, historyId: null, status: 'conectada', lastError: null, connectedBy: auth.userId, connectedAt: new Date(), rowVersion: sql`${s.mailboxes.rowVersion} + 1` }).where(eq(s.mailboxes.id, b.id));
-      await audit(app.db, req, { action: 'mail.connected', entityType: 'mailbox', entityId: b.id, metadata: { provider: 'gmail_senha' } });
+      await app.db.update(s.mailboxes).set({ provider: 'gmail_senha', server, appPasswordEnc: encryptSecret(pass), refreshTokenEnc: null, accessTokenEnc: null, accessExpiresAt: null, grantedScopes: null, historyId: null, status: 'conectada', lastError: null, connectedBy: auth.userId, connectedAt: new Date(), rowVersion: sql`${s.mailboxes.rowVersion} + 1` }).where(eq(s.mailboxes.id, b.id));
+      await audit(app.db, req, { action: 'mail.connected', entityType: 'mailbox', entityId: b.id, metadata: { provider: 'gmail_senha', server: server ? `${server.imapHost}:${server.imapPort}` : 'gmail' } });
       const r = await syncMailbox(app.db, app.config.gmail, b.id, auth.userId, 'completa');
       return { ok: true, sync: r };
     },

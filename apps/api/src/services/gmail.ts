@@ -358,7 +358,7 @@ export { domainAllowed };
 
 function boxPassword(box: Box) {
   const pass = box.appPasswordEnc ? decryptSecret(box.appPasswordEnc) : null;
-  if (!pass) throw new GmailPasswordError('A senha de app desta caixa não pôde ser lida. Conecte de novo com a senha de app.', true);
+  if (!pass) throw new GmailPasswordError('A senha desta caixa não pôde ser lida. Conecte de novo.', true);
   return pass;
 }
 
@@ -369,7 +369,7 @@ async function syncPasswordBox(db: DbOrTx, box: Box, actorId: string | null, kin
   try {
     const [uv, last] = (box.historyId ?? '').split(':');
     const since = new Date(Date.now() - (st?.syncDays ?? 30) * 86_400_000);
-    const r = await gmailPassword().fetch(box.address, boxPassword(box), { since, afterUid: last ? Number(last) : undefined, uidValidity: uv || undefined, max: last ? 100 : 50 }); // cabe no tempo da função; o resto vem nas próximas leituras
+    const r = await gmailPassword().fetch(box.address, boxPassword(box), { since, afterUid: last ? Number(last) : undefined, uidValidity: uv || undefined, max: last ? 100 : 50 }, box.server); // cabe no tempo da função; o resto vem nas próximas leituras
     if (!last || uv !== r.uidValidity) kind = 'completa';
     fetched = r.messages.length;
     const msgs = await Promise.all(r.messages.map(imapToGMessage));
@@ -389,7 +389,7 @@ async function syncPasswordBox(db: DbOrTx, box: Box, actorId: string | null, kin
 async function sendWithPassword(db: DbOrTx, box: Box, input: { threadGmailId?: string; to: string[]; cc?: string[]; subject: string; text: string; html?: string; attachments?: MailAttachment[]; inReplyTo?: string | null; references?: string | null; fromName?: string | null }, userId: string) {
   let sent: { messageId: string };
   try {
-    sent = await gmailPassword().send(box.address, boxPassword(box), { from: box.address, fromName: input.fromName ?? box.displayName, to: input.to, cc: input.cc, subject: input.subject, text: input.text, html: input.html, attachments: input.attachments, inReplyTo: input.inReplyTo, references: input.references });
+    sent = await gmailPassword().send(box.address, boxPassword(box), { from: box.address, fromName: input.fromName ?? box.displayName, to: input.to, cc: input.cc, subject: input.subject, text: input.text, html: input.html, attachments: input.attachments, inReplyTo: input.inReplyTo, references: input.references }, box.server);
   } catch (e) {
     throw new GmailError((e as Error).message, e instanceof GmailPasswordError && e.auth ? 401 : 502);
   }
@@ -405,7 +405,7 @@ async function sendWithPassword(db: DbOrTx, box: Box, input: { threadGmailId?: s
 export async function fetchOriginalRaw(db: DbOrTx, cfg: GmailCfg | null, box: Box, gmailId: string): Promise<Buffer | null> {
   if (gmailId.startsWith('smtp:')) return null;
   try {
-    if (box.provider === 'gmail_senha') return await gmailPassword().fetchRaw(box.address, boxPassword(box), gmailId);
+    if (box.provider === 'gmail_senha') return await gmailPassword().fetchRaw(box.address, boxPassword(box), gmailId, box.server);
     if (!cfg) return null;
     const r = await gmailApi<{ raw?: string }>(db, cfg, box, `/messages/${encodeURIComponent(gmailId)}?format=raw`);
     return r.raw ? Buffer.from(r.raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64') : null;

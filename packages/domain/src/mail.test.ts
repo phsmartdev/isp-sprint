@@ -78,3 +78,12 @@ describe('pastas com regra de armazenamento', () => {
     expect(folderErrors({ name: 'Licitações', def: { match: 'todas', conditions: [{ field: 'assunto', op: 'contem', value: ' ' }] } })).toContain('Preencha o valor de cada condição.');
   });
 });
+
+import { defaultPort as dp, isGmailServer as ig, mailServerErrors as me, GMAIL_SERVER as G } from './mail';
+describe('caixa por servidor próprio', () => {
+  it('aceita servidor da internet e recusa IP ou endereço interno', () => {
+    expect(me(G)).toEqual([]); expect(me({ ...G, imapHost: 'mail.bktele.com.br', smtpHost: 'smtp.bktele.com.br', smtpPort: 587, smtpSecurity: 'starttls' })).toEqual([]);
+    expect(me({ ...G, imapHost: '192.168.0.10' })).toHaveLength(1); expect(me({ ...G, smtpHost: 'localhost' })).toHaveLength(1); expect(me({ ...G, imapPort: 0 })).toHaveLength(1);
+  });
+  it('porta sugerida e Gmail', () => { expect(dp('smtp', 'starttls')).toBe(587); expect(dp('imap', 'ssl')).toBe(993); expect(ig(null)).toBe(true); expect(ig({ ...G, imapHost: 'imap.zoho.com' })).toBe(false); });
+});

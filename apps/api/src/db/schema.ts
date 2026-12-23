@@ -4993,6 +4993,8 @@ export const mailboxes = pgTable(
     provider: text('provider').notNull().default('gmail_api'),
     /** Senha de app do Gmail, cifrada (só para provider = 'gmail_senha'). */
     appPasswordEnc: text('app_password_enc'),
+    /** Servidor informado à mão (IMAP para ler, SMTP para enviar); sem ele, os servidores do Gmail. A senha fica em appPasswordEnc. */
+    server: jsonb('server').$type<import('@isp/domain').MailServer>(),
     refreshTokenEnc: text('refresh_token_enc'),
     accessTokenEnc: text('access_token_enc'),
     accessExpiresAt: ts('access_expires_at'),
