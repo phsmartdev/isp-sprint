@@ -12,6 +12,7 @@ import { WordpressPanel, type Traffic, type Wordpress } from '../ContextualHome'
 import { DigitalTabs } from './DigitalTabs';
 import { MarketingPageHeader } from './MarketingPageHeader';
 import { DesignKpis, type DesignEntry } from './MarketingDesignPanels';
+import { OverviewCards, type Overview, type OverviewCard } from './OverviewCards';
 import { latestObservation } from './digitalOverviewMetrics';
 import type { DigitalRegistry } from './MarketingRegistry';
 
@@ -80,6 +81,7 @@ export function DigitalMarketingPage() {
   const sources=useQuery({queryKey:['marketing','channel-status',me?.user.id],queryFn:()=>api<{channel:string;status:string;last:string|null}[]>('/marketing/studio/channel-status'),enabled:studio,retry:false,staleTime:60000});
   const metrics=useQuery({queryKey:[...key,'metrics'],queryFn:()=>api<MetricRow[]>('/marketing/studio/metrics'),enabled:studio,retry:false});
   const entries=useQuery({queryKey:[...key,'entries'],queryFn:()=>api<DesignEntry[]>('/marketing/studio/entries'),enabled:studio&&tab==='content',retry:false});
+  const overview=useQuery({queryKey:[...key,'overview'],queryFn:()=>api<Overview>('/marketing/studio/overview'),enabled:studio&&tab==='overview',retry:false,staleTime:60000});
   const registry=useQuery({queryKey:[...key,'registry'],queryFn:()=>api<DigitalRegistry>('/marketing/studio/registry'),enabled:studio,retry:false});
   const fallback={status:query.isError?'error' as const:'loading' as const};
   const traffic:Traffic=query.data?.traffic??fallback, wordpress:Wordpress=query.data?.wordpress??fallback;
@@ -88,27 +90,21 @@ export function DigitalMarketingPage() {
     const obs=latestObservation(own,names,basis,channel);
     return {...obs,note:obs.endOn?(obs.startOn===obs.endOn?dateLabel(obs.endOn):dateLabel(obs.startOn!)+'–'+dateLabel(obs.endOn))+' · '+obs.profiles+' perfil(is)'+(obs.manual?' · inclui registro manual':' · API'):'Sem dados'};
   };
-  const audience=latest(['seguidores','inscritos'],'estoque'), impressions=latest(['impressoes'],'periodo'), posts=latest(['publicacoes'],'periodo'), clicks=latest(['cliques'],'periodo');
+  const audience=latest(['seguidores','inscritos'],'estoque'), posts=latest(['publicacoes'],'periodo');
   const reach=latest(['alcance'],'periodo');
   const axes=[{label:'Alcance',available:reach.value!==null},{label:'Engajamento',available:(traffic.status==='ready'&&traffic.engagementRate!==null)||own.some(r=>r.metric==='alcance'&&r.basis==='periodo'&&r.value>0&&['curtidas','comentarios'].every(metric=>own.some(m=>m.metric===metric&&m.channel===r.channel&&m.profile===r.profile&&m.basis===r.basis&&m.startOn===r.startOn&&m.endOn===r.endOn&&m.method===r.method)))},{label:'Tráfego',available:traffic.status==='ready'},{label:'Conteúdo',available:posts.value!==null||own.some(r=>r.metric==='publicacoes'||r.metric==='episodios')||wordpress.status==='ready'},{label:'Presença digital',available:audience.value!==null}];
-  const cards=[
-    {label:'Audiência',value:number(audience.value),note:audience.note+' · não são pessoas únicas',Icon:Users},
-    {label:'Impressões',value:number(impressions.value),note:impressions.note,Icon:Eye},
-    {label:'Engajamento · site',value:traffic.status==='ready'&&traffic.engagementRate!==null?number(traffic.engagementRate)+'%':'—',note:'GA4 · últimos 30 dias',Icon:MessageSquare},
-    {label:'Sessões no site',value:traffic.status==='ready'?number(traffic.sessions):'—',note:'GA4 · últimos 30 dias',Icon:Globe},
-    {label:'Publicações no período',value:number(posts.value),note:posts.note,Icon:Layers},
-    {label:'Cliques de interesse',value:number(clicks.value),note:clicks.note,Icon:MousePointerClick},
-  ];
-  const syncing=query.isFetching||sources.isFetching||metrics.isFetching||registry.isFetching;
-  const refresh=()=>{void query.refetch();if(studio){void sources.refetch();void metrics.refetch();void registry.refetch();if(tab==='content')void entries.refetch();}};
+  // Sem o Estúdio liberado, só os dois indicadores do site aparecem preenchidos.
+  const none:OverviewCard={value:null,previous:null,parts:[],missing:[]},siteOnly:Overview={from:'',to:'',cards:{audiencia:none,impressoes:none,publicacoes:none,cliques:none,sessoes:{...none,value:traffic.status==='ready'?traffic.sessions:null},engajamento:{...none,value:traffic.status==='ready'?traffic.engagementRate:null}}};
+  const syncing=query.isFetching||sources.isFetching||metrics.isFetching||registry.isFetching||overview.isFetching;
+  const refresh=()=>{void query.refetch();if(studio){void sources.refetch();void metrics.refetch();void registry.refetch();void overview.refetch();if(tab==='content')void entries.refetch();}};
   const configured=sources.data?.filter(x=>x.status!=='not_configured')??[];
   const attention=configured.filter(x=>x.status!=='ready');
   return <div className="space-y-3">
-    <MarketingPageHeader title="Visão Geral · Inteligência Digital" subtitle="Presença digital em todas as redes sociais, site e canais de busca" actions={<div className="flex flex-wrap items-center gap-2"><span className="text-xs text-muted">Últimos 30 dias completos · GA4</span><Button variant="primary" icon={<RefreshCw size={16}/>} loading={syncing} onClick={refresh}>Atualizar dados</Button></div>}/>
+    <MarketingPageHeader title="Visão Geral · Inteligência Digital" subtitle="Presença digital em todas as redes sociais, site e canais de busca" actions={<div className="flex flex-wrap items-center gap-2"><span className="text-xs text-muted">Últimos 30 dias completos</span><Button variant="primary" icon={<RefreshCw size={16}/>} loading={syncing} onClick={refresh}>Atualizar dados</Button></div>}/>
     <DigitalTabs active={tab==='content'?'content':'overview'} onPick={{overview:()=>setTab('overview'),content:()=>setTab('content')}}/>
     {tab==='overview'&&<>
-      {(query.isError||metrics.isError||sources.isError)&&<p role="alert" className="text-sm text-danger">Algumas fontes não puderam ser consultadas. Dados ausentes não são considerados zero.</p>}
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-3 xl:grid-cols-6">{cards.map(({label,value,note,Icon})=><section key={label} className="card rounded-lg px-3 py-3 min-w-0 min-h-[98px]"><div className="flex items-center gap-2 text-xs font-semibold text-ink leading-tight"><Icon size={17} className="text-muted shrink-0"/>{label}</div><div className="num mt-2 text-[1.55rem] leading-tight font-bold text-ink">{value}</div><div className="mt-1 text-[11px] leading-tight text-muted">{note}</div></section>)}</div>
+      {(query.isError||metrics.isError||sources.isError||overview.isError)&&<p role="alert" className="text-sm text-danger">Algumas fontes não puderam ser consultadas. Dados ausentes não são considerados zero.</p>}
+      <OverviewCards data={studio?overview.data:siteOnly} loading={studio?overview.isLoading:query.isLoading}/>
       <section className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold text-ink">Redes sociais</h2>{can('configuracoes','total')&&<Link to="/settings/integrations#social-integrations" className="text-primary text-sm font-semibold">Conectar redes →</Link>}</div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{['instagram','facebook','linkedin','youtube','tiktok','spotify'].map(channel=>{
         const source=sources.data?.find(x=>x.channel===channel);
@@ -130,7 +126,7 @@ export function DigitalMarketingPage() {
       <div className="grid gap-3 xl:grid-cols-[2fr_1fr]"><DailyEvolution traffic={traffic}/><section className="card rounded-lg p-3 flex flex-col gap-2"><h2 className="font-bold text-ink flex items-center gap-2"><Radar size={18}/> Radar BKT</h2><RadarCoverage axes={axes}/>
       <ul className="space-y-2 text-xs">{traffic.status==='ready'&&traffic.delta!==null&&<li className="border-l-2 border-primary pl-3">Sessões no site: <b>{traffic.delta>0?'+':''}{number(traffic.delta)}%</b> em relação aos 30 dias anteriores.</li>}{studio&&sources.isSuccess&&<li className="border-l-2 border-primary pl-3">{configured.length} fontes sociais ou de busca configuradas; {attention.length} precisam de atenção ou primeira coleta.</li>}{wordpress.status==='ready'&&<li className="border-l-2 border-primary pl-3">{number(wordpress.total)} artigos e {number(wordpress.caseTotal)} cases no site.</li>}{!own.length&&<li className="text-muted">Conecte as redes em Configurações → Integrações para receber indicadores. Dados manuais também podem ser registrados em Canais.</li>}</ul>
       {studio&&<Link to="/marketing/studio?tab=metrics" className="mt-auto text-sm font-semibold text-primary">Acompanhar canais e recomendações →</Link>}{feature('marketing.quadro')&&<Link to="/marketing/quadro" className="text-sm font-semibold text-primary">Abrir quadro de marketing →</Link>}</section></div>
-      <section className="card rounded-lg p-3"><div className="flex justify-between items-center gap-2 mb-3"><h2 className="text-lg font-bold text-ink">Resumo de todas as fontes</h2>{studio&&<Link to="/marketing/studio?tab=metrics" className="text-sm font-semibold text-primary">Ver canais</Link>}</div><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-2 text-muted"><tr>{['Fonte','Status de conexão','Última coleta','Audiência','Sessões','Engajamento · site','Publicações · período','Impressões · período'].map(n=><th key={n} className="px-3 py-1.5 whitespace-nowrap">{n}</th>)}</tr></thead><tbody className="divide-y divide-line">{['ga4','wordpress','search_console','newsletter','instagram','facebook','linkedin','youtube','tiktok','spotify'].map(channel=>{const name=channels[channel];
+      <section className="card rounded-lg p-3"><div className="flex justify-between items-center gap-2 mb-3"><h2 className="text-lg font-bold text-ink">Resumo de todas as fontes</h2>{studio&&<Link to="/marketing/studio?tab=metrics" className="text-sm font-semibold text-primary">Ver canais</Link>}</div><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-surface-2 text-muted"><tr>{['Fonte','Status de conexão','Última coleta','Audiência','Visitas','Engajamento no site','Publicações · período','Impressões · período'].map(n=><th key={n} className="px-3 py-1.5 whitespace-nowrap">{n}</th>)}</tr></thead><tbody className="divide-y divide-line">{['ga4','wordpress','search_console','newsletter','instagram','facebook','linkedin','youtube','tiktok','spotify'].map(channel=>{const name=channels[channel];
       const source=sources.data?.find(x=>x.channel===channel);
       const data=channel==='ga4'?traffic:channel==='wordpress'?wordpress:null;
       const status=data?.status??source?.status??(sources.isError?'error':sources.isLoading?'loading':'not_configured');

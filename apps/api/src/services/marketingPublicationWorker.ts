@@ -43,20 +43,18 @@ export async function loadRelease(tx:DbOrTx,tenantId:string,target:PublicationTa
  if(Number(size?.count??0)>100||Number(size?.bytes??0)>32_000_000)throw new Error('Publication limit');
  const rows=await tx.select().from(e).where(cond).orderBy(asc(e.position)).limit(101);
  if(rows.length>100||rows.reduce((n,r)=>n+(r.fileData?.length??0),0)>32_000_000)throw new Error('Publication limit');
- const extras:BioExtras={};
- const firstImages=async(ids:string[])=>{
-  const list=ids.length?await tx.selectDistinctOn([studioMedia.entryId]).from(studioMedia).where(and(eq(studioMedia.tenantId,tenantId),inArray(studioMedia.entryId,ids))).orderBy(studioMedia.entryId,asc(studioMedia.position)):[];
-  return new Map(list.map(x=>[x.entryId,{name:x.fileName,mime:x.fileMime,data:x.fileData}]));
- };
- if(surface==='bio'){
-  const posts=await tx.select({id:e.id,title:e.title,link:e.link}).from(e).where(and(eq(e.tenantId,tenantId),eq(e.kind,'editorial'),eq(e.state,'publicado'),isNotNull(e.link))).orderBy(desc(e.publishedOn),desc(e.updatedAt)).limit(3);
-  const images=await firstImages(posts.map(p=>p.id));
-  extras.posts=posts.map(p=>({title:p.title,link:p.link!,image:images.get(p.id)??null}));
-  extras.profiles=(await tx.select({channel:digitalProfiles.channel,link:digitalProfiles.profileUrl}).from(digitalProfiles).innerJoin(digitalEntities,eq(digitalEntities.id,digitalProfiles.entityId)).where(and(eq(digitalProfiles.tenantId,tenantId),eq(digitalEntities.scope,'proprio'),eq(digitalEntities.active,true),eq(digitalProfiles.active,true))).orderBy(asc(digitalProfiles.createdAt)));
-  return buildRelease(rows,audience,surface,extras,now);
- }
- const covers=await firstImages(rows.map(r=>r.id));
- return buildRelease(rows.map(r=>({...r,cover:covers.get(r.id)??null})),audience,surface,extras,now);
+ if(surface==='bio')return buildRelease(rows,audience,surface,await bioExtras(tx,tenantId),now);
+ const covers=await firstImages(tx,tenantId,rows.map(r=>r.id));
+ return buildRelease(rows.map(r=>({...r,cover:covers.get(r.id)??null})),audience,surface,{},now);
+}
+async function firstImages(tx:DbOrTx,tenantId:string,ids:string[]){
+ const list=ids.length?await tx.selectDistinctOn([studioMedia.entryId]).from(studioMedia).where(and(eq(studioMedia.tenantId,tenantId),inArray(studioMedia.entryId,ids))).orderBy(studioMedia.entryId,asc(studioMedia.position)):[];
+ return new Map(list.map(x=>[x.entryId,{name:x.fileName,mime:x.fileMime,data:x.fileData}]));
+}
+/** O que a Bio mostra sozinha: últimas publicações com link e perfis oficiais. */
+export async function bioExtras(tx:DbOrTx,tenantId:string):Promise<BioExtras>{
+ const posts=await tx.select({id:e.id,title:e.title,link:e.link}).from(e).where(and(eq(e.tenantId,tenantId),eq(e.kind,'editorial'),eq(e.state,'publicado'),isNotNull(e.link))).orderBy(desc(e.publishedOn),desc(e.updatedAt)).limit(3),images=await firstImages(tx,tenantId,posts.map(p=>p.id));
+ return {posts:posts.map(p=>({title:p.title,link:p.link!,image:images.get(p.id)??null})),profiles:await tx.select({channel:digitalProfiles.channel,link:digitalProfiles.profileUrl}).from(digitalProfiles).innerJoin(digitalEntities,eq(digitalEntities.id,digitalProfiles.entityId)).where(and(eq(digitalProfiles.tenantId,tenantId),eq(digitalEntities.scope,'proprio'),eq(digitalEntities.active,true),eq(digitalProfiles.active,true))).orderBy(asc(digitalProfiles.createdAt))};
 }
 /** Início ou fim de um agendamento desde a última entrega: a página muda sem ninguém clicar em publicar. */
 async function scheduleCrossed(tx:DbOrTx,tenantId:string,since:Date|null,now:Date){

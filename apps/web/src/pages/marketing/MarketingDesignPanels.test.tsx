@@ -2,7 +2,8 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { EditorialCalendar as EditorialMonth } from './studio/EditorialCalendar';
-import { BioPreview, ChannelPublications, InsightSummary, type DesignEntry } from './MarketingDesignPanels';
+import { BioPhone, fixLink } from './studio/BioEditor';
+import { ChannelPublications, InsightSummary, type DesignEntry } from './MarketingDesignPanels';
 
 afterEach(cleanup);
 const date = new Date().toISOString().slice(0, 10);
@@ -44,11 +45,11 @@ describe('Marketing: regressão das interfaces dos mockups',()=>{
   expect(screen.queryByRole('heading',{name:'Comparativo de desempenho'})).toBeNull();
   expect(screen.getByRole('heading',{name:'Perfis de referência'})).toBeTruthy();
  });
- it('prévia da Bio exibe a nova imagem e o CTA sem divulgar itens não liberados',()=>{
-  render(<BioPreview rows={[item({kind:'bio',state:'rascunho',title:'Não divulgar'})]} draft={{title:'Novo destaque',description:'Descrição',link:'https://www.grupobkt.com.br/',bioDetails:{block:'destaque',buttonLabel:'Conheça a BKT'},file:{name:'cidade.jpg',mime:'image/jpeg',data:'abc'}}}/>);
-  expect(screen.getByText('Novo destaque')).toBeTruthy();
-  expect(screen.getByText('Conheça a BKT')).toBeTruthy();
-  expect(screen.getByRole('img',{name:'Imagem da cidade'}).getAttribute('src')).toBe('data:image/jpeg;base64,abc');
-  expect(screen.queryByText('Não divulgar')).toBeNull();
+ it('prévia da Bio mostra o que ainda não foi publicado, na ordem, e esconde o oculto',()=>{
+  const b=(key:string,title:string,x={})=>({key,block:'links' as const,title,description:'',link:'https://www.grupobkt.com.br/',button:'Acessar',hidden:false,from:null,until:null,image:null,...x});
+  const picked:string[]=[];render(<BioPhone posts={[]} profiles={[]} onSelect={k=>picked.push(k)} blocks={[b('a','Novo destaque',{block:'destaque',button:'Conheça a BKT',image:'data:image/jpeg;base64,abc'}),b('b','WhatsApp'),b('c','Não mostrar',{hidden:true})]}/>);
+  expect(screen.getByText('Conheça a BKT')).toBeTruthy();expect(screen.getByRole('img',{name:'Imagem do destaque'}).getAttribute('src')).toBe('data:image/jpeg;base64,abc');expect(screen.queryByText('Não mostrar')).toBeNull();screen.getByRole('button',{name:'Editar WhatsApp'}).click();expect(picked).toEqual(['b']);
  });
+ it('destino digitado do jeito comum vira link de verdade',()=>{expect(fixLink('(79) 99999-1234')).toBe('https://wa.me/5579999991234');expect(fixLink('instagram.com/somosbkt')).toBe('https://instagram.com/somosbkt');expect(fixLink('http://grupobkt.com.br')).toBe('https://grupobkt.com.br');expect(fixLink('')).toBe('');});
+
 });

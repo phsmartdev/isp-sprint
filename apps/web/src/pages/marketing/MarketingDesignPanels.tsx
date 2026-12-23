@@ -1,7 +1,6 @@
-import { BarChart3, BatteryFull, CalendarDays, ExternalLink, Globe, Layers, Radar, Signal, Wifi, TrendingUp, Users, Eye, MousePointerClick, MessageSquare, type LucideIcon } from 'lucide-react';
+import { BarChart3, CalendarDays, Globe, Layers, Radar, TrendingUp, Users, Eye, MousePointerClick, MessageSquare, type LucideIcon } from 'lucide-react';
 import { MARKETING_FORMATS, type MarketingClassification } from '@isp/domain';
 import { Chip, Button } from '../../components/ui/primitives';
-import { ChannelIcon } from './studio/shared';
 import type { DigitalRegistry } from './MarketingRegistry';
 
 export type InsightMetric={id:string;channel:string;profile:string;scope:string;startOn:string;endOn:string;metric:string;basis:string;value:number;method:string};
@@ -63,29 +62,6 @@ export function InsightSummary({rows,registry,publications=[],period,competitors
  {!competitors?<FormatBreakdown rows={publications} channel={channel}/>:<section className="card p-3 flex flex-col gap-2"><h2 className="font-bold flex gap-2 items-center"><Radar size={18}/>Radar BKT</h2><p className="text-sm text-muted">{active?active+' perfil(is) ativo(s) no cadastro.':'Nenhum perfil ativo cadastrado nesta seleção.'}</p>{growth!==null&&<p className="text-sm border-l-2 border-primary pl-3">O indicador próprio variou <b>{fmt(growth)}%</b> entre as últimas datas comparáveis.</p>}{competitors&&<p className="text-sm border-l-2 border-primary pl-3">Compare somente indicadores públicos da mesma rede, data e origem.</p>}<Button size="sm" onClick={onManage}>{competitors?'Gerenciar concorrentes':'Gerenciar perfis'}</Button></section>}</div>
  {competitors&&<section className="card p-3"><h2 className="font-bold mb-2">Perfis de referência</h2><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{(registry?.profiles??[]).filter(p=>p.active&&p.channel===channel&&registry?.entities.some(e=>e.id===p.entityId&&e.scope==='concorrente'&&e.active)).map(p=><a key={p.id} href={p.profileUrl} target="_blank" rel="noopener noreferrer" className="border border-line rounded p-3 flex gap-2 items-center text-sm text-primary"><Globe size={16}/><span>{registry?.entities.find(e=>e.id===p.entityId)?.name} · {p.name}</span></a>)}</div><p className="text-xs text-muted mt-2">Publicações de referência podem ser consultadas no perfil público; métricas individuais não disponíveis permanecem sem valor.</p></section>}
  </div>;
-}
-
-type BioPreviewRow=DesignEntry&{bioDetails?:{block:string;buttonLabel:string}|null;hidden?:boolean;mediaIds?:string[]};
-type BioPreviewDraft={title:string;description:string;link:string;bioDetails?:{block:string;buttonLabel:string}|null;file:{name:string;mime:string;data:string}|null};
-/** Celular com a página como ela sai publicada: blocos liberados na ordem, com o bloco em edição no lugar dele. */
-export function BioPreview({rows,draft,editingImage,editingId,profiles=[]}:{rows:BioPreviewRow[];draft?:BioPreviewDraft|null;editingImage?:string;editingId?:string;profiles?:{channel:string}[]}){
- type Item={id:string;block:string;title:string;description:string;button:string;image:string|null};
- const items:Item[]=rows.filter(r=>r.kind==='bio'&&!r.hidden&&(r.state==='liberado'||r.id===editingId)).sort((a,b)=>a.position-b.position).map(r=>({id:r.id,block:r.bioDetails?.block??'links',title:r.title,description:r.description,button:r.bioDetails?.buttonLabel??'Acessar',image:r.fileName?'/api/v1/marketing/studio/entries/'+r.id+'/image':null}));
- if(draft){
-  const mine:Item={id:'draft',block:draft.bioDetails?.block??'links',title:draft.title||'Título do bloco',description:draft.description,button:draft.bioDetails?.buttonLabel||'Acessar',image:draft.file?'data:'+draft.file.mime+';base64,'+draft.file.data:editingImage??null};
-  const at=items.findIndex(i=>i.id===editingId);
-  if(at>=0)items[at]=mine;else if(['apresentacao','destaque'].includes(mine.block))items.unshift(mine);else items.push(mine);
- }
- const posts=rows.filter(r=>r.kind==='editorial'&&r.state==='publicado'&&r.link).sort((a,b)=>(b.publishedOn??'').localeCompare(a.publishedOn??'')).slice(0,3);
- const open=<ExternalLink size={15} className="shrink-0"/>;
- return <section id="bio-phone-preview" aria-label="Prévia em celular"><div className="mx-auto max-w-[340px] overflow-hidden border-[7px] border-[#c9d3de] bg-[#061b30] text-white shadow-lg" style={{borderRadius:40}}><div className="flex items-center justify-between px-7 pb-3 pt-4 text-xs font-semibold" aria-hidden><span className="num">09:41</span><span className="flex items-center gap-1.5"><Signal size={14}/><Wifi size={14}/><BatteryFull size={18}/></span></div>
-  <div className="min-h-[520px] space-y-4 px-5 pb-7 pt-2"><img src="/brand/bkt-logo-white.png" alt="BKT" className="h-auto w-[98px]"/>
-  {items.map(i=>['apresentacao','destaque'].includes(i.block)?<div key={i.id} className="space-y-3"><div className="break-words font-display text-[25px] font-bold leading-[1.18]">{i.title}</div>{i.description&&<p className="text-[13px] leading-snug text-[#c3d8e8]">{i.description}</p>}<div className="relative bg-[#33e1f7] px-10 py-2.5 text-center text-sm font-semibold text-[#061b30]">{i.button}<ExternalLink size={16} className="absolute right-3.5 top-1/2 -translate-y-1/2"/></div>{i.image&&<img className="-mx-2.5 aspect-[2.9/1] w-[calc(100%+20px)] max-w-none object-cover" src={i.image} alt="Imagem da cidade"/>}</div>
-   :i.block==='ultimas_publicacoes'&&posts.length?<div key={i.id} className="space-y-2.5"><p className="text-base font-bold">{i.title}</p>{posts.map(p=><div key={p.id} className="flex items-center gap-3 border border-[#6d8294] p-1.5 pr-3 text-xs leading-snug">{p.mediaIds?.[0]&&<img src={'/api/v1/marketing/studio/entries/'+p.id+'/media/'+p.mediaIds[0]} alt="" className="h-11 w-[72px] object-cover"/>}<span className="min-w-0 flex-1 break-words pl-1">{p.title}</span>{open}</div>)}</div>
-   :i.block==='redes_sociais'&&profiles.length?<div key={i.id} className="flex justify-center gap-6 pt-2">{profiles.map(p=><span key={p.channel} title={p.channel} className="flex h-8 w-8 items-center justify-center bg-white p-1 text-[#14283d]"><ChannelIcon channel={p.channel} size={22}/></span>)}</div>
-   :<div key={i.id} className="flex items-center justify-between gap-3 border border-[#6d8294] px-3.5 py-2.5 text-[13px] font-medium"><span className="min-w-0 break-words">{i.title}</span>{open}</div>)}
-  {!items.length&&<p className="border border-dashed border-[#6d8294] p-5 text-center text-xs text-[#bbd4e6]">Os blocos liberados aparecem aqui.</p>}</div></div>
-  <p className="mt-3 text-center text-xs text-muted">{draft?'Prévia da revisão em edição, ainda não publicada.':'Mostra só o que já foi liberado.'}</p></section>;
 }
 
 /** Counts editorial publications rather than implying post-level performance from aggregate channel data. */

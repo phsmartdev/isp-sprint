@@ -83,9 +83,15 @@ export async function getToken(row: Row, scope: string = READ_SCOPE) {
 }
 
 /** Propriedade do Search Console que a conta de serviço enxerga. Vale a de Domínio ou a de endereço (https://): quem não mexe no DNS usa a segunda. */
-export async function searchProperty(token: string, host: string, preferred?: string): Promise<string> {
-  const bare = host.replace(/^www\./, ''), options = [...(preferred ? [preferred] : []), `sc-domain:${bare}`, `https://${bare}/`, `https://www.${bare}/`];
-  try { const res = await fetch('https://www.googleapis.com/webmasters/v3/sites', { redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { Authorization: `Bearer ${token}` } }); if (!res.ok) return options[0]!; const { siteEntry } = z.object({ siteEntry: z.array(z.object({ siteUrl: z.string(), permissionLevel: z.string() })).default([]) }).parse(await res.json()), mine = new Set(siteEntry.filter((x) => x.permissionLevel !== 'siteUnverifiedUser').map((x) => x.siteUrl)); return options.find((o) => mine.has(o)) ?? options[0]!; } catch { return options[0]!; }
+export async function searchProperty(row: Row, token: string, host: string, preferred?: string): Promise<string> {
+  const bare = host.replace(/^www\./, ''), url = 'https://www.googleapis.com/webmasters/v3/sites', options = [...new Set([...(preferred ? [preferred] : []), `sc-domain:${bare}`, `https://${bare}/`, `https://www.${bare}/`])];
+  const mine = async () => { const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { Authorization: `Bearer ${token}` } }); if (!res.ok) return null; const { siteEntry } = z.object({ siteEntry: z.array(z.object({ siteUrl: z.string(), permissionLevel: z.string() })).default([]) }).parse(await res.json()), ok = new Set(siteEntry.filter((x) => x.permissionLevel !== 'siteUnverifiedUser').map((x) => x.siteUrl)); return { found: options.find((o) => ok.has(o)) }; };
+  try {
+    const first = await mine(); if (!first) return options[0]!; if (first.found) return first.found;
+    // Conta incluída como proprietária pela API de verificação só enxerga o site depois de colocá-lo na própria lista. Isso não dá acesso a ninguém: sem autorização, o Google mantém como não verificado.
+    const write = await getToken(row, 'https://www.googleapis.com/auth/webmasters'); for (const o of options) await fetch(`${url}/${encodeURIComponent(o)}`, { method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { Authorization: `Bearer ${write}` } });
+    return (await mine())?.found ?? options[0]!;
+  } catch { return options[0]!; }
 }
 
 async function readGa4(row: Row) {

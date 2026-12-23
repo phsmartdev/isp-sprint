@@ -18,7 +18,7 @@ async function google(db: DbOrTx, tenantId: string, scope?: string) {
   const row = await integration(db, tenantId, 'ga4'); if (!row) throw new SourceError('config', 'Conecte a conta de serviço do Google em Configurações › Integrações.');
   try { return { row, token: await getToken(row, scope) }; } catch { throw new SourceError('credencial', 'O Google recusou a conta de serviço. Confira o e-mail e a chave em Configurações › Integrações.'); }
 }
-const propertyOf = async (db: DbOrTx, site: Site, token: string) => { const p = await searchProperty(token, site.host, site.scProperty); if (p !== site.scProperty) await db.update(seoSites).set({ scProperty: p }).where(eq(seoSites.id, site.id)); return p; };
+const propertyOf = async (db: DbOrTx, site: Site, g: { row: typeof s.integrations.$inferSelect; token: string }) => { const p = await searchProperty(g.row, g.token, site.host, site.scProperty); if (p !== site.scProperty) await db.update(seoSites).set({ scProperty: p }).where(eq(seoSites.id, site.id)); return p; };
 async function post(url: string, token: string, body: unknown, name: string) {
   let res: Response; try { res = await fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30_000), headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch { throw new SourceError('fonte', `${name} não respondeu. A coleta tenta de novo sozinha.`); }
   if (res.ok) return res.json() as Promise<unknown>;
@@ -43,7 +43,7 @@ export function foldSearch(site: Site, kind: 'total' | 'query' | 'page', rows: z
 }
 /** Primeira vez: 16 meses, o máximo que o Google guarda. Depois, só os últimos dez dias, que ele ainda corrige. */
 export async function collectSearch(db: DB, site: Site): Promise<string> {
-  const { token } = await google(db, site.tenantId, 'https://www.googleapis.com/auth/webmasters.readonly'), url = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(await propertyOf(db, site, token))}/searchAnalytics/query`, end = plus(utcToday(), -1);
+  const g = await google(db, site.tenantId, 'https://www.googleapis.com/auth/webmasters.readonly'), { token } = g, url = `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(await propertyOf(db, site, g))}/searchAnalytics/query`, end = plus(utcToday(), -1);
   const ask = async (from: string, to: string, dimensions: string[], max = 8) => { const all: z.infer<typeof Sc>['rows'] = []; for (let i = 0; i < max; i++) { const { rows } = Sc.parse(await post(url, token, { startDate: from, endDate: to, dimensions, rowLimit: 25_000, startRow: i * 25_000, dataState: 'final' }, 'Search Console')); all.push(...rows); if (rows.length < 25_000) break; } return all; };
   // Meses antigos entram um a um: se a coleta parar no meio, continua do mais antigo que falta.
   const [{ first }] = (await db.select({ first: sql<string | null>`min(${seoSearch.day})` }).from(seoSearch).where(and(eq(seoSearch.siteId, site.id), eq(seoSearch.kind, 'total')))) as [{ first: string | null }];
@@ -81,7 +81,7 @@ export async function collectVisits(db: DB, site: Site): Promise<string | null> 
 // ------------------------------------------------------------------ inspeção de URL (indexação confirmada pelo Google)
 const Inspect = z.object({ inspectionResult: z.object({ indexStatusResult: z.object({ verdict: z.string().optional(), coverageState: z.string().optional() }).optional() }) });
 export async function collectIndex(db: DB, site: Site, max = 60): Promise<string> {
-  const { token } = await google(db, site.tenantId, 'https://www.googleapis.com/auth/webmasters.readonly'), property = await propertyOf(db, site, token);
+  const g = await google(db, site.tenantId, 'https://www.googleapis.com/auth/webmasters.readonly'), { token } = g, property = await propertyOf(db, site, g);
   const list = await db.select({ path: seoPages.path }).from(seoPages).where(and(eq(seoPages.siteId, site.id), sql`(${seoPages.facts}->>'status')::int = 200`, sql`(${seoPages.facts}->>'html')::boolean`)).orderBy(sql`(${seoPages.path} in (select unnest(important) from seo_sites where id = ${site.id})) and coalesce(${seoPages.inspectedAt} < now() - interval '1 day', true) desc, ${seoPages.inspectedAt} asc nulls first`).limit(max); let done = 0;
   for (const p of list) {
     try { const r = Inspect.parse(await post('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', token, { inspectionUrl: `https://${site.host}${encodeURI(p.path)}`, siteUrl: property, languageCode: 'pt-BR' }, 'Search Console')).inspectionResult.indexStatusResult; if (r?.verdict && r.verdict !== 'VERDICT_UNSPECIFIED') { await db.update(seoPages).set({ indexState: r.verdict === 'PASS' ? 'sim' : 'nao', indexDetail: r.coverageState?.slice(0, 200) ?? null, inspectedAt: new Date() }).where(and(eq(seoPages.siteId, site.id), eq(seoPages.path, p.path))); done++; } }
