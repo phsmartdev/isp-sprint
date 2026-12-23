@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Database, Network, LifeBuoy, Globe, MessageCircle, PenLine, MessageSquare, PlugZap, RefreshCw, Users, Youtube, Gauge } from 'lucide-react';
+import { useAuth } from '../../auth/AuthProvider';
 import { api, ApiError } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
 import { useLookups } from '../../lib/hooks';
@@ -166,6 +167,7 @@ function IntegrationCard({ item }: { item: Item }) {
 }
 
 export function AdminIntegrations() {
+  const { feature } = useAuth();
   const q = useQuery({ queryKey: ['admin', 'integrations'], queryFn: () => api<{ items: Item[]; events: Event[] }>('/admin/integrations') });
   const smtp = useQuery({ queryKey: ['admin', 'smtp'], queryFn: () => api<{ configured: boolean; enabled?: boolean }>('/admin/smtp') });
   if (q.isLoading) return <div className="card"><LoadingRows /></div>;
@@ -177,7 +179,7 @@ export function AdminIntegrations() {
         <p className="text-sm text-muted">Credenciais ficam cifradas no servidor e nunca aparecem aqui. Leads recebidos entram em Leads com o canal de entrada da integração; se o telefone ou e-mail já tem lead aberto, só a interação é registrada. E-mail (SMTP de Sistema): {smtp.data?.configured ? (smtp.data.enabled ? 'configurado' : 'desligado') : 'não configurado'} — veja em E-mail e alertas.</p>
       </section>
       <SocialIntegrations />
-      {q.data!.items.filter(i=>['youtube','ga4','pagespeed','wordpress'].includes(i.kind)).map(i=><IntegrationCard key={i.kind} item={i}/>)}
+      {q.data!.items.filter(i=>['youtube','ga4','pagespeed','wordpress'].includes(i.kind)&&(i.kind!=='pagespeed'||feature('marketing.seo'))).map(i=><IntegrationCard key={i.kind} item={i}/>)}
       {q.data!.items.filter(i=>!['youtube','ga4','pagespeed','wordpress'].includes(i.kind)).map(i=><IntegrationCard key={i.kind} item={i}/>)} 
       <section className="card overflow-hidden">
         <div className="px-5 pb-3 pt-4"><h2 className="text-md font-bold text-ink">Últimos eventos recebidos</h2></div>

@@ -6,7 +6,7 @@ import { competitivePosts } from '../src/db/marketingCompetitivePosts';
 import { studioMetrics } from '../src/db/marketingStudio';
 import { encryptSecret } from '../src/services/email';
 import { collectSocialReport } from '../src/services/marketingSocial';
-import { collectMarketingDaily } from '../src/services/marketingSocialCron';
+import { collectMarketingDaily, dayStart } from '../src/services/marketingSocialCron';
 import { collectChannel } from '../src/services/marketingCollect';
 import { coverAddress, fetchCover } from '../src/services/marketingCompetitivePosts';
 import { login, makeApp } from './helpers';
@@ -84,6 +84,16 @@ describe('coleta diária', () => {
     expect(first.attempted).toBeGreaterThanOrEqual(3);
     const rows = await ctx.db.select({ id: socialConnections.profileId, ok: socialConnections.lastSuccessAt }).from(socialConnections).where(eq(socialConnections.tenantId, tenantId));
     for (const id of ['90001', '90002', '90003']) expect(rows.find((r) => r.id === id)!.ok).not.toBeNull();
+  });
+});
+describe('dia da coleta e motivo da falha', () => {
+  it('o dia vira à meia-noite de Brasília, não às 21h', () => { expect(dayStart(Date.parse('2026-12-22T02:14:00Z')).toISOString()).toBe('2026-12-21T03:00:00.000Z'); expect(dayStart(Date.parse('2026-12-22T10:00:00Z')).toISOString()).toBe('2026-12-22T03:00:00.000Z'); });
+  it('guarda o motivo real, tenta de novo depois de três horas e a tela recebe o texto', async () => {
+    const at = and(eq(socialConnections.tenantId, tenantId), eq(socialConnections.profileId, '90002')), row = async () => (await ctx.db.select().from(socialConnections).where(at))[0]!, age = (h: number) => ctx.db.update(socialConnections).set({ lastAttemptAt: new Date(Date.now() - h * 3600_000), lastError: 'x' }).where(at); let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: URL) => { if (new URL(url).hostname === 'api.linkedin.com') calls++; return json({}, 403); }));
+    await age(0); await collectMarketingDaily(ctx.db, tenantId); expect(calls).toBe(0); await age(4); await collectMarketingDaily(ctx.db, tenantId); expect(calls).toBe(1); expect((await row()).lastError).toMatch(/Community Management API/);
+    const c = await login(ctx.app, 'carlos@yepnet.test'), list = (await c.get('/marketing/studio/channel-status')).json() as { channel: string; status: string; reason: string | null }[]; expect(list.find((x) => x.channel === 'linkedin')).toMatchObject({ status: 'error', reason: expect.stringContaining('Community Management API') }); expect(['ready', 'waiting']).toContain(list.find((x) => x.channel === 'newsletter')!.status);
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 190 } }, 400))); await expect(collectSocialReport(ctx.db, tenantId, 'facebook', '90001')).rejects.toThrow('expirou');
   });
 });
 describe('Instagram: motivo e capas', () => {

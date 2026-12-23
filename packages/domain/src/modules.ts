@@ -48,6 +48,7 @@ export const MODULE_OWNER: Record<Module, BusinessModule | 'fundacao'> = {
 export type FeatureDef = {
   key: string; module: BusinessModule; label: string;
   /** módulos de negócio que também precisam estar ligados */ requires?: BusinessModule[];
+  /** funcionalidade maior que também precisa estar ligada */ within?: string;
   /** a pessoa precisa de nível em PELO MENOS UM destes módulos técnicos (para telas que moram num cadastro compartilhado) */ needs?: Module[];
 };
 export const FEATURES = [
@@ -70,6 +71,7 @@ export const FEATURES = [
   { key: 'marketing.trafego', module: 'marketing', label: 'Gestão de Tráfego Pago', needs: ['campanhas'] },
   { key: 'marketing.studio', module: 'marketing', label: 'Estúdio de Marketing (editorial, aprovações, materiais, Bio e indicadores)', needs: ['campanhas'] },
   { key: 'marketing.digital', module: 'marketing', label: 'Inteligência Digital', needs: ['campanhas'] },
+  { key: 'marketing.seo', module: 'marketing', label: 'SEO na Inteligência Digital (Search Console, PageSpeed e auditoria do site; o Google precisa conseguir abrir o site)', needs: ['campanhas'], within: 'marketing.digital' },
   { key: 'marketing.quadro', module: 'marketing', label: 'Quadro de tarefas do Marketing (Sprint, fura-fila, etiquetas, orçamento e brindes)' },
   { key: 'produto.quadro_tarefas', module: 'produto', label: 'Quadro de Tarefas do Produto', needs: ['atividades'] },
   { key: 'produto.catalogo', module: 'produto', label: 'Página de catálogo', needs: ['oportunidades', 'contratos'] },
@@ -114,6 +116,7 @@ export const ROUTE_FEATURE_RULES: { prefix: string; exact?: boolean; methods?: s
   { prefix: '/marketing/studio/traffic', feature: 'marketing.trafego' },
   { prefix: '/marketing/studio/entries/:id/traffic', feature: 'marketing.trafego' },
   { prefix: '/marketing/studio', feature: 'marketing.studio' },
+  { prefix: '/marketing/digital/seo', feature: 'marketing.seo' },
   { prefix: '/marketing/digital', feature: 'marketing.digital' },
   { prefix: '/home/digital', feature: 'marketing.digital', exact: true },
   { prefix: '/marketing/quadro', feature: 'marketing.quadro' },
@@ -195,7 +198,7 @@ export type ModuleGrant = { module: BusinessModule; subjectType: 'equipe' | 'usu
 /** Sem configuração gravada = módulo ligado para todos (comportamento anterior à Etapa 1). */
 /** Pessoas & Cultura nasce em teste: ligado, mas só para quem a empresa liberar (equipe ou pessoa). */
 /** Funcionalidades que começam desligadas (a empresa liga quando for adotar): os Quadros de Tarefas dos departamentos. */
-export const OPT_IN_FEATURES: Partial<Record<BusinessModule, string[]>> = { crm: ['crm.quadro_tarefas'], produto: ['produto.quadro_tarefas'] }; // Quadro do Sucesso do Cliente vem ligado desde 30/11/2026
+export const OPT_IN_FEATURES: Partial<Record<BusinessModule, string[]>> = { crm: ['crm.quadro_tarefas'], produto: ['produto.quadro_tarefas'], marketing: ['marketing.seo'] }; // Quadro do Sucesso do Cliente vem ligado desde 30/11/2026
 export const defaultTenantModule = (module: BusinessModule): TenantModule => ({ module, enabled: true, mode: module === 'pessoas_cultura' ? 'liberados' : 'todos', disabledFeatures: [...(OPT_IN_FEATURES[module] ?? [])] });
 
 export type ModuleDecision = { enabled: boolean; reason: 'empresa_desligou' | 'pessoa_bloqueada' | 'pessoa_liberada' | 'perfil_liberado' | 'equipe_bloqueada' | 'equipe_liberada' | 'todos' | 'nao_liberado' };
@@ -233,7 +236,7 @@ export function gateAccess(access: Record<Module, AccessLevel>, enabled: Record<
 export function featureOn(key: FeatureKey, enabled: Record<BusinessModule, boolean>, disabledFeatures: string[], access?: Record<Module, AccessLevel>) {
   const f = featureDef(key);
   const needOk = !f.needs || !access || f.needs.some((m) => access[m] && access[m] !== 'nenhum');
-  return enabled[f.module] && (f.requires ?? []).every((m) => enabled[m]) && !disabledFeatures.includes(key) && needOk;
+  return enabled[f.module] && (f.requires ?? []).every((m) => enabled[m]) && !disabledFeatures.includes(key) && !(f.within && disabledFeatures.includes(f.within)) && needOk;
 }
 
 export function grantErrors(g: { effect: string; reason: string; validUntil: string | null }, today: string) {

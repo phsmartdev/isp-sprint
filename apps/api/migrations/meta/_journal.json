@@ -1807,6 +1807,13 @@
       "when": 1798667704000,
       "tag": "0257_reputacao_portais",
       "breakpoints": true
+    },
+    {
+      "idx": 258,
+      "version": "7",
+      "when": 1798754104000,
+      "tag": "0258_seo_desligado",
+      "breakpoints": true
     }
   ]
 }

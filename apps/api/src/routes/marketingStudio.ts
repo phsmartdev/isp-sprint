@@ -366,16 +366,18 @@ export const marketingStudioRoutes=[
   human(auth);await app.db.transaction(async tx=>{await saveMetrics(tx,auth,body.metrics,'importado');await audit(tx,req,{action:'marketing.studio.importar_metricas',metadata:{count:body.metrics.length,observations:body.metrics}});});return {count:body.metrics.length};
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/channel-status',summary:'Estado de coleta das fontes de inteligência',...M,handler:async({app,auth})=>{
-  const [connections,metrics,integrations]=await Promise.all([
+  const [connections,metrics,integrations,{rows:news}]=await Promise.all([
    app.db.select({channel:socialConnections.channel,lastAttemptAt:socialConnections.lastAttemptAt,lastSuccessAt:socialConnections.lastSuccessAt,lastError:socialConnections.lastError}).from(socialConnections).where(eq(socialConnections.tenantId,auth.tenantId)),
    app.db.select({channel:m.channel,last:sql<string>`max(${m.updatedAt})::text`}).from(m).where(and(eq(m.tenantId,auth.tenantId),eq(m.scope,'proprio'),eq(m.method,'api'))).groupBy(m.channel),
-   app.db.select({kind:s.integrations.kind,enabled:s.integrations.enabled}).from(s.integrations).where(eq(s.integrations.tenantId,auth.tenantId))
+   app.db.select({kind:s.integrations.kind,enabled:s.integrations.enabled}).from(s.integrations).where(eq(s.integrations.tenantId,auth.tenantId)),
+   app.db.execute<{active:number;last:string|null}>(sql`select count(*) filter (where status='ativo')::int active, max(joined_at)::text last from mkt_news_subscribers where tenant_id=${auth.tenantId}`)
   ]);
   return [...socialChannels,'youtube','search_console','newsletter'].map(channel=>{
     const profiles=connections.filter(x=>x.channel===channel),last=profiles.map(c=>c.lastSuccessAt).filter((x):x is Date=>!!x).sort((a,b)=>b.getTime()-a.getTime())[0]??metrics.find(x=>x.channel===channel)?.last??null;
     const connected=profiles.length>0||integrations.some(x=>x.kind===(channel==='search_console'?'ga4':channel)&&x.enabled);
     const status=!connected?'not_configured':profiles.some(c=>c.lastError)?'error':profiles.some(c=>!c.lastSuccessAt)||!last?'waiting':profiles.some(c=>c.lastSuccessAt&&Date.now()-c.lastSuccessAt.getTime()>48*3600000)||Date.now()-new Date(last).getTime()>48*3600000?'stale':'ready';
-    return {channel,status,last};
+    if(channel==='newsletter'){const n=news[0]!;return {channel,status:n.active?'ready':'waiting',last:n.last,reason:n.active?null:'Já funciona no RevOps, mas ainda não tem inscritos. Configure em Canais › Newsletter.'};}
+    return {channel,status,last,reason:status==='error'?profiles.find(c=>c.lastError)!.lastError:status==='stale'?'Sem número novo há mais de dois dias.':null};
   });
  }}),
  defineRoute({method:'GET',url:'/marketing/studio/connections',summary:'Conexões sociais (sem credenciais)',...M,min:'equipe',handler:async({app,auth})=>app.db.select({channel:socialConnections.channel,profileId:socialConnections.profileId,profileUrl:socialConnections.profileUrl,apiVersion:socialConnections.apiVersion,updatedAt:socialConnections.updatedAt,lastAttemptAt:socialConnections.lastAttemptAt,lastSuccessAt:socialConnections.lastSuccessAt,lastError:socialConnections.lastError}).from(socialConnections).where(eq(socialConnections.tenantId,auth.tenantId))}),
@@ -429,7 +431,7 @@ export const marketingStudioRoutes=[
  defineRoute({method:'POST',url:'/marketing/studio/collect-social',summary:'Coletar indicadores oficiais de um perfil autorizado',...M,min:'equipe',body:z.object({channel:z.enum(socialChannels),profileId:z.string().min(1).max(100).regex(/^[A-Za-z0-9_-]+$/).optional(),period:instagramInsightPeriod.optional()}).refine(p=>!p.period||p.channel==='instagram','Consulta de período disponível para Instagram.'),rateLimit:()=>({max:10,timeWindow:'1 minute'}),handler:async({app,auth,body,req})=>{
   human(auth);const row=await resolveSocialConnection(app.db,auth.tenantId,body.channel,body.profileId);
   const current=and(eq(socialConnections.tenantId,auth.tenantId),eq(socialConnections.channel,body.channel),eq(socialConnections.profileId,row.profileId),eq(socialConnections.updatedAt,row.updatedAt));
-  const {rows,issues}=await collectSocialReport(app.db,auth.tenantId,body.channel,row.profileId,body.period).catch(async err=>{await app.db.update(socialConnections).set({lastAttemptAt:new Date(),lastError:'Falha na consulta oficial'}).where(current);throw err;});
+  const {rows,issues}=await collectSocialReport(app.db,auth.tenantId,body.channel,row.profileId,body.period).catch(async err=>{await app.db.update(socialConnections).set({lastAttemptAt:new Date(),lastError:err instanceof AppError?err.message.slice(0,300):'A rede não respondeu.'}).where(current);throw err;});
   await app.db.transaction(async tx=>{
    const [live]=await tx.select({profileId:socialConnections.profileId}).from(socialConnections).where(current).for('update');
    if(!live)throw studioConflict('A conexão mudou durante a consulta. Tente novamente.');
