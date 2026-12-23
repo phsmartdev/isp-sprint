@@ -234,11 +234,12 @@ export const settingsRoutes = [
         'usuario.nome': 'Maria Exemplo', 'usuario.email': 'maria.exemplo@empresa.example', senha_temporaria: 'Exemplo-1234', link: loginUrl, link_wiki: wikiUrl, 'empresa.nome': t?.name ?? 'Empresa',
         'cliente.nome': 'Cliente Exemplo', 'vendedor.nome': auth.name, 'vendedor.email': 'vendedor@empresa.example', 'plano.nome': 'Plano Exemplo 500 Mega', 'plano.valor': 'R$ 99,90',
         quantidade: '3', lista: '• Ligar para Cliente Exemplo (hoje, 10:00)\n• Enviar proposta (vencida)', 'lead.nome': 'Lead Exemplo', 'lead.telefone': '79 90000-0000', atribuido_por: auth.name,
+        'chamado.numero': '10234', 'chamado.titulo': 'Link sem sinal na unidade Centro', 'chamado.cliente': 'Cliente Exemplo', 'chamado.grupo': 'Suporte N2', 'chamado.responsavel': 'Pessoa Exemplo', 'chamado.falta': 'solucionar', 'chamado.prazo': '23/12, 14:00', 'prazo.situacao': 'venceu há 2 h', link_glpi: 'https://glpi.exemplo/front/ticket.form.php?id=10234', atrasados: '2', a_vencer: '1', sem_responsavel: '1', mencoes: '0', aprovacoes: '1',
       };
       const subject = renderTemplate(body.assunto, sample), text = renderTemplate(body.corpo, sample);
       if (!(params.key in ACCESS_EMAIL_BODIES)) {
         const brand = brandForKind(params.key);
-        const actions = { alerta_atividades: { label: 'Acessar minhas atividades', href: publicLink(app.config, '/activities') }, alerta_lead_atribuido: { label: 'Acessar leads', href: publicLink(app.config, '/leads') }, alerta_venda_fechada: { label: 'Ver oportunidade', href: publicLink(app.config, '/opportunities') } } as Record<string, { label: string; href: string }>;
+        const actions = { alerta_atividades: { label: 'Acessar minhas atividades', href: publicLink(app.config, '/activities') }, alerta_lead_atribuido: { label: 'Acessar leads', href: publicLink(app.config, '/leads') }, alerta_venda_fechada: { label: 'Ver oportunidade', href: publicLink(app.config, '/opportunities') }, alerta_chamado_escalado: { label: 'Abrir no GLPI', href: 'https://glpi.exemplo/front/ticket.form.php?id=10234' }, resumo_chamados: { label: 'Acessar minhas pendências', href: publicLink(app.config, '/dados-planejados') } } as Record<string, { label: string; href: string }>;
         return { subject, text, html: brand ? brandMailHtml({ ...brand, subject, text, cta: actions[params.key], inline: true }) : null };
       }
       const sig = await signatureOf(app.db, auth.userId);
