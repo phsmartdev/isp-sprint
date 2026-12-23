@@ -110,10 +110,17 @@ async function validateApprovers(db:DbOrTx,a:AuthContext,ownerId:string,supervis
  if(requireManager&&!manager)throw unprocessable('Indique um gestor autorizado antes de enviar para revisão.');
  return {supervisorId,managerId:manager};
 }
-async function notifyStage(db:DbOrTx,a:AuthContext,row:typeof e.$inferSelect){
- const target=row.approvalStage==='operacao'?row.ownerId:row.approvalStage==='supervisor'?row.supervisorId:row.approvalStage==='gestor'?row.managerId:null;
- if(row.state!=='revisao'||!target)return;
- await db.insert(s.userNotifications).values({tenantId:a.tenantId,userId:target,module:'campanhas',event:'marketing.studio.aprovacao',title:'Revisão de Marketing pendente',body:row.title,link:'/marketing/studio?tab=review',actorId:a.userId,dedupeKey:'mkt:'+row.id+':'+row.revision+':'+row.approvalStage}).onConflictDoNothing();
+const CHANNEL:Record<string,string>={instagram:'Instagram',facebook:'Facebook',linkedin:'LinkedIn',youtube:'YouTube',tiktok:'TikTok',spotify:'Spotify',newsletter:'Newsletter',institucional:'Institucional'};
+const turnOf=(row:Pick<typeof e.$inferSelect,'state'|'approvalStage'|'ownerId'|'supervisorId'|'managerId'>)=>row.state!=='revisao'?null:row.approvalStage==='operacao'?row.ownerId:row.approvalStage==='supervisor'?row.supervisorId:row.approvalStage==='gestor'?row.managerId:null;
+/** Sino: quem precisa aprovar, e quem produziu quando a peça volta ou é aprovada. O aviso da etapa anterior deixa de contar. */
+async function notifyStage(db:DbOrTx,a:AuthContext,row:typeof e.$inferSelect,action:string,note:string){
+ const n=s.userNotifications,link='/marketing/studio?tab=review&entry='+row.id,cut=(v:string,max:number)=>v.length>max?v.slice(0,max-1)+'…':v;
+ await db.update(n).set({readAt:new Date()}).where(and(eq(n.tenantId,a.tenantId),eq(n.event,'marketing.studio.aprovacao'),sql`${n.dedupeKey} like ${'mkt:'+row.id+':%'}`,sql`${n.readAt} is null`));
+ const send=(userId:string,event:string,title:string,body:string,key:string)=>db.insert(n).values({tenantId:a.tenantId,userId,module:'campanhas',event,title:cut(title,200),body:cut(body,300),link,actorId:a.userId,dedupeKey:'mkt:'+row.id+':'+row.revision+':'+key}).onConflictDoNothing();
+ const target=turnOf(row);
+ if(target)await send(target,'marketing.studio.aprovacao','Pedido de aprovação: '+row.title,[a.name+(action==='enviar'?' enviou':' aprovou a etapa anterior'),CHANNEL[row.channel]??row.channel,row.scheduledOn?'publica em '+row.scheduledOn.slice(0,10).split('-').reverse().slice(0,2).join('/'):null].filter(Boolean).join(' · '),row.approvalStage);
+ else if(row.ownerId!==a.userId&&action==='devolver')await send(row.ownerId,'marketing.studio.ajustes','Ajustes pedidos: '+row.title,a.name+': '+note,'ajustes');
+ else if(row.ownerId!==a.userId&&action==='aprovar'&&row.state==='aprovado')await send(row.ownerId,'marketing.studio.aprovado','Aprovado: '+row.title,a.name+' aprovou'+(note?': '+note:'.'),'aprovado');
 }
 async function budgetVisibility(db:DbOrTx,a:AuthContext){
  const permitted=a.actions.ver_financeiro&&a.modules.orcamento&&atLeast(level(a,'orcamento'),'proprio');
@@ -221,6 +228,7 @@ export const marketingStudioRoutes=[
   // O arquivo foi verificado ao entrar e nunca é alterado: cada troca gera outro id.
   return reply.header('Cache-Control','private, max-age=3600').header('X-Content-Type-Options','nosniff').type(file.fileMime).send(Buffer.from(file.fileData,'base64'));
  }}),
+ defineRoute({method:'GET',url:'/marketing/studio/pending',summary:'Quantas peças dependem de mim agora',...M,handler:async({app,auth})=>{const {rows}=await app.db.execute<{approve:number;adjust:number}>(sql`select count(*) filter (where state='revisao' and case approval_stage when 'operacao' then owner_id when 'supervisor' then supervisor_id when 'gestor' then manager_id end = ${auth.userId})::int approve, count(*) filter (where state='ajustes' and owner_id=${auth.userId})::int adjust from mkt_studio_entries where tenant_id=${auth.tenantId}`);return rows[0]!;}}),
  defineRoute({method:'GET',url:'/marketing/studio/entries',summary:'Pautas, materiais e links da marca',...M,handler:async({app,auth})=>{const finance=await budgetVisibility(app.db,auth);return app.db.select({...fields,traffic:sql`case when ${finance} then ${e.traffic} else (${e.traffic} - 'budgetLineId') || jsonb_build_object('plannedCents',null) end`}).from(e).where(and(eq(e.tenantId,auth.tenantId),ownerScope(auth,'campanhas',e),featureOn('marketing.trafego',auth.modules,auth.disabledFeatures,auth.access)?undefined:sql`${e.kind} <> 'trafego'`)).orderBy(desc(e.updatedAt),desc(e.id)).limit(500);}}),
  defineRoute({method:'POST',url:'/marketing/studio/entries',summary:'Criar revisão inicial de conteúdo',...M,body:entryInput,bodyLimit:10*1024*1024,handler:async({app,auth,req,body})=>{
   human(auth);if(body.file)await scanStudioFile(body.file.data);if(body.kind==='trafego')assertModuleOpen(auth,'campanhas','marketing.trafego');if(body.kind==='trafego'&&!auth.actions.ver_financeiro)throw forbidden('Seu perfil não pode lançar orçamento de mídia.');return app.db.transaction(async tx=>{
@@ -268,10 +276,11 @@ export const marketingStudioRoutes=[
     if(body.action==='devolver'&&row.state==='aprovado'&&!isMarketingManager(auth.profiles))throw forbidden('Somente o gestor devolve uma revisão já aprovada.');
     state=nextState(row.state,body.action,leader(auth),row.ownerId===auth.userId,body.confirmed);
     if(body.action==='devolver'||body.action==='reabrir')step='operacao';
-    if(body.action==='enviar')step=initialApprovalStage(row.ownerId,assigned.supervisorId,assigned.managerId);
+    if(body.action==='enviar')step=initialApprovalStage(row.ownerId,assigned.supervisorId,assigned.managerId,auth.userId);
    }
    if(!state)throw forbidden('Transição indisponível para este registro ou perfil.');
-   if(body.action==='aprovar'&&(stage==='operacao'||stage==='gestor'&&initialApprovalStage(row.ownerId,row.supervisorId,row.managerId)==='gestor')&&row.fileData&&!body.note)throw unprocessable('Registre a verificação manual do arquivo e dos direitos de uso antes de aprovar.');
+   // O primeiro a aprovar esta revisão registra que conferiu o arquivo.
+   if(body.action==='aprovar'&&row.fileData&&!body.note&&!(await tx.$count(d,and(eq(d.tenantId,auth.tenantId),eq(d.entryId,row.id),eq(d.revision,row.revision),eq(d.action,'aprovar')))))throw unprocessable('Registre a verificação manual do arquivo e dos direitos de uso antes de aprovar.');
    const reopen=body.action==='reabrir';
    const [updated]=await tx.update(e).set({...assigned,...(body.action==='registrar'&&body.link?{link:body.link}:{}),state,approvalStage:step,revision:reopen?row.revision+1:row.revision,reviewedBy:reopen?null:body.action==='aprovar'?auth.userId:row.reviewedBy,reviewNote:reopen?null:body.note||row.reviewNote,publishedOn:reopen?null:body.action==='registrar'&&row.kind==='editorial'?new Intl.DateTimeFormat('en-CA',{timeZone:auth.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()):row.publishedOn,updatedAt:new Date()}).where(and(eq(e.tenantId,auth.tenantId),eq(e.id,row.id),eq(e.revision,row.revision),eq(e.state,row.state),eq(e.approvalStage,stage))).returning();
    if(!updated)throw studioConflict('O registro mudou. Atualize a página.');
@@ -280,7 +289,7 @@ export const marketingStudioRoutes=[
    if(target&&(body.action==='revogar'||body.action==='liberar'))await changePublication(tx,auth.tenantId,target,body.action==='revogar');
    // A Bio mostra as últimas publicações: entrar ou sair do ar atualiza a página.
    if(row.kind==='editorial'&&(body.action==='registrar'||body.action==='revogar'&&row.state==='publicado'))await changePublication(tx,auth.tenantId,'bio-public',false);
-   await notifyStage(tx,auth,updated);
+   await notifyStage(tx,auth,updated,body.action,body.note);
    await tx.insert(d).values({tenantId:auth.tenantId,entryId:row.id,revision:row.revision,stage,action:body.action,fromState:row.state,toState:state,actorId:auth.userId,actorName:auth.name,note:body.note});
    await audit(tx,req,{action:'marketing.studio.'+body.action,entityType:'marketing_studio',entityId:row.id,metadata:{revision:row.revision,stage,from:row.state,to:state}});return {id:updated.id,state:updated.state,approvalStage:updated.approvalStage};
   });

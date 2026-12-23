@@ -26,7 +26,7 @@ const screens = [
  ['concorrentes','/marketing/studio?tab=competitors','Comparativo por perfil'],
  ['bio','/marketing/studio?tab=bio','Programar exibição'],
  ['calendario','/marketing/studio?tab=editorial','Sem vínculo com sprint'],
- ['aprovacoes','/marketing/studio?tab=review','Fila de aprovação'],
+ ['aprovacoes','/marketing/studio?tab=review','Para eu aprovar'],
  ['brand-hub','/marketing/studio?tab=material','Materiais oficiais'],
 ] as const;
 
@@ -63,7 +63,7 @@ test('calendário: + Conteúdo abre à vista e não perde o texto ao fechar',asy
  await page.getByRole('dialog',{name:'Descartar o que foi escrito?'}).getByRole('button',{name:'Cancelar'}).click();
  await expect(dialog.getByLabel('Título')).toHaveValue('Pauta de teste');
  await page.setViewportSize({width:390,height:844});
- await expect(dialog.getByRole('button',{name:'Salvar revisão'})).toBeAttached();
+ await expect(dialog.getByRole('button',{name:'Salvar e enviar para aprovação'})).toBeAttached();
  await page.screenshot({path:info.outputPath('mobile.png'),animations:'disabled'});
  await dialog.getByRole('button',{name:'Cancelar'}).click();
  await expect(dialog).toHaveCount(0);
@@ -190,4 +190,20 @@ test('tabela de fontes mostra os números dos cartões e o motivo da falha',asyn
  await page.route('**/api/v1/marketing/studio/channel-status',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{channel:'instagram',status:'ready',last:'2026-12-22T02:14:00Z',reason:null},{channel:'linkedin',status:'error',last:null,reason:'O LinkedIn não autorizou a leitura da página.'},{channel:'newsletter',status:'waiting',last:null,reason:'Já funciona no RevOps, mas ainda não tem inscritos.'}])}));
  await page.setViewportSize({width:1440,height:900});await page.goto('/marketing/digital');const box=page.locator('section',{has:page.getByRole('heading',{name:'Resumo de todas as fontes'})}).last();await box.scrollIntoViewIfNeeded();
  await expect(box.getByRole('row',{name:/Instagram/})).toContainText('31.200');await expect(box.getByRole('row',{name:/Instagram/})).toContainText('2.592');await expect(box.getByText('O LinkedIn não autorizou a leitura da página.')).toBeVisible();await box.screenshot({path:info.outputPath('fontes.png')});
+});
+
+test('aprovações: acha a peça, segue para a próxima e mostra o aviso no sino e no menu',async ({page},info)=>{
+ const me=responses['/me'] as {user:{id:string}},now=new Date().toISOString(),list=(responses['/marketing/studio/entries'] as Record<string,unknown>[]).map(e=>({...e,updatedAt:now,...(e.id==='e1'?{approvalStage:'supervisor'}:{})})),posts:{path:string;body:any}[]=[];
+ await page.route('**/api/v1/marketing/studio/entries',route=>route.request().method()==='POST'?(posts.push({path:'nova',body:route.request().postDataJSON()}),route.fulfill({contentType:'application/json',body:'{"id":"n1","revision":1}'})):route.fulfill({contentType:'application/json',body:JSON.stringify(list)}));
+ await page.route('**/api/v1/marketing/studio/entries/*/decision',route=>{const body=route.request().postDataJSON(),id=route.request().url().split('/').at(-2)!;posts.push({path:id,body});const e=list.find(x=>x.id===id) as Record<string,unknown>|undefined;if(e)Object.assign(e,{state:'aprovado',approvalStage:'concluida'});return route.fulfill({contentType:'application/json',body:'{"id":"x","state":"aprovado","approvalStage":"concluida"}'});});
+ await page.route('**/api/v1/marketing/studio/pending',route=>route.fulfill({contentType:'application/json',body:'{"approve":2,"adjust":1}'}));
+ await page.route('**/api/v1/me/mentions**',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({unread:1,items:[{kind:'aviso',opportunityId:null,taskId:'n',code:null,contactName:'/marketing/studio?tab=review&entry=m4',title:'Pedido de aprovação: Template de proposta',source:'marketing_marketing.studio.aprovacao',body:'Pessoa de teste enviou · Institucional',author:'Pessoa',at:now,unread:true}]})}));
+ await page.setViewportSize({width:1600,height:1000});await page.goto('/marketing/studio?tab=review');void me;
+ const groups=page.getByRole('navigation',{name:'Situação das peças'});await expect(groups.getByRole('button',{name:/Para eu aprovar/})).toHaveAttribute('aria-pressed','true');await expect(page.getByLabel('3 aguardando sua decisão').first()).toBeVisible();await expect(page.getByText(/Falta a sua aprovação desde hoje/)).toBeVisible();await page.screenshot({path:info.outputPath('fila.png')});
+ await page.getByRole('button',{name:/^Notificações/}).click();await expect(page.getByRole('dialog',{name:'Notificações'}).getByText('Marketing',{exact:true})).toBeVisible();await page.screenshot({path:info.outputPath('sino.png')});await page.getByRole('link',{name:/Pedido de aprovação: Template/}).click();
+ await expect(page.getByRole('heading',{name:'Template de proposta'})).toBeVisible();await page.getByLabel('Comentário da revisão').fill('Conferido');await page.getByRole('button',{name:'Aprovar conteúdo'}).click();await page.getByRole('dialog').getByRole('button',{name:'Aprovar'}).click();
+ await expect(page.getByRole('heading',{name:'Cidades inteligentes — carrossel'})).toBeVisible();
+ await groups.getByRole('button',{name:/Com outra pessoa/}).click();await expect(page.getByRole('heading',{name:'Vídeo manifesto'})).toBeVisible();await expect(page.getByText(/^Está com/)).toBeVisible();
+ await page.getByLabel('Buscar peça').fill('zzz');await expect(page.getByText('Nenhuma peça com esta busca.')).toBeVisible();
+ await page.getByRole('button',{name:'Conteúdo',exact:true}).click();const box=page.getByRole('dialog');await box.getByLabel('Título').fill('Peça nova');await box.getByRole('button',{name:'Salvar e enviar para aprovação'}).click();await expect(page.getByText(/Enviado para aprovação/)).toBeVisible();expect(posts.at(-1)).toMatchObject({path:'n1',body:{action:'enviar',revision:1}});
 });

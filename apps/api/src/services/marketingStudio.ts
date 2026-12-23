@@ -148,7 +148,9 @@ export function previewRelease(buffer:Buffer){
 export type ApprovalStage='operacao'|'supervisor'|'gestor'|'concluida';
 export const isMarketingManager=(profiles:readonly string[])=>profiles.some(p=>['gerencia','gestor','administrador','diretoria'].includes(p));
 export const isMarketingSupervisor=(profiles:readonly string[])=>profiles.includes('supervisor')||isMarketingManager(profiles);
-export function initialApprovalStage(ownerId:string,supervisorId:string|null,managerId:string|null):ApprovalStage {
+/** Quem produz e envia já conferiu a própria peça: ela vai direto para quem aprova. A etapa de operação só existe quando outra pessoa envia no lugar do responsável. */
+export function initialApprovalStage(ownerId:string,supervisorId:string|null,managerId:string|null,senderId?:string):ApprovalStage {
+ if(senderId===ownerId)return supervisorId?'supervisor':'gestor';
  return !supervisorId&&ownerId===managerId?'gestor':'operacao';
 }
 export function approvalStageFor(stage:string,profiles:readonly string[],alreadyApproved:boolean,confirmed:boolean,hasSupervisor=true):ApprovalStage|null {

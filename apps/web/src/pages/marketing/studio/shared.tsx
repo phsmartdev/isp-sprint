@@ -17,9 +17,9 @@ export type Publication = { configured: boolean; urls?: Record<string, string>; 
 
 export const channelNames: Record<string, string> = { wordpress: 'WordPress', ga4: 'GA4', search_console: 'Search Console', instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', youtube: 'YouTube', tiktok: 'TikTok', spotify: 'Spotify', newsletter: 'Newsletter', institucional: 'Institucional' };
 export const stageNames: Record<string, string> = { operacao: 'Operação', supervisor: 'Supervisor', gestor: 'Gestor', concluida: 'Concluída' };
-export const actionNames: Record<string, string> = { enviar: 'Enviar para revisão', aprovar: 'Aprovar revisão', devolver: 'Solicitar ajustes', liberar: 'Liberar', revogar: 'Revogar', reabrir: 'Reabrir', registrar: 'Registrar publicação' };
+export const actionNames: Record<string, string> = { enviar: 'Enviar para aprovação', aprovar: 'Aprovar revisão', devolver: 'Solicitar ajustes', liberar: 'Liberar', revogar: 'Revogar', reabrir: 'Reabrir', registrar: 'Registrar publicação' };
 
-export const doneNames: Record<string, string> = { enviar: 'Enviado para revisão', aprovar: 'Aprovado', devolver: 'Ajustes solicitados', liberar: 'Liberado', revogar: 'Revogado', reabrir: 'Reaberto', registrar: 'Publicação registrada' };
+export const doneNames: Record<string, string> = { enviar: 'Enviado para aprovação', aprovar: 'Aprovado', devolver: 'Ajustes solicitados', liberar: 'Liberado', revogar: 'Revogado', reabrir: 'Reaberto', registrar: 'Publicação registrada' };
 
 /** Situação na linguagem do calendário e das aprovações. */
 export const STATUS: Record<string, { label: string; tone: 'gray' | 'orange' | 'green' | 'red' }> = {
