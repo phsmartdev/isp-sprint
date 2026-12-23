@@ -11,7 +11,7 @@
  *   4. as ações sensíveis do perfil (exportar, ver financeiro…).
  * Nada aqui amplia acesso: a exceção individual só libera o MÓDULO, o nível continua o do perfil.
  */
-import type { AccessLevel, Module } from './access';
+import { mergeLevels, type AccessLevel, type Module } from './access';
 
 export const BUSINESS_MODULES = ['crm', 'marketing', 'produto', 'gestao_time', 'contratos', 'projetos', 'relatorios', 'orcamento', 'pessoas_cultura'] as const;
 export type BusinessModule = (typeof BUSINESS_MODULES)[number];
@@ -237,6 +237,49 @@ export function featureOn(key: FeatureKey, enabled: Record<BusinessModule, boole
   const f = featureDef(key);
   const needOk = !f.needs || !access || f.needs.some((m) => access[m] && access[m] !== 'nenhum');
   return enabled[f.module] && (f.requires ?? []).every((m) => enabled[m]) && !disabledFeatures.includes(key) && !(f.within && disabledFeatures.includes(f.within)) && needOk;
+}
+
+/**
+ * Módulos técnicos cujo nível abre as telas de cada funcionalidade (basta um). Só explica o acesso na governança:
+ * quem decide continua sendo `featureOn` e o nível exigido em cada rota. Um teste confere este mapa com o registro de rotas.
+ */
+export const FEATURE_LEVELS: Record<FeatureKey, readonly Module[]> = {
+  'crm.oportunidades': ['oportunidades'], 'crm.contas': ['clientes'], 'crm.conta_financeiro': ['clientes'], 'crm.conta_brindes': ['clientes'], 'crm.atividades': ['atividades'],
+  'crm.sucesso_cliente': ['clientes'], 'crm.email': ['email'], 'crm.chamados': ['oportunidades'], 'crm.viabilidade': ['oportunidades'], 'crm.quadro_tarefas': ['atividades'],
+  'crm.quadro_sucesso': ['atividades'], 'crm.projeto_licitacao': ['oportunidades'],
+  'marketing.leads': ['leads'], 'marketing.abm': ['clientes'], 'marketing.campanhas': ['campanhas'], 'marketing.trafego': ['campanhas'], 'marketing.studio': ['campanhas'],
+  'marketing.digital': ['campanhas'], 'marketing.seo': ['campanhas'], 'marketing.quadro': ['campanhas'],
+  'produto.quadro_tarefas': ['atividades'], 'produto.catalogo': ['oportunidades', 'contratos'],
+  'gestao_time.desempenho': ['desempenho'], 'gestao_time.times': ['resultados'],
+  'contratos.contratos': ['contratos'], 'contratos.atas': ['contratos'], 'contratos.modelos': ['contratos'], 'contratos.cadastro_erp': ['contratos'],
+  'projetos.projetos': ['projetos'], 'projetos.tarefas': ['atividades'],
+  'relatorios.comercial': ['relatorios', 'inteligencia'], 'relatorios.contratos': ['inteligencia'],
+  'orcamento.planejamento': ['orcamento'], 'orcamento.recursos': ['orcamento'],
+  'pessoas_cultura.experiencia': ['pessoas'], 'pessoas_cultura.desenvolvimento': ['pessoas'],
+};
+
+export type FeatureCause = 'modulo' | 'desligada' | 'dependencia' | 'funcionalidade_maior' | 'perfil';
+export type FeatureStatus = { on: boolean; level: AccessLevel; cause: FeatureCause | null; /** módulo ou funcionalidade que impede */ blockedBy: string | null };
+/** A decisão de `featureOn` mais o nível do perfil, com a causa quando não abre. */
+export function featureStatus(key: FeatureKey, enabled: Record<BusinessModule, boolean>, disabledFeatures: string[], access: Record<Module, AccessLevel>): FeatureStatus {
+  const f = featureDef(key);
+  const level = mergeLevels(FEATURE_LEVELS[key].map((m) => access[m] ?? 'nenhum'));
+  if (featureOn(key, enabled, disabledFeatures, access)) return level === 'nenhum' ? { on: false, level, cause: 'perfil', blockedBy: null } : { on: true, level, cause: null, blockedBy: null };
+  const no = (cause: FeatureCause, blockedBy: string | null = null): FeatureStatus => ({ on: false, level: 'nenhum', cause, blockedBy });
+  if (!enabled[f.module]) return no('modulo', f.module);
+  if (disabledFeatures.includes(key)) return no('desligada');
+  if (f.within && disabledFeatures.includes(f.within)) return no('funcionalidade_maior', f.within);
+  const missing = (f.requires ?? []).find((m) => !enabled[m]);
+  return missing ? no('dependencia', missing) : no('perfil');
+}
+
+export type AccessSummary = { kind: 'integral' | 'parcial' | 'sem' | 'bloqueado'; on: number; total: number };
+/** Resumo do módulo para a pessoa: funcionalidades abertas entre as que a empresa mantém ligadas. */
+export function accessSummary(module: BusinessModule, reason: ModuleDecision['reason'], enabled: Record<BusinessModule, boolean>, disabledFeatures: string[], access: Record<Module, AccessLevel>): AccessSummary {
+  const live = (FEATURES as readonly FeatureDef[]).filter((f) => f.module === module && !disabledFeatures.includes(f.key) && !(f.within && disabledFeatures.includes(f.within)));
+  const on = live.filter((f) => featureStatus(f.key as FeatureKey, enabled, disabledFeatures, access).on).length;
+  if (reason === 'pessoa_bloqueada' || reason === 'equipe_bloqueada') return { kind: 'bloqueado', on, total: live.length };
+  return { kind: !on ? 'sem' : on === live.length ? 'integral' : 'parcial', on, total: live.length };
 }
 
 export function grantErrors(g: { effect: string; reason: string; validUntil: string | null }, today: string) {

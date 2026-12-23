@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_ACCESS, MODULES } from './access';
-import { BUSINESS_MODULES, MODULE_OWNER, defaultTenantModule, featureOn, gateAccess, mergeActions, moduleDecision, redactMoney, routeFeature, type BusinessModule, type ModuleGrant } from './modules';
+import { DEFAULT_ACCESS, MODULES, type AccessLevel, type Module } from './access';
+import { BUSINESS_MODULES, FEATURES, MODULE_OWNER, accessSummary, featureStatus, defaultTenantModule, featureOn, gateAccess, mergeActions, moduleDecision, redactMoney, routeFeature, type BusinessModule, type ModuleGrant } from './modules';
 
 const all = (v: boolean) => Object.fromEntries(BUSINESS_MODULES.map((m) => [m, v])) as Record<BusinessModule, boolean>;
 const today = '2026-10-22';
@@ -65,5 +65,24 @@ describe('módulos de negócio', () => {
     expect(mergeActions([]).ver_financeiro).toBe(false);
     const r = redactMoney({ id: 'c1', valueCents: 900000, items: [{ unitCents: 100, description: 'Link' }], kpis: { ltv: 10, count: 3 }, at: new Date('2026-01-01') });
     expect(r).toEqual({ id: 'c1', valueCents: null, items: [{ unitCents: null, description: 'Link' }], kpis: { ltv: null, count: 3 }, at: new Date('2026-01-01') });
+  });
+});
+
+describe('situação da funcionalidade (governança)', () => {
+  const full = Object.fromEntries(MODULES.map((m) => [m, 'total'])) as Record<Module, AccessLevel>;
+  it('nunca abre o que featureOn fecha, e explica a causa', () => {
+    for (const f of FEATURES) for (const m of BUSINESS_MODULES) for (const off of [[], [f.key], ['marketing.digital']]) {
+      const en = { ...all(true), [m]: false }, st = featureStatus(f.key, en, off, full);
+      expect(st.on, f.key).toBe(featureOn(f.key, en, off, full)); expect(st.cause === null).toBe(st.on);
+    }
+    expect(featureStatus('marketing.seo', all(true), ['marketing.digital'], full)).toMatchObject({ on: false, cause: 'funcionalidade_maior', blockedBy: 'marketing.digital' });
+    expect(featureStatus('relatorios.comercial', { ...all(true), crm: false }, [], full)).toMatchObject({ on: false, cause: 'dependencia', blockedBy: 'crm' });
+    expect(featureStatus('contratos.atas', all(true), [], { ...full, contratos: 'nenhum' })).toMatchObject({ on: false, cause: 'perfil' });
+  });
+  it('resumo: integral conta só o que a empresa mantém ligado; bloqueio explícito aparece como bloqueio', () => {
+    expect(accessSummary('contratos', 'todos', all(true), ['contratos.atas'], full)).toEqual({ kind: 'integral', on: 3, total: 3 });
+    expect(accessSummary('relatorios', 'todos', { ...all(true), crm: false }, [], full)).toEqual({ kind: 'parcial', on: 1, total: 2 });
+    expect(accessSummary('crm', 'pessoa_bloqueada', { ...all(true), crm: false }, [], full)).toMatchObject({ kind: 'bloqueado', on: 0 });
+    expect(accessSummary('crm', 'todos', all(true), [], DEFAULT_ACCESS.operacao).on).toBeGreaterThan(0);
   });
 });

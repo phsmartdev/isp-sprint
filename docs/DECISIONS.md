@@ -729,3 +729,8 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
   - Aplicada, vira supressão/acréscimo nos itens do contrato e anulação (com o valor exato) e reforço na mesma NE. Se o destino não tem item nessa NE, o item é criado. Tudo leva a referência `CV-n`.
   - O total contratado e o empenhado não mudam.
 - **Alçada:** a diretoria (perfil Diretoria/Administrador ou setor Diretoria) aplica na hora. A gestão (Gerência ou quem cuida dos empenhos do contrato) pede, e a diretoria recebe o aviso no sino e aprova (aplica) ou recusa com motivo. Ao aprovar, o saldo é conferido de novo.
+
+## ADR-105 — Central de módulos e acessos sobre o motor existente (23/12/2026)
+- **Contexto:** a administração de módulos, regras, ações e prévia ficava numa página só, sem matriz nem prévia de impacto.
+- **Decisão:** a decisão de acesso virou uma função pura (`resolveAuth`), usada pela sessão e por toda a governança. Matriz e impacto leem as políticas em lote e decidem com ela. Gravações ganharam transação, trava por empresa e conferência de versão opcional.
+- **Consequência:** a tela não tem regra própria e não diverge do servidor. Sem migração e sem cache. Detalhes, divergências e limitações em `GOVERNANCA_DE_ACESSOS.md`.

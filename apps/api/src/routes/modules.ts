@@ -5,14 +5,15 @@ import { homeContext } from '../services/homeContext';
  * e a prévia do acesso efetivo de um usuário. Tudo auditado; nada amplia o nível do perfil.
  */
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { accessReview, actionImpact, changeImpact, enforcedByServer, featureInCompany, featuresOf, peopleMatrix, profileMatrix, teamMatrix, todayIn } from '../services/accessGovernance';
 import type { DbOrTx } from '../db/client';
 import { z } from 'zod';
 import {
-  BUSINESS_MODULES, BUSINESS_MODULE_HINTS, BUSINESS_MODULE_LABELS, DEFAULT_ACTIONS, FEATURES, MODULE_OWNER, MODULES, PROFILE_KEYS, PROFILE_LABELS, RELEASE_MODES,
-  SENSITIVE_ACTIONS, SENSITIVE_ACTION_LABELS, ACCESS_LEVELS, defaultTenantModule, grantErrors, type AccessLevel, type BusinessModule, type Module,
+  BUSINESS_MODULES, BUSINESS_MODULE_HINTS, BUSINESS_MODULE_LABELS, DEFAULT_ACTIONS, FEATURES, FEATURE_LEVELS, MODULE_OWNER, MODULES, PROFILE_KEYS, PROFILE_LABELS, RELEASE_MODES,
+  SENSITIVE_ACTIONS, SENSITIVE_ACTION_LABELS, ACCESS_LEVELS, defaultTenantModule, grantErrors, type AccessLevel, type BusinessModule, type FeatureDef, type Module,
 } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
-import { forbidden, notFound, unprocessable } from '../http/errors';
+import { AppError, forbidden, notFound, unprocessable } from '../http/errors';
 import { authForUser, type AuthContext } from '../http/context';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
@@ -20,7 +21,13 @@ import { ensureRoles } from './admin';
 
 const ADMIN = { module: 'configuracoes' as const, min: 'total' as const };
 const ModParams = z.object({ module: z.enum(BUSINESS_MODULES) });
-const todayIn = (tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'America/Sao_Paulo' }).format(new Date());
+const Config = z.object({ enabled: z.boolean(), mode: z.enum(RELEASE_MODES), disabledFeatures: z.array(z.string().max(60)).max(30) });
+const ActionEdit = z.object({ profile: z.enum(PROFILE_KEYS), action: z.enum(SENSITIVE_ACTIONS), allowed: z.boolean() });
+const Paged = { page: z.coerce.number().int().min(1).max(10_000).default(1), pageSize: z.coerce.number().int().min(1).max(50).default(12), q: z.string().max(80).optional() };
+const stale = () => new AppError(409, 'Configuração desatualizada', 'Outra pessoa mudou esta configuração enquanto você editava. Atualize a tela e confira antes de salvar.');
+const sameConfig = (a: z.infer<typeof Config>, b: z.infer<typeof Config>) => a.enabled === b.enabled && a.mode === b.mode && [...a.disabledFeatures].sort().join() === [...b.disabledFeatures].sort().join();
+/** Uma mudança de política por vez na empresa: duas pessoas salvando juntas não se atropelam. */
+const lockPolicies = (tx: DbOrTx, tenantId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`politicas:${tenantId}`}))`);
 
 /** Pessoas precisam ser ativas e da empresa. */
 async function assertActiveUsers(db: DbOrTx, tenantId: string, ids: string[]) {
@@ -77,6 +84,16 @@ async function buildOrgChart(db: DbOrTx, auth: AuthContext) {
   };
 }
 
+/** Equipes, times liderados e as regras (vigentes ou vencidas) que alcançam a pessoa. */
+async function ownPolicies(db: DbOrTx, a: AuthContext) {
+  const [teams, rules] = await Promise.all([
+    db.select({ id: s.teams.id, name: s.teams.name, lead: s.teamMemberships.isLead }).from(s.teamMemberships).innerJoin(s.teams, eq(s.teams.id, s.teamMemberships.teamId)).where(and(eq(s.teamMemberships.userId, a.userId), eq(s.teams.tenantId, a.tenantId))).orderBy(asc(s.teams.name)),
+    db.select().from(s.moduleGrants).where(and(eq(s.moduleGrants.tenantId, a.tenantId), inArray(s.moduleGrants.subjectId, [a.userId, ...a.teamIds]))),
+  ]);
+  const today = todayIn(a.timezone);
+  return { teams, rules: rules.map((g) => ({ id: g.id, module: g.module, subjectType: g.subjectType, subjectName: g.subjectType === 'equipe' ? teams.find((t) => t.id === g.subjectId)?.name ?? '?' : a.name, effect: g.effect, reason: g.reason, validUntil: g.validUntil, expired: !!g.validUntil && g.validUntil < today })) };
+}
+
 /** Quem pode ver o organograma, além da Administração. */
 async function orgChartViewers(db: DbOrTx, tenantId: string) {
   const [t] = await db.select({ ids: s.tenants.orgChartViewerIds, profiles: s.tenants.orgChartViewerProfiles }).from(s.tenants).where(eq(s.tenants.id, tenantId));
@@ -91,24 +108,27 @@ export async function canViewOrgChart(db: DbOrTx, auth: AuthContext) {
 
 export const moduleRoutes = [
   defineRoute({
-    method: 'GET', url: '/admin/modules', summary: 'Os sete módulos de negócio: situação na empresa, funcionalidades e liberações por equipe ou pessoa', tag: 'Administração', ...ADMIN,
+    method: 'GET', url: '/admin/modules', summary: 'Os módulos de negócio: situação na empresa, funcionalidades e liberações por equipe ou pessoa', tag: 'Administração', ...ADMIN,
     handler: async ({ app, auth }) => {
       const rows = await app.db.select().from(s.tenantModules).where(eq(s.tenantModules.tenantId, auth.tenantId));
       const grants = await app.db.select().from(s.moduleGrants).where(eq(s.moduleGrants.tenantId, auth.tenantId)).orderBy(asc(s.moduleGrants.createdAt));
       const users = await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(eq(s.users.tenantId, auth.tenantId));
       const teams = await app.db.select({ id: s.teams.id, name: s.teams.name }).from(s.teams).where(eq(s.teams.tenantId, auth.tenantId));
-      const today = todayIn(auth.timezone);
+      const today = todayIn(auth.timezone), userName = new Map(users.map((u) => [u.id, u.name])), teamName = new Map(teams.map((t) => [t.id, t.name]));
+      const features = (FEATURES as readonly FeatureDef[]).map((f) => ({ key: f.key, module: f.module, label: f.label, requires: f.requires ?? [], within: f.within ?? null, levels: FEATURE_LEVELS[f.key as keyof typeof FEATURE_LEVELS], enforced: enforcedByServer(f.key), ...featureInCompany({ tms: rows }, f.key as keyof typeof FEATURE_LEVELS) }));
       return {
         items: BUSINESS_MODULES.map((m) => {
           const r = rows.find((x) => x.module === m);
           const cfg = r ? { enabled: r.enabled, mode: r.mode, disabledFeatures: r.disabledFeatures } : defaultTenantModule(m);
           return {
-            key: m, label: BUSINESS_MODULE_LABELS[m], hint: BUSINESS_MODULE_HINTS[m], ...cfg, saved: !!r,
+            key: m, label: BUSINESS_MODULE_LABELS[m], hint: BUSINESS_MODULE_HINTS[m], ...cfg, saved: !!r, updatedAt: r?.updatedAt ?? null, updatedByName: r?.updatedBy ? userName.get(r.updatedBy) ?? null : null,
             technical: MODULES.filter((t) => MODULE_OWNER[t] === m),
-            features: FEATURES.filter((f) => f.module === m).map((f) => ({ key: f.key, label: f.label, requires: 'requires' in f ? f.requires : [] })),
+            features: features.filter((f) => f.module === m),
+            /** funcionalidades de outros módulos que param se este for desligado (declaradas no catálogo) */
+            dependents: features.filter((f) => f.module !== m && f.requires.includes(m)),
             grants: grants.filter((g) => g.module === m).map((g) => ({
-              id: g.id, subjectType: g.subjectType, subjectId: g.subjectId, effect: g.effect, reason: g.reason, validUntil: g.validUntil, expired: !!g.validUntil && g.validUntil < today,
-              subjectName: g.subjectType === 'usuario' ? users.find((u) => u.id === g.subjectId)?.name ?? '?' : teams.find((t) => t.id === g.subjectId)?.name ?? '?',
+              id: g.id, subjectType: g.subjectType, subjectId: g.subjectId, effect: g.effect, reason: g.reason, validUntil: g.validUntil, expired: !!g.validUntil && g.validUntil < today, createdAt: g.createdAt, createdByName: g.createdBy ? userName.get(g.createdBy) ?? null : null,
+              subjectName: (g.subjectType === 'usuario' ? userName : teamName).get(g.subjectId) ?? '?',
             })),
           };
         }),
@@ -117,18 +137,32 @@ export const moduleRoutes = [
   }),
   defineRoute({
     method: 'PUT', url: '/admin/modules/:module', summary: 'Liga ou desliga o módulo na empresa, define quem recebe (todos ou só liberados) e as funcionalidades desligadas', tag: 'Administração', ...ADMIN, params: ModParams,
-    body: z.object({ enabled: z.boolean(), mode: z.enum(RELEASE_MODES), disabledFeatures: z.array(z.string().max(60)).max(30), note: z.string().trim().min(10, 'Explique o motivo (pelo menos 10 caracteres).').max(500) }),
+    // `expected`: como estava quando a pessoa abriu; se mudou no meio, 409 em vez de apagar a mudança da outra
+    body: Config.extend({ note: z.string().trim().min(10, 'Explique o motivo (pelo menos 10 caracteres).').max(500), expected: Config.optional() }),
     handler: async ({ app, auth, req, params, body }) => {
       const allowed = FEATURES.filter((f) => f.module === params.module).map((f) => f.key as string);
       const bad = body.disabledFeatures.find((f) => !allowed.includes(f));
       if (bad) throw unprocessable(`Funcionalidade fora do módulo: ${bad}`);
-      const [cur] = await app.db.select().from(s.tenantModules).where(and(eq(s.tenantModules.tenantId, auth.tenantId), eq(s.tenantModules.module, params.module))).limit(1);
-      const before = cur ? { enabled: cur.enabled, mode: cur.mode, disabledFeatures: cur.disabledFeatures } : defaultTenantModule(params.module);
-      const value = { enabled: body.enabled, mode: body.mode, disabledFeatures: [...new Set(body.disabledFeatures)], updatedBy: auth.userId, updatedAt: new Date() };
-      await app.db.insert(s.tenantModules).values({ tenantId: auth.tenantId, module: params.module, ...value }).onConflictDoUpdate({ target: [s.tenantModules.tenantId, s.tenantModules.module], set: value });
-      await audit(app.db, req, { action: 'module.update', entityType: 'module', entityId: params.module, metadata: { from: before, to: { enabled: value.enabled, mode: value.mode, disabledFeatures: value.disabledFeatures }, note: body.note } });
-      return { ok: true };
+      return app.db.transaction(async (tx) => {
+        await lockPolicies(tx, auth.tenantId);
+        const [cur] = await tx.select().from(s.tenantModules).where(and(eq(s.tenantModules.tenantId, auth.tenantId), eq(s.tenantModules.module, params.module))).limit(1);
+        const { enabled, mode, disabledFeatures } = cur ?? defaultTenantModule(params.module), before = { enabled, mode: mode as z.infer<typeof Config>['mode'], disabledFeatures };
+        if (body.expected && !sameConfig(body.expected, before)) throw stale();
+        const value = { enabled: body.enabled, mode: body.mode, disabledFeatures: [...new Set(body.disabledFeatures)], updatedBy: auth.userId, updatedAt: new Date() };
+        await tx.insert(s.tenantModules).values({ tenantId: auth.tenantId, module: params.module, ...value }).onConflictDoUpdate({ target: [s.tenantModules.tenantId, s.tenantModules.module], set: value });
+        await audit(tx, req, { action: 'module.update', entityType: 'module', entityId: params.module, metadata: { from: before, to: { enabled: value.enabled, mode: value.mode, disabledFeatures: value.disabledFeatures }, note: body.note } });
+        return { ok: true };
+      });
     },
+  }),
+  defineRoute({
+    method: 'POST', url: '/admin/modules/:module/impact', summary: 'Prévia de impacto: quem ganharia ou perderia acesso com a mudança. Não grava nada', tag: 'Administração', ...ADMIN, params: ModParams,
+    body: z.discriminatedUnion('type', [
+      Config.extend({ type: z.literal('modulo') }),
+      z.object({ type: z.literal('regra'), subjectType: z.enum(['equipe', 'usuario']), subjectId: z.string().uuid(), effect: z.enum(['liberar', 'bloquear']), validUntil: z.string().date().nullable().default(null) }),
+      z.object({ type: z.literal('retirar'), grantId: z.string().uuid() }),
+    ]),
+    handler: ({ app, auth, params, body }) => changeImpact(app.db, auth, params.module, body),
   }),
   defineRoute({
     method: 'POST', url: '/admin/modules/:module/grants', summary: 'Libera ou bloqueia o módulo para uma equipe ou pessoa (substitui a regra anterior do mesmo alvo)', tag: 'Administração', ...ADMIN, params: ModParams,
@@ -137,12 +171,17 @@ export const moduleRoutes = [
       const errs = grantErrors(body, todayIn(auth.timezone));
       if (errs.length) throw unprocessable(errs[0]!);
       const tbl = body.subjectType === 'usuario' ? s.users : s.teams;
-      const [subj] = await app.db.select({ id: tbl.id }).from(tbl).where(and(eq(tbl.id, body.subjectId), eq(tbl.tenantId, auth.tenantId))).limit(1);
+      const [subj] = await app.db.select({ id: tbl.id, name: tbl.name }).from(tbl).where(and(eq(tbl.id, body.subjectId), eq(tbl.tenantId, auth.tenantId))).limit(1);
       if (!subj) throw unprocessable(body.subjectType === 'usuario' ? 'Pessoa não encontrada.' : 'Equipe não encontrada.');
       const value = { effect: body.effect, reason: body.reason, validUntil: body.validUntil, createdBy: auth.userId, createdAt: new Date() };
-      const [g] = await app.db.insert(s.moduleGrants).values({ tenantId: auth.tenantId, module: params.module, subjectType: body.subjectType, subjectId: body.subjectId, ...value })
+      const g = await app.db.transaction(async (tx) => {
+      await lockPolicies(tx, auth.tenantId);
+      const [old] = await tx.select({ effect: s.moduleGrants.effect, reason: s.moduleGrants.reason, validUntil: s.moduleGrants.validUntil }).from(s.moduleGrants).where(and(eq(s.moduleGrants.tenantId, auth.tenantId), eq(s.moduleGrants.module, params.module), eq(s.moduleGrants.subjectType, body.subjectType), eq(s.moduleGrants.subjectId, body.subjectId))).limit(1);
+      const [row] = await tx.insert(s.moduleGrants).values({ tenantId: auth.tenantId, module: params.module, subjectType: body.subjectType, subjectId: body.subjectId, ...value })
         .onConflictDoUpdate({ target: [s.moduleGrants.tenantId, s.moduleGrants.module, s.moduleGrants.subjectType, s.moduleGrants.subjectId], set: value }).returning();
-      await audit(app.db, req, { action: 'module.grant', entityType: 'module', entityId: params.module, metadata: { subjectType: body.subjectType, subjectId: body.subjectId, effect: body.effect, reason: body.reason, validUntil: body.validUntil } });
+      await audit(tx, req, { action: 'module.grant', entityType: 'module', entityId: params.module, metadata: { subjectType: body.subjectType, subjectId: body.subjectId, subjectName: subj.name, effect: body.effect, reason: body.reason, validUntil: body.validUntil, from: old ?? null } });
+      return row;
+      });
       reply.code(201);
       return g;
     },
@@ -151,11 +190,14 @@ export const moduleRoutes = [
     method: 'POST', url: '/admin/module-grants/:id/revoke', summary: 'Retira a liberação ou o bloqueio (volta à regra do módulo)', tag: 'Administração', ...ADMIN, params: IdParams,
     body: z.object({ note: z.string().trim().min(10, 'Explique o motivo (pelo menos 10 caracteres).').max(500) }),
     handler: async ({ app, auth, req, params, body }) => {
-      const [g] = await app.db.select().from(s.moduleGrants).where(and(eq(s.moduleGrants.id, params.id), eq(s.moduleGrants.tenantId, auth.tenantId))).limit(1);
-      if (!g) throw notFound();
-      await app.db.delete(s.moduleGrants).where(eq(s.moduleGrants.id, g.id));
-      await audit(app.db, req, { action: 'module.grant_revoked', entityType: 'module', entityId: g.module, metadata: { subjectType: g.subjectType, subjectId: g.subjectId, effect: g.effect, note: body.note } });
-      return { ok: true };
+      return app.db.transaction(async (tx) => {
+        await lockPolicies(tx, auth.tenantId);
+        const [g] = await tx.delete(s.moduleGrants).where(and(eq(s.moduleGrants.id, params.id), eq(s.moduleGrants.tenantId, auth.tenantId))).returning();
+        if (!g) throw notFound();
+        const tbl = g.subjectType === 'usuario' ? s.users : s.teams, [subj] = await tx.select({ name: tbl.name }).from(tbl).where(and(eq(tbl.id, g.subjectId), eq(tbl.tenantId, auth.tenantId))).limit(1);
+        await audit(tx, req, { action: 'module.grant_revoked', entityType: 'module', entityId: g.module, metadata: { subjectType: g.subjectType, subjectId: g.subjectId, subjectName: subj?.name ?? null, effect: g.effect, reason: g.reason, validUntil: g.validUntil, note: body.note } });
+        return { ok: true };
+      });
     },
   }),
   defineRoute({
@@ -172,7 +214,7 @@ export const moduleRoutes = [
   }),
   defineRoute({
     method: 'PUT', url: '/admin/actions', summary: 'Permite ou nega uma ação sensível a um perfil (auditado)', tag: 'Administração', ...ADMIN,
-    body: z.object({ profile: z.enum(PROFILE_KEYS), action: z.enum(SENSITIVE_ACTIONS), allowed: z.boolean() }),
+    body: ActionEdit,
     handler: async ({ app, auth, req, body }) => {
       const roles = await ensureRoles(app.db, auth.tenantId);
       const roleId = roles[body.profile]!;
@@ -182,6 +224,39 @@ export const moduleRoutes = [
       await audit(app.db, req, { action: 'security.action', entityType: 'action_policy', entityId: `${body.profile}:${body.action}`, metadata: { profile: body.profile, action: body.action, from: cur?.allowed ?? DEFAULT_ACTIONS[body.profile]?.[body.action] ?? false, to: body.allowed } });
       return { ok: true };
     },
+  }),
+  defineRoute({
+    method: 'PUT', url: '/admin/actions/batch', summary: 'Salva várias ações sensíveis de uma vez, com motivo: ou todas valem, ou nenhuma (auditado uma a uma)', tag: 'Administração', ...ADMIN,
+    body: z.object({ changes: z.array(ActionEdit).min(1).max(PROFILE_KEYS.length * SENSITIVE_ACTIONS.length), note: z.string().trim().min(10, 'Explique o motivo (pelo menos 10 caracteres).').max(500) }),
+    handler: async ({ app, auth, req, body }) => {
+      if (new Set(body.changes.map((c) => `${c.profile}:${c.action}`)).size !== body.changes.length) throw unprocessable('A mesma ação aparece duas vezes para o mesmo perfil.');
+      return app.db.transaction(async (tx) => {
+        await lockPolicies(tx, auth.tenantId);
+        const roles = await ensureRoles(tx, auth.tenantId), saved = await tx.select().from(s.actionPolicies).where(inArray(s.actionPolicies.roleId, PROFILE_KEYS.map((k) => roles[k]!)));
+        for (const c of body.changes) {
+          const roleId = roles[c.profile]!, from = saved.find((x) => x.roleId === roleId && x.action === c.action)?.allowed ?? DEFAULT_ACTIONS[c.profile]?.[c.action] ?? false;
+          // a tela só manda o que mudou; se já está assim, outra pessoa mudou antes
+          if (from === c.allowed) throw stale();
+          await tx.insert(s.actionPolicies).values({ roleId, action: c.action, allowed: c.allowed, updatedBy: auth.userId }).onConflictDoUpdate({ target: [s.actionPolicies.roleId, s.actionPolicies.action], set: { allowed: c.allowed, updatedBy: auth.userId, updatedAt: new Date() } });
+          await audit(tx, req, { action: 'security.action', entityType: 'action_policy', entityId: `${c.profile}:${c.action}`, metadata: { profile: c.profile, action: c.action, from, to: c.allowed, note: body.note } });
+        }
+        return { ok: true };
+      });
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/admin/actions/impact', summary: 'Prévia de impacto das ações sensíveis, somando todos os perfis de cada pessoa. Não grava nada', tag: 'Administração', ...ADMIN,
+    body: z.object({ changes: z.array(ActionEdit).min(1).max(PROFILE_KEYS.length * SENSITIVE_ACTIONS.length) }),
+    handler: ({ app, auth, body }) => actionImpact(app.db, auth.tenantId, body.changes),
+  }),
+  defineRoute({
+    method: 'GET', url: '/admin/access-matrix', summary: 'Matriz de acesso efetivo por pessoa, perfil ou equipe, numa consulta só e paginada', tag: 'Administração', ...ADMIN,
+    query: z.object({ view: z.enum(['pessoa', 'perfil', 'equipe']).default('pessoa'), ...Paged, team: z.string().uuid().optional(), profile: z.enum(PROFILE_KEYS).optional() }),
+    handler: async ({ app, auth, query }) => (query.view === 'perfil' ? profileMatrix(app.db, auth) : query.view === 'equipe' ? teamMatrix(app.db, auth, query) : peopleMatrix(app.db, auth, query)),
+  }),
+  defineRoute({
+    method: 'GET', url: '/admin/access-review', summary: 'Revisão de acessos: regras vencidas, liberações sem efeito, dependências, administradores. Só aponta, não muda nada', tag: 'Administração', ...ADMIN,
+    handler: ({ app, auth }) => accessReview(app.db, auth),
   }),
   defineRoute({
     method: 'GET', url: '/admin/org-chart', summary: 'Organograma de acessos: pessoas, times (gestores, líderes e membros) e, por módulo, o que cada pessoa enxerga e por quê', tag: 'Administração', ...ADMIN,
@@ -308,6 +383,7 @@ export const moduleRoutes = [
       return {
         profiles: a.profiles, modules: Object.fromEntries(BUSINESS_MODULES.map((m: BusinessModule) => [m, { enabled: a.modules[m], reason: a.moduleReasons[m] }])),
         access: a.access, profileAccess: a.profileAccess, actions: a.actions, disabledFeatures: a.disabledFeatures, home: await homeContext(app.db, a),
+        features: featuresOf(a), ...(await ownPolicies(app.db, a)),
       };
     },
   }),
