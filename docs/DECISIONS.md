@@ -747,3 +747,9 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 - **Contexto:** o acesso ao orçamento vinha dos perfis do sistema, sem Diretoria única nem Liderança restrita a um centro; gravação, saldo e auditoria não eram uma operação só.
 - **Decisão:** papéis em `budget_access`, lidos pela mesma `resolveAuth` da sessão. Regra ligada pela empresa, com prévia de impacto. Toda escrita do orçamento roda em transação (`atomicWrites`) e o saldo é travado antes da conferência.
 - **Consequência:** sem ativação nada muda no acesso. Com ela, quem não tem papel não entra. Detalhes em `ORCAMENTO_GOVERNANCA.md`.
+
+## ADR-108 — Evidências do orçamento imutáveis, com versão e dossiê (23/12/2026)
+**Decisão:** os documentos do orçamento ficam em `budget_documents`, com hash, versão e situação. Trocar cria uma versão nova, e o banco recusa alterar ou apagar o conteúdo. Quem lança ou envia não valida. A exigência de documento é uma regra da política, desligada até alguém ligar. As conferências da compra viram registros (`purchase_checks`) presos ao valor conferido.
+**Por quê:** o documento pede trilha que não se perca e segregação de funções, sem inventar histórico. Por isso os registros anteriores ficam sem autor.
+**Consequência:** o arquivo das despesas antigas continua em `budget_expenses`. O dossiê lê de lá, e nada é copiado.
+

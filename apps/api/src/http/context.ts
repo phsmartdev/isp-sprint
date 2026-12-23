@@ -49,6 +49,8 @@ export type AuthContext = {
   ipBypass: boolean;
   /** método da requisição em curso (leituras podem ver mais que escritas, ex.: negociações do time) */
   requestMethod?: string;
+  /** id da requisição (o mesmo da auditoria geral) */
+  requestId?: string;
 };
 
 declare module 'fastify' {

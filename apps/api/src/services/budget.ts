@@ -181,9 +181,11 @@ export async function accountsOf(db: DbOrTx, tenantId: string) {
 /** Categoria de uma subcategoria = a conta-mãe (ou ela mesma, se for de primeiro nível). */
 export const categoryOf = (accountId: string, all: { id: string; parentId: string | null }[]) => all.find((a) => a.id === accountId)?.parentId ?? accountId;
 
-export async function logBudget(db: DbOrTx, auth: AuthContext | { tenantId: string; userId: string | null }, costCenterId: string | null, entity: string, entityId: string | null, action: string, summary: string) {
-  await db.insert(s.budgetEvents).values({ tenantId: auth.tenantId, costCenterId, entity, entityId, action, summary: summary.slice(0, 1000), actorId: auth.userId });
+export async function logBudget(db: DbOrTx, auth: AuthContext | { tenantId: string; userId: string | null }, costCenterId: string | null, entity: string, entityId: string | null, action: string, summary: string, data?: Record<string, unknown>) {
+  await db.insert(s.budgetEvents).values({ tenantId: auth.tenantId, costCenterId, entity, entityId, action, summary: summary.slice(0, 1000), data: data ?? null, ...eventBy(auth) });
 }
+/** Quem fez, com que papel e em qual requisição. Sem pessoa = rotina do sistema. */
+export const eventBy = (auth: AuthContext | { tenantId: string; userId: string | null }) => ({ actorId: auth.userId, actorRole: 'profiles' in auth ? budgetRole(auth) : 'sistema', requestId: 'requestId' in auth ? auth.requestId ?? null : null });
 
 /**
  * Números do trimestre por centro de custo e conta: planejado aprovado, em aprovação, ajustes do Guardião,

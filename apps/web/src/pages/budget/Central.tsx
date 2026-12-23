@@ -4,6 +4,8 @@
  * (Planejamento, Aprovação, Execução, Financeiro, Auditoria, Resultado). Nada sai desta tela.
  * Os números vêm prontos da API (camada única de cálculo no domínio); a tela não recalcula regra de negócio.
  */
+import { EVIDENCE_STATE_LABELS } from '@isp/domain';
+import { DossierDrawer } from '../../features/budget/Evidence';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
@@ -596,7 +598,7 @@ type Panel = {
   costCenter: { code: string; name: string }; figures: Figures; financial: PaymentFlag; ceilingCents: number | null;
   questions: { id: string; kind: string; message: string; blocking: boolean; status: 'aberto' | 'respondido' | 'resolvido'; answer: string | null; askedByName: string | null; toUserName: string | null; answeredByName: string | null; createdAt: string; answeredAt: string | null }[];
   events: { id: string; action: string; summary: string; data: { changes?: { field: string; before: unknown; after: unknown }[]; reason?: string | null } | null; at: string; actor: string | null }[];
-  documents: { id: string; kind: string; name: string; size: number; at: string }[];
+  documents: { id: string; kind: string; name: string; size: number; at: string; status: string; version: number; note: string | null }[];
   expenses: { id: string; occurredOn: string; description: string; amountCents: number; status: string }[];
   adjustments: { id: string; deltaCents: number; justification: string; status: string; requestedByName: string | null; decidedByName: string | null; decisionNote: string | null; fromReserve: string | null; createdAt: string }[];
   payables: { id: string; invoiceNumber: string | null; installment: number; installments: number; amountCents: number; competence: string; dueOn: string; flags: PaymentFlag[]; paidCents: number; openCents: number; payments: { id: string; kind: string; paidOn: string; amountCents: number; interestCents: number; fineCents: number; discountCents: number; method: string | null; reason: string | null; reconciledAt: string | null; reversed: boolean; createdByName: string | null }[] }[];
@@ -605,7 +607,8 @@ type Panel = {
 
 function LinePanel({ id, tab, onTab, onClose, st, options }: { id: string; tab: PanelTab; onTab: (t: PanelTab) => void; onClose: () => void; st: Structure; options: CentralData['options'] }) {
   const q = useQuery({ queryKey: ['budget', 'line', id], queryFn: () => api<Panel>(`/budget/lines/${id}`) });
-  const p = q.data;
+  const p = q.data, [dossier, setDossier] = useState(false);
+  if (dossier) return <DossierDrawer entity="item" id={id} onClose={() => setDossier(false)} />;
   return (
     <Drawer open onClose={onClose} width="lg" title={p ? `${p.line.code} · ${p.line.what}` : 'Lançamento'}>
       {q.isLoading ? <LoadingRows /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : (
@@ -615,6 +618,7 @@ function LinePanel({ id, tab, onTab, onClose, st, options }: { id: string; tab: 
             <Chip tone="neutral">{EXECUTION_STATE_LABELS[p!.line.executionState]}</Chip>
             <Chip tone={FIN_TONE(p!.financial)}>{PAYMENT_FLAG_LABELS[p!.financial]}</Chip>
             <span className="text-muted">{p!.costCenter.code} · {p!.costCenter.name}</span>
+            <Button size="sm" className="ml-auto" onClick={() => setDossier(true)}>Dossiê</Button>
           </div>
           <Tabs<PanelTab> label="Seções do lançamento" value={tab} onChange={onTab} tabs={[
             { key: 'planejamento', label: 'Planejamento' }, { key: 'aprovacao', label: 'Aprovação', count: p!.questions.filter((x) => x.status === 'aberto').length || undefined }, { key: 'execucao', label: 'Execução' },
@@ -687,7 +691,7 @@ function Documents({ p, kinds, onUpload, canUpload }: { p: Panel; kinds: string[
   return (
     <section aria-label="Documentos" className="space-y-2">
       <h3 className="text-sm font-semibold text-ink">Documentos</h3>
-      {docs.length ? <ul className="space-y-1 text-sm">{docs.map((x) => <li key={x.id}><a className="text-primary hover:underline" href={`/api/v1/budget/documents/${x.id}`}>{LABEL[x.kind]}: {x.name}</a> <span className="text-xs text-muted">{fmtDateTime(x.at)}</span></li>)}</ul> : <p className="text-sm text-muted">Nenhum documento.</p>}
+      {docs.length ? <ul className="space-y-1 text-sm">{docs.map((x) => <li key={x.id}><a className="text-primary hover:underline" href={`/api/v1/budget/documents/${x.id}`}>{LABEL[x.kind]}: {x.name}</a> <span className="text-xs text-muted">{fmtDateTime(x.at)}{x.status === 'enviada' ? '' : `, ${EVIDENCE_STATE_LABELS[x.status as 'validada'].toLowerCase()}`}</span></li>)}</ul> : <p className="text-sm text-muted">Nenhum documento.</p>}
       {canUpload && (
         <div className="flex flex-wrap items-end gap-2">
           {kinds.length > 1 && <Select aria-label="Tipo de documento" className="w-48" value={kind} onChange={(e) => setKind(e.target.value)}>{kinds.map((k) => <option key={k} value={k}>{LABEL[k]}</option>)}</Select>}

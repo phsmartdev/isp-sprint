@@ -5,7 +5,7 @@
  * - anexos enviados ao GLPI (arquivos da tela e/ou documentos do lançamento do orçamento).
  * Quem pode: a mesma visibilidade da origem (oportunidade, conta, centro de custo do orçamento); interno, qualquer usuário.
  */
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, notInArray } from 'drizzle-orm';
 import { DEFAULT_PAYMENT_TEMPLATE, GLPI_ATTACHMENT_MAX_BYTES, GLPI_ATTACHMENT_MAX_FILES, glpiStatusLabel, glpiTicketErrors } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
@@ -16,6 +16,7 @@ import { level } from './scope';
 import { GLPI_SLA_HOURS, GlpiError, glpiConfig, glpiCreateTicket, glpiSlaTaskTitle, glpiUploadDocuments, type GlpiCfg, type GlpiUploadFile } from './glpi';
 import { GLPI_UPLOAD_MAX_FILES, discardUploads, takeUploads } from './glpiUploads';
 import { loadLine } from '../routes/budgetCentral';
+import { fileOf } from './budgetEvidence';
 
 export const ENTITY_SYSTEM = 'glpi_entidade';
 export type GlpiOrigin = { kind: 'oportunidade'; id: string } | { kind: 'conta'; id: string } | { kind: 'orcamento'; id: string; payableId?: string | null } | { kind: 'interno' };
@@ -75,7 +76,7 @@ export async function glpiContext(db: DbOrTx, auth: AuthContext, origin: GlpiOri
       parcela: p ? `${p.installment}/${p.installments}` : null, competencia: p?.competence ?? l.month, valor_aprovado: brl(l.approvedCents),
     });
     footer = `no orçamento, lançamento ${l.code ?? l.id}`;
-    docs = await db.select({ id: s.budgetDocuments.id, kind: s.budgetDocuments.kind, name: s.budgetDocuments.name, size: s.budgetDocuments.size }).from(s.budgetDocuments).where(and(eq(s.budgetDocuments.lineId, l.id), isNull(s.budgetDocuments.deletedAt)));
+    docs = await db.select({ id: s.budgetDocuments.id, kind: s.budgetDocuments.kind, name: s.budgetDocuments.name, size: s.budgetDocuments.size }).from(s.budgetDocuments).where(and(eq(s.budgetDocuments.lineId, l.id), notInArray(s.budgetDocuments.status, ['substituida', 'recusada', 'excecao']), isNull(s.budgetDocuments.deletedAt)));
   } else {
     footer = 'como chamado interno';
   }
@@ -131,7 +132,7 @@ export async function openGlpiTicket(db: DbOrTx, auth: AuthContext, input: OpenI
   if (input.budgetDocumentIds?.length) {
     if (!ctx.budgetLineId) throw unprocessable('Documentos do orçamento só em chamado aberto pelo orçamento.');
     const docs = await db.select().from(s.budgetDocuments).where(and(eq(s.budgetDocuments.lineId, ctx.budgetLineId), inArray(s.budgetDocuments.id, input.budgetDocumentIds), isNull(s.budgetDocuments.deletedAt)));
-    for (const d of docs) { const data = Buffer.from(d.data); files.push({ name: d.name, mime: d.mime, data, size: data.length, budgetDocumentId: d.id }); }
+    for (const d of docs) { const raw = await fileOf(db, d); if (!raw) continue; const data = Buffer.from(raw); files.push({ name: d.name, mime: d.mime, data, size: data.length, budgetDocumentId: d.id }); }
   }
   if (files.length > GLPI_UPLOAD_MAX_FILES) throw unprocessable(`No máximo ${GLPI_UPLOAD_MAX_FILES} anexos por chamado.`);
   // anexo em base64 no corpo (legado, telas antigas): continua limitado; arquivo grande vai em partes (uploadIds)

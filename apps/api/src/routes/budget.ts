@@ -20,13 +20,15 @@ import { brl } from '../services/email';
 import { lockBalance, nextLineCode, accountsOf, availableFor, budgetCan, budgetRole, categoryOf, costCentersOf, decidesStages, isBudgetAdmin, canManageBudgetStructure, ensureTeamCostCenters, isBudgetRestricted, loadCostCenter, roleInCenter, assertCostCenterPeople, logBudget, quarterNumbers, totals } from '../services/budget';
 import { groupBy } from '../services/group';
 import { assertOpenPeriod } from '../services/budgetClosing';
-import { detectAttachment } from './sprint';
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data no formato AAAA-MM-DD');
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mês no formato AAAA-MM');
 const uuid = z.string().uuid();
 const cents = z.number().int().positive().max(100_000_000_000);
 const Q = z.object({ year: z.coerce.number().int().min(2020).max(2100), quarter: z.coerce.number().int().min(1).max(4) });
+import { DocInput, currentDoc, openEvidence, readEvidence, stateSql } from '../services/budgetEvidence';
+import { NoDoc, expenseEvidence, requireExpenseDoc } from './budgetCentral';
+
 const M = { module: 'orcamento' as const };
 const ADMIN = { module: 'orcamento' as const, min: 'total' as const };
 
@@ -523,7 +525,7 @@ export const budgetRoutes = atomicWrites([
     body: z.object({
       costCenterId: uuid, accountId: uuid, lineId: uuid.nullable().optional(), occurredOn: day, description: z.string().trim().min(3).max(300), amountCents: cents,
       supplierId: uuid.nullable().optional(), paymentMethod: z.enum(PAYMENT_METHODS).nullable().optional(), financeCheck: z.boolean(),
-      doc: z.object({ name: z.string().trim().min(1).max(200), data: z.string().min(1).max(7_000_000) }).nullable().optional(),
+      doc: DocInput.nullable().optional(), noDocReason: NoDoc,
       resourceId: uuid.nullable().optional(), assetId: uuid.nullable().optional(), purchaseId: uuid.nullable().optional(),
     }),
     handler: async ({ app, auth, body, req, reply }) => {
@@ -541,23 +543,18 @@ export const budgetRoutes = atomicWrites([
       const available = await availableFor(app.db, auth.tenantId, cc.id, body.accountId, year, quarter, body.lineId);
       const chk = spendCheck(available, body.amountCents);
       if (!chk.ok) throw unprocessable(`Sem saldo aprovado nesta conta no ${quarterLabel(year, quarter)} (disponível ${brl(Math.max(0, available))}; faltam ${brl(chk.missingCents)}). Acione o Budget Guardião.`, [{ path: 'amountCents', message: 'guardiao' }]);
-      let doc: { name: string; mime: string; size: number; data: Buffer } | null = null;
-      if (body.doc) {
-        const data = Buffer.from(body.doc.data, 'base64');
-        if (data.length > 5_000_000) throw unprocessable('Comprovante acima de 5 MB.');
-        const mime = detectAttachment(body.doc.name, data);
-        if (!mime || !['application/pdf', 'image/png', 'image/jpeg'].includes(mime)) throw unprocessable('Envie o comprovante em PDF, PNG ou JPG.');
-        doc = { name: body.doc.name, mime, size: data.length, data };
-      }
+      const doc = body.doc ? readEvidence(body.doc) : null;
+      await requireExpenseDoc(app.db, auth, !!doc, body.noDocReason);
       const [e] = await app.db.insert(s.budgetExpenses).values({
         tenantId: auth.tenantId, costCenterId: cc.id, accountId: body.accountId, lineId: body.lineId ?? null, occurredOn: body.occurredOn, description: body.description, amountCents: body.amountCents,
         supplierId: body.supplierId ?? null, paymentMethod: body.paymentMethod ?? null, financeCheck: true, docName: doc?.name ?? null, docMime: doc?.mime ?? null, docSize: doc?.size ?? null, docData: doc?.data ?? null,
         resourceId: body.resourceId ?? null, assetId: body.assetId ?? null, purchaseId: body.purchaseId ?? null, createdBy: auth.userId,
       }).returning({ id: s.budgetExpenses.id });
       await logBudget(app.db, auth, cc.id, 'gasto', e!.id, 'lancado', `${cc.code}: gasto “${body.description}” de −${brl(body.amountCents)} em ${body.occurredOn}${doc ? ' (com comprovante)' : ''}.`);
+      const repeatedIn = await expenseEvidence(app.db, auth, { entity: 'gasto', entityId: e!.id, costCenterId: cc.id, lineId: body.lineId ?? null, createdBy: auth.userId, label: body.description }, doc, body.noDocReason);
       await audit(app.db, req, { action: 'budget.expense', entityType: 'budget_expense', entityId: e!.id, metadata: { amountCents: body.amountCents } });
       reply.code(201);
-      return { id: e!.id, availableAfter: available - body.amountCents };
+      return { id: e!.id, availableAfter: available - body.amountCents, repeatedIn };
     },
   }),
   defineRoute({
@@ -578,10 +575,10 @@ export const budgetRoutes = atomicWrites([
   defineRoute({
     method: 'GET', url: '/budget/expenses/:id/document', summary: 'Baixa o comprovante do gasto', tag: 'Orçamento', ...M, params: IdParams,
     handler: async ({ app, auth, params, reply }) => {
-      const [e] = await app.db.select().from(s.budgetExpenses).where(and(eq(s.budgetExpenses.id, params.id), eq(s.budgetExpenses.tenantId, auth.tenantId))).limit(1);
-      if (!e || !e.docData) throw notFound('Sem comprovante.');
-      await loadCostCenter(app.db, auth, e.costCenterId);
-      return reply.header('content-type', e.docMime ?? 'application/octet-stream').header('content-disposition', `attachment; filename="${encodeURIComponent(e.docName ?? 'comprovante')}"`).send(e.docData);
+      const doc = await currentDoc(app.db, auth.tenantId, 'gasto', params.id);
+      if (!doc) throw notFound('Sem comprovante.');
+      const f = await openEvidence(app.db, auth, doc.id);
+      return reply.header('content-type', f.mime).header('x-content-type-options', 'nosniff').header('cache-control', 'private, no-store').header('content-disposition', `attachment; filename="${encodeURIComponent(f.name)}"`).send(f.data);
     },
   }),
 
@@ -595,7 +592,7 @@ export const budgetRoutes = atomicWrites([
       const from = `${months[0]}-01`, until = query.quarter === 4 ? `${query.year + 1}-01-01` : `${query.year}-${String(query.quarter * 3 + 1).padStart(2, '0')}-01`, e = s.budgetExpenses, l = s.budgetLines;
       const where = and(eq(e.tenantId, auth.tenantId), ids.length ? inArray(e.costCenterId, ids) : sql`false`, sql`${e.occurredOn} >= ${from} and ${e.occurredOn} < ${until}`);
       const [items, [n], open] = await Promise.all([
-        app.db.select({ id: e.id, costCenterId: e.costCenterId, accountId: e.accountId, occurredOn: e.occurredOn, description: e.description, amountCents: e.amountCents, status: e.status, cancelReason: e.cancelReason, docName: e.docName, createdBy: s.users.name }).from(e).leftJoin(s.users, eq(s.users.id, e.createdBy)).where(where).orderBy(desc(e.occurredOn), desc(e.createdAt)).limit(query.pageSize).offset((query.page - 1) * query.pageSize),
+        app.db.select({ id: e.id, costCenterId: e.costCenterId, accountId: e.accountId, occurredOn: e.occurredOn, description: e.description, amountCents: e.amountCents, status: e.status, cancelReason: e.cancelReason, docName: sql<string | null>`(select b.name from budget_documents b where b.entity = 'gasto' and b.entity_id = ${e.id} and b.status not in ('substituida', 'excecao') order by b.version desc limit 1)`, docState: sql<string>`${stateSql('gasto', sql`${e.id}`)}`, createdBy: s.users.name }).from(e).leftJoin(s.users, eq(s.users.id, e.createdBy)).where(where).orderBy(desc(e.occurredOn), desc(e.createdAt)).limit(query.pageSize).offset((query.page - 1) * query.pageSize),
         app.db.select({ n: sql<number>`count(*)::int` }).from(e).where(where),
         // o que já foi aprovado e pode ser executado: nome, teto e saldo (nada de justificativa, prioridade ou valor pedido)
         ids.length ? app.db.select({ id: l.id, code: l.code, what: l.what, costCenterId: l.costCenterId, accountId: l.accountId, month: l.month, ceilingCents: sql<number>`coalesce(${l.limitCents}, ${l.approvedCents}, 0)`.mapWith(Number), realizedCents: sql<number>`coalesce((select sum(x.amount_cents) from budget_expenses x where x.line_id = "budget_lines"."id" and x.status = 'valido'), 0)`.mapWith(Number) }).from(l)
@@ -695,7 +692,7 @@ export const budgetRoutes = atomicWrites([
     handler: async ({ app, auth, query }) => {
       const ccs = await costCentersOf(app.db, auth, true);
       const ids = query.costCenterId ? ccs.filter((c) => c.id === query.costCenterId).map((c) => c.id) : ccs.map((c) => c.id);
-      const where = and(eq(s.budgetEvents.tenantId, auth.tenantId), ids.length ? inArray(s.budgetEvents.costCenterId, ids) : sql`false`, auth.budget?.role === 'lideranca' ? inArray(s.budgetEvents.entity, ['gasto', 'ativo', 'software', 'contrato', 'assinatura', 'compra']) : undefined);
+      const where = and(eq(s.budgetEvents.tenantId, auth.tenantId), ids.length ? inArray(s.budgetEvents.costCenterId, ids) : sql`false`, auth.budget?.role === 'lideranca' ? inArray(s.budgetEvents.entity, ['gasto', 'ativo', 'software', 'contrato', 'assinatura', 'compra', 'documento']) : undefined, auth.budget?.role === 'lideranca' ? sql`${s.budgetEvents.action} <> 'baixado' and coalesce(${s.budgetEvents.data}->>'entity', 'gasto') in ('gasto', 'compra')` : undefined);
       const items = await app.db.select({ id: s.budgetEvents.id, costCenterId: s.budgetEvents.costCenterId, entity: s.budgetEvents.entity, action: s.budgetEvents.action, summary: s.budgetEvents.summary, createdAt: s.budgetEvents.createdAt, actor: s.users.name })
         .from(s.budgetEvents).leftJoin(s.users, eq(s.users.id, s.budgetEvents.actorId)).where(where).orderBy(desc(s.budgetEvents.createdAt)).limit(query.limit);
       return { items };

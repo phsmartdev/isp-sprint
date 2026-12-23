@@ -12,7 +12,7 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { authOf, loadSnapshot, type Snapshot } from '../services/accessGovernance';
-import { decidesStages, effectiveCostCenters, inCostCenter, roleInCenter, seesCostCenter } from '../services/budget';
+import { decidesStages, effectiveCostCenters, eventBy, inCostCenter, roleInCenter, seesCostCenter } from '../services/budget';
 
 const ADMIN = { module: 'configuracoes' as const, min: 'total' as const, tag: 'Administração' };
 const Row = z.object({ userId: z.string().uuid(), role: z.enum(BUDGET_ACCESS_ROLES), costCenterIds: z.array(z.string().uuid()).max(300).transform((x) => [...new Set(x)]), canConfigure: z.boolean().default(false) });
@@ -92,7 +92,7 @@ export const budgetAccessRoutes = atomicWrites([
       await db.insert(s.budgetAccessSettings).values({ tenantId: t, ...state }).onConflictDoUpdate({ target: s.budgetAccessSettings.tenantId, set: state });
       const director = (rows: { userId: string; role: string }[]) => rows.find((r) => r.role === 'diretoria')?.userId ?? null, from = director(before), to = director(body.rows);
       const what = [was !== body.enforce && (body.enforce ? 'regra própria ativada' : 'regra própria desligada (valem os perfis do sistema)'), from !== to && `Diretoria: ${from ? name.get(from) ?? 'cadastro inativo' : 'ninguém'} → ${to ? name.get(to) : 'ninguém'}`].filter(Boolean).join('; ');
-      await db.insert(s.budgetEvents).values({ tenantId: t, entity: 'acesso', action: was !== body.enforce ? (body.enforce ? 'ativado' : 'desligado') : 'alterado', summary: `Papéis do orçamento: ${what || 'atribuições alteradas'}. Motivo: ${body.note}`.slice(0, 1000), data: { before: { enforced: was, rows: before }, after: { enforced: body.enforce, rows: body.rows }, note: body.note }, actorId: auth.userId });
+      await db.insert(s.budgetEvents).values({ tenantId: t, entity: 'acesso', action: was !== body.enforce ? (body.enforce ? 'ativado' : 'desligado') : 'alterado', summary: `Papéis do orçamento: ${what || 'atribuições alteradas'}. Motivo: ${body.note}`.slice(0, 1000), data: { before: { enforced: was, rows: before }, after: { enforced: body.enforce, rows: body.rows }, note: body.note }, ...eventBy(auth) });
       await audit(db, req, { action: 'budget.access', entityType: 'module', entityId: 'orcamento', metadata: { from: { enforced: was, rows: before }, to: { enforced: body.enforce, rows: body.rows }, director: { from, to }, note: body.note } });
       return { version: body.version + 1, enforced: body.enforce };
     },

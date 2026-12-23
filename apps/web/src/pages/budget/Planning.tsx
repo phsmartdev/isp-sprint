@@ -14,6 +14,7 @@ import { Button, EmptyState, ErrorState, FormField, Input, LoadingRows, Select, 
 import { Modal, useToast } from '../../components/ui/overlay';
 import { BudgetLaunches } from './Launches';
 import { BudgetCentral } from './Central';
+import { EvidencePanel } from '../../features/budget/Evidence';
 import { ClosingPanel } from '../../features/budget/ClosingPanel';
 import { RevisionsPanel } from '../../features/budget/RevisionsPanel';
 import { AccountSelect, BandChip, BudgetShell, ExecBar, QuarterPicker, Stat, ccLabel, ccTree, errMsg, neg, useStructure, type Account, type CostCenter, type Structure, type Totals } from '../../features/budget/shared';
@@ -43,11 +44,11 @@ export function BudgetPlanningPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const setup = useMutation({ mutationFn: () => api('/budget/setup', { method: 'POST' }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['budget'] }); toast({ tone: 'success', message: 'Estrutura criada' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
-  const section = ['ano', 'revisoes', 'centro', 'estrutura'].includes(f.t) ? 'ano' : ['consumos', 'lancamentos', 'visao'].includes(f.t) ? 'consumos' : f.t === 'fechamento' || f.t === 'historico' ? f.t : 'central';
-  const tabs = [{ key: 'central', label: 'Dashboard' }, { key: 'ano', label: 'Planejamento' }, { key: 'consumos', label: 'Consumos' }, { key: 'fechamento', label: 'Fechamento' }, { key: 'historico', label: 'Auditoria' }];
+  const section = ['ano', 'revisoes', 'centro', 'estrutura'].includes(f.t) ? 'ano' : ['consumos', 'lancamentos', 'visao'].includes(f.t) ? 'consumos' : f.t === 'fechamento' || f.t === 'historico' || f.t === 'evidencias' ? f.t : 'central';
+  const tabs = [{ key: 'central', label: 'Dashboard' }, { key: 'ano', label: 'Planejamento' }, { key: 'consumos', label: 'Consumos' }, { key: 'evidencias', label: 'Evidências' }, { key: 'fechamento', label: 'Fechamento' }, { key: 'historico', label: 'Auditoria' }];
   const subtabs = section === 'ano' ? [{ key: 'ano', label: 'Planejar o ano' }, { key: 'revisoes', label: 'Revisões e projeção' }, { key: 'centro', label: 'Plano trimestral' }, ...(st.data?.admin ? [{ key: 'estrutura', label: 'Configurar estrutura' }] : [])] : section === 'consumos' ? [{ key: 'consumos', label: 'Lançamentos e comprovações' }, { key: 'lancamentos', label: 'Operação trimestral' }, { key: 'visao', label: 'Por centro de custo' }] : [];
   return (
-    <BudgetShell subtitle="Planejamento, execução e governança dos recursos." actions={section === 'central' || section === 'ano' && f.t !== 'centro' || f.t === 'consumos' || f.t === 'historico' || f.t === 'fechamento' ? <Select aria-label="Exercício orçamentário" className="w-auto" value={String(year)} onChange={(e) => setF({ y: e.target.value })}>{[...new Set([year, now.getFullYear() - 2, now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1, now.getFullYear() + 2])].sort((a, b) => a - b).map((y) => <option key={y} value={y}>{y}</option>)}</Select> : <QuarterPicker year={year} quarter={quarter} onChange={(y, q) => setF({ y: String(y), q: String(q) })} />}>
+    <BudgetShell subtitle="Planejamento, execução e governança dos recursos." actions={section === 'central' || section === 'ano' && f.t !== 'centro' || f.t === 'consumos' || f.t === 'historico' || f.t === 'fechamento' || f.t === 'evidencias' ? <Select aria-label="Exercício orçamentário" className="w-auto" value={String(year)} onChange={(e) => setF({ y: e.target.value })}>{[...new Set([year, now.getFullYear() - 2, now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1, now.getFullYear() + 2])].sort((a, b) => a - b).map((y) => <option key={y} value={y}>{y}</option>)}</Select> : <QuarterPicker year={year} quarter={quarter} onChange={(y, q) => setF({ y: String(y), q: String(q) })} />}>
       {st.isLoading ? <div className="card"><LoadingRows /></div> : st.isError ? <ErrorState error={st.error} onRetry={() => st.refetch()} /> : !st.data!.accounts.length || !(st.data!.admin ? (st.data!.allCostCenters ?? st.data!.costCenters) : st.data!.costCenters).length ? (
         <div className="card">
           <EmptyState title={st.data!.admin ? 'Comece pela estrutura do orçamento' : 'Você ainda não é responsável por um centro de custo'}
@@ -61,6 +62,7 @@ export function BudgetPlanningPage() {
           {f.t === 'ano' && <AnnualPlanner st={st.data!} year={year} />}
           {section === 'central' && <BudgetCentral key={`dashboard-${year}`} st={st.data!} year={year} mode="dashboard" onPlan={() => setF({ t: 'ano' })} onConsume={() => setF({ t: 'consumos' })} onAudit={() => setF({ t: 'historico' })} />}
           {f.t === 'consumos' && <BudgetCentral key={`consumos-${year}`} st={st.data!} year={year} mode="consumos" />}
+          {f.t === 'evidencias' && <EvidencePanel key={year} year={year} />}
           {f.t === 'fechamento' && <ClosingPanel year={year} />}
           {f.t === 'revisoes' && <RevisionsPanel year={year} />}
           {f.t === 'lancamentos' && <BudgetLaunches st={st.data!} year={year} quarter={quarter} />}

@@ -49,5 +49,20 @@ Configurações → Módulos e liberação → Recursos e Orçamento → **Confi
 - Efeito imediato, mesmo com a regra desligada: as correções da fase 0. O disponível pode aparecer menor onde houver valor contratado e não pago.
 - Voltar aos perfis: **Desligar a regra**, na mesma tela.
 
+## Fase 2: evidências, validação e dossiê
+- **Documento por operação.** Despesa, pagamento e compra têm documentos com versão. Trocar um arquivo guarda o anterior como "substituída". O conteúdo nunca é apagado nem alterado: um gatilho no banco recusa.
+- **Situações:** sem documento, aguardando validação, validada, recusada (com motivo) e exceção autorizada (só Diretoria, com motivo).
+- **Validação.** Quem lançou a despesa ou enviou o arquivo não valida. Validam o Financeiro, a Gestão e a Diretoria.
+- **Arquivo repetido.** Cada arquivo tem SHA-256. O mesmo arquivo em duas despesas do centro gera aviso, sem bloquear.
+- **Regra "Despesa só com documento".** Nasce desligada. Ligada, a despesa sem arquivo é recusada (a Diretoria pode lançar com exceção e motivo), e o mês com pendência não segue para validação no fechamento.
+- **Compras.** Cada conferência (Financeiro, Jurídico, Diretoria, liberação) registra quem marcou, quando e sobre qual valor. Se o valor da compra sobe, a conferência cai e precisa ser refeita. Marcações anteriores a esta fase aparecem sem responsável, porque não há registro.
+- **Dossiê** de item, despesa e compra: valores, participantes, decisões, documentos com hash e linha do tempo. O pacote ZIP (relatório, inventário e arquivos) exige permissão de exportar e de ver financeiro. Abrir um documento fica registrado.
+- **Auditoria.** Cada evento do orçamento passa a guardar o papel de quem agiu e o código do pedido.
+- **Telas:** aba Evidências no Planejamento orçamentário, botão Dossiê na linha do Central, nas compras e nas despesas, e "Anexar nota" nas Movimentações.
+
+**Ainda não feito nesta fase:** registro das tentativas recusadas por falta de permissão; painel de conformidade (fase 4); "em validação" como situação separada.
+
+**Publicação:** migração 0263. Só acrescenta colunas e uma tabela (`purchase_checks`). Os comprovantes já existentes entram como "aguardando validação", com hash calculado. Os arquivos ficam onde estão. Nada é apagado.
+
 ## Fases seguintes
-2: comprovantes com hash e validação, versões e dossiê. 3: integração das etapas. 4: painel, indicadores e cenários. 5: fechamento, automações e avisos. 6: testes de carga, segurança e publicação. As metas técnicas do documento ainda não foram medidas.
+3: integração das etapas. 4: painel, indicadores e cenários. 5: fechamento, automações e avisos. 6: testes de carga, segurança e publicação. As metas técnicas do documento ainda não foram medidas.

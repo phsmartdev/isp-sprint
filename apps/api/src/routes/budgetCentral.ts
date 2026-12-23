@@ -8,7 +8,7 @@
  * - Financeiro: títulos e parcelas, pagamentos parciais, juros, multa, desconto, estorno e conciliação (idempotentes).
  * Cálculos: @isp/domain/budgetLedger (um lugar só).
  */
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, sql, ne, notInArray } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   APPROVAL_STATE_LABELS, BUDGET_DECISIONS, BUDGET_DECISION_LABELS, EDITABLE_STATES, DECIDABLE_STATES, EXECUTION_STATES, EXPENSE_TYPES, PAYMENT_METHODS, BUDGET_PRIORITIES, QUESTION_KINDS, QUESTION_KIND_LABELS, BUDGET_UNITS,
@@ -22,11 +22,11 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
-import { accountsOf, roleInCenter, isBudgetDirector, isBudgetManager, canConfigureBudget, canManageBudgetStructure, decidesStages, effectiveCostCenter, effectiveCostCenters, isBudgetAdmin, isFinance, loadCostCenter, seesCostCenter, logBudget, nextLineCode } from '../services/budget';
+import { accountsOf, roleInCenter, isBudgetDirector, isBudgetManager, canConfigureBudget, canManageBudgetStructure, decidesStages, effectiveCostCenter, effectiveCostCenters, isBudgetAdmin, isFinance, loadCostCenter, seesCostCenter, eventBy, logBudget, nextLineCode } from '../services/budget';
 import { groupBy } from '../services/group';
 import { todayIn } from '../services/vacations';
 import { assertOpenPeriod, checkCostCenterLimit, deciders, notifyBudget } from '../services/budgetClosing';
-import { detectAttachment } from './sprint';
+import { DocInput, grantException, readEvidence, saveEvidence, type Target } from '../services/budgetEvidence';
 
 const M = { module: 'orcamento' as const, tag: 'Orçamento' };
 const uuid = z.string().uuid();
@@ -35,7 +35,7 @@ const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mês no formato AAAA-
 const cents = z.number().int().positive().max(100_000_000_000);
 const cents0 = z.number().int().min(0).max(100_000_000_000);
 const qty = z.union([z.string(), z.number()]).transform((v, ctx) => { try { return qtyToMilli(v); } catch { ctx.addIssue({ code: 'custom', message: 'Quantidade com até 3 casas decimais' }); return z.NEVER; } });
-const Doc = z.object({ name: z.string().trim().min(1).max(200), data: z.string().min(1).max(7_000_000) });
+const Doc = DocInput;
 
 type Line = typeof s.budgetLines.$inferSelect;
 type CC = typeof s.costCenters.$inferSelect;
@@ -73,7 +73,7 @@ const canDecide = (auth: AuthContext, l: Line) => {
 };
 
 export async function logLine(db: DbOrTx, auth: AuthContext, l: Pick<Line, 'id' | 'costCenterId' | 'code'>, action: string, summary: string, data?: Record<string, unknown>) {
-  await db.insert(s.budgetEvents).values({ tenantId: auth.tenantId, costCenterId: l.costCenterId, entity: 'item', entityId: l.id, action, summary: `${l.code ?? 'Lançamento'}: ${summary}`, data: data ?? null, actorId: auth.userId });
+  await db.insert(s.budgetEvents).values({ tenantId: auth.tenantId, costCenterId: l.costCenterId, entity: 'item', entityId: l.id, action, summary: `${l.code ?? 'Lançamento'}: ${summary}`, data: data ?? null, ...eventBy(auth) });
 }
 /** Diferenças campo a campo (valor anterior e novo) para a auditoria. */
 function diff(before: Record<string, unknown>, after: Record<string, unknown>) {
@@ -94,13 +94,6 @@ async function planFor(db: DbOrTx, auth: AuthContext, ccId: string, m: string) {
 async function policyOf(db: DbOrTx, tenantId: string) {
   const [p] = await db.select().from(s.budgetPolicies).where(eq(s.budgetPolicies.tenantId, tenantId)).limit(1);
   return p ?? { tenantId, alertPct: null, blockPct: null, reserveMode: 'nenhuma', globalReserveCents: null, version: 0, updatedBy: null, updatedAt: null };
-}
-async function readDoc(d: z.infer<typeof Doc>) {
-  const data = Buffer.from(d.data, 'base64');
-  if (data.length > 5_000_000) throw unprocessable('Arquivo acima de 5 MB.');
-  const mime = detectAttachment(d.name, data);
-  if (!mime || !['application/pdf', 'image/png', 'image/jpeg'].includes(mime)) throw unprocessable('Envie o arquivo em PDF, PNG ou JPG.');
-  return { name: d.name, mime, size: data.length, data };
 }
 
 // ------------------------------------------------------------------ números (compartilhados pela central e pelo painel)
@@ -172,16 +165,30 @@ export async function createLines(db: DbOrTx, auth: AuthContext, body: NewLineIn
 
 const EVIDENCE_KINDS = ['cotacao', 'pedido', 'nota_fiscal', 'entrega', 'comprovante'] as const;
 const EvidenceRule = z.array(z.enum(EVIDENCE_KINDS)).max(EVIDENCE_KINDS.length).transform((kinds) => [...new Set(kinds)]);
-const EvidencePolicy = z.object({ recorrente: EvidenceRule, pontual: EvidenceRule, investimento: EvidenceRule });
+const EvidencePolicy = z.object({ recorrente: EvidenceRule, pontual: EvidenceRule, investimento: EvidenceRule, /** despesa só com documento (nota, recibo) */ despesa: z.boolean().optional() });
 type EvidenceRules = z.infer<typeof EvidencePolicy>;
-const emptyEvidence = (): EvidenceRules => ({ recorrente: [], pontual: [], investimento: [] });
+const emptyEvidence = (): EvidenceRules => ({ recorrente: [], pontual: [], investimento: [], despesa: false });
 /** Política versionada no histórico append-only do orçamento. */
-async function evidencePolicy(db: DbOrTx, tenantId: string) {
+export async function evidencePolicy(db: DbOrTx, tenantId: string) {
   const [row] = await db.select({ data: s.budgetEvents.data }).from(s.budgetEvents).where(and(eq(s.budgetEvents.tenantId, tenantId), eq(s.budgetEvents.entity, 'politica_comprovacao'), eq(s.budgetEvents.action, 'alterada'))).orderBy(desc(s.budgetEvents.createdAt), desc(s.budgetEvents.id)).limit(1);
   const parsed = EvidencePolicy.safeParse(row?.data);
   return parsed.success ? parsed.data : emptyEvidence();
 }
-const requiredKinds = (rules: EvidenceRules, expenseType: string) => rules[expenseType as keyof EvidenceRules] ?? [];
+const requiredKinds = (rules: EvidenceRules, expenseType: string) => rules[expenseType as 'recorrente' | 'pontual' | 'investimento'] ?? [];
+/** Motivo para lançar sem documento (só a Diretoria, quando a política exige). */
+export const NoDoc = z.string().trim().min(10, 'Explique o motivo (pelo menos 10 caracteres).').max(1000).nullable().optional();
+/** Política ligada: despesa sem documento não entra, salvo exceção da Diretoria com motivo. */
+export async function requireExpenseDoc(db: DbOrTx, auth: AuthContext, hasDoc: boolean, reason?: string | null) {
+  if (hasDoc || !(await evidencePolicy(db, auth.tenantId)).despesa) return;
+  if (!reason) throw unprocessable('Anexe a nota, o recibo ou a fatura: a política exige documento em toda despesa.', [{ path: 'doc', message: 'Obrigatório' }]);
+  if (!decidesStages(auth).includes('diretoria')) throw forbidden('Só a Diretoria autoriza despesa sem documento.');
+}
+/** Registra o documento recém-gravado na despesa, ou a exceção autorizada. */
+export async function expenseEvidence(db: DbOrTx, auth: AuthContext, t: Target, doc: ReturnType<typeof readEvidence> | null, reason?: string | null) {
+  if (doc) return (await saveEvidence(db, auth, t, 'nota_fiscal', doc, true)).repeatedIn;
+  if (reason && (await evidencePolicy(db, auth.tenantId)).despesa) await grantException(db, auth, t, reason);
+  return null;
+}
 export const budgetCentralRoutes = atomicWrites([
   defineRoute({
     method: 'POST', url: '/budget/central/update-drafts', summary: 'Atualiza os valores unitários de rascunhos em lote com controle de versão', ...M,
@@ -215,8 +222,9 @@ export const budgetCentralRoutes = atomicWrites([
     method: 'PUT', url: '/budget/evidence-policy', summary: 'Publica a política de comprovação com histórico', ...M, min: 'total', body: EvidencePolicy,
     handler: async ({ app, auth, body }) => {
       if (!canManageBudgetStructure(auth) || !canConfigureBudget(auth)) throw forbidden('Somente Diretoria ou Administração configura documentos obrigatórios.');
-      await app.db.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'politica_comprovacao', action: 'alterada', summary: 'Política de comprovação publicada', data: body, actorId: auth.userId });
-      return { rules: body };
+      const before = await evidencePolicy(app.db, auth.tenantId), rules = { ...body, despesa: body.despesa ?? before.despesa ?? false };
+      await app.db.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'politica_comprovacao', action: 'alterada', summary: `Política de comprovação publicada${rules.despesa !== !!before.despesa ? `: despesa ${rules.despesa ? 'passa a exigir' : 'deixa de exigir'} documento` : ''}`, data: rules, ...eventBy(auth) });
+      return { rules };
     },
   }),
   defineRoute({
@@ -241,7 +249,7 @@ export const budgetCentralRoutes = atomicWrites([
           }
         }
         const data = { created, totalCents };
-        await tx.insert(s.budgetEvents).values({ tenantId: auth.tenantId, costCenterId: body.costCenterId, entity: 'planejamento_lote', entityId: body.requestId, action: 'criado', summary: `Planejamento em lote: ${created} lançamentos, ${brl(totalCents)}`, data, actorId: auth.userId });
+        await tx.insert(s.budgetEvents).values({ tenantId: auth.tenantId, costCenterId: body.costCenterId, entity: 'planejamento_lote', entityId: body.requestId, action: 'criado', summary: `Planejamento em lote: ${created} lançamentos, ${brl(totalCents)}`, data, ...eventBy(auth) });
         return data;
       });
       reply.code(201); return result;
@@ -371,7 +379,7 @@ export const budgetCentralRoutes = atomicWrites([
       const [questions, events, docs, expenses, adjustments] = await Promise.all([
         app.db.select().from(s.budgetQuestions).where(eq(s.budgetQuestions.lineId, l.id)).orderBy(asc(s.budgetQuestions.createdAt)),
         app.db.select({ id: s.budgetEvents.id, action: s.budgetEvents.action, summary: s.budgetEvents.summary, data: s.budgetEvents.data, at: s.budgetEvents.createdAt, actor: s.users.name }).from(s.budgetEvents).leftJoin(s.users, eq(s.users.id, s.budgetEvents.actorId)).where(and(eq(s.budgetEvents.entity, 'item'), eq(s.budgetEvents.entityId, l.id))).orderBy(desc(s.budgetEvents.createdAt)),
-        app.db.select({ id: s.budgetDocuments.id, kind: s.budgetDocuments.kind, name: s.budgetDocuments.name, size: s.budgetDocuments.size, at: s.budgetDocuments.createdAt }).from(s.budgetDocuments).where(and(eq(s.budgetDocuments.lineId, l.id), isNull(s.budgetDocuments.deletedAt))),
+        app.db.select({ id: s.budgetDocuments.id, kind: s.budgetDocuments.kind, name: s.budgetDocuments.name, size: s.budgetDocuments.size, at: s.budgetDocuments.createdAt, status: s.budgetDocuments.status, version: s.budgetDocuments.version, note: s.budgetDocuments.decisionNote }).from(s.budgetDocuments).where(and(eq(s.budgetDocuments.lineId, l.id), isNull(s.budgetDocuments.deletedAt), ne(s.budgetDocuments.status, 'substituida'))),
         app.db.select({ id: s.budgetExpenses.id, occurredOn: s.budgetExpenses.occurredOn, description: s.budgetExpenses.description, amountCents: s.budgetExpenses.amountCents, status: s.budgetExpenses.status, docName: s.budgetExpenses.docName }).from(s.budgetExpenses).where(eq(s.budgetExpenses.lineId, l.id)).orderBy(desc(s.budgetExpenses.occurredOn)),
         app.db.select().from(s.budgetAdjustments).where(and(eq(s.budgetAdjustments.lineId, l.id))).orderBy(desc(s.budgetAdjustments.createdAt)),
       ]);
@@ -606,7 +614,7 @@ export const budgetCentralRoutes = atomicWrites([
       if (state === 'encerrado' && l.executionState !== 'encerrado') {
         const required = requiredKinds(await evidencePolicy(tx, auth.tenantId), l.expenseType).filter((k) => k !== 'comprovante');
         if (required.length) {
-          const uploaded = await tx.select({ kind: s.budgetDocuments.kind }).from(s.budgetDocuments).where(and(eq(s.budgetDocuments.tenantId, auth.tenantId), eq(s.budgetDocuments.lineId, l.id), isNull(s.budgetDocuments.deletedAt)));
+          const uploaded = await tx.select({ kind: s.budgetDocuments.kind }).from(s.budgetDocuments).where(and(eq(s.budgetDocuments.tenantId, auth.tenantId), eq(s.budgetDocuments.lineId, l.id), isNull(s.budgetDocuments.deletedAt), notInArray(s.budgetDocuments.status, ['recusada', 'substituida'])));
           const missing = required.filter((kind) => !uploaded.some((d) => d.kind === kind));
           if (missing.length) throw unprocessable(`Documentação obrigatória para encerramento: ${missing.join(', ')}.`);
         }
@@ -622,7 +630,7 @@ export const budgetCentralRoutes = atomicWrites([
   }),
   defineRoute({
     method: 'POST', url: '/budget/lines/:id/realized', summary: 'Reconhece despesa realizada no lançamento (nota/execução), sem passar do teto autorizado', ...M, params: IdParams, bodyLimit: 8_000_000,
-    body: z.object({ occurredOn: day, description: z.string().trim().min(3).max(300), amountCents: cents, invoiceNumber: z.string().trim().max(60).nullable().optional(), doc: Doc.nullable().optional(), idempotencyKey: z.string().trim().min(8).max(80) }),
+    body: z.object({ occurredOn: day, description: z.string().trim().min(3).max(300), amountCents: cents, invoiceNumber: z.string().trim().max(60).nullable().optional(), doc: Doc.nullable().optional(), noDocReason: NoDoc, idempotencyKey: z.string().trim().min(8).max(80) }),
     handler: async ({ app, auth, params, body, reply }) => {
       const r = await app.db.transaction(async (tx) => {
         const { l, access } = await loadLine(tx, auth, params.id, true);
@@ -633,8 +641,10 @@ export const budgetCentralRoutes = atomicWrites([
         const [{ realized }] = await tx.select({ realized: sql<number>`coalesce(sum(${s.budgetExpenses.amountCents}), 0)::bigint` }).from(s.budgetExpenses).where(and(eq(s.budgetExpenses.lineId, l.id), eq(s.budgetExpenses.status, 'valido'))) as [{ realized: number }];
         const chk = executionCheck(l as { approvedCents: number | null; limitCents: number | null; approvalState: ApprovalState }, Math.max(Number(l.contractedCents ?? 0), Number(realized) + body.amountCents));
         if (!chk.ok) throw unprocessable(`${chk.message} Autorizado: ${brl(ceilingOf(l))}; excedente: ${brl(chk.overCents)}.`, [{ path: 'amountCents', message: 'guardiao' }]);
-        const doc = body.doc ? await readDoc(body.doc) : null;
+        const doc = body.doc ? readEvidence(body.doc) : null;
+        await requireExpenseDoc(tx, auth, !!doc, body.noDocReason);
         const [e] = await tx.insert(s.budgetExpenses).values({ tenantId: auth.tenantId, costCenterId: l.costCenterId, accountId: l.accountId, lineId: l.id, occurredOn: body.occurredOn, description: body.invoiceNumber ? `${body.description} (NF ${body.invoiceNumber})` : body.description, amountCents: body.amountCents, supplierId: l.supplierId, financeCheck: true, docName: doc?.name ?? null, docMime: doc?.mime ?? null, docSize: doc?.size ?? null, docData: doc?.data ?? null, createdBy: auth.userId }).returning({ id: s.budgetExpenses.id });
+        await expenseEvidence(tx, auth, { entity: 'gasto', entityId: e!.id, costCenterId: l.costCenterId, lineId: l.id, createdBy: auth.userId, label: body.description }, doc, body.noDocReason);
         const state = l.executionState === 'nao_iniciada' || l.executionState === 'comprometido' ? 'em_execucao' : l.executionState;
         await tx.update(s.budgetLines).set({ executionState: state, updatedAt: new Date(), rowVersion: l.rowVersion + 1 }).where(eq(s.budgetLines.id, l.id));
         await checkCostCenterLimit(tx, auth.tenantId, l.costCenterId, Number(l.month.slice(0, 4)), auth.userId);
@@ -752,13 +762,9 @@ export const budgetCentralRoutes = atomicWrites([
         const pays = await tx.select().from(s.budgetPayments).where(eq(s.budgetPayments.payableId, p.id));
         const sit = payableSituation({ id: p.id, amountCents: p.amountCents, dueOn: p.dueOn, status: 'aberto' }, pays.map((x) => ({ id: x.id, reversesId: x.reversesId, payableId: x.payableId, amountCents: x.amountCents, interestCents: x.interestCents, fineCents: x.fineCents, discountCents: x.discountCents, paidOn: x.paidOn, kind: x.kind as 'pagamento', reconciled: !!x.reconciledAt })), body.paidOn);
         if (body.amountCents + body.discountCents > sit.openCents) throw unprocessable(`O pagamento passa do saldo do título (em aberto: ${brl(sit.openCents)}).`, [{ path: 'amountCents', message: 'Acima do saldo' }]);
-        let proofId: string | null = null;
-        if (body.proof) {
-          const d = await readDoc(body.proof);
-          const [doc] = await tx.insert(s.budgetDocuments).values({ tenantId: auth.tenantId, lineId: l.id, kind: 'comprovante', ...d, createdBy: auth.userId }).returning({ id: s.budgetDocuments.id });
-          proofId = doc!.id;
-        }
-        const [pay] = await tx.insert(s.budgetPayments).values({ tenantId: auth.tenantId, payableId: p.id, lineId: l.id, paidOn: body.paidOn, amountCents: body.amountCents, interestCents: body.interestCents, fineCents: body.fineCents, discountCents: body.discountCents, method: body.method ?? null, idempotencyKey: body.idempotencyKey, proofId, createdBy: auth.userId }).returning();
+        const proof = body.proof ? readEvidence(body.proof) : null;
+        const [pay] = await tx.insert(s.budgetPayments).values({ tenantId: auth.tenantId, payableId: p.id, lineId: l.id, paidOn: body.paidOn, amountCents: body.amountCents, interestCents: body.interestCents, fineCents: body.fineCents, discountCents: body.discountCents, method: body.method ?? null, idempotencyKey: body.idempotencyKey, createdBy: auth.userId }).returning();
+        if (proof) await saveEvidence(tx, auth, { entity: 'pagamento', entityId: pay!.id, costCenterId: l.costCenterId, lineId: l.id, createdBy: auth.userId, label: l.what }, 'comprovante', proof);
         await notifyBudget(tx, auth.tenantId, [l.ownerId], { event: 'pagamento_realizado', title: `Pagamento registrado: ${l.code} ${l.what} (${brl(body.amountCents)})`, link: '/orcamento?t=central', key: `pago:${body.idempotencyKey}`, actorId: auth.userId });
         await logLine(tx, auth, l, 'pagamento', `pagamento de ${brl(body.amountCents)} (parcela ${p.installment}/${p.installments}) em ${body.paidOn}${body.interestCents + body.fineCents ? `, juros/multa ${brl(body.interestCents + body.fineCents)}` : ''}${body.discountCents ? `, desconto ${brl(body.discountCents)}` : ''}.`, { paymentId: pay!.id, payableId: p.id });
         return { payment: pay };
@@ -807,21 +813,9 @@ export const budgetCentralRoutes = atomicWrites([
     handler: async ({ app, auth, params, body, reply }) => {
       const { l, access } = await loadLine(app.db, auth, params.id);
       if (!(access.execute || isFinance(auth))) throw forbidden('Só quem planeja, executa ou o Financeiro anexam documentos.');
-      const d = await readDoc(body.doc);
-      const [doc] = await app.db.insert(s.budgetDocuments).values({ tenantId: auth.tenantId, lineId: l.id, kind: body.kind, ...d, createdBy: auth.userId }).returning({ id: s.budgetDocuments.id });
-      await logLine(app.db, auth, l, 'documento', `documento anexado: ${d.name}.`, { documentId: doc!.id, kind: body.kind });
+      const doc = await saveEvidence(app.db, auth, { entity: 'item', entityId: l.id, costCenterId: l.costCenterId, lineId: l.id, createdBy: l.createdBy, label: l.what }, body.kind, readEvidence(body.doc));
       reply.code(201);
-      return { id: doc!.id };
-    },
-  }),
-  defineRoute({
-    method: 'GET', url: '/budget/documents/:id', summary: 'Baixa um documento do lançamento', ...M, params: IdParams,
-    handler: async ({ app, auth, params, reply }) => {
-      const [d] = await app.db.select().from(s.budgetDocuments).where(and(eq(s.budgetDocuments.id, params.id), eq(s.budgetDocuments.tenantId, auth.tenantId), isNull(s.budgetDocuments.deletedAt))).limit(1);
-      if (!d) throw notFound();
-      await loadLine(app.db, auth, d.lineId);
-      reply.header('content-type', d.mime).header('content-disposition', `attachment; filename="${encodeURIComponent(d.name)}"`);
-      return reply.send(d.data);
+      return { id: doc.id };
     },
   }),
 
@@ -837,7 +831,7 @@ export const budgetCentralRoutes = atomicWrites([
         await tx.insert(s.budgetPolicies).values({ tenantId: auth.tenantId, reportAutoSend: body.reportAutoSend, reportRequireApproval: body.reportRequireApproval, alertPct: body.alertPct, blockPct: body.blockPct, reserveMode: body.reserveMode, globalReserveCents: body.globalReserveCents, version: 1, updatedBy: auth.userId })
           .onConflictDoUpdate({ target: s.budgetPolicies.tenantId, set: { reportAutoSend: body.reportAutoSend, reportRequireApproval: body.reportRequireApproval, alertPct: body.alertPct, blockPct: body.blockPct, reserveMode: body.reserveMode, globalReserveCents: body.globalReserveCents, version: sql`${s.budgetPolicies.version} + 1`, updatedBy: auth.userId, updatedAt: new Date() } });
         for (const c of body.centers) await tx.update(s.costCenters).set({ alertPct: c.alertPct, blockPct: c.blockPct, guardianReserveCents: c.guardianReserveCents, updatedAt: new Date() }).where(and(eq(s.costCenters.id, c.id), eq(s.costCenters.tenantId, auth.tenantId)));
-        await tx.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'politica', action: 'alterada', summary: `Política do orçamento alterada (versão ${cur.version + 1}).`, data: { before: { alertPct: cur.alertPct, blockPct: cur.blockPct, reserveMode: cur.reserveMode, globalReserveCents: cur.globalReserveCents }, after: body }, actorId: auth.userId });
+        await tx.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'politica', action: 'alterada', summary: `Política do orçamento alterada (versão ${cur.version + 1}).`, data: { before: { alertPct: cur.alertPct, blockPct: cur.blockPct, reserveMode: cur.reserveMode, globalReserveCents: cur.globalReserveCents }, after: body }, ...eventBy(auth) });
         return { ok: true, version: cur.version + 1 };
       });
     },
