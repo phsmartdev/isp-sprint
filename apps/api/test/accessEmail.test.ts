@@ -66,6 +66,14 @@ describe('e-mail de cadastro do usuário', () => {
     expect(m.text).toContain('Carlos Silva');
   });
 
+  it('modelos dos alertas de chamado (regra do RevOps): aparecem com o padrão, aceitam as variáveis do chamado e mostram a prévia', async () => {
+    const list = ok(await carlos.get('/admin/email-templates')).json(), esc = list.items.find((i: { key: string }) => i.key === 'alerta_chamado_escalado'), dig = list.items.find((i: { key: string }) => i.key === 'resumo_chamados');
+    expect(esc).toMatchObject({ assunto: esc.default.assunto }); expect(esc.variables).toEqual(expect.arrayContaining(['chamado.numero', 'prazo.situacao', 'link_glpi'])); expect(dig.variables).toContain('atrasados');
+    expect(ok(await carlos.put('/admin/email-templates/resumo_chamados', { assunto: 'x {{chamado.numero}}', corpo: 'y' }), 422).body).toMatch(/chamado\.numero/);
+    const pv = ok(await carlos.post('/admin/email-templates/alerta_chamado_escalado/preview', { assunto: esc.assunto, corpo: esc.corpo })).json();
+    expect(pv.subject).toBe('[ESCALADO PARA A GESTÃO] #10234 Link sem sinal na unidade Centro · venceu há 2 h'); expect(pv.html).toContain('Abrir no GLPI');
+  });
+
   it('modelo editável na tela: salva o texto, vira a mensagem do e-mail e o quadro de acesso continua', async () => {
     const list = ok(await carlos.get('/admin/email-templates')).json();
     const conv = list.items.find((i: { key: string }) => i.key === 'convite_usuario');

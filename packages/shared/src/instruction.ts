@@ -19,7 +19,7 @@ const slug = z.string().trim().regex(/^[a-z][a-z0-9_]{1,39}$/, 'Use letras minú
 const text = (max: number) => z.string().trim().min(1, 'Não pode ficar vazio').max(max);
 const color = z.string().regex(/^#[0-9A-Fa-f]{6}$/, 'Cor no formato #RRGGBB').optional();
 
-export const EMAIL_TEMPLATE_KEYS = ['proposta', 'followup', 'convite_usuario', 'nova_senha', 'alerta_atividades', 'alerta_lead_atribuido', 'alerta_venda_fechada'] as const;
+export const EMAIL_TEMPLATE_KEYS = ['proposta', 'followup', 'convite_usuario', 'nova_senha', 'alerta_atividades', 'alerta_lead_atribuido', 'alerta_venda_fechada', 'alerta_chamado_escalado', 'resumo_chamados'] as const;
 export type EmailTemplateKey = (typeof EMAIL_TEMPLATE_KEYS)[number];
 export const EMAIL_TEMPLATE_LABELS: Record<EmailTemplateKey, string> = {
   proposta: 'Proposta ao cliente',
@@ -29,6 +29,8 @@ export const EMAIL_TEMPLATE_LABELS: Record<EmailTemplateKey, string> = {
   alerta_atividades: 'Alerta de atividades vencidas',
   alerta_lead_atribuido: 'Alerta de lead atribuído',
   alerta_venda_fechada: 'Alerta de venda fechada',
+  alerta_chamado_escalado: 'Chamado escalado para a gestão (regra do RevOps)',
+  resumo_chamados: 'Resumo diário de chamados (regra do RevOps)',
 };
 
 /**
@@ -73,6 +75,8 @@ export const EMAIL_VARIABLES: Record<EmailTemplateKey, string[]> = {
   alerta_atividades: ['usuario.nome', 'quantidade', 'lista', 'link', 'empresa.nome'],
   alerta_lead_atribuido: ['usuario.nome', 'lead.nome', 'lead.telefone', 'atribuido_por', 'link', 'empresa.nome'],
   alerta_venda_fechada: ['usuario.nome', 'cliente.nome', 'vendedor.nome', 'plano.nome', 'plano.valor', 'link', 'empresa.nome'],
+  alerta_chamado_escalado: ['usuario.nome', 'chamado.numero', 'chamado.titulo', 'chamado.cliente', 'chamado.grupo', 'chamado.responsavel', 'chamado.falta', 'chamado.prazo', 'prazo.situacao', 'link_glpi', 'link', 'empresa.nome'],
+  resumo_chamados: ['usuario.nome', 'quantidade', 'atrasados', 'a_vencer', 'sem_responsavel', 'mencoes', 'aprovacoes', 'link', 'empresa.nome'],
 };
 
 export const QuestionSchema = z.object({
@@ -242,6 +246,11 @@ export const InsightRulesSchema = z.object({
 });
 
 export const EmailTemplateSchema = z.object({ assunto: text(200), corpo: text(5000) });
+/** Modelos criados depois (23/12/2026): o padrão vale também para versões ativas salvas antes deles existirem. */
+const LATE_EMAIL_TEMPLATES = {
+  alerta_chamado_escalado: { assunto: '[ESCALADO PARA A GESTÃO] #{{chamado.numero}} {{chamado.titulo}} · {{prazo.situacao}}', corpo: 'Olá, {{usuario.nome}}.\n\nO chamado #{{chamado.numero}} passou do prazo da regra do RevOps e foi escalado para a gestão ({{prazo.situacao}}).\n\nConfira os dados abaixo e acione o responsável.' },
+  resumo_chamados: { assunto: 'Dados Planejados — {{quantidade}} chamado(s) para acompanhar', corpo: 'Olá, {{usuario.nome}}.\n\nConfira suas pendências de hoje pela regra do RevOps: {{atrasados}} atrasado(s), {{a_vencer}} a vencer e {{sem_responsavel}} sem responsável.' },
+} satisfies Partial<Record<EmailTemplateKey, { assunto: string; corpo: string }>>;
 
 export const InstructionSchema = z.object({
   schema: z.literal(INSTRUCTION_SCHEMA_ID),
@@ -251,7 +260,8 @@ export const InstructionSchema = z.object({
   jornadas: z.array(JourneySchema).min(1).max(20),
   objecoes: z.array(ObjectionSchema).max(100).default([]),
   insights: InsightRulesSchema.default({}),
-  emails: z.object({ modelos: z.object(Object.fromEntries(EMAIL_TEMPLATE_KEYS.map((k) => [k, EmailTemplateSchema])) as Record<EmailTemplateKey, typeof EmailTemplateSchema>) }),
+  // modelo novo ainda não salvo na versão ativa: vale o texto padrão (a versão guardada continua válida)
+  emails: z.object({ modelos: z.preprocess((v) => (v && typeof v === 'object' ? { ...LATE_EMAIL_TEMPLATES, ...(v as object) } : v), z.object(Object.fromEntries(EMAIL_TEMPLATE_KEYS.map((k) => [k, EmailTemplateSchema])) as Record<EmailTemplateKey, typeof EmailTemplateSchema>)) }),
 });
 export type Instruction = z.infer<typeof InstructionSchema>;
 export type InstructionJourney = z.infer<typeof JourneySchema>;
@@ -475,6 +485,7 @@ export function defaultInstruction(): Instruction {
         nova_senha: t(ACCESS_EMAIL_SUBJECTS.nova_senha, ACCESS_EMAIL_BODIES.nova_senha),
         alerta_atividades: t('Você tem {{quantidade}} atividade(s) para hoje ou vencida(s)', 'Olá, {{usuario.nome}}!\n\n{{lista}}\n\nVeja em {{link}}'),
         alerta_lead_atribuido: t('Novo lead para você: {{lead.nome}}', 'Olá, {{usuario.nome}}!\n\n{{atribuido_por}} atribuiu o lead {{lead.nome}} ({{lead.telefone}}) para você.\n\nAbra em {{link}}'),
+        ...LATE_EMAIL_TEMPLATES,
         alerta_venda_fechada: t('Venda fechada: {{cliente.nome}}', 'Olá, {{usuario.nome}}!\n\n{{vendedor.nome}} fechou a venda do plano {{plano.nome}} ({{plano.valor}}/mês) com {{cliente.nome}}.\n\nVeja em {{link}}'),
       },
     },

@@ -20,6 +20,8 @@ import * as s from '../db/schema';
 import { glpiCall, glpiConfig, glpiDate, type GlpiCfg } from './glpi';
 import { brandMailHtml, emailLink, emailMetrics } from './emailBrand';
 import { sendAlert, smtpConfig } from './email';
+import { emailTemplateOf, renderTemplate } from '@isp/shared';
+import { getActiveInstruction } from './instructions';
 import { publicLink } from './alerts';
 import { zapiCfg } from './contractNotify';
 import { sendZapiText, waPhone } from './whatsapp';
@@ -288,8 +290,11 @@ export function waDetails(content: string | null | undefined, requester?: string
   return `\n\n*Detalhes*${requester ? `\nAberto por: ${requester}` : ''}${body ? `\n${body}` : ''}`;
 }
 
+/** Texto do modelo em parágrafos (linha em branco separa), sem HTML de quem edita. */
+const paragraphs = (t: string) => t.split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px">${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
+
 /** Texto do aviso: quem, o quê e até quando. */
-export function alertMessage(stage: AlertStage, r: Row, who: { forName: string; isAssignee: boolean; mentionBy?: string | null }, due: Date | null, now: Date, tz: string, links: { glpi: string | null; revops: string }) {
+export function alertMessage(stage: AlertStage, r: Row, who: { forName: string; isAssignee: boolean; mentionBy?: string | null }, due: Date | null, now: Date, tz: string, links: { glpi: string | null; revops: string }, tpl?: { assunto: string; corpo: string; empresa: string }) {
   const resp = r.glpiUserNames.length ? r.glpiUserNames.join(', ') : 'ninguém assumiu';
   const head = {
     chegou: 'Novo chamado para o seu grupo',
@@ -306,14 +311,17 @@ export function alertMessage(stage: AlertStage, r: Row, who: { forName: string; 
     `Responsável: ${who.isAssignee ? 'você' : resp}`,
     `Falta: ${what} · Prazo: ${fmtWhen(due, tz)}`,
   ];
-  const subject = `[${ALERT_STAGE_LABELS[stage].toUpperCase()}] #${r.glpiId} ${r.title}${due ? ` · ${dueText(due, now)}` : ''}`.slice(0, 180);
-  const text = `${who.forName}, ${head.toLowerCase()}.\n\n${lines.join('\n')}\n\n${links.glpi ? `Abrir no GLPI: ${links.glpi}\n` : ''}Ver no RevOps: ${links.revops}`;
+  // modelo editável (Configurações → E-mail): assunto e texto de abertura; o quadro do chamado e os botões vêm sempre
+  const vars = tpl && { 'usuario.nome': who.forName, 'chamado.numero': r.glpiId, 'chamado.titulo': r.title, 'chamado.cliente': r.entityName ?? '—', 'chamado.grupo': r.groupNames.join(', ') || '—', 'chamado.responsavel': who.isAssignee ? 'você' : resp, 'chamado.falta': what, 'chamado.prazo': fmtWhen(due, tz), 'prazo.situacao': due ? dueText(due, now) : 'sem prazo', link_glpi: links.glpi ?? '', link: links.revops, 'empresa.nome': tpl.empresa };
+  const intro = vars ? renderTemplate(tpl!.corpo, vars).trim() : null;
+  const subject = (vars ? renderTemplate(tpl!.assunto, vars) : `[${ALERT_STAGE_LABELS[stage].toUpperCase()}] #${r.glpiId} ${r.title}${due ? ` · ${dueText(due, now)}` : ''}`).slice(0, 180);
+  const text = `${intro ?? `${who.forName}, ${head.toLowerCase()}.`}\n\n${lines.join('\n')}\n\n${links.glpi ? `Abrir no GLPI: ${links.glpi}\n` : ''}Ver no RevOps: ${links.revops}`;
   // chamado novo: leva também a descrição (só na abertura; os avisos seguintes não repetem)
   const details = stage === 'chegou' ? waDetails(r.content, r.requesterName) : '';
   const wa = `*${head}*\n${lines.join('\n')}${details}${links.glpi ? `\n\n${links.glpi}` : ''}`;
   const color = STAGE_COLOR[stage];
   const row = (k: string, v: string, strong = false) => `<tr><td style="padding:8px 12px;border-bottom:1px solid #E1E5EA;font-size:12px;color:#5F6B76;width:110px">${k}</td><td style="padding:8px 12px;border-bottom:1px solid #E1E5EA;font-size:14px;color:${strong ? color : '#2D3339'};font-weight:${strong ? 700 : 600}">${v}</td></tr>`;
-  const bodyHtml = `<p style="margin:0 0 18px">Olá, ${esc(who.forName)}. <b style="color:${color}">${esc(head.toLowerCase())}</b>.</p>
+  const bodyHtml = `${intro ? paragraphs(intro) : `<p style="margin:0 0 18px">Olá, ${esc(who.forName)}. <b style="color:${color}">${esc(head.toLowerCase())}</b>.</p>`}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #E1E5EA;border-left:4px solid ${color};margin-bottom:22px">
 ${row('Chamado', `#${r.glpiId} · ${esc(r.title)}`)}${row('Cliente', esc(r.entityName ?? '—'))}${row('Grupo', esc(r.groupNames.join(', ') || '—'))}${row('Responsável', who.isAssignee ? 'você' : esc(resp))}${row('O que falta', what)}${row('Prazo', `${esc(fmtWhen(due, tz))}${due ? ` (${esc(dueText(due, now))})` : ''}`, stage !== 'chegou')}
 </table>`;
@@ -374,6 +382,8 @@ export async function runSlaAlerts(db: DbOrTx, config: Config, tenantId: string,
   const digestChannels = outbound('digest');
   let sent = 0;
   const revops = publicLink(config, '/dados-planejados');
+  const inst = (await getActiveInstruction(db, tenantId)).content, [tenant] = await db.select({ name: s.tenants.name }).from(s.tenants).where(eq(s.tenants.id, tenantId)).limit(1), empresa = tenant?.name ?? '';
+  const escTpl = { ...emailTemplateOf(inst, 'alerta_chamado_escalado'), empresa }, digestTpl = emailTemplateOf(inst, 'resumo_chamados');
   for (const r of rows) {
     const due = ticketDue(r, set, tz);
     if (!due) continue;
@@ -383,7 +393,7 @@ export async function runSlaAlerts(db: DbOrTx, config: Config, tenantId: string,
     const to = managers.length ? managers : leaders(r);
     for (const uid of to) {
       const p = byId.get(uid)!;
-      const msg = alertMessage('escalado', r, { forName: p.name.split(' ')[0]!, isAssignee: r.userIds.includes(uid) }, due, now, tz, { glpi: glpiLink(cfg, r.glpiId), revops });
+      const msg = alertMessage('escalado', r, { forName: p.name.split(' ')[0]!, isAssignee: r.userIds.includes(uid) }, due, now, tz, { glpi: glpiLink(cfg, r.glpiId), revops }, escTpl);
       // Mantém chave histórica: atualizar a régua não reenvia o escalonamento já registrado.
       for (const ch of criticalChannels) sent += await deliver(db, tenantId, `${r.glpiId}:escalado`, 'escalado', r.id, p, ch, msg, zapi);
     }
@@ -437,12 +447,14 @@ export async function runSlaAlerts(db: DbOrTx, config: Config, tenantId: string,
     const list = [...entries.values()].sort((a, b) => Number(b.flags.has('Atrasado')) - Number(a.flags.has('Atrasado')) || (a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity));
     const stats = ['Atrasado', 'A vencer', 'Sem responsável', 'Menção sem resposta', 'Aprovação pendente'].map((label) => `${list.filter((e) => e.flags.has(label)).length} · ${label}`);
     const line = (e: Entry) => `#${e.r.glpiId} ${e.r.title} — ${[...e.flags].join(' / ')}`;
-    const subject = `Dados Planejados — ${list.length} chamado(s) para acompanhar`;
+    const count = (label: string) => list.filter((e) => e.flags.has(label)).length;
+    const dv = { 'usuario.nome': person.name.split(' ')[0]!, quantidade: list.length, atrasados: count('Atrasado'), a_vencer: count('A vencer'), sem_responsavel: count('Sem responsável'), mencoes: count('Menção sem resposta'), aprovacoes: count('Aprovação pendente'), link: revops, 'empresa.nome': empresa };
+    const subject = renderTemplate(digestTpl.assunto, dv).slice(0, 180), intro = renderTemplate(digestTpl.corpo, dv).trim();
     const remaining = (limit: number) => list.length > limit ? `\n… e mais ${list.length - limit}. Confira no RevOps.` : '';
-    const text = `${person.name.split(' ')[0]}, suas prioridades:\n\n${stats.join('\n')}\n\n${list.slice(0, 40).map(line).join('\n')}${remaining(40)}\n\n${revops}`;
+    const text = `${intro}\n\n${stats.join('\n')}\n\n${list.slice(0, 40).map(line).join('\n')}${remaining(40)}\n\n${revops}`;
     const labels = ['Atrasado', 'A vencer', 'Sem responsável', 'Menção sem resposta', 'Aprovação pendente'];
     const metrics = emailMetrics(labels.map((label) => ({ label, value: list.filter((e) => e.flags.has(label)).length, tone: label === 'Atrasado' ? 'danger' : label === 'A vencer' ? 'warning' : 'neutral' })));
-    const bodyHtml = `<p style="margin:0 0 12px;font-weight:600">Olá, ${esc(person.name.split(' ')[0]!)}.</p><p style="margin:0 0 20px">Confira suas pendências para hoje.</p>${metrics}<ul style="padding-left:18px;margin:0 0 20px">${list.slice(0, 40).map((entry) => `<li style="margin:6px 0">${cfg ? emailLink(glpiLink(cfg, entry.r.glpiId)!, `#${entry.r.glpiId}`) : `#${entry.r.glpiId}`} ${esc(entry.r.title)} · <b>${esc([...entry.flags].join(' / '))}</b></li>`).join('')}</ul><p>${esc(remaining(40))}</p>`;
+    const bodyHtml = `${paragraphs(intro)}${metrics}<ul style="padding-left:18px;margin:0 0 20px">${list.slice(0, 40).map((entry) => `<li style="margin:6px 0">${cfg ? emailLink(glpiLink(cfg, entry.r.glpiId)!, `#${entry.r.glpiId}`) : `#${entry.r.glpiId}`} ${esc(entry.r.title)} · <b>${esc([...entry.flags].join(' / '))}</b></li>`).join('')}</ul><p>${esc(remaining(40))}</p>`;
     const html = brandMailHtml({ audience: 'interno', module: 'Dados Planejados', subject, title: 'Suas prioridades de hoje', bodyHtml, cta: { label: 'Acessar minhas pendências', href: revops }, footer: 'Comunicação interna · RevOps BKT. Resumo automático de Dados Planejados.' });
     const wa = `*Dados Planejados · Prioridades do dia*\n${stats.join('\n')}\n\n${list.slice(0, 10).map(line).join('\n')}${remaining(10)}\n\n${revops}`;
     for (const ch of digestChannels) sent += await deliver(db, tenantId, `resumo:${today}`, 'resumo', null, person, ch, { subject, text, html, wa }, zapi);

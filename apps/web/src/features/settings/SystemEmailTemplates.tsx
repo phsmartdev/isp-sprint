@@ -39,7 +39,7 @@ function Editor({ item, onClose }: { item: Item; onClose: () => void }) {
     </>}>
       <div className="space-y-4">
         <FormField label="Assunto" htmlFor="et-subject"><Input id="et-subject" value={f.assunto} maxLength={200} onChange={(e) => setF({ ...f, assunto: e.target.value })} /></FormField>
-        <FormField label="Texto do e-mail" htmlFor="et-body" hint={item.accessBox ? 'O link, o usuário e a senha temporária entram sozinhos num quadro logo abaixo do texto, com o botão de acesso.' : 'Linha em branco separa os parágrafos.'}>
+        <FormField label="Texto do e-mail" htmlFor="et-body" hint={item.accessBox ? 'O link, o usuário e a senha temporária entram sozinhos num quadro logo abaixo do texto, com o botão de acesso.' : item.key === 'alerta_chamado_escalado' ? 'Os dados do chamado (cliente, grupo, responsável, prazo) entram sozinhos num quadro abaixo do texto, com os botões do GLPI e do RevOps.' : item.key === 'resumo_chamados' ? 'Os números do dia e a lista dos chamados entram sozinhos abaixo do texto. Linha em branco separa os parágrafos.' : 'Linha em branco separa os parágrafos.'}>
           <Textarea id="et-body" ref={body} rows={12} value={f.corpo} maxLength={5000} onChange={(e) => setF({ ...f, corpo: e.target.value })} />
         </FormField>
         <div>

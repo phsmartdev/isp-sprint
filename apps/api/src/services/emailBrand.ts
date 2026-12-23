@@ -56,7 +56,7 @@ export function brandMailHtml(o: EmailBrand & { subject: string; text?: string; 
 
 /** Classificação explícita dos envios automáticos; desconhecidos/manuais mantêm o HTML existente. */
 const internalModules: Record<string, string> = {
-  alerta_atividades: 'Atividades', alerta_lead_atribuido: 'Comercial', alerta_venda_fechada: 'Comercial',
+  alerta_atividades: 'Atividades', alerta_lead_atribuido: 'Comercial', alerta_venda_fechada: 'Comercial', alerta_chamado_escalado: 'Dados Planejados', resumo_chamados: 'Dados Planejados',
   senha_redefinir: 'Segurança', convite_usuario: 'Acesso', nova_senha: 'Acesso', teste: 'Integrações',
   pessoas_aviso: 'Pessoas e Cultura', aprovacao: 'Comercial', automacao: 'Comercial',
   cs_jornada: 'Sucesso do Cliente', cs_alerta: 'Sucesso do Cliente', cs_escalonamento: 'Sucesso do Cliente',
