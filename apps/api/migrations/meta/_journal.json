@@ -1800,6 +1800,13 @@
       "when": 1798581304000,
       "tag": "0256_newsletter",
       "breakpoints": true
+    },
+    {
+      "idx": 257,
+      "version": "7",
+      "when": 1798667704000,
+      "tag": "0257_reputacao_portais",
+      "breakpoints": true
     }
   ]
 }

@@ -5,7 +5,7 @@ import { show } from '../studio/Chart';
 import { br, Tag, type Activity, type CardLink, type Range, type Tone } from '../seo/parts';
 
 export const REP_API = '/marketing/digital/reputacao', REP_KEY = ['marketing', 'reputacao'];
-export type Base = { seeded: boolean; brands: { brand: string; scope: TermScope }[]; rivals: { name: string; segment: string }[]; topics: string[]; sources: { active: number; working: number; failing: number; collecting: boolean }; social: boolean; lastAt: string | null; since: string | null; people: { id: string; name: string }[] };
+export type Base = { year: number; seeded: boolean; brands: { brand: string; scope: TermScope }[]; rivals: { name: string; segment: string }[]; topics: string[]; sources: { active: number; working: number; failing: number; collecting: boolean }; social: boolean; lastAt: string | null; since: string | null; people: { id: string; name: string }[] };
 export type Filters = Range & { brand: string; source: string; compare: 'anterior' | 'ano'; category: string; topic: string };
 export type RepActivity = { kind: 'mencao' | 'alerta'; id: string } & Activity;
 export type Ctx = { base: Base; filters: Filters; canEdit: boolean; canConfigure: boolean; act: (a: RepActivity) => void; go: (tab: string, extra?: Record<string, string>) => void };

@@ -16,6 +16,11 @@ export function plainText(html: string, onlyArticle = false): string {
     onclosetag(n) { if (!/^(br|img|hr|input|meta|link|source|wbr)$/.test(n) && stack.pop()) mute--; if (BLOCK.test(n) && !mute) { all.push('\n'); art.push('\n'); } },
   }, { decodeEntities: true }); p.end(html); const a = squash(art.join('')); return onlyArticle && a.length > 200 ? a : squash(all.join(''));
 }
+/** Título e data que a página informa a buscadores e redes. */
+export function pageMeta(html: string): { title: string | null; publishedAt: Date | null } {
+  let og = '', head = '', date = '', time = '', inTitle = false; const p = new Parser({ onopentag(n, a) { const k = (a.property ?? a.name ?? a.itemprop ?? '').toLowerCase(); if (n === 'meta' && k === 'og:title') og ||= a.content ?? ''; if (n === 'meta' && ['article:published_time', 'datepublished', 'date', 'dc.date', 'pubdate'].includes(k)) date ||= a.content ?? ''; if (n === 'time' && a.datetime) time ||= a.datetime; if (n === 'title' && !head) inTitle = true; }, ontext(t) { if (inTitle) head += t; }, onclosetag(n) { if (n === 'title') inTitle = false; } }, { decodeEntities: true }); p.end(html);
+  const ld = /"datePublished"\s*:\s*"([^"]{8,40})"/.exec(html)?.[1] ?? ''; return { title: squash(og || head).replace(/\n/g, ' ').slice(0, 400) || null, publishedAt: when(date) ?? when(ld) ?? when(time) };
+}
 const when = (v: string) => { const d = new Date(v.trim()); return v.trim() && Number.isFinite(d.getTime()) && d.getTime() < Date.now() + 86400000 && d.getTime() > 946684800000 ? d : null; };
 /** RSS 2.0, RDF, Atom e sitemap de notícias. */
 export function parseFeed(xml: string, base: string): { items: FeedItem[]; kind: 'rss' | 'sitemap' | null } {
