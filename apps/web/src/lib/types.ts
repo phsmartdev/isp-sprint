@@ -10,6 +10,8 @@ export type Me = {
   access: Record<Module, AccessLevel>;
   /** papel no orçamento, quando a regra própria está ativa (null = valem os perfis) */
   budgetRole?: BudgetAccessRole | null;
+  /** perfil Relatórios (TV de sala): telas e avisos liberados; null = usuário comum */
+  room?: { screens: string[]; alerts: string[]; message: string | null; seconds: number } | null;
   teamIds: string[];
   teamMemberIds: string[];
   sectors: Sector[];

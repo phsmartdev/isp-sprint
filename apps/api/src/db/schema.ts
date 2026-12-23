@@ -128,6 +128,20 @@ export const userAvatars = pgTable('user_avatars', {
   updatedAt: updatedAt(),
 });
 
+/** Perfil Relatórios: o que cada usuário mostra na TV da sala. */
+export const reportRooms = pgTable('report_rooms', {
+  userId: uuid('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  tenantId: tenantId(),
+  screens: text('screens').array().notNull().default(sql`'{}'::text[]`),
+  alerts: text('alerts').array().notNull().default(sql`'{}'::text[]`),
+  message: text('message'),
+  seconds: integer('seconds').notNull().default(45),
+  teamIds: uuid('team_ids').array().notNull().default(sql`'{}'::uuid[]`),
+  showMoney: boolean('show_money').notNull().default(false),
+  updatedAt: updatedAt(),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+});
+
 /** Espaços de imagem da Personalização (logo, mascotes, banner…), por empresa. */
 export const brandAssets = pgTable(
   'brand_assets',

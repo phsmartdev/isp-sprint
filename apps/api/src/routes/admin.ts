@@ -9,7 +9,7 @@ import { z } from 'zod';
 import {
   BRAND_SLOTS, ImageUpload, PasswordChange, PlanUpsert, SecurityUpdate, SourceUpsert, UserCreate, UserUpdate,
 } from '@isp/shared';
-import { defaultSectorRole, ADMIN_PROFILES, DEFAULT_ACCESS, MODULES, PROFILE_KEYS, PROFILE_LABELS, allowedLevels, type AccessLevel, type Module, type ProfileKey, BUSINESS_MODULES, FEATURES, SENSITIVE_ACTION_LABELS, type SensitiveAction } from '@isp/domain';
+import { defaultSectorRole, ADMIN_PROFILES, DEFAULT_ACCESS, MODULES, PROFILE_KEYS, PROFILE_LABELS, ROOM_PROFILE, type RoomConfig, allowedLevels, type AccessLevel, type Module, type ProfileKey, BUSINESS_MODULES, FEATURES, SENSITIVE_ACTION_LABELS, type SensitiveAction } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -66,6 +66,18 @@ async function userRow(db: DbOrTx, auth: AuthContext, id: string) {
 /** Usuário excluído que tinha histórico: e-mail trocado por este marcador (some da lista e libera o e-mail original). */
 const DELETED_USER_PREFIX = 'excluido.';
 const DELETED_USER_DOMAIN = '@usuario-excluido.invalid';
+
+/** Guarda o que a TV da sala mostra. Quem sai do perfil Relatórios perde a configuração. */
+async function saveRoom(tx: DbOrTx, auth: AuthContext, userId: string, profile: string | undefined, room: RoomConfig | undefined) {
+  if (profile !== ROOM_PROFILE) { if (profile) await tx.delete(s.reportRooms).where(eq(s.reportRooms.userId, userId)); return; }
+  if (!room) return;
+  if (room.teamIds.length) {
+    const valid = await tx.select({ id: s.teams.id }).from(s.teams).where(and(eq(s.teams.tenantId, auth.tenantId), inArray(s.teams.id, room.teamIds), isNull(s.teams.deletedAt)));
+    if (valid.length !== room.teamIds.length) throw unprocessable('Time inválido.', [{ path: 'room', message: 'Time não encontrado nesta empresa' }]);
+  }
+  const v = { ...room, updatedAt: new Date(), updatedBy: auth.userId };
+  await tx.insert(s.reportRooms).values({ userId, tenantId: auth.tenantId, ...v }).onConflictDoUpdate({ target: s.reportRooms.userId, set: v });
+}
 
 const SUP_NEEDS_TEAM = 'O supervisor precisa supervisionar ao menos um time: ele só vê as informações dos times que lidera.';
 async function setTeams(db: DbOrTx, auth: AuthContext, userId: string, teamIds: string[], leadTeamIds: string[]) {
@@ -231,10 +243,12 @@ export const adminRoutes = [
       const memberships = users.length
         ? await app.db.select().from(s.teamMemberships).where(inArray(s.teamMemberships.userId, users.map((u) => u.id)))
         : [];
+      const rooms = new Map((await app.db.select().from(s.reportRooms).where(eq(s.reportRooms.tenantId, auth.tenantId))).map((r) => [r.userId, r]));
       const teams = await app.db.select().from(s.teams).where(and(eq(s.teams.tenantId, auth.tenantId), isNull(s.teams.deletedAt))).orderBy(asc(s.teams.name));
       return {
         users: users.map((u) => ({
           ...u,
+          room: rooms.get(u.id) ?? null,
           teamIds: memberships.filter((m) => m.userId === u.id).map((m) => m.teamId),
           leadTeamIds: memberships.filter((m) => m.userId === u.id && m.isLead).map((m) => m.teamId),
         })),
@@ -260,8 +274,9 @@ export const adminRoutes = [
         if (body.profile === 'supervisor' && !body.leadTeamIds.length) throw unprocessable(SUP_NEEDS_TEAM, [{ path: 'leadTeamIds', message: 'Escolha os times que ele supervisiona' }]);
         const [u] = await tx.insert(s.users).values({ tenantId: auth.tenantId, name: body.name, email: body.email, jobTitle: body.jobTitle, phone: body.phone ?? null, ...glpiFields(body), isCsm: body.isCsm, primaryHome: body.primaryHome, sectorRole: body.sectorRole ?? (body.sectorViewer ? 'observador' : defaultSectorRole(body.profile)), sectorViewer: body.sectorRole ? body.sectorRole === 'observador' : body.sectorViewer, sectors: body.sectors, playbookRoles: body.playbookRoles, passwordHash: await hashPassword(temp) }).returning();
         await tx.insert(s.userRoles).values({ userId: u!.id, roleId: roles[body.profile]! });
-        await setTeams(tx, auth, u!.id, body.teamIds, body.leadTeamIds);
-        await audit(tx, req, { action: 'user.create', entityType: 'user', entityId: u!.id, metadata: { name: body.name, profile: body.profile } });
+        await setTeams(tx, auth, u!.id, body.profile === ROOM_PROFILE ? [] : body.teamIds, body.profile === ROOM_PROFILE ? [] : body.leadTeamIds);
+        await saveRoom(tx, auth, u!.id, body.profile, body.room);
+        await audit(tx, req, { action: 'user.create', entityType: 'user', entityId: u!.id, metadata: { name: body.name, profile: body.profile, room: body.room } });
         return u!;
       });
       reply.code(201);
@@ -281,7 +296,7 @@ export const adminRoutes = [
     handler: async ({ app, auth, params, body, req }) => {
       await app.db.transaction(async (tx) => {
         const u = await userRow(tx, auth, params.id);
-        if (body.active === false) await assertNotBudgetDirector(tx, auth.tenantId, params.id);
+        if (body.active === false || body.profile === ROOM_PROFILE) await assertNotBudgetDirector(tx, auth.tenantId, params.id);
         if (params.id === auth.userId && (body.active === false || (body.profile && !ADMIN_PROFILES.includes(body.profile)))) {
           throw unprocessable('Você não pode remover o próprio acesso de administração nem se desativar.');
         }
@@ -306,7 +321,11 @@ export const adminRoutes = [
         const leads = body.leadTeamIds ?? current.filter((c) => c.isLead).map((c) => c.teamId);
         const [role] = await tx.select({ key: s.roles.key }).from(s.userRoles).innerJoin(s.roles, eq(s.roles.id, s.userRoles.roleId)).where(eq(s.userRoles.userId, u.id)).limit(1);
         if ((body.profile ?? role?.key) === 'supervisor' && !leads.length) throw unprocessable(SUP_NEEDS_TEAM, [{ path: 'leadTeamIds', message: 'Escolha os times que ele supervisiona' }]);
-        if (body.teamIds || body.leadTeamIds) await setTeams(tx, auth, u.id, body.teamIds ?? current.map((c) => c.teamId), leads);
+        const profile = body.profile ?? role?.key;
+        await saveRoom(tx, auth, u.id, profile, body.room);
+        // a TV não faz parte de time nenhum: o recorte dela fica na configuração da sala
+        if (profile === ROOM_PROFILE) { if (current.length) await setTeams(tx, auth, u.id, [], []); }
+        else if (body.teamIds || body.leadTeamIds) await setTeams(tx, auth, u.id, body.teamIds ?? current.map((c) => c.teamId), leads);
         await audit(tx, req, { action: 'user.update', entityType: 'user', entityId: u.id, metadata: { name: body.name ?? u.name, profile: body.profile, active: body.active, sectors: body.sectors, playbookRoles: body.playbookRoles, ipBypass: body.ipBypass, primaryHome: body.primaryHome, ...(body.email && body.email !== u.email.toLowerCase() ? { emailFrom: u.email, emailTo: body.email } : {}) } });
       });
       return { ok: true };

@@ -26,7 +26,7 @@ beforeAll(async () => {
   const code = stamp.slice(-4).toUpperCase(); [acc, acc2] = (await ctx.db.insert(s.budgetAccounts).values([{ tenantId: t, code: `ZP-${code}-1`, name: 'Papéis um' }, { tenantId: t, code: `ZP-${code}-2`, name: 'Papéis dois' }]).returning()).map((x) => x.id) as [string, string];
   [A, B] = (await ctx.db.insert(s.costCenters).values([{ tenantId: t, code: `PA${code}`, name: 'Papéis A', ownerIds: [ger.me.user.id], executorIds: [sup.me.user.id] }, { tenantId: t, code: `PB${code}`, name: 'Papéis B' }]).returning()).map((x) => x.id) as [string, string];
 });
-afterAll(async () => { await ctx.db.execute(sql`delete from budget_access where tenant_id=${t}`); await ctx.db.execute(sql`delete from budget_access_settings where tenant_id=${t}`); await ctx.db.execute(sql`update resource_contracts set status='encerrado' where cost_center_id=${A}`); await ctx.close(); });
+afterAll(async () => { await ctx.db.execute(sql`delete from budget_access where tenant_id=${t}`); await ctx.db.execute(sql`delete from budget_access_settings where tenant_id=${t}`); await ctx.db.execute(sql`update resource_contracts set status='cancelado' where cost_center_id=${A}`); await ctx.close(); });
 
 describe('integridade (vale com ou sem a regra nova)', () => {
   it('a Gerência não decide plano de centro que não vê, e ninguém decide o próprio item', async () => {
@@ -139,5 +139,13 @@ describe('papéis do orçamento', () => {
     // a matriz de acesso mostra o papel, não o perfil
     const cell = async (id: string) => ok(await carlos.get(`/admin/access-preview/${id}`)).json().access.orcamento; expect(await cell(dir.me.user.id)).toBe('nenhum'); expect(await cell(sup.me.user.id)).toBe('proprio');
     ok(await put(rows(), false)); ok(await dir.get('/budget/structure'));
+  });
+
+  it('TV de sala não recebe papel nem abre orçamento, com a regra ligada', async () => {
+    const u = ok(await carlos.post('/admin/users', { name: `Sala ${stamp}`, email: `sala-${stamp}@yepnet.test`, profile: 'relatorios', room: { screens: ['vendas'], alerts: [], message: null, seconds: 30, teamIds: [], showMoney: false } }), 201).json();
+    expect(ok(await carlos.get('/admin/budget-access')).json().people.some((p: { id: string }) => p.id === u.id)).toBe(false);
+    expect((await put([...rows(), { userId: u.id, role: 'lideranca', costCenterIds: [A] }], true)).statusCode).toBe(422); ok(await put(rows(), true));
+    const tv = await login(ctx.app, `sala-${stamp}@yepnet.test`, u.temporaryPassword), me = ok(await tv.get('/me')).json(); expect(me).toMatchObject({ budgetRole: null, room: { screens: ['vendas'] } }); expect(me.access.orcamento).toBe('nenhum'); expect((await tv.get('/budget/movements?year=2031&quarter=1')).statusCode).toBe(403);
+    expect((await carlos.patch(`/admin/users/${dir.me.user.id}`, { profile: 'relatorios' })).statusCode).toBe(422);
   });
 });

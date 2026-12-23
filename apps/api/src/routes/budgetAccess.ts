@@ -2,9 +2,9 @@
  * Papéis do orçamento: quem é a Diretoria (uma pessoa), a Gestão e a Liderança, e de quais centros. Fica em Configurações
  * porque quem administra o sistema atribui, sem ganhar acesso ao orçamento por isso. A regra só vale depois de ativada.
  */
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { BUDGET_ACCESS_ROLES, budgetAccessErrors, type BudgetAccessRow, type BudgetGrant } from '@isp/domain';
+import { ROOM_PROFILE, BUDGET_ACCESS_ROLES, budgetAccessErrors, type BudgetAccessRow, type BudgetGrant } from '@isp/domain';
 import { atomicWrites, defineRoute } from '../http/route';
 import { AppError, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -35,6 +35,8 @@ const stateOf = async (db: DbOrTx, tenantId: string) => {
   const [snap, centers, [cfg], rows] = await Promise.all([loadSnapshot(db, tenantId), effectiveCostCenters(db, tenantId), db.select().from(s.budgetAccessSettings).where(eq(s.budgetAccessSettings.tenantId, tenantId)), db.select().from(s.budgetAccess).where(eq(s.budgetAccess.tenantId, tenantId)).orderBy(asc(s.budgetAccess.role))]);
   return { snap, centers: centers.filter((c) => c.active), enforced: !!cfg?.enforcedAt, enforcedAt: cfg?.enforcedAt ?? null, version: cfg?.version ?? 0, rows: rows.map((r) => ({ userId: r.userId, role: r.role as BudgetAccessRow['role'], costCenterIds: r.costCenterIds, canConfigure: r.canConfigure })) };
 };
+/** TV de sala (perfil Relatórios) não recebe papel no orçamento. */
+const isRoom = (snap: Snapshot, id: string) => !!snap.roles.get(id)?.some((r) => r.key === ROOM_PROFILE);
 const withRule = (snap: Snapshot, rows: BudgetAccessRow[]): Snapshot => ({ ...snap, budget: new Map(rows.map(({ userId, ...g }) => [userId, g as BudgetGrant])) });
 
 export const budgetAccessRoutes = atomicWrites([
@@ -42,7 +44,7 @@ export const budgetAccessRoutes = atomicWrites([
     method: 'GET', url: '/admin/budget-access', summary: 'Papéis do orçamento: situação da regra, pessoas com o acesso de hoje, papéis atribuídos e uma sugestão pelos perfis (nada é atribuído sozinho)', ...ADMIN,
     handler: async ({ app, auth }) => {
       const st = await stateOf(app.db, auth.tenantId), leaf = st.centers.filter((c) => c.kind !== 'area');
-      const people = st.snap.people.filter((p) => !p.service).map((p) => {
+      const people = st.snap.people.filter((p) => !p.service && !isRoom(st.snap, p.userId)).map((p) => {
         const a = authOf(st.snap, p), today = powerOf(a, st.centers), mine = leaf.filter((c) => inCostCenter(c, p.userId)).map((c) => c.id), own = leaf.filter((c) => c.directBudgetMembers.includes(p.userId)).map((c) => c.id);
         // sugestão a partir dos perfis; o que não dá para decidir sozinho vem com o motivo
         const s0: { role: BudgetAccessRow['role']; costCenterIds: string[]; doubt: string | null } | null = a.profiles.includes('diretoria') ? { role: 'diretoria', costCenterIds: [], doubt: null } : a.profiles.includes('gerencia') ? { role: 'gestao', costCenterIds: mine, doubt: mine.length ? null : 'Não está em nenhum centro de custo.' }
@@ -81,6 +83,8 @@ export const budgetAccessRoutes = atomicWrites([
       if (errors.length) throw unprocessable(errors[0]!);
       const users = await db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(and(eq(s.users.tenantId, t), eq(s.users.active, true), eq(s.users.service, false))), name = new Map(users.map((u) => [u.id, u.name]));
       if (body.rows.some((r) => !name.has(r.userId))) throw unprocessable('Há pessoa inativa ou de fora da empresa na lista.');
+      const [tv] = body.rows.length ? await db.select({ id: s.users.id, name: s.users.name }).from(s.userRoles).innerJoin(s.roles, and(eq(s.roles.id, s.userRoles.roleId), eq(s.roles.key, ROOM_PROFILE))).innerJoin(s.users, eq(s.users.id, s.userRoles.userId)).where(inArray(s.users.id, body.rows.map((r) => r.userId))).limit(1) : [];
+      if (tv) throw unprocessable(`${tv.name} é TV de sala (perfil Relatórios) e não recebe papel no orçamento.`);
       const before = await db.select({ userId: s.budgetAccess.userId, role: s.budgetAccess.role, costCenterIds: s.budgetAccess.costCenterIds, canConfigure: s.budgetAccess.canConfigure }).from(s.budgetAccess).where(eq(s.budgetAccess.tenantId, t));
       await db.delete(s.budgetAccess).where(eq(s.budgetAccess.tenantId, t));
       if (body.rows.length) await db.insert(s.budgetAccess).values(body.rows.map((r) => ({ tenantId: t, ...r, grantedBy: auth.userId })));

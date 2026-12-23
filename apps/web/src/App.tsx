@@ -4,6 +4,7 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import type { FeatureKey, Module } from '@isp/domain';
 import { useAuth } from './auth/AuthProvider';
 import { AppShell } from './components/layout/AppShell';
+import { RoomShell } from './components/layout/RoomShell';
 import { EmptyState, LoadingRows } from './components/ui/primitives';
 import { LoginPage, ResetPasswordPage } from './pages/Login';
 import { useMoneyHidden } from './lib/privacy';
@@ -189,6 +190,9 @@ function BudgetHome({ indicators }: { indicators?: boolean }) {
   return indicators ? <BudgetIndicatorsPage /> : <BudgetPlanningPage />;
 }
 
+/** Usuário comum: o sistema. Perfil Relatórios: só a TV da sala. */
+const Shell = () => (useAuth().me?.room ? <RoomShell /> : <AppShell />);
+
 export function App() {
   // olhinho dos valores: redesenha as telas ao ocultar/mostrar (sem perder o estado)
   useMoneyHidden();
@@ -207,7 +211,7 @@ export function App() {
       <Route path="/playbooks/apresentacao-institucional" element={<RequireAuth><Suspense fallback={null}><InstitutionalPresentation /></Suspense></RequireAuth>} />
       <Route path="/tour" element={<RequireAuth><Suspense fallback={null}><TourPage /></Suspense></RequireAuth>} />
       <Route path="/painel/indicadores" element={<RequireAuth><Gate module="inteligencia"><KpiBoardPage /></Gate></RequireAuth>} />
-      <Route element={<RequireAuth><AppShell /></RequireAuth>}>
+      <Route element={<RequireAuth><Shell /></RequireAuth>}>
         <Route index element={<Gate module="inicio"><HomePage /></Gate>} />
         <Route path="versoes" element={<ReleaseHistoryPage />} />
         <Route path="dados-planejados" element={<Gate module="inicio"><PlannedDataPage /></Gate>} />

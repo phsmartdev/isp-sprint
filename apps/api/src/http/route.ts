@@ -5,7 +5,7 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z, type ZodTypeAny } from 'zod';
-import { BUSINESS_MODULE_LABELS, MODULE_OWNER, featureDef, featureOn, leaderMayCall, redactMoney, routeFeature, type AccessLevel, type FeatureKey, type Module } from '@isp/domain';
+import { BUSINESS_MODULE_LABELS, MODULE_OWNER, featureDef, featureOn, leaderMayCall, redactMoney, roomMayCall, routeFeature, type AccessLevel, type FeatureKey, type Module } from '@isp/domain';
 import { forbidden, unauthorized, unprocessable, zodToProblemErrors } from './errors';
 import type { AuthContext } from './context';
 import { requireLevel } from '../services/scope';
@@ -107,6 +107,8 @@ export function registerRoutes(app: FastifyInstance, prefix: string, defs: Route
             // preparar importação não grava no contrato (a pessoa confere e confirma na tela): vale também na liberação de leitura
             if (auth.sessionId.startsWith('mcp:leitura:') && def.method !== 'GET' && !def.mcpProposal) throw forbidden('A liberação desta IA é só de leitura. Peça ao administrador a liberação de escrita.');
           }
+          // TV de sala: só leitura e só o que as telas marcadas usam
+          if (auth.room && !roomMayCall(auth.room, def.method, def.url)) throw forbidden('Este usuário só mostra os relatórios liberados para a sala.');
           assertModuleOpen(auth, def.module, feature);
           if (def.module) requireLevel(auth, def.module, def.min ?? 'proprio');
           // Liderança do orçamento: só as rotas de execução do centro; o resto do módulo é recusado aqui, não na tela

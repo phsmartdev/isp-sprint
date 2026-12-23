@@ -46,7 +46,7 @@ export function AttentionCenter() {
   const d = q.data!;
   const items = d.items.filter((x) => (!f.nivel || x.level === f.nivel) && (!f.fonte || x.source === f.fonte));
   const counter = (l: AttentionLevel) => (
-    <button type="button" aria-pressed={f.nivel === l} onClick={() => setF({ nivel: f.nivel === l ? '' : l })}
+    <button type="button" data-sala aria-pressed={f.nivel === l} onClick={() => setF({ nivel: f.nivel === l ? '' : l })}
       className={clsx('flex flex-1 items-center gap-3 border p-4 text-left transition-colors', f.nivel === l ? 'border-ink' : 'border-line hover:border-muted', 'bg-surface')}>
       <span className={clsx('h-10 w-1.5 shrink-0', LEVEL_STYLE[l].bar)} aria-hidden />
       <span><span className="num block text-2xl font-extrabold text-ink">{d.summary[l]}</span><span className={clsx('text-sm font-semibold', LEVEL_STYLE[l].text)}>{ATTENTION_LEVEL_LABELS[l]}</span></span>

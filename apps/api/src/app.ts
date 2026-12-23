@@ -86,6 +86,7 @@ import { abmLinkRoutes } from './routes/abmLinks';
 import { surveyRoutes } from './routes/surveys';
 import { mailRoutes } from './routes/mail';
 import { moduleRoutes } from './routes/modules';
+import { roomRoutes } from './routes/rooms';
 import { projectGovernanceRoutes } from './routes/projectGovernance';
 import { glpiRoutes } from './routes/glpi';
 import { ixcRoutes } from './routes/ixc';
@@ -361,6 +362,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...surveyRoutes,
     ...mailRoutes,
     ...syncsCostCenters(moduleRoutes),
+    ...roomRoutes,
     ...projectGovernanceRoutes,
     ...glpiRoutes,
     ...ixcRoutes,

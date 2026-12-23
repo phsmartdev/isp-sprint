@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObjec
 import { useQueryClient } from '@tanstack/react-query';
 import { ListChecks, Maximize2, Minimize2, RefreshCw } from 'lucide-react';
 import clsx from 'clsx';
+import { useInRoom } from '../lib/room';
 import { MoneyToggle } from '../lib/privacy';
 
 export function useTvMode(ref: RefObject<HTMLElement>) {
@@ -38,6 +39,7 @@ export function useTvMode(ref: RefObject<HTMLElement>) {
 }
 
 export function TvButton({ onClick }: { onClick: () => void }) {
+  if (useInRoom()) return null;
   return (
     <button type="button" onClick={onClick} className="inline-flex h-12 items-center gap-2 rounded-md border border-line bg-surface px-4 text-md font-semibold text-ink hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
       <Maximize2 className="h-5 w-5" aria-hidden />Tela cheia

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   LEAD_STATUSES, OPPORTUNITY_REASONS, LOSS_REASONS, ACTIVITY_TYPES, ACTIVITY_PRIORITIES, SEGMENTS, CUSTOMER_LIFECYCLES,
-  MODULES, ACCESS_LEVELS, PROFILE_KEYS, SECTOR_KEY, PLAYBOOK_INTERNAL_ROLES,
+  ROOM_SCREEN_KEYS, ROOM_ALERTS, ROOM_SECONDS, MODULES, ACCESS_LEVELS, PROFILE_KEYS, SECTOR_KEY, PLAYBOOK_INTERNAL_ROLES,
 } from '@isp/domain';
 
 const trimmed = (max: number) => z.string().trim().max(max);
@@ -291,7 +291,17 @@ export const SecurityUpdate = z.object({
   module: z.enum(MODULES),
   level: z.enum(ACCESS_LEVELS),
 });
+/** Tela da sala (perfil Relatórios): o que este usuário mostra na TV. */
+export const RoomInput = z.object({
+  screens: z.array(z.enum(ROOM_SCREEN_KEYS as [string, ...string[]])).max(60).transform((x) => [...new Set(x)]),
+  alerts: z.array(z.enum(ROOM_ALERTS)).max(10).transform((x) => [...new Set(x)]),
+  message: z.string().trim().max(200).nullable().transform((x) => x || null),
+  seconds: z.number().int().min(ROOM_SECONDS.min).max(ROOM_SECONDS.max),
+  teamIds: z.array(uuid).max(20).transform((x) => [...new Set(x)]),
+  showMoney: z.boolean(),
+});
 export const UserCreate = z.object({
+  room: RoomInput.optional(),
   primaryHome: z.enum(['comercial', 'marketing', 'sucesso_cliente', 'geral']).nullable().optional(),
   name: trimmed(120).min(2),
   email: z.string().trim().toLowerCase().email().max(200),
@@ -311,6 +321,7 @@ export const UserCreate = z.object({
   glpiGroups: z.array(z.object({ id: z.number().int().min(0).max(100_000_000), name: z.string().trim().max(200) })).max(30).optional(),
 });
 export const UserUpdate = z.object({
+  room: RoomInput.optional(),
   primaryHome: z.enum(['comercial', 'marketing', 'sucesso_cliente', 'geral']).nullable().optional(),
   name: trimmed(120).min(2).optional(),
   email: z.string().trim().toLowerCase().email('E-mail inválido').max(200).optional(),

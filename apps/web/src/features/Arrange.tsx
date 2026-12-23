@@ -2,6 +2,7 @@
  * Organizar painel: cada pessoa escolhe a ordem e o que aparece (lembrado neste navegador, por usuário).
  * Modo "Organizar": setas para subir/descer e olho para ocultar cada bloco; "Restaurar" volta ao padrão.
  */
+import { useInRoom } from '../lib/room';
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { ArrowDown, ArrowUp, Eye, EyeOff, LayoutGrid, RotateCcw } from 'lucide-react';
@@ -60,6 +61,7 @@ function ArrangeBar({ k, label, first, last, hidden, onMove, onToggle }: { k: st
 
 /** Botões "Organizar painel" / "Concluir" e "Restaurar padrão". */
 export function ArrangeButton({ a, className }: { a: Arrangement; className?: string }): ReactNode {
+  if (useInRoom()) return null;
   return (
     <span className={clsx('inline-flex items-center gap-2', className)}>
       {a.editing && a.customized && <button type="button" className="inline-flex h-10 items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-sm font-semibold text-ink hover:bg-surface-2" onClick={a.reset}><RotateCcw className="h-4 w-4" />Restaurar padrão</button>}

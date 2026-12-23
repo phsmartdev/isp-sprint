@@ -179,3 +179,8 @@ main#conteudo .num:not(td, th, td *, th *), main#conteudo .card :is(h2, h3, dt, 
 @keyframes mt-pulse { 0%, 100% { opacity: .2; } 50% { opacity: .5; } }
 .mt-pulse { animation: mt-pulse 2.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .mt-draw, .mt-pop, .mt-pulse { animation: none; } }
+
+/* TV de sala: progresso da tela atual. O título já está no topo; filtros, abas, exportações e botões de ação não aparecem */
+@keyframes sala-avanco { from { width: 0; } to { width: 100%; } }
+.sala main :is(select, input, textarea, h1, h1 + p, a[download], a.bg-primary, button.bg-primary, .fora-da-sala, [role='tablist'], [role='toolbar'], [aria-pressed]:not([data-sala]), [role='radiogroup']) { display: none; }
+.sala main :is(label, span, .relative):has(> :is(select, input:not([type='hidden']), textarea)) { display: none; }

@@ -308,6 +308,7 @@ export const DEFAULT_ACTIONS: Record<string, Record<SensitiveAction, boolean>> =
   supervisor: { ver_financeiro: true, exportar: true, validar_contrato: true, editar_valores_contrato: true, arquivar: true, aprovar_viabilidade: false },
   diretoria: { ver_financeiro: true, exportar: true, validar_contrato: true, editar_valores_contrato: true, arquivar: true, aprovar_viabilidade: true },
   gerencia: { ver_financeiro: true, exportar: true, validar_contrato: true, editar_valores_contrato: true, arquivar: true, aprovar_viabilidade: true },
+  relatorios: { ver_financeiro: false, exportar: false, validar_contrato: false, editar_valores_contrato: false, arquivar: false, aprovar_viabilidade: false },
 };
 /** Vários perfis: vale a permissão se QUALQUER perfil permitir (mesma regra do maior nível na matriz). */
 export function mergeActions(rows: { action: string; allowed: boolean }[]): Record<SensitiveAction, boolean> {
