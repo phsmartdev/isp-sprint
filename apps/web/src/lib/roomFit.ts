@@ -16,7 +16,7 @@ export function splitParts(total: number, room: number, blocks: readonly Block[]
     const limit = top + room; let cut = limit;
     for (;;) { const hit = fit.filter((b) => b.top < cut - 1 && b.bottom > cut + 1 && b.top > top + 1); if (!hit.length) break; cut = Math.min(...hit.map((b) => b.top)); }
     // recuar demais deixaria a tela quase vazia: aí só as linhas e textos contam, não o quadro inteiro
-    if (cut < top + room * 0.4) { cut = limit; const small = fit.filter((b) => b.bottom - b.top <= room * 0.35); for (;;) { const hit = small.filter((b) => b.top < cut - 1 && b.bottom > cut + 1 && b.top > top + room * 0.4); if (!hit.length) break; cut = Math.min(...hit.map((b) => b.top)); } }
+    if (cut < top + room * 0.25) { cut = limit; const small = fit.filter((b) => b.bottom - b.top <= room * 0.35); for (;;) { const hit = small.filter((b) => b.top < cut - 1 && b.bottom > cut + 1 && b.top > top + room * 0.25); if (!hit.length) break; cut = Math.min(...hit.map((b) => b.top)); } }
     parts.push({ top, height: cut - top }); top = cut;
   }
   parts.push({ top, height: total - top });
