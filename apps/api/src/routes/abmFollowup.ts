@@ -177,7 +177,7 @@ export const abmFollowupRoutes = [
         where e.status = 'enviado' and (e.opportunity_id in (select id from opportunities where contact_id = ${params.id}) or e.contract_id in (select id from contracts where contact_id = ${params.id})) order by e.created_at desc limit 100`);
       // e-mails do Gmail ligados à conta: caixas compartilhadas e a caixa pessoal de quem está vendo
       const gmail = await app.db.execute<{ id: string; at: string; subject: string; direction: string; from_addr: string; from_name: string | null; snippet: string | null; by: string | null }>(sql`
-        select m.id, m.sent_at as at, m.subject, m.direction, m.from_addr, m.from_name, m.snippet, u.name as by from mail_messages m join mail_threads t on t.id = m.thread_id join mailboxes b on b.id = m.mailbox_id left join users u on u.id = m.sent_by
+        select m.id, m.sent_at as at, m.subject, m.direction, m.from_addr, m.from_name, m.snippet, u.name as by from mail_messages m join mail_threads t on t.id = m.thread_id join mailboxes b on b.id = m.mailbox_id and b.deleted_at is null left join users u on u.id = m.sent_by
         where t.contact_id = ${params.id} and (b.kind = 'compartilhada' or b.owner_id = ${auth.userId})
         ${sid ? sql`and exists (select 1 from account_stakeholders st join people p on p.id = st.person_id where st.id = ${sid} and p.email is not null and (lower(p.email) = m.from_addr or lower(p.email) = any(m.to_addrs) or lower(p.email) = any(m.cc_addrs)))` : sql``}
         order by m.sent_at desc limit 100`);

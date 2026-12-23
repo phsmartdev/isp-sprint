@@ -261,10 +261,10 @@ export const mailRoutes = [
     },
   }),
   defineRoute({
-    method: 'DELETE', url: '/mail/mailboxes/:id', summary: 'Exclui a própria caixa pessoal: revoga o acesso no Google, apaga as credenciais e a caixa some das telas (o histórico das conversas fica)', tag: 'E-mail', module: 'email', params: IdParams,
+    method: 'DELETE', url: '/mail/mailboxes/:id', summary: 'Exclui a caixa (a própria pessoal, ou a compartilhada por quem tem acesso total em Configurações): revoga o acesso, apaga as credenciais, e a caixa e as conversas dela somem de todas as telas (ficam guardadas para auditoria)', tag: 'E-mail', module: 'email', params: IdParams,
     handler: async ({ app, auth, req, params }) => {
       const [b] = await app.db.select().from(s.mailboxes).where(and(eq(s.mailboxes.id, params.id), eq(s.mailboxes.tenantId, auth.tenantId), isNull(s.mailboxes.deletedAt))).limit(1);
-      if (!b || b.kind !== 'pessoal' || b.ownerId !== auth.userId) throw notFound('Caixa não encontrada.');
+      if (!b || (b.kind === 'pessoal' ? b.ownerId !== auth.userId : !canConfigure(auth))) throw notFound('Caixa não encontrada.');
       if (app.config.gmail && b.refreshTokenEnc && b.provider !== 'gmail_senha') await revokeToken(app.config.gmail, b).catch(() => undefined);
       // o histórico das conversas é só de inclusão: a caixa vira "excluída" (sem credenciais, fora das telas e da sincronização)
       // e o endereço fica livre para um cadastro novo
@@ -272,7 +272,7 @@ export const mailRoutes = [
         deletedAt: new Date(), status: 'desconectada', address: `excluida-${b.id.slice(0, 8)}-${b.address}`.slice(0, 250),
         refreshTokenEnc: null, accessTokenEnc: null, accessExpiresAt: null, appPasswordEnc: null, historyId: null, lastError: null, rowVersion: sql`${s.mailboxes.rowVersion} + 1`,
       }).where(eq(s.mailboxes.id, b.id));
-      await audit(app.db, req, { action: 'mail.mailbox_deleted', entityType: 'mailbox', entityId: b.id, metadata: { address: b.address } });
+      await audit(app.db, req, { action: 'mail.mailbox_deleted', entityType: 'mailbox', entityId: b.id, metadata: { address: b.address, kind: b.kind } });
       return { ok: true };
     },
   }),

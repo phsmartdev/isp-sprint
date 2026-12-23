@@ -234,6 +234,11 @@ describe('Gmail: visibilidade, atendimento e resposta', () => {
     // o endereço fica livre para cadastrar de novo
     const again = ok(await lucas.post('/mail/mailboxes', { kind: 'pessoal', address: certo }), 201).json();
     ok(await lucas.del(`/mail/mailboxes/${again.id}`));
+    // caixa compartilhada: só quem tem Configurações total exclui; o endereço fica livre e a caixa some da lista
+    const shared = `alertas-${stamp}@${SHARED.split('@')[1]}`, sb = ok(await carlos.post('/mail/mailboxes', { kind: 'compartilhada', address: shared }), 201).json();
+    expect((await lucas.del(`/mail/mailboxes/${sb.id}`)).statusCode).toBe(404); ok(await carlos.del(`/mail/mailboxes/${sb.id}`));
+    expect(ok(await carlos.get('/mail/mailboxes')).json().items.some((b: { id: string }) => b.id === sb.id)).toBe(false);
+    ok(await carlos.del(`/mail/mailboxes/${ok(await carlos.post('/mail/mailboxes', { kind: 'compartilhada', address: shared }), 201).json().id}`));
   });
 
   it('pastas com regra: aplica às existentes, recebe as novas, move à mão e excluir devolve para a Entrada', async () => {

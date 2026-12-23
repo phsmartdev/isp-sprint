@@ -55,7 +55,7 @@ function IntegrationCard() {
       <dl className="grid gap-3 text-sm md:grid-cols-2">
         <div><dt className="font-semibold text-ink">Endereço de retorno (redirect URI)</dt><dd className="break-all text-muted"><code>{d.google.redirectUri}</code></dd></div>
         <div><dt className="font-semibold text-ink">Escopos pedidos</dt><dd className="break-all text-muted">{d.google.scopes.join(' ')}</dd></div>
-        <div><dt className="font-semibold text-ink">Credenciais no servidor</dt><dd className="text-muted">{d.google.configured ? 'GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET definidos (os mesmos do login com Google).' : 'Defina GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET na Vercel.'}</dd></div>
+        <div><dt className="font-semibold text-ink">Credenciais no servidor</dt><dd className="text-muted">{d.google.configured ? 'GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET definidos (os mesmos do login com Google).' : 'Defina GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET no arquivo /opt/revops/.env do servidor e reinicie o serviço (sudo systemctl restart revops-api).'}</dd></div>
         <div><dt className="font-semibold text-ink">Atualização</dt><dd className="text-muted">Ao abrir o e-mail (a cada 2 min), no botão "Sincronizar agora" e na rotina diária. Aviso instantâneo do Gmail (Pub/Sub) fica para depois da validação.</dd></div>
       </dl>
       <div className="grid gap-3 md:grid-cols-[1fr_12rem]">
