@@ -185,3 +185,9 @@ test('SEO desligado some das abas e dos filtros',async ({page})=>{
  await page.goto('/marketing/digital/reputacao?aba=riscos');await expect(page.getByText('Quando avisar')).toBeVisible();await expect(page.getByRole('link',{name:'Reputação Digital'}).or(page.getByRole('button',{name:'Reputação Digital'})).first()).toBeVisible();
  await expect(page.getByRole('link',{name:'SEO',exact:true})).toHaveCount(0);await expect(page.getByLabel('Origem')).toHaveCount(0);
 });
+
+test('tabela de fontes mostra os números dos cartões e o motivo da falha',async ({page},info)=>{
+ await page.route('**/api/v1/marketing/studio/channel-status',route=>route.fulfill({contentType:'application/json',body:JSON.stringify([{channel:'instagram',status:'ready',last:'2026-12-22T02:14:00Z',reason:null},{channel:'linkedin',status:'error',last:null,reason:'O LinkedIn não autorizou a leitura da página.'},{channel:'newsletter',status:'waiting',last:null,reason:'Já funciona no RevOps, mas ainda não tem inscritos.'}])}));
+ await page.setViewportSize({width:1440,height:900});await page.goto('/marketing/digital');const box=page.locator('section',{has:page.getByRole('heading',{name:'Resumo de todas as fontes'})}).last();await box.scrollIntoViewIfNeeded();
+ await expect(box.getByRole('row',{name:/Instagram/})).toContainText('31.200');await expect(box.getByRole('row',{name:/Instagram/})).toContainText('2.592');await expect(box.getByText('O LinkedIn não autorizou a leitura da página.')).toBeVisible();await box.screenshot({path:info.outputPath('fontes.png')});
+});

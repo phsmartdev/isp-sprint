@@ -189,3 +189,6 @@ A tela do Search Console e o `webResource.update` recusaram o e-mail da conta de
 
 ## SEO desligado (22/12/2026)
 O firewall do site recusa parte da rede do Google, então Search Console e PageSpeed não funcionam. A pedido do Paulo, o SEO virou a funcionalidade `marketing.seo`, desligada por padrão (migração 0258): somem a aba, o cartão do PageSpeed, os alertas e as coletas. Nada foi apagado. Para religar: Configurações → Permissões → Módulos e liberação → Marketing.
+
+## Coleta das redes (22/12/2026)
+Além da rotina das 7h, o servidor confere a cada 30 minutos se falta coletar (`startSocialWorker`). O dia vira à meia-noite de Brasília; falha é tentada de novo após 3 horas. O motivo da recusa fica em `last_error` e aparece em Resumo de todas as fontes. O token do Spotify vale uma hora e o LinkedIn exige a Community Management API aprovada.

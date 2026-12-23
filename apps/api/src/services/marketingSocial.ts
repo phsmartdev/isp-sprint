@@ -4,7 +4,7 @@ import type { DbOrTx } from '../db/client';
 import { socialConnections } from '../db/marketingSocial';
 import { decryptSecret } from './email';
 import { metricInput } from './marketingStudio';
-import { unprocessable } from '../http/errors';
+import { AppError, unprocessable } from '../http/errors';
 import { digitalProfiles } from '../db/marketingRegistry';
 import { metaError } from './marketingCompetitivePosts';
 export const socialChannels=['instagram','facebook','linkedin','tiktok','spotify'] as const;
@@ -31,6 +31,18 @@ async function graphReason(response:Response,permission:string){
  const code=z.object({error:z.object({code:z.number()})}).safeParse(body);
  const c=code.success?code.data.error.code:null;
  return c===10||c!==null&&c>=200&&c<300||c===null&&response.status===403?'Falta a permissão '+permission+' na conexão com a Meta. Gere um novo token com ela em Conexões.':metaError(body);
+}
+/** Por que a rede recusou a consulta principal, com o próximo passo. */
+async function refused(channel:SocialChannel,response:Response){
+ if(channel==='instagram'||channel==='facebook')return graphReason(response,channel==='facebook'?'pages_read_engagement':'instagram_basic');
+ if(channel==='spotify'&&response.status===401)return 'O token do Spotify vale só uma hora e já venceu. A coleta contínua exige outro tipo de conexão.';
+ const name=channel==='linkedin'?'LinkedIn':channel==='tiktok'?'TikTok':'Spotify';
+ if(response.status===401)return 'A conexão com o '+name+' expirou: renove em Conexões.';
+ if(response.status===403)return channel==='linkedin'?'O LinkedIn não autorizou a leitura da página. O aplicativo precisa da Community Management API e de um administrador da página.':'O '+name+' não autorizou esta leitura. Confira as permissões do token.';
+ if(response.status===404)return 'O '+name+' não encontrou este perfil. Confira o ID em Conexões.';
+ if(response.status===426&&channel==='linkedin')return 'A versão da API do LinkedIn não vale mais. Atualize em Conexões, no formato AAAAMM.';
+ if(response.status===429)return 'Limite de consultas do '+name+' atingido. Tentamos de novo sozinhos.';
+ return 'O '+name+' respondeu com erro '+response.status+'. Confira token, versão e ID em Conexões.';
 }
 /** Junta indicadores com o mesmo motivo numa linha só. */
 function groupIssues(list:{metric:string;reason:string}[]):SocialIssue[]{
@@ -194,14 +206,14 @@ export async function collectSocialReport(db:DbOrTx,tenantId:string,channel:Soci
    case 'spotify':url=new URL('https://api.spotify.com/v1/shows/'+c.profileId);url.searchParams.set('market','BR');break;
   }
   const response=await fetch(url,{headers,redirect:'error',signal:AbortSignal.timeout(8000)});
-  if(!response.ok)throw Error('provider');
+  if(!response.ok)throw unprocessable(await refused(channel,response));
   const data:unknown=await response.json();
   if(channel==='instagram'){const x=z.object({id:z.string(),followers_count:count.optional(),media_count:count.optional()}).parse(data);if(x.id!==c.profileId)throw Error('identity');pairs=[['seguidores',x.followers_count],['publicacoes',x.media_count]];}
   if(channel==='facebook'){const x=z.object({id:z.string(),followers_count:count.optional(),fan_count:count.optional()}).parse(data);if(x.id!==c.profileId)throw Error('identity');pairs=[['seguidores',x.followers_count],['curtidas',x.fan_count]];}
   if(channel==='linkedin'){const x=z.object({firstDegreeSize:count}).parse(data);pairs=[['seguidores',x.firstDegreeSize]];}
   if(channel==='tiktok'){const x=z.object({error:z.object({code:z.literal('ok')}),data:z.object({user:z.object({open_id:z.string(),follower_count:count.optional(),likes_count:count.optional(),video_count:count.optional()})})}).parse(data).data.user;if(x.open_id!==c.profileId)throw Error('identity');pairs=[['seguidores',x.follower_count],['curtidas',x.likes_count],['publicacoes',x.video_count]];}
   if(channel==='spotify'){const x=z.object({id:z.string(),total_episodes:count}).parse(data);if(x.id!==c.profileId)throw Error('identity');pairs=[['episodios',x.total_episodes]];}
- }catch{throw unprocessable('O canal não respondeu com dados autorizados. Confira token, versão, escopos e ID da conta.');}
+ }catch(err){if(err instanceof AppError)throw err;throw unprocessable('O canal não respondeu com dados autorizados. Confira token, versão, escopos e ID da conta.');}
  const snapshots=pairs.flatMap(([metric,value])=>value===undefined?[]:[metricInput.parse({channel,profile:c.profileId,scope:'proprio',startOn:date,endOn:date,metric,basis:['seguidores','inscritos'].includes(metric)?'estoque':'acumulado',value,source:c.profileUrl})]);
  const extra:Report=channel==='instagram'?await collectInstagramInsights(c,headers,date,period):channel==='facebook'?await collectFacebookPosts(c,headers,date):channel==='linkedin'?await collectLinkedinShares(c,headers,date):{rows:[],issues:[]};
  return {rows:[...snapshots,...extra.rows],issues:extra.issues};
