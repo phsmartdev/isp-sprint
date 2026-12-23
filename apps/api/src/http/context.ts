@@ -3,7 +3,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import {
   BUSINESS_MODULES, DEFAULT_ACTIONS, MODULES, SENSITIVE_ACTIONS, defaultTenantModule, gateAccess, mergeLevels, moduleDecision,
-  type AccessLevel, type BusinessModule, type ModuleDecision, type ModuleGrant, type Module, type ReleaseMode, type Sector, type SensitiveAction, SECTOR_ROLES, type SectorRole } from '@isp/domain';
+  type AccessLevel, type BusinessModule, type ModuleDecision, type ModuleGrant, type Module, type ReleaseMode, type Sector, type SensitiveAction, SECTOR_ROLES, type SectorRole,
+  EMPTY_ROOM, ROOM_PROFILE, featureOn, roomAccess, roomScreens, type RoomConfig } from '@isp/domain';
 import type { DB } from '../db/client';
 import type { Config } from '../config';
 import * as s from '../db/schema';
@@ -40,6 +41,8 @@ export type AuthContext = {
   actions: Record<SensitiveAction, boolean>;
   /** Nível do perfil antes de desligar módulos (só para mostrar "módulo desligado" em vez de "sem acesso"). */
   profileAccess: Record<Module, AccessLevel>;
+  /** Perfil Relatórios (TV de sala): só estas telas e avisos, só leitura. null = usuário comum. */
+  room: RoomConfig | null;
   /** pode entrar de qualquer IP (exceção ao acesso por IP liberado) */
   ipBypass: boolean;
   /** método da requisição em curso (leituras podem ver mais que escritas, ex.: negociações do time) */
@@ -195,6 +198,7 @@ export type AuthBundle = {
   tms: { module: string; enabled: boolean; mode: string; disabledFeatures: string[] }[];
   grants: { module: string; subjectType: string; subjectId: string; effect: string; validUntil: string | null }[];
   actionRows: { roleId: string; action: string; allowed: boolean }[];
+  room?: (RoomConfig & { members: string[] }) | null;
 };
 
 /**
@@ -213,7 +217,10 @@ async function authBundle(db: DB, userId: string, tenantId: string): Promise<Aut
       coalesce((select json_agg(json_build_object('module', module, 'enabled', enabled, 'mode', mode, 'disabledFeatures', disabled_features)) from tenant_modules where tenant_id = ${tenantId}), '[]') as tms,
       coalesce((select json_agg(json_build_object('module', module, 'subjectType', subject_type, 'subjectId', subject_id, 'effect', effect, 'validUntil', valid_until))
                   from module_grants where tenant_id = ${tenantId} and (subject_id = ${userId} or subject_id in (select team_id from my_teams))), '[]') as grants,
-      coalesce((select json_agg(json_build_object('roleId', role_id, 'action', action, 'allowed', allowed)) from action_policies where role_id in (select id from my_roles)), '[]') as "actionRows"`);
+      coalesce((select json_agg(json_build_object('roleId', role_id, 'action', action, 'allowed', allowed)) from action_policies where role_id in (select id from my_roles)), '[]') as "actionRows",
+      (select json_build_object('screens', rr.screens, 'alerts', rr.alerts, 'message', rr.message, 'seconds', rr.seconds, 'teamIds', rr.team_ids, 'showMoney', rr.show_money,
+          'members', coalesce((select json_agg(distinct tm.user_id) from team_memberships tm where tm.team_id = any(rr.team_ids)), '[]'))
+        from report_rooms rr where rr.user_id = ${userId} and rr.tenant_id = ${tenantId}) as room`);
   return r.rows[0]!;
 }
 
@@ -222,10 +229,13 @@ async function buildAuth(db: DB, row: UserBasics): Promise<AuthContext> {
 }
 
 /** A decisão de acesso, sem ir ao banco. É a única: vale para a sessão, a prévia, a matriz e a prévia de impacto. */
-export function resolveAuth(row: UserBasics, { roles: roleRows, policies, memberships, members, tms, grants, actionRows }: AuthBundle): AuthContext {
-  const profileAccess = Object.fromEntries(
+export function resolveAuth(row: UserBasics, { roles: roleRows, policies, memberships, members, tms, grants, actionRows, room: saved }: AuthBundle): AuthContext {
+  const levels = Object.fromEntries(
     MODULES.map((m) => [m, mergeLevels(policies.filter((p) => p.module === m).map((p) => p.level as AccessLevel))]),
   ) as Record<Module, AccessLevel>;
+  // perfil Relatórios: vale só o que foi marcado para a pessoa, mesmo que ela tenha outro perfil junto; sem nada marcado, nada abre
+  const isRoom = roleRows.some((r) => r.key === ROOM_PROFILE), cfg: RoomConfig | null = isRoom ? saved ?? EMPTY_ROOM : null;
+  const profileAccess = cfg ? roomAccess(levels, cfg) : levels;
 
 
   // módulos de negócio: teto da empresa + liberação por equipe ou pessoa
@@ -243,7 +253,13 @@ export function resolveAuth(row: UserBasics, { roles: roleRows, policies, member
     return saved ? saved.allowed : (DEFAULT_ACTIONS[r.key]?.[a] ?? false);
   })])) as Record<SensitiveAction, boolean>;
 
+  if (cfg) { for (const a of SENSITIVE_ACTIONS) actions[a] = a === 'ver_financeiro' && cfg.showMoney; }
+  const access = gateAccess(profileAccess, modules), disabledFeatures = [...new Set(BUSINESS_MODULES.flatMap((m) => tms.find((x) => x.module === m)?.disabledFeatures ?? defaultTenantModule(m).disabledFeatures))];
+  // módulo ou funcionalidade desligada tira a tela da sala, sem apagar a escolha
+  const room = cfg && { screens: roomScreens(cfg.screens).filter((x) => x.modules.every((m) => access[m] !== 'nenhum') && (!x.feature || featureOn(x.feature, modules, disabledFeatures, access))).map((x) => x.key), alerts: cfg.alerts, message: cfg.message, seconds: cfg.seconds, teamIds: cfg.teamIds, showMoney: cfg.showMoney };
+
   return {
+    room,
     sessionId: row.sessionId,
     userId: row.userId,
     tenantId: row.tenantId,
@@ -253,16 +269,16 @@ export function resolveAuth(row: UserBasics, { roles: roleRows, policies, member
     timezone: row.timezone,
     tenantName: row.tenantName,
     profiles: roleRows.map((r) => r.key),
-    access: gateAccess(profileAccess, modules),
+    access,
     profileAccess,
     ipBypass: !!row.ipBypass,
     modules,
     moduleReasons: Object.fromEntries(BUSINESS_MODULES.map((m) => [m, decisions[m].reason])) as Record<BusinessModule, ModuleDecision['reason']>,
     // sem linha gravada para o módulo, vale o padrão (que já deixa desligado o que começa desligado, como os Quadros de Tarefas)
-    disabledFeatures: [...new Set(BUSINESS_MODULES.flatMap((m) => tms.find((x) => x.module === m)?.disabledFeatures ?? defaultTenantModule(m).disabledFeatures))],
+    disabledFeatures,
     actions,
     teamIds: memberships.map((m) => m.teamId),
-    teamMemberIds: [...new Set([row.userId, ...members.map((m) => m.userId)])],
+    teamMemberIds: [...new Set([row.userId, ...members.map((m) => m.userId), ...(isRoom ? saved?.members ?? [] : [])])],
     // só visualizador: os setores servem para ver (viewSectors), não para atuar (sectors)
     sectors: (row.sectorViewer ? [] : row.sectors ?? []) as Sector[],
     viewSectors: (row.sectors ?? []) as Sector[],

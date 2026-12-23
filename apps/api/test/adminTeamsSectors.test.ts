@@ -12,7 +12,7 @@ afterAll(async () => ctx.close());
 describe('cadastro: perfis, times, setores e CSM', () => {
   it('perfis: Administrador, Diretoria, Gerência, Supervisão e Operação', async () => {
     const sec = ok(await carlos.get('/admin/security')).json();
-    expect(sec.profiles.map((p: { key: string }) => p.key)).toEqual(['administrador', 'diretoria', 'gerencia', 'supervisor', 'operacao']);
+    expect(sec.profiles.map((p: { key: string }) => p.key)).toEqual(['administrador', 'diretoria', 'gerencia', 'supervisor', 'operacao', 'relatorios']);
     expect((await carlos.post('/admin/users', { name: 'Perfil Antigo', email: `antigo-${stamp}@yepnet.test`, profile: 'vendedor', teamIds: [] })).statusCode).toBe(422);
     ok(await carlos.post('/admin/users', { name: 'Pessoa Diretoria', email: `dir-${stamp}@yepnet.test`, profile: 'diretoria', teamIds: [] }), 201);
   });

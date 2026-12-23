@@ -289,7 +289,7 @@ function HealthSection({ d, money, filter, setFilter }: { d: Dash; money: Money;
           </div>
           <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {h.map((x) => (
-              <button key={x.key} type="button" onClick={() => setFilter(filter === x.key ? null : x.key)} aria-pressed={filter === x.key}
+              <button key={x.key} type="button" onClick={() => setFilter(filter === x.key ? null : x.key)} data-sala aria-pressed={filter === x.key}
                 className={clsx('min-w-0 rounded-md border p-3 text-left transition', filter === x.key ? 'border-primary bg-primary-soft/40' : 'border-line hover:border-line-strong')}>
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-text"><span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: HEALTH_COLOR[x.key] }} aria-hidden />{HEALTH_SHORT[x.key]}</span>
                 <FitText as="span" className="num mt-1 block text-xl font-extrabold text-ink" title={fmtBRL(x.monthlyCents)}>{money(x.monthlyCents)}</FitText>

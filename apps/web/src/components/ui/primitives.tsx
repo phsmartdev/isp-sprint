@@ -1,3 +1,4 @@
+import { useInRoom } from '../../lib/room';
 import { forwardRef, useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
@@ -22,6 +23,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   { variant = 'secondary', size = 'md', loading, icon, className, children, disabled, type = 'button', ...rest },
   ref,
 ) {
+  if (useInRoom()) return null;
   return (
     <button
       ref={ref}
@@ -44,6 +46,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
 
 // ------------------------------------------------------------------ Form
 export function FormField({ label, labelAction, error, hint, children, required, htmlFor, className }: { label: string; labelAction?: ReactNode; error?: string; hint?: string; children: ReactNode; required?: boolean; htmlFor: string; className?: string }) {
+  if (useInRoom()) return null;
   const fieldLabel = (
     <label htmlFor={htmlFor} className="text-sm font-semibold text-ink">
       {label}
@@ -238,6 +241,7 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'warning';
 
 // ------------------------------------------------------------------ Tabs (WAI-ARIA)
 export function Tabs<T extends string>({ tabs, value, onChange, label, className }: { tabs: { key: T; label: string; count?: number }[]; value: T; onChange: (k: T) => void; label: string; className?: string }) {
+  if (useInRoom()) return null;
   return (
     <div role="tablist" aria-label={label} className={clsx('scroll-thin flex gap-6 overflow-x-auto border-b border-line', className)}>
       {tabs.map((t, i) => (

@@ -8,6 +8,8 @@ export type Me = {
   /** pode ver o organograma (Administração ou autorizado) */
   orgChart?: boolean;
   access: Record<Module, AccessLevel>;
+  /** perfil Relatórios (TV de sala): telas e avisos liberados; null = usuário comum */
+  room?: { screens: string[]; alerts: string[]; message: string | null; seconds: number } | null;
   teamIds: string[];
   teamMemberIds: string[];
   sectors: Sector[];

@@ -33,7 +33,7 @@ export const metaRoutes = [
         app.db
           .select({ id: s.users.id, name: s.users.name, sectors: s.users.sectors, isCsm: s.users.isCsm, hasAvatar: sql<boolean>`exists(select 1 from user_avatars ua where ua.user_id = "users"."id")` })
           .from(s.users)
-          .where(and(eq(s.users.tenantId, t), eq(s.users.active, true)))
+          .where(and(eq(s.users.tenantId, t), eq(s.users.active, true), sql`not exists (select 1 from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = ${s.users.id} and r.key = 'relatorios')`)) // TV de sala não recebe trabalho
           .orderBy(asc(s.users.name)),
         app.db.select({ id: s.leadSources.id, name: s.leadSources.name }).from(s.leadSources).where(and(eq(s.leadSources.tenantId, t), eq(s.leadSources.active, true))).orderBy(asc(s.leadSources.name)),
         app.db.select({ id: s.campaigns.id, name: s.campaigns.name, sourceId: s.campaigns.sourceId }).from(s.campaigns).where(and(eq(s.campaigns.tenantId, t), eq(s.campaigns.active, true))).orderBy(asc(s.campaigns.name)),

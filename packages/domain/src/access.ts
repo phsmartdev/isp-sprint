@@ -64,9 +64,9 @@ export const SECTOR_ROLE_HINTS: Record<SectorRole, string> = {
 export const isApproverSectorRole = (r: string | null | undefined) => r === 'diretoria' || r === 'gestao' || r === 'lideranca';
 /** Cargo inicial pelo perfil: Diretoria → Diretoria; Gerência → Gestão; Supervisão e Administrador → Liderança; demais → Operação. */
 export const defaultSectorRole = (profile: string): SectorRole => (profile === 'diretoria' ? 'diretoria' : profile === 'gerencia' ? 'gestao' : ['supervisor', 'administrador'].includes(profile) ? 'lideranca' : 'operador');
-export const PROFILE_KEYS = ['administrador', 'diretoria', 'gerencia', 'supervisor', 'operacao'] as const;
+export const PROFILE_KEYS = ['administrador', 'diretoria', 'gerencia', 'supervisor', 'operacao', 'relatorios'] as const;
 export type ProfileKey = (typeof PROFILE_KEYS)[number];
-export const PROFILE_LABELS: Record<ProfileKey, string> = { administrador: 'Administrador', diretoria: 'Diretoria', gerencia: 'Gerência', supervisor: 'Supervisão', operacao: 'Operação' };
+export const PROFILE_LABELS: Record<ProfileKey, string> = { administrador: 'Administrador', diretoria: 'Diretoria', gerencia: 'Gerência', supervisor: 'Supervisão', operacao: 'Operação', relatorios: 'Relatórios (TV de sala)' };
 /** Perfis que administram o sistema (Configurações sempre em Total; não podem tirar o próprio acesso). */
 export const ADMIN_PROFILES: readonly ProfileKey[] = ['administrador', 'diretoria', 'gerencia'];
 
@@ -76,6 +76,8 @@ export const DEFAULT_ACCESS: Record<ProfileKey, Record<Module, AccessLevel>> = {
   supervisor: { inicio: 'equipe', leads: 'equipe', oportunidades: 'equipe', clientes: 'equipe', atividades: 'equipe', relatorios: 'equipe', campanhas: 'equipe', contratos: 'equipe', projetos: 'equipe', desempenho: 'equipe', resultados: 'equipe', inteligencia: 'equipe', email: 'equipe', orcamento: 'proprio', pessoas: 'equipe', configuracoes: 'nenhum' },
   diretoria: { inicio: 'total', leads: 'total', oportunidades: 'total', clientes: 'total', atividades: 'total', relatorios: 'total', campanhas: 'total', contratos: 'total', projetos: 'total', desempenho: 'total', resultados: 'total', inteligencia: 'total', email: 'total', orcamento: 'total', pessoas: 'equipe', configuracoes: 'total' },
   gerencia: { inicio: 'total', leads: 'total', oportunidades: 'total', clientes: 'total', atividades: 'total', relatorios: 'total', campanhas: 'total', contratos: 'total', projetos: 'total', desempenho: 'total', resultados: 'total', inteligencia: 'total', email: 'total', orcamento: 'total', pessoas: 'equipe', configuracoes: 'total' },
+  // telas das salas: o perfil alcança todos os relatórios; cada usuário só vê os marcados para ele (roomScreens.ts)
+  relatorios: { inicio: 'total', leads: 'total', oportunidades: 'total', clientes: 'total', atividades: 'total', relatorios: 'total', campanhas: 'total', contratos: 'total', projetos: 'total', desempenho: 'total', resultados: 'total', inteligencia: 'total', email: 'nenhum', orcamento: 'nenhum', pessoas: 'nenhum', configuracoes: 'nenhum' },
 };
 
 export function atLeast(level: AccessLevel | undefined, min: AccessLevel) {

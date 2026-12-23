@@ -1,4 +1,5 @@
 /** Dados Planejados: chamados do GLPI atribuídos aos grupos e pessoas do Comercial — quem, o quê e até quando. */
+import { useInRoom } from '../lib/room';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -73,7 +74,7 @@ export function PlannedDataPage() {
   const pickPeriod = (k: string, days: number) => { setPeriod(k); setRange({ from: back(days), to: todayIso() }); };
   const d = q.data;
   const tvRef = useRef<HTMLDivElement>(null);
-  const tv = useTvMode(tvRef);
+  const tv = useTvMode(tvRef), inRoom = useInRoom();
   const groupName = sector ?? (group === null ? (d?.filters.sectors?.length ? 'Todos os setores' : 'Todos os grupos') : (d?.filters.groups.find((g) => g.id === group)?.name ?? 'Grupo'));
   const fmtDay = (v: string) => new Date(`${v}T12:00:00Z`).toLocaleDateString('pt-BR');
   // chamados em atraso: fora da TV vem antes dos indicadores; na TV, logo depois deles (sem o botão, que ninguém clica na TV)
@@ -110,7 +111,7 @@ export function PlannedDataPage() {
       <div className="space-y-5">
       {q.isLoading ? <div className="card"><LoadingRows rows={6} /></div> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : d && (
         <>
-          {!tv.active && <>
+          {!tv.active && !inRoom && <>
           {!d.configured.glpi && <Notice tone="warning">A integração com o GLPI não está configurada. {d.canConfigure ? <Link className="font-semibold text-primary hover:underline" to="/settings/integrations">Configurar em Integrações</Link> : 'Peça à administração.'}</Notice>}
           {d.configured.glpi && !d.configured.people && <Notice tone="warning">Ninguém está ligado ao GLPI ainda. Em <Link className="font-semibold text-primary hover:underline" to="/settings/users">Usuários</Link>, informe o usuário e os grupos do GLPI de cada pessoa.</Notice>}
           {d.configured.glpi && !!d.configured.people && !d.configured.enabled && <Notice tone="warning">O monitoramento está desligado: os chamados não são lidos e os avisos não saem. {d.canConfigure ? 'Ligue em Configurar alertas.' : 'Peça à administração.'}</Notice>}

@@ -261,7 +261,7 @@ export function ContractsPage() {
       {tv.active && view && <TvBar title="Gestão de Contratos" period={new Date().toLocaleDateString('pt-BR')} tabs={TV_TABS} tab={view} onTab={(t) => setF({ t })} onExit={tv.exit} queryKeys={[['contracts'], ['contract-dashboard'], ['contract-report'], ['arps'], ['commitment-portfolio']]} />}
       {cfg.isLoading ? <div className="card"><LoadingRows /></div> : cfg.isError ? <ErrorState error={cfg.error} onRetry={() => cfg.refetch()} /> : !view ? (
         <div className="card"><EmptyState title="Nenhuma aba liberada" description="Seu perfil não tem acesso a nenhuma aba da Gestão de Contratos. Fale com a administração (Configurações → Módulos e liberação → Contratos)." /></div>
-      ) : isMenu(view) ? (view === 'painel' ? null : <h2 className="mb-4 text-xl font-bold text-ink">{CONTRACT_TAB_LABELS[view]}</h2>)
+      ) : isMenu(view) ? (view === 'painel' ? null : <h2 className="fora-da-sala mb-4 text-xl font-bold text-ink">{CONTRACT_TAB_LABELS[view]}</h2>)
         : shownTabs.length > 1 ? <Tabs<View> label="Áreas da gestão de contratos" className="mb-5" value={view} onChange={(t) => setF({ t })} tabs={shownTabs} /> : null}
       {view === 'atencao' && <AttentionCenter />}
       {view === 'painel' && <ContractsDashboard />}

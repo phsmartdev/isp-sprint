@@ -78,7 +78,7 @@ export function CommitmentPortfolio() {
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted" aria-hidden />
             <Input aria-label="Buscar contrato" className="h-9 w-64 pl-8" placeholder="Contrato, cliente ou órgão" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          <button type="button" className="flex items-center gap-1 text-xs font-semibold text-primary hover:underline" onClick={exportCsv}><Download className="h-4 w-4" aria-hidden />Exportar planilha</button>
+          <button type="button" className="fora-da-sala flex items-center gap-1 text-xs font-semibold text-primary hover:underline" onClick={exportCsv}><Download className="h-4 w-4" aria-hidden />Exportar planilha</button>
         </div>
         {!shown.length ? <div className="p-5"><EmptyState title="Nada neste filtro" description="Mude o filtro ou a busca." /></div> : (
           <ul className="divide-y divide-line">{shown.map((r) => {
