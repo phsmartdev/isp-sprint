@@ -16,7 +16,7 @@ export type CardLink = { cardId: string; code: number; column: MktColumn; title:
 export type Health = { score: number | null; areas: Record<SeoArea, number | null>; weights: SeoWeights; checked: number; known: number; at: string };
 export type Range = { from: string; to: string };
 export type Filters = Range & { compare: 'anterior' | 'ano'; device: string; country: string; text: string };
-export type Ctx = { site: Site; people: { id: string; name: string }[]; filters: Filters; canEdit: boolean; canConfigure: boolean; act: (a: Activity) => void };
+export type Ctx = { site: Site; people: { id: string; name: string }[]; filters: Filters; canEdit: boolean; canConfigure: boolean; act: (a: Activity) => void; grant: () => void };
 export type Activity = { key: string; title: string; briefing: string; priority: MktPriority };
 export const br = (d: string | null | undefined) => (d ? d.slice(0, 10).split('-').reverse().join('/') : '—');
 /** Termo ou título vindo de fora não pode virar fórmula ao abrir a planilha. */
@@ -46,10 +46,10 @@ export function Table({ cols, rows, min = 460, empty }: { cols: Col[]; rows: { k
 export const Filter = ({ label, children }: { label: string; children: ReactNode }) => <label className="block min-w-0 text-xs font-semibold text-ink">{label}<div className="mt-1">{children}</div></label>;
 
 /** Cada fonte com problema diz o que houve e o que fazer. O que está parado por falta de cadastro leva à configuração. */
-export function Sources({ runs, only, canConfigure }: { runs: Run[]; only: string[]; canConfigure: boolean }) {
+export function Sources({ runs, only, canConfigure, onGrant }: { runs: Run[]; only: string[]; canConfigure: boolean; onGrant?: () => void }) {
   const list = runs.filter((r) => only.includes(r.source) && (r.error || ((r.running || r.queued) && !r.lastSuccessAt))); if (!list.length) return null;
   const KIND = { config: ['gray', 'Falta configurar'], credencial: ['red', 'Acesso recusado'], quota: ['orange', 'Limite atingido'], fonte: ['orange', 'Fonte fora do ar'], coleta: ['red', 'Erro na coleta'] } as const;
-  return <section className="card divide-y divide-line px-4 py-1" aria-label="Situação das fontes">{list.map((r) => { const [tone, name] = r.error && r.errorKind ? KIND[r.errorKind] : (['blue', 'Coletando'] as const); return <div key={r.source} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm"><Tag tone={tone}>{name}</Tag><p className="min-w-[220px] flex-1 text-text"><b className="text-ink">{r.name}.</b> {r.error ?? 'Primeira coleta em andamento. Os números aparecem aqui sozinhos.'}{r.error && r.lastSuccessAt && ` Mostrando os dados de ${br(r.lastSuccessAt)}.`}</p>{canConfigure && r.errorKind && ['config', 'credencial'].includes(r.errorKind) && <Link className="font-semibold text-primary-text" to="/settings/integrations">Abrir integrações</Link>}</div>; })}</section>;
+  return <section className="card divide-y divide-line px-4 py-1" aria-label="Situação das fontes">{list.map((r) => { const [tone, name] = r.error && r.errorKind ? KIND[r.errorKind] : (['blue', 'Coletando'] as const); return <div key={r.source} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm"><Tag tone={tone}>{name}</Tag><p className="min-w-[220px] flex-1 text-text"><b className="text-ink">{r.name}.</b> {r.error ?? 'Primeira coleta em andamento. Os números aparecem aqui sozinhos.'}{r.error && r.lastSuccessAt && ` Mostrando os dados de ${br(r.lastSuccessAt)}.`}</p>{canConfigure && onGrant && r.source === 'busca' && r.errorKind === 'credencial' && <Button size="sm" variant="primary" onClick={onGrant}>Liberar acesso</Button>}{canConfigure && r.errorKind && ['config', 'credencial'].includes(r.errorKind) && <Link className="font-semibold text-primary-text" to="/settings/integrations">Abrir integrações</Link>}</div>; })}</section>;
 }
 
 /** Mostra a tarefa já criada ou o botão que cria. A mesma origem nunca gera duas tarefas abertas. */
