@@ -120,6 +120,14 @@ export function smtpErrorText(raw: string) {
   return raw;
 }
 
+/** Conexão reaproveitada para envio em volume (newsletter). Quem chama registra o resultado e fecha a conexão. */
+export async function openMail(db: DbOrTx, tenantId: string, channel: SmtpChannel): Promise<{ ok: true; transport: nodemailer.Transporter; from: { name: string; address: string }; replyTo?: string } | { ok: false; error: string }> {
+  const cfg = await smtpConfig(db, tenantId, channel); if (!cfg || !cfg.enabled) return { ok: false, error: `SMTP de ${SMTP_CHANNEL_LABELS[channel]} não configurado ou desativado. Confira Configurações → E-mail e alertas.` };
+  const pass = cfg.passwordEnc ? decryptSecret(cfg.passwordEnc) : null; if (cfg.passwordEnc && pass === null) return { ok: false, error: 'A senha do SMTP não pôde ser lida. Cadastre a senha de novo em Configurações → E-mail e alertas.' };
+  const opts = { host: cfg.host, port: cfg.port, ...smtpTls(cfg.port, cfg.secure), auth: cfg.username ? { user: cfg.username, pass: pass ?? '' } : undefined, pool: true, maxConnections: 2, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 };
+  return { ok: true, transport: transportFactory ? transportFactory(opts as never) : nodemailer.createTransport(opts as never), from: { name: cfg.fromName, address: cfg.fromEmail }, replyTo: cfg.replyTo ?? undefined };
+}
+
 export async function sendEmail(db: DbOrTx, input: SendInput): Promise<SendResult> {
   const channel = input.channel ?? smtpChannelFor(input.kind);
   const cfg = await smtpConfig(db, input.tenantId, channel);

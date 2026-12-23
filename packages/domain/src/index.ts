@@ -92,3 +92,4 @@ export * from './marketingScoreboard';
 export * from './adTraffic';
 export * from './seo';
 export * from './reputation';
+export * from './newsletter';

@@ -1793,6 +1793,13 @@
       "when": 1798494904000,
       "tag": "0255_bio_pagina",
       "breakpoints": true
+    },
+    {
+      "idx": 256,
+      "version": "7",
+      "when": 1798581304000,
+      "tag": "0256_newsletter",
+      "breakpoints": true
     }
   ]
 }

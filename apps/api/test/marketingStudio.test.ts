@@ -4,6 +4,7 @@ import { approvedLink,buildRelease,entryInput,metricInput,nextState,validFile,ap
 describe('Marketing Studio',()=>{
  it('does not permit redirect to arbitrary hosts or active URLs',()=>{
   expect(approvedLink('https://www.instagram.com/somosbkt/')).toBe(true);
+  const join='https://revops.bktele.com.br/api/v1/public/news/inscrever/'+'a'.repeat(32);expect(approvedLink(join)).toBe(true);for(const url of [join+'/x',join+'?u=https://evil.test',join.replace('bktele.com.br','bktele.com.br.evil.test'),join.replace('inscrever','sair')])expect(approvedLink(url)).toBe(false);
   expect(approvedLink('https://www.youtube.com/redirect?q=https://evil.test')).toBe(false);
   for(const url of ['http://grupobkt.com.br','https://grupobkt.com.br.evil.test','javascript:alert(1)','https://user@grupobkt.com.br','https://revops.bktele.com.br/'])expect(approvedLink(url)).toBe(false);
  });

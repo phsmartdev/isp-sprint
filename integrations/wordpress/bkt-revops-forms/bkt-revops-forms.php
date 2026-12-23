@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BKT RevOps Forms
  * Description: Envia os formulários de contato do site (formulários do tema, Contact Form 7, Elementor Pro, WPForms e Gravity Forms) para o CRM BKT RevOps. O contato entra como lead ou já como oportunidade na etapa configurada no RevOps.
- * Version: 1.4.0
+ * Version: 1.5.0
  * Author: BKT Soluções e Tecnologia
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -123,7 +123,7 @@ final class BKT_RevOps_Forms {
 	/* ---------------------------------------------------------------- configuração */
 
 	public static function opts() {
-		return wp_parse_args(get_option(self::OPT, []), ['url' => '', 'mode' => 'marcados', 'selected' => [], 'map' => [], 'enabled' => '1']);
+		return wp_parse_args(get_option(self::OPT, []), ['url' => '', 'mode' => 'marcados', 'selected' => [], 'map' => [], 'enabled' => '1', 'news_url' => '', 'news' => []]);
 	}
 
 	public static function menu() {
@@ -140,7 +140,15 @@ final class BKT_RevOps_Forms {
 				add_settings_error(self::OPT, 'url', 'Endereço inválido. Copie o "Endereço de recebimento" do RevOps (Configurações → Integrações → Site). Ele começa com https:// e termina em /api/v1/hooks/site/…');
 				$url = $cur['url'];
 			}
+			$news = trim((string) ($in['news_url'] ?? ''));
+			if ($news === '') $news = $cur['news_url'];
+			elseif (!preg_match('#^https://[^\s]+/api/v1/hooks/news/site/[A-Za-z0-9_-]{32}$#', $news)) {
+				add_settings_error(self::OPT, 'news_url', 'Endereço da newsletter inválido. Copie o "Endereço para o site" em Marketing → Canais → Newsletter → Configurar.');
+				$news = $cur['news_url'];
+			}
 			return [
+				'news_url' => esc_url_raw($news),
+				'news' => array_values(array_filter(array_map('sanitize_text_field', (array) ($in['news'] ?? [])), function ($k) { return (bool) preg_match('/^(tema|cf7|elementor|wpforms|gravity):[A-Za-z0-9_-]{1,64}$/', $k); })),
 				'url' => esc_url_raw($url),
 				'mode' => ($in['mode'] ?? '') === 'todos' ? 'todos' : 'marcados',
 				'selected' => array_values(array_filter(array_map('sanitize_text_field', (array) ($in['selected'] ?? [])), function ($k) { return (bool) preg_match('/^(tema|cf7|elementor|wpforms|gravity):[A-Za-z0-9_-]{1,64}$/', $k); })),
@@ -170,6 +178,9 @@ final class BKT_RevOps_Forms {
 					<tr><th scope="row"><label for="bkt-url">Endereço de recebimento do RevOps</label></th>
 						<td><input id="bkt-url" name="<?php echo self::OPT; ?>[url]" type="url" class="large-text" placeholder="<?php echo esc_attr($masked ?: 'https://revops.../api/v1/hooks/site/...'); ?>" autocomplete="off">
 						<p class="description"><?php echo $o['url'] ? 'Guardado: ' . esc_html($masked) . '. Deixe em branco para manter; cole outro para trocar.' : 'Cole o endereço copiado do RevOps.'; ?> O endereço é secreto: fica só no servidor do site, nunca na página.</p></td></tr>
+					<tr><th scope="row"><label for="bkt-news">Endereço da newsletter (opcional)</label></th>
+						<td><input id="bkt-news" name="<?php echo self::OPT; ?>[news_url]" type="url" class="large-text" placeholder="<?php echo esc_attr($o['news_url'] ? preg_replace('#(/site/)(.{4}).+$#', '$1$2••••••', $o['news_url']) : 'https://revops.../api/v1/hooks/news/site/...'); ?>" autocomplete="off">
+						<p class="description">Copie em Marketing → Canais → Newsletter → Configurar. O formulário marcado como Newsletter vai só para a lista da newsletter, nunca para o CRM.</p></td></tr>
 					<tr><th scope="row">Quais formulários vão para o CRM</th>
 						<td>
 							<fieldset>
@@ -180,9 +191,10 @@ final class BKT_RevOps_Forms {
 							<?php if (!$forms) : ?>
 								<p class="description">Nenhum formulário encontrado ainda. Formulários do Elementor aparecem aqui depois do primeiro envio (faça um teste pelo site).</p>
 							<?php else : ?>
-								<table class="widefat striped" style="max-width:760px;margin-top:10px"><thead><tr><th style="width:40px">Enviar</th><th>Formulário</th><th>Plugin</th><th>Onde está</th></tr></thead><tbody>
+								<table class="widefat striped" style="max-width:760px;margin-top:10px"><thead><tr><th style="width:40px">CRM</th><th style="width:70px">Newsletter</th><th>Formulário</th><th>Plugin</th><th>Onde está</th></tr></thead><tbody>
 								<?php foreach ($forms as $key => $f) : ?>
 									<tr><td><input type="checkbox" id="bkt-f-<?php echo esc_attr($key); ?>" name="<?php echo self::OPT; ?>[selected][]" value="<?php echo esc_attr($key); ?>" <?php checked(in_array($key, (array) $o['selected'], true)); ?>></td>
+										<td><input type="checkbox" aria-label="Newsletter: <?php echo esc_attr($f['title']); ?>" name="<?php echo self::OPT; ?>[news][]" value="<?php echo esc_attr($key); ?>" <?php checked(in_array($key, (array) $o['news'], true)); ?>></td>
 										<td><label for="bkt-f-<?php echo esc_attr($key); ?>"><strong><?php echo esc_html($f['title']); ?></strong></label></td>
 										<td><?php echo esc_html(self::SOURCES[$f['source']] ?? $f['source']); ?></td>
 										<td><?php echo $f['page'] ? '<a href="' . esc_url($f['page']) . '" target="_blank" rel="noopener">' . esc_html(wp_parse_url($f['page'], PHP_URL_PATH) ?: '/') . '</a>' : '—'; ?></td></tr>
@@ -342,6 +354,7 @@ final class BKT_RevOps_Forms {
 		self::seen($key, $source, $form_title, array_map('strval', array_keys($raw)));
 		// todo envio aparece no registro, inclusive os que não vão ao CRM (e o motivo)
 		if ($o['enabled'] !== '1') { self::log($label, 'Não enviado: envio desligado no plugin'); return; }
+		if (in_array($key, (array) $o['news'], true)) { self::to_news($raw, $label, $o); return; }
 		if (!$o['url']) { self::log($label, 'Não enviado: endereço do RevOps não configurado'); return; }
 		if ($o['mode'] !== 'todos' && !in_array($key, (array) $o['selected'], true)) { self::log($label, 'Não enviado: formulário não está marcado para o CRM'); return; }
 		$payload = [];
@@ -377,11 +390,28 @@ final class BKT_RevOps_Forms {
 		self::post($payload, $payload['formulario']);
 	}
 
+	/** Inscrição na newsletter: só nome, e-mail e empresa. Nunca vira lead. */
+	private static function to_news(array $raw, $label, array $o) {
+		if (!$o['news_url']) { self::log($label, 'Não enviado: endereço da newsletter não configurado'); return; }
+		$data = [];
+		foreach ($raw as $field => $value) {
+			$value = trim(wp_strip_all_tags(is_array($value) ? implode(' ', array_map('strval', $value)) : (string) $value));
+			if (is_email($value)) { $data['email'] = $value; continue; }
+			$to = self::canonical($field);
+			if (in_array($to, ['nome', 'empresa'], true) && $value !== '' && empty($data[$to])) $data[$to] = substr($value, 0, 120);
+		}
+		if (empty($data['email'])) { self::log($label, 'Não enviado: o plugin não achou o e-mail'); return; }
+		$ref = wp_get_referer();
+		if ($ref) $data['pagina'] = substr(esc_url_raw($ref), 0, 500);
+		self::post($data, $label, false, $o['news_url']);
+	}
+
 	/** Envia ao RevOps; se o CRM não responder, guarda e tenta de novo pelo agendador do WordPress. */
-	private static function post(array $payload, $label, $queued = false) {
+	private static function post(array $payload, $label, $queued = false, $url = '') {
 		$o = self::opts();
-		if (!$o['url']) return false;
-		$res = wp_remote_post($o['url'], [
+		$url = $url ?: $o['url'];
+		if (!$url) return false;
+		$res = wp_remote_post($url, [
 			'timeout' => 8,
 			'headers' => ['Content-Type' => 'application/json', 'Origin' => home_url()],
 			'body' => wp_json_encode($payload),
@@ -389,7 +419,7 @@ final class BKT_RevOps_Forms {
 		]);
 		$code = is_wp_error($res) ? 0 : (int) wp_remote_retrieve_response_code($res);
 		$body = is_wp_error($res) ? [] : (array) json_decode(wp_remote_retrieve_body($res), true);
-		$labels = ['oportunidade_criada' => 'Oportunidade criada', 'lead_criado' => 'Lead criado', 'duplicado' => 'Já existia (interação registrada)', 'desligada' => 'Integração desligada no RevOps'];
+		$labels = ['oportunidade_criada' => 'Oportunidade criada', 'lead_criado' => 'Lead criado', 'duplicado' => 'Já existia (interação registrada)', 'desligada' => 'Integração desligada no RevOps', 'recebido' => 'Inscrição na newsletter recebida'];
 		if ($code >= 200 && $code < 300) {
 			self::log($label, $labels[$body['status'] ?? ''] ?? 'Recebido');
 			return true;
@@ -397,13 +427,13 @@ final class BKT_RevOps_Forms {
 		if ($code === 422) { self::log($label, 'Recusado: faltou nome, telefone ou e-mail'); return false; }
 		if ($code === 404) { self::log($label, 'Endereço não reconhecido pelo RevOps (foi trocado?)'); return false; }
 		self::log($label, $queued ? 'Falhou de novo; nova tentativa mais tarde' : ('CRM indisponível (' . ($code ?: (is_wp_error($res) ? $res->get_error_message() : 'sem resposta')) . '); nova tentativa em 1 hora'));
-		if (!$queued) self::enqueue($payload, $label);
+		if (!$queued) self::enqueue($payload, $label, $url === $o['news_url'] ? 'news' : 'crm');
 		return false;
 	}
 
-	private static function enqueue(array $payload, $label) {
+	private static function enqueue(array $payload, $label, $to = 'crm') {
 		$q = (array) get_option(self::QUEUE, []);
-		$q[] = ['payload' => $payload, 'label' => $label, 'tries' => 0];
+		$q[] = ['payload' => $payload, 'label' => $label, 'tries' => 0, 'to' => $to];
 		update_option(self::QUEUE, array_slice($q, -200), false);
 		if (!wp_next_scheduled(self::CRON)) wp_schedule_event(time() + HOUR_IN_SECONDS, 'hourly', self::CRON);
 	}
@@ -411,8 +441,11 @@ final class BKT_RevOps_Forms {
 	public static function retry() {
 		$q = (array) get_option(self::QUEUE, []);
 		$keep = [];
+		$o = self::opts();
 		foreach ($q as $item) {
-			if (self::post($item['payload'], $item['label'], true)) continue;
+			$news = ($item['to'] ?? 'crm') === 'news';
+			if ($news && !$o['news_url']) { self::log($item['label'], 'Descartado: endereço da newsletter removido'); continue; }
+			if (self::post($item['payload'], $item['label'], true, $news ? $o['news_url'] : '')) continue;
 			$item['tries'] = (int) $item['tries'] + 1;
 			if ($item['tries'] < 24) $keep[] = $item; else self::log($item['label'], 'Descartado após 24 tentativas');
 		}

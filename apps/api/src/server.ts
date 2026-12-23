@@ -4,6 +4,7 @@ import { buildApp } from './app';
 import { importWorkerEnabled, startImportWorker } from './services/importWorker';
 import { startSeoWorker } from './services/seoWorker';
 import { startReputationWorker } from './services/reputationWorker';
+import { startNewsWorker } from './services/newsletterWorker';
 import { startPublicationWorker } from './services/marketingPublicationWorker';
 
 const config = loadConfig();
@@ -15,6 +16,7 @@ const stopImport = importWorkerEnabled() ? startImportWorker(db, app.log) : () =
 
 const stopSeo = startSeoWorker(db, app.log);
 const stopReputation = startReputationWorker(db, app.log, config.publicUrl);
+const stopNews = startNewsWorker(db, app.log, config.publicUrl);
 const stopPublication=startPublicationWorker(db,app.log);
 
 const shutdown = async (signal: string) => {
@@ -23,6 +25,7 @@ const shutdown = async (signal: string) => {
   stopPublication();
   stopSeo();
   stopReputation();
+  stopNews();
   await app.close();
   await pool.end();
   process.exit(0);

@@ -166,3 +166,16 @@ As redes sociais ficam sempre no rodapé branco da Bio, com as cores oficiais, e
 - **Cliques de interesse:** eventos `click` (links que saem do site), `file_download` e `cta_click` do GA4, mais os cliques de Instagram e LinkedIn. Os dois primeiros dependem da medição otimizada ligada no GA4. O `cta_click` só aparece se o site enviar esse evento.
 
 A variação só aparece quando todas as parcelas têm o período anterior.
+
+## Newsletter (22/12/2026)
+Canais › Newsletter. O RevOps guarda a lista, monta, envia e mede; não há ferramenta externa. Tabelas `mkt_news_*` (migração 0256), regras em `packages/domain/src/newsletter.ts`, envio em `services/newsletterWorker.ts`.
+
+- **Antes do primeiro envio:** `PUBLIC_URL` com https e domínio público; SMTP do canal Marketing em Configurações → E-mail e alertas; SPF, DKIM e DMARC no domínio. Sem os dois primeiros, o sistema recusa o envio e diz o motivo.
+- **Inscrição:** plugin BKT RevOps Forms 1.5 (coluna Newsletter), página de inscrição, convite de leitor, cadastro da equipe e importação CSV. Inscrição própria pede confirmação por e-mail (pode ser desligada). Cadastro e importação exigem declarar a autorização. Quem saiu não volta por cadastro nem importação.
+- **Quem faz o quê:** equipe monta, testa e pede aprovação; acesso total envia, importa e configura.
+- **Envio:** 15 e-mails a cada 20 segundos, até o limite diário (padrão 1.500 em 24 horas). Ao atingir o limite ou se o servidor recusar a conta, espera e continua sozinho. Envio interrompido no meio não é repetido, para ninguém receber duas vezes. E-mail recusado como inexistente sai da lista; devoluções que chegam depois na caixa do remetente não são lidas.
+- **Dois assuntos:** a partir de 50 pessoas, 20% testam. Duas horas depois do último envio do teste, a versão mais aberta vai para o restante.
+- **Medição:** abertura por imagem (estimativa) e clique por link próprio. Acessos nos primeiros 15 segundos ou de antivírus conhecidos não contam. O destino do link fica no servidor e nunca vem da URL.
+- **Contas esquentando:** só cliques, em 30 dias. Quente com 5 cliques, ou 3 cliques de pelo menos 2 pessoas. Gera uma tarefa para o responsável (ABM, depois CRM), no máximo uma por conta a cada 30 dias. Pode ser desligado em Configurar.
+- **Ligação com o CRM:** pelo e-mail da pessoa ou da conta; sem isso, pelo domínio, quando ele pertence a uma única conta. Domínios gratuitos não ligam.
+- **Clube de leitores:** leu as 4 últimas edições. **Sumido:** recebe há mais de 90 dias e não lê nesse tempo.
