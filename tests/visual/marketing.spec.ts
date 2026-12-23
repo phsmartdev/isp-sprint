@@ -165,10 +165,10 @@ test('Newsletter: monta com o que já saiu, salva sozinha e agenda',async({page}
 });
 test('SEO: libera o Search Console com o código no site',async({page},info)=>{
  const B='**/api/v1/marketing/digital/seo/dominios/*/google/';let tries=0;
- await page.route(B+'codigo',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({code:'AbC_123-exemplo',tag:'<meta name="google-site-verification" content="AbC_123-exemplo" />'})}));
+ await page.route(B+'codigo',r=>r.fulfill({contentType:'application/json',body:JSON.stringify({code:'AbC_123-exemplo',tag:'<meta name="google-site-verification" content="AbC_123-exemplo" />',both:'AbC_123-exemplo google12ab34cd56ef.html'})}));
  await page.route(B+'confirmar',r=>++tries===1?r.fulfill({status:422,contentType:'application/problem+json',body:JSON.stringify({title:'Dados inválidos',status:422,detail:'O Google ainda não encontrou o código na página inicial.'})}):r.fulfill({contentType:'application/json',body:'{"property":"https://grupobkt.com.br/"}'}));
  await page.setViewportSize({width:1440,height:900});await page.goto('/marketing/digital/seo');await page.getByRole('button',{name:'Domínios'}).click();await page.getByRole('button',{name:'Liberar o Search Console'}).first().click();
- const box=page.getByRole('dialog',{name:'Liberar o Search Console'});await box.getByRole('button',{name:'Gerar código'}).click();await expect(box.getByLabel('Código',{exact:true})).toHaveValue('AbC_123-exemplo');await box.getByRole('button',{name:'Conferir e liberar'}).click();await expect(box.getByRole('alert')).toContainText('ainda não encontrou');
+ const box=page.getByRole('dialog',{name:'Liberar o Search Console'});await box.getByRole('button',{name:'Gerar código'}).click();await expect(box.getByLabel('Código',{exact:true})).toHaveValue('AbC_123-exemplo google12ab34cd56ef.html');await box.getByRole('button',{name:'Conferir e liberar'}).click();await expect(box.getByRole('alert')).toContainText('ainda não encontrou');
  await page.screenshot({path:info.outputPath('desktop.png')});await box.getByRole('button',{name:'Conferir e liberar'}).click();await expect(box.getByRole('status')).toContainText('Acesso liberado');
 });
 
