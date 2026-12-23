@@ -2,7 +2,7 @@
 /**
  * Plugin Name: BKT RevOps Forms
  * Description: Envia os formulários de contato do site (formulários do tema, Contact Form 7, Elementor Pro, WPForms e Gravity Forms) para o CRM BKT RevOps. O contato entra como lead ou já como oportunidade na etapa configurada no RevOps.
- * Version: 1.5.0
+ * Version: 1.6.0
  * Author: BKT Soluções e Tecnologia
  * Requires at least: 5.8
  * Requires PHP: 7.4
@@ -24,6 +24,7 @@ final class BKT_RevOps_Forms {
 
 	public static function init() {
 		add_action('init', [__CLASS__, 'remember_utm']);
+		add_action('wp_head', [__CLASS__, 'google_tag'], 1);
 		add_action('admin_menu', [__CLASS__, 'menu']);
 		add_action('admin_init', [__CLASS__, 'register']);
 		add_action('admin_post_bkt_revops_test', [__CLASS__, 'send_test']);
@@ -68,6 +69,12 @@ final class BKT_RevOps_Forms {
 			}
 			self::dispatch('gravity', (string) ($form['id'] ?? ''), (string) ($form['title'] ?? ''), $out);
 		}, 20, 2);
+	}
+
+	/** Prova para o Google que a conta do RevOps pode ler o Search Console deste site. O código é público. */
+	public static function google_tag() {
+		$code = self::opts()['google'];
+		if (is_string($code) && preg_match('/^[A-Za-z0-9_-]{10,120}$/', $code)) echo '<meta name="google-site-verification" content="' . esc_attr($code) . '" />' . "\n";
 	}
 
 	/* ---------------------------------------------------------------- formulário do tema */
@@ -123,7 +130,7 @@ final class BKT_RevOps_Forms {
 	/* ---------------------------------------------------------------- configuração */
 
 	public static function opts() {
-		return wp_parse_args(get_option(self::OPT, []), ['url' => '', 'mode' => 'marcados', 'selected' => [], 'map' => [], 'enabled' => '1', 'news_url' => '', 'news' => []]);
+		return wp_parse_args(get_option(self::OPT, []), ['url' => '', 'mode' => 'marcados', 'selected' => [], 'map' => [], 'enabled' => '1', 'news_url' => '', 'news' => [], 'google' => '']);
 	}
 
 	public static function menu() {
@@ -146,7 +153,14 @@ final class BKT_RevOps_Forms {
 				add_settings_error(self::OPT, 'news_url', 'Endereço da newsletter inválido. Copie o "Endereço para o site" em Marketing → Canais → Newsletter → Configurar.');
 				$news = $cur['news_url'];
 			}
+			$google = trim((string) ($in['google'] ?? ''));
+			if (preg_match('/content=["\']([^"\']+)["\']/', $google, $m)) $google = $m[1];
+			if ($google !== '' && !preg_match('/^[A-Za-z0-9_-]{10,120}$/', $google)) {
+				add_settings_error(self::OPT, 'google', 'Código do Google inválido. Copie o código em Marketing → Inteligência Digital → SEO → Liberar acesso.');
+				$google = $cur['google'];
+			}
 			return [
+				'google' => $google,
 				'news_url' => esc_url_raw($news),
 				'news' => array_values(array_filter(array_map('sanitize_text_field', (array) ($in['news'] ?? [])), function ($k) { return (bool) preg_match('/^(tema|cf7|elementor|wpforms|gravity):[A-Za-z0-9_-]{1,64}$/', $k); })),
 				'url' => esc_url_raw($url),
@@ -181,6 +195,9 @@ final class BKT_RevOps_Forms {
 					<tr><th scope="row"><label for="bkt-news">Endereço da newsletter (opcional)</label></th>
 						<td><input id="bkt-news" name="<?php echo self::OPT; ?>[news_url]" type="url" class="large-text" placeholder="<?php echo esc_attr($o['news_url'] ? preg_replace('#(/site/)(.{4}).+$#', '$1$2••••••', $o['news_url']) : 'https://revops.../api/v1/hooks/news/site/...'); ?>" autocomplete="off">
 						<p class="description">Copie em Marketing → Canais → Newsletter → Configurar. O formulário marcado como Newsletter vai só para a lista da newsletter, nunca para o CRM.</p></td></tr>
+					<tr><th scope="row"><label for="bkt-google">Código do Google (opcional)</label></th>
+						<td><input id="bkt-google" name="<?php echo self::OPT; ?>[google]" type="text" class="large-text" value="<?php echo esc_attr($o['google']); ?>" autocomplete="off">
+						<p class="description">Libera o Search Console para o RevOps. Copie em Marketing → Inteligência Digital → SEO → Liberar acesso. Mantenha o código aqui: se ele sair do site, o acesso cai.</p></td></tr>
 					<tr><th scope="row">Quais formulários vão para o CRM</th>
 						<td>
 							<fieldset>

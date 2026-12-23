@@ -12,6 +12,8 @@ import { usersWithModule } from '../services/moduleAccess';
 import { createLinkedCard } from '../services/marketingCards';
 import { auditReport, keywordHistory, keywords, lastDays, overview, pageDetail, pages } from '../services/seoReport';
 import { ensureSites, queueAll, requestRun, SEO_SOURCES, type SeoSource } from '../services/seoWorker';
+import { claimOwnership, ownershipCode } from '../services/siteOwnership';
+import { SourceError } from '../services/seoSources';
 import { resolvePublic } from '../services/safeFetch';
 
 const M = { tag: 'Marketing · SEO', module: 'campanhas' as const }, uuid = z.string().uuid(), day = z.string().date();
@@ -23,7 +25,12 @@ const optional = (n: number) => z.string().trim().max(n).nullable().optional().t
 const Keyword = z.object({ groups: z.array(z.string().trim().min(1).max(40)).max(8).default([]), category: optional(80), solution: optional(120), intent: z.enum(Object.keys(SEO_INTENTS) as [SeoIntent, ...SeoIntent[]]).default('indeterminada'), location: optional(80), priority: z.enum(MKT_PRIORITIES).default('media'), targetPath: Path, active: z.boolean().default(true) });
 const host = z.string().trim().toLowerCase().transform((v) => v.replace(/^https?:\/\//, '').replace(/\/.*$/, '')).pipe(z.string().regex(/^(?=.{4,200}$)([a-z0-9](-?[a-z0-9])*\.)+[a-z]{2,}$/, 'Informe só o domínio, como grupobkt.com.br.'));
 
+/** Integração do Google da empresa; erro da fonte vira aviso com o que fazer. */
+const withGoogle = async <T>(db: DbOrTx, auth: AuthContext, run: (row: typeof s.integrations.$inferSelect) => Promise<T>) => { const [row] = await db.select().from(s.integrations).where(and(eq(s.integrations.tenantId, auth.tenantId), eq(s.integrations.kind, 'ga4'), eq(s.integrations.enabled, true))).limit(1); if (!row) throw unprocessable('Conecte a conta de serviço do Google em Configurações › Integrações.'); try { return await run(row); } catch (e) { if (e instanceof SourceError) throw unprocessable(e.message); throw e; } };
+
 export const seoRoutes = [
+  defineRoute({ method: 'POST', url: '/marketing/digital/seo/dominios/:id/google/codigo', summary: 'Código para a conta do RevOps provar que o site é da empresa', ...M, min: 'total', params: IdParams, body: z.object({}).default({}), rateLimit: () => ({ max: 10, timeWindow: '10 minutes' }), handler: async ({ app, auth, params }) => { human(auth); const site = await siteOf(app.db, auth, params.id); return withGoogle(app.db, auth, (row) => ownershipCode(row, site.host)); } }),
+  defineRoute({ method: 'POST', url: '/marketing/digital/seo/dominios/:id/google/confirmar', summary: 'Confere o código no site, libera o Search Console e coloca a coleta na fila', ...M, min: 'total', params: IdParams, body: z.object({}).default({}), rateLimit: () => ({ max: 10, timeWindow: '10 minutes' }), handler: async ({ app, auth, req, params }) => { human(auth); const site = await siteOf(app.db, auth, params.id), property = await withGoogle(app.db, auth, (row) => claimOwnership(row, site.host)); await app.db.update(seoSites).set({ scProperty: property }).where(eq(seoSites.id, site.id)); await requestRun(app.db, site.id, ['busca', 'indexacao']); await audit(app.db, req, { action: 'seo.dominio.liberar_google', entityId: site.id, metadata: { property } }); return { property }; } }),
   defineRoute({ method: 'GET', url: '/marketing/digital/seo/dominios', summary: 'Domínios acompanhados e quem pode receber atividade', ...M, handler: async ({ app, auth }) => { const sites = await ensureSites(app.db, auth.tenantId), ids = [...(await usersWithModule(app.db, auth.tenantId, 'marketing', 'campanhas'))], people = ids.length ? await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(and(eq(s.users.tenantId, auth.tenantId), eq(s.users.active, true), inArray(s.users.id, ids))).orderBy(s.users.name) : []; return { sites: sites.map(({ tenantId: _t, createdBy: _c, ...x }) => x), people }; } }),
   defineRoute({
     method: 'POST', url: '/marketing/digital/seo/dominios', summary: 'Cadastra um domínio próprio', ...M, min: 'total', body: z.object({ host, brand: z.string().trim().min(2).max(80) }),

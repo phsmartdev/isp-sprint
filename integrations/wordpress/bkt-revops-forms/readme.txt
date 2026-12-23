@@ -26,6 +26,10 @@ Mensagem, Interesse, Assunto, Anotações ou Não enviar. "Automático" reconhec
 2. Faça uma inscrição de teste no rodapé do site: o formulário aparece na lista.
 3. Marque a coluna Newsletter dele e salve. A partir daí, ele alimenta só a lista da newsletter e não vira lead.
 
+== Search Console (versão 1.6) ==
+No RevOps, em SEO → Liberar acesso, gere o código e cole em "Código do Google". O plugin publica a marcação google-site-verification
+no cabeçalho do site. Outros códigos do Google continuam valendo. Não apague depois: o Google confere de tempos em tempos.
+
 == Formulários aceitos ==
 Formulários próprios do tema (ex.: Fale conosco do tema BKT), Contact Form 7, Elementor Pro (Formulário), WPForms e Gravity Forms. Não é preciso mudar os formulários:
 o plugin reconhece os campos pelo nome ou rótulo (Nome, E-mail, Telefone/WhatsApp, Empresa, CNPJ, Cidade,

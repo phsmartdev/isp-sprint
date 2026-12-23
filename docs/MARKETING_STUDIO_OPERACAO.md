@@ -179,3 +179,6 @@ Canais › Newsletter. O RevOps guarda a lista, monta, envia e mede; não há fe
 - **Contas esquentando:** só cliques, em 30 dias. Quente com 5 cliques, ou 3 cliques de pelo menos 2 pessoas. Gera uma tarefa para o responsável (ABM, depois CRM), no máximo uma por conta a cada 30 dias. Pode ser desligado em Configurar.
 - **Ligação com o CRM:** pelo e-mail da pessoa ou da conta; sem isso, pelo domínio, quando ele pertence a uma única conta. Domínios gratuitos não ligam.
 - **Clube de leitores:** leu as 4 últimas edições. **Sumido:** recebe há mais de 90 dias e não lê nesse tempo.
+
+## Search Console sem DNS e sem convite (22/12/2026)
+A tela do Search Console e o `webResource.update` recusaram o e-mail da conta de serviço. Em SEO, **Liberar acesso** (ou Domínios → Liberar o Search Console) faz a própria conta se verificar: `getToken` com método META, código no campo "Código do Google" do plugin BKT RevOps Forms 1.6 e `webResource.insert`. Exige a Site Verification API ligada no projeto da conta de serviço. A conta vira proprietária do site no Google; o código precisa continuar na página inicial. Código em `services/siteOwnership.ts`.
