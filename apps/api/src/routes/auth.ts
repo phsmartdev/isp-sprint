@@ -25,6 +25,7 @@ export function meDto(auth: NonNullable<Awaited<ReturnType<typeof resolveSession
     sectors: auth.sectors, viewSectors: auth.viewSectors, sectorViewer: auth.sectorViewer, sectorRole: auth.sectorRole,
     modules: auth.modules,
     moduleReasons: auth.moduleReasons,
+    budgetRole: auth.budget?.role ?? null,
     disabledFeatures: auth.disabledFeatures,
     actions: auth.actions,
     room: auth.room && { screens: auth.room.screens, alerts: auth.room.alerts, message: auth.room.message, seconds: auth.room.seconds },

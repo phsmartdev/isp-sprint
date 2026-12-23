@@ -22,7 +22,7 @@ type Line = { id: string; accountId: string; what: string; how: string | null; m
 type Adjustment = { id: string; accountId: string; month: string; deltaCents: number; justification: string; pct: number | null; status: 'registrado' | 'pendente' | 'aprovado' | 'recusado'; kind?: 'guardiao' | 'remanejamento'; transferId?: string | null; decisionNote: string | null; createdAt: string };
 type Expense = { id: string; accountId: string; lineId: string | null; occurredOn: string; description: string; amountCents: number; paymentMethod: string | null; docName: string | null; status: 'valido' | 'cancelado'; cancelReason: string | null };
 type AccRow = Totals & { accountId: string; byMonth: (Totals & { month: string })[] };
-type Plan = { canExecute?: boolean; myRole?: 'dono' | 'execucao' | null; costCenter: CostCenter; plan: { id: string; status: PlanStatus; note: string | null }; months: string[]; lines: Line[]; adjustments: Adjustment[]; expenses: Expense[]; accounts: AccRow[]; total: Totals; canEdit: boolean; admin: boolean; can: BudgetCan; label: string };
+type Plan = { canExecute?: boolean; myRole?: 'dono' | 'execucao' | null; costCenter: CostCenter; plan: { id: string | null; status: PlanStatus; note: string | null }; months: string[]; lines: Line[]; adjustments: Adjustment[]; expenses: Expense[]; accounts: AccRow[]; total: Totals; canEdit: boolean; admin: boolean; can: BudgetCan; label: string };
 type BudgetCan = { role: 'diretoria' | 'gerencia' | 'lideranca'; decideStages: ('gerencia' | 'diretoria')[]; guardian: boolean; decideGuardian: boolean; transfer: boolean };
 const stageOf = (l: Line) => l.approvalStage ?? 'diretoria';
 const STAGE_LABEL = { gerencia: 'Gerência', diretoria: 'Diretoria' } as const;
@@ -84,7 +84,7 @@ function Overview({ year, quarter, onOpen }: { year: number; quarter: number; on
       <dl className="grid grid-cols-2 gap-px border border-line bg-line lg:grid-cols-5" aria-label="Resumo do trimestre">
         <Stat label="Planejado aprovado" value={neg(d.total.planned)} sub={d.total.adjusted ? `inclui ${neg(d.total.adjusted).replace('−', d.total.adjusted > 0 ? '+' : '−')} do Budget Guardião` : 'valor aprovado pela Diretoria'} />
         <Stat label="Realizado" value={neg(d.total.realized)} />
-        <Stat label="Disponível" value={fmtBRL(d.total.available)} tone={d.total.available < 0 ? 'danger' : undefined} />
+        <Stat label="Disponível" value={fmtBRL(d.total.available)} tone={d.total.available < 0 ? 'danger' : undefined} sub={d.total.committed ? `já sem ${fmtBRL(d.total.committed)} comprometidos` : undefined} />
         <Stat label="Execução" value={d.total.over ? '>100%' : d.total.pct === null ? '—' : `${Math.round(d.total.pct)}%`} sub={<BandChip band={d.total.band} />} />
         <Stat label="Aguardando a Diretoria" value={neg(d.total.pending)} sub={`${d.items.reduce((t, i) => t + i.pendingAdjustments, 0)} ajuste(s) do Guardião aguardando a Diretoria`} />
       </dl>
@@ -161,7 +161,7 @@ function CostCenterPlan({ st, year, quarter, cc, onCc }: { st: Structure; year: 
       <dl className="grid grid-cols-2 gap-px border border-line bg-line lg:grid-cols-5" aria-label="Resumo do centro de custo">
         <Stat label="Planejado aprovado" value={neg(d.total.planned)} sub={d.total.adjusted ? `Guardião: ${d.total.adjusted > 0 ? '+' : '−'}${fmtBRL(Math.abs(d.total.adjusted))}` : d.label} />
         <Stat label="Realizado" value={neg(d.total.realized)} />
-        <Stat label="Disponível" value={fmtBRL(d.total.available)} tone={d.total.available < 0 ? 'danger' : undefined} />
+        <Stat label="Disponível" value={fmtBRL(d.total.available)} tone={d.total.available < 0 ? 'danger' : undefined} sub={d.total.committed ? `já sem ${fmtBRL(d.total.committed)} comprometidos` : undefined} />
         <Stat label="Execução" value={d.total.over ? '>100%' : d.total.pct === null ? '—' : `${Math.round(d.total.pct)}%`} sub={<BandChip band={d.total.band} />} />
         <Stat label="Em planejamento / aprovação" value={neg(d.total.draft + d.total.pending)} sub={`${draft.length} rascunho(s) · ${pendingLines.filter((l) => stageOf(l) === 'gerencia').length} com a Gerência · ${pendingLines.filter((l) => stageOf(l) === 'diretoria').length} com a Diretoria`} />
       </dl>
@@ -247,7 +247,7 @@ function CostCenterPlan({ st, year, quarter, cc, onCc }: { st: Structure; year: 
       {expense && <ExpenseModal st={st} d={d} line={expense === 'new' ? null : expense} onClose={() => setExpense(null)} onDone={refresh} />}
       {guardian && <GuardianModal st={st} d={d} onClose={() => setGuardian(false)} onDone={refresh} />}
       {transfer && <TransferModal st={st} d={d} onClose={() => setTransfer(false)} onDone={refresh} />}
-      {decide && <DecideModal decide={decide} planId={d.plan.id} onClose={() => setDecide(null)} onDone={() => { refresh(); setSel([]); }} />}
+      {decide && d.plan.id && <DecideModal decide={decide} planId={d.plan.id} onClose={() => setDecide(null)} onDone={() => { refresh(); setSel([]); }} />}
     </div>
   );
 }

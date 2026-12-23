@@ -9,7 +9,7 @@
 import { and, asc, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { isApproved, resourceMonths, type ApprovalState } from '@isp/domain';
-import { defineRoute, IdParams } from '../http/route';
+import { atomicWrites, defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
 import type { DbOrTx } from '../db/client';
@@ -49,7 +49,7 @@ async function validateItems(tx: DbOrTx, auth: AuthContext, kind: 'revisao' | 'r
 }
 const needsDirector = (kind: string, items: Item[]) => kind === 'revisao' ? items.some((i) => i.afterCents > i.beforeCents) : new Set(items.map((i) => i.costCenterId)).size > 1;
 
-export const budgetRevisionRoutes = [
+export const budgetRevisionRoutes = atomicWrites([
   defineRoute({
     method: 'GET', url: '/budget/revisions', summary: 'Revisões e remanejamentos do ano: versão, justificativa, valores antes e depois, centros e contas afetados, situação e quem decidiu', ...M,
     query: z.object({ year: z.coerce.number().int().min(2020).max(2100) }),
@@ -172,4 +172,4 @@ export const budgetRevisionRoutes = [
       };
     },
   }),
-];
+]);

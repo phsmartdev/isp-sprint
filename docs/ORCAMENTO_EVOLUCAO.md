@@ -58,3 +58,5 @@
 - **Contas a pagar integradas:** não há integração financeira de pagamentos; registro manual pelo setor Financeiro, com identificador externo e idempotência prontos.
 - **Sucesso do Cliente e Produto na eficiência:** sem fonte de resultado confiável (retenção, churn, payback) até haver dados de pagamento do IXC.
 - **Preferência de aviso por e-mail:** os avisos do orçamento vão para o sino; por e-mail, só o relatório mensal.
+
+> Governança de acesso e integridade (23/12/2026): ver `ORCAMENTO_GOVERNANCA.md`.

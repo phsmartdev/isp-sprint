@@ -10,8 +10,8 @@ import { LoadingRows } from '../../components/ui/primitives';
 type Linked = { totals: Record<'planned' | 'approved' | 'committed' | 'realized' | 'paid' | 'balance', number>; rows: { id: string; code: string; what: string; month: string; costCenter: string; approvalState: ApprovalState; financial: PaymentFlag; planned: number; approved: number; realized: number; paid: number }[] };
 
 export function LinkedBudget({ projectId, campaignId }: { projectId?: string; campaignId?: string }) {
-  const { can, feature } = useAuth();
-  const enabled = can('orcamento') && feature('orcamento.planejamento');
+  const { can, feature, me } = useAuth();
+  const enabled = can('orcamento') && feature('orcamento.planejamento') && me?.budgetRole !== 'lideranca';
   const q = useQuery({ queryKey: ['budget', 'linked', projectId, campaignId], enabled, queryFn: () => api<Linked>(`/budget/linked${qs({ projectId, campaignId })}`) });
   if (!enabled) return null;
   if (q.isLoading) return <section className="card p-4"><LoadingRows rows={2} /></section>;

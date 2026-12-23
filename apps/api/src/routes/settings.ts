@@ -15,6 +15,7 @@ import { usersWithModule } from '../services/moduleAccess';
 import { collectMarketingDaily } from '../services/marketingSocialCron';
 import { runBudgetReports } from './budgetClosing';
 import { runBudgetPaymentAlerts } from '../services/budgetClosing';
+import { ensureTeamCostCenters } from '../services/budget';
 import { drainAutomationQueue, pollIxcReturns } from '../services/automationQueue';
 import { timingSafeEqual } from 'node:crypto';
 import { runAbmDaily } from '../services/abmFollowup';
@@ -435,6 +436,7 @@ export const settingsRoutes = [
       for (const t of tenants) {
         try {
           const [tz] = await app.db.select({ tz: s.tenants.timezone }).from(s.tenants).where(eq(s.tenants.id, t.id)).limit(1);
+          await ensureTeamCostCenters(app.db, t.id);
           budget[t.id] = { alerts: await runBudgetPaymentAlerts(app.db, t.id, new Intl.DateTimeFormat('en-CA', { timeZone: tz?.tz ?? 'America/Sao_Paulo' }).format(new Date())), reports: await runBudgetReports(app.db, app.config, t.id) };
         } catch (e) { budget[t.id] = { error: (e as Error).message }; }
       }

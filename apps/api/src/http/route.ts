@@ -5,7 +5,7 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z, type ZodTypeAny } from 'zod';
-import { BUSINESS_MODULE_LABELS, MODULE_OWNER, featureDef, featureOn, redactMoney, roomMayCall, routeFeature, type AccessLevel, type FeatureKey, type Module } from '@isp/domain';
+import { BUSINESS_MODULE_LABELS, MODULE_OWNER, featureDef, featureOn, leaderMayCall, redactMoney, roomMayCall, routeFeature, type AccessLevel, type FeatureKey, type Module } from '@isp/domain';
 import { forbidden, unauthorized, unprocessable, zodToProblemErrors } from './errors';
 import type { AuthContext } from './context';
 import { requireLevel } from '../services/scope';
@@ -72,6 +72,14 @@ function parse<T extends ZodTypeAny>(schema: T | undefined, value: unknown, wher
   return r.data;
 }
 
+/**
+ * Toda gravação do grupo de rotas roda numa transação só: o registro, o histórico e a auditoria valem juntos, ou nada vale.
+ * `except` = rotas que falam com fora do banco (e-mail) e controlam a própria gravação.
+ */
+export function atomicWrites<T extends RouteDef<any, any, any>>(defs: T[], except: string[] = []): T[] {
+  return defs.map((d) => (d.method === 'GET' || except.includes(d.url) ? d : { ...d, handler: (ctx) => ctx.app.db.transaction((tx) => d.handler({ ...ctx, app: Object.create(ctx.app, { db: { value: tx } }) })) }));
+}
+
 export const IdParams = z.object({ id: z.string().uuid('ID inválido') });
 
 export function registerRoutes(app: FastifyInstance, prefix: string, defs: RouteDef<any, any, any>[]) {
@@ -103,6 +111,8 @@ export function registerRoutes(app: FastifyInstance, prefix: string, defs: Route
           if (auth.room && !roomMayCall(auth.room, def.method, def.url)) throw forbidden('Este usuário só mostra os relatórios liberados para a sala.');
           assertModuleOpen(auth, def.module, feature);
           if (def.module) requireLevel(auth, def.module, def.min ?? 'proprio');
+          // Liderança do orçamento: só as rotas de execução do centro; o resto do módulo é recusado aqui, não na tela
+          if (auth.budget?.role === 'lideranca' && (def.module === 'orcamento' || def.url === '/intelligence/budget-efficiency') && !leaderMayCall(def.method, def.url)) throw forbidden('No orçamento, a Liderança acompanha movimentações, compras e recursos do próprio centro.');
           if (def.method === 'DELETE' && (/^\/[a-z-]+\/:id$/.test(def.url) || def.url === '/contracts/:id/documents/:docId') && !auth.actions.arquivar) throw forbidden('Seu perfil não pode arquivar nem excluir registros.');
         }
         const params = parse(def.params, req.params, 'URL');

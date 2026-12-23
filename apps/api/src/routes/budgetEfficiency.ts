@@ -13,6 +13,7 @@ import { EFFICIENCY_SITUATION_INFO, diagnose, deviationOf, lowReturn, pctChange,
 import { defineRoute } from '../http/route';
 import * as s from '../db/schema';
 import type { DbOrTx } from '../db/client';
+import { isBudgetDirector } from '../services/budget';
 import { visibleCostCenters } from './budgetCentral';
 
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
@@ -54,7 +55,7 @@ export const budgetEfficiencyRoutes = [
       const sum = <T extends { v: number }>(xs: T[], f: (x: T) => boolean = () => true) => xs.filter(f).reduce((t, x) => t + x.v, 0);
       const count = <T extends { n: number }>(xs: T[], f: (x: T) => boolean = () => true) => xs.filter(f).reduce((t, x) => t + x.n, 0);
       const teamIds = new Set(ccs.map((c) => c.teamId).filter(Boolean));
-      const global = auth.profiles.includes('diretoria') && !query.costCenterId;
+      const global = isBudgetDirector(auth) && !query.costCenterId;
       const salesScope = (r: { team: string | null }) => global || teamIds.has(r.team);
 
       // totais

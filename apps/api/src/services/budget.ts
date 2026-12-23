@@ -4,20 +4,28 @@ import { accountPath, executionBand, executionPct, monthsOfQuarter, sortAccounts
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import type { AuthContext } from '../http/context';
+import type { RouteDef } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import { level } from './scope';
+
+/** Papéis do orçamento: com a regra própria ativa (`auth.budget`), vale o papel atribuído; sem ela, os perfis do sistema. */
+type Who = Pick<AuthContext, 'profiles'> & { budget?: AuthContext['budget'] };
+export const isBudgetDirector = (a: Who) => (a.budget ? a.budget.role === 'diretoria' : a.profiles.includes('diretoria'));
+export const isBudgetManager = (a: Who) => (a.budget ? a.budget.role === 'gestao' : a.profiles.includes('gerencia'));
+/** Política, documentos obrigatórios e limites: Diretoria ou quem tem autorização específica. */
+export const canConfigureBudget = (a: Who) => (a.budget ? a.budget.role === 'diretoria' || a.budget.canConfigure : a.profiles.some((p) => p === 'diretoria' || p === 'administrador'));
 
 /** Diretoria/gestão: nível Total no módulo (aprova, vê todos os centros, mantém a estrutura). */
 export const isBudgetAdmin = (auth: AuthContext) => level(auth, 'orcamento') === 'total';
 /** Cadastro global é distinto de autonomia Total no próprio centro. */
-export const canManageBudgetStructure = (auth: AuthContext) => isBudgetAdmin(auth) && auth.profiles.some((p) => p === 'diretoria' || p === 'administrador' || p === 'gerencia');
+export const canManageBudgetStructure = (auth: AuthContext) => isBudgetAdmin(auth) && (auth.budget ? canConfigureBudget(auth) : auth.profiles.some((p) => p === 'diretoria' || p === 'administrador' || p === 'gerencia'));
 
 /**
  * Alçadas do orçamento pelo perfil: a liderança planeja e executa o próprio centro; a Gerência aprova o que a liderança lança
  * (e envia à Diretoria), remaneja saldo entre contas do centro e pede o Budget Guardião; a Diretoria dá a aprovação final e decide o Guardião.
  */
 export type BudgetRole = 'diretoria' | 'gerencia' | 'lideranca';
-export const budgetRole = (auth: AuthContext): BudgetRole => (auth.profiles.some((p) => p === 'diretoria' || p === 'administrador') ? 'diretoria' : auth.profiles.includes('gerencia') ? 'gerencia' : 'lideranca');
+export const budgetRole = (auth: AuthContext): BudgetRole => (auth.budget ? (auth.budget.role === 'diretoria' ? 'diretoria' : auth.budget.role === 'gestao' ? 'gerencia' : 'lideranca') : auth.profiles.some((p) => p === 'diretoria' || p === 'administrador') ? 'diretoria' : auth.profiles.includes('gerencia') ? 'gerencia' : 'lideranca');
 /** Etapas de aprovação que a pessoa decide. */
 /**
  * Quem decide o orçamento: Diretoria (aprovação final; também decide a etapa da Gerência) e Gerência.
@@ -25,6 +33,7 @@ export const budgetRole = (auth: AuthContext): BudgetRole => (auth.profiles.some
  * e quem não tem cargo Diretoria, Gestão ou Liderança no setor não aprova.
  */
 export const decidesStages = (auth: AuthContext & { sectorRole?: string | null }): ('gerencia' | 'diretoria')[] => {
+  if (auth.budget) return auth.budget.role === 'diretoria' ? ['gerencia', 'diretoria'] : auth.budget.role === 'gestao' ? ['gerencia'] : [];
   // Diretoria é a aprovação final: decide pelo perfil (só quem é apenas observador nos setores fica de fora)
   if (auth.profiles.includes('diretoria')) return auth.sectorRole === 'observador' ? [] : ['gerencia', 'diretoria'];
   if (auth.sectorRole && !isApproverSectorRole(auth.sectorRole)) return [];
@@ -35,11 +44,12 @@ export const decidesStages = (auth: AuthContext & { sectorRole?: string | null }
 export const isFinance = (auth: AuthContext) => auth.sectors.includes('financeiro');
 export const budgetCan = (auth: AuthContext) => {
   const r = budgetRole(auth);
-  return { role: r, decideStages: decidesStages(auth), guardian: r === 'gerencia', decideGuardian: r === 'diretoria', transfer: r !== 'lideranca' };
+  const stages = decidesStages(auth);
+  return { role: r, decideStages: stages, guardian: r === 'gerencia', decideGuardian: stages.includes('diretoria'), transfer: r !== 'lideranca' };
 };
 
 /** Supervisão (perfil Supervisor sem nível Total): lança e dá baixa, mas não exclui nem muda valor. */
-export const isBudgetRestricted = (auth: AuthContext) => !isBudgetAdmin(auth) && auth.profiles.includes('supervisor') && !auth.profiles.includes('gerencia') && !auth.profiles.includes('administrador');
+export const isBudgetRestricted = (auth: AuthContext) => auth.budget ? auth.budget.role === 'lideranca' : !isBudgetAdmin(auth) && auth.profiles.includes('supervisor') && !auth.profiles.includes('gerencia') && !auth.profiles.includes('administrador');
 
 /**
  * Cada time é um centro de custo: cria o centro do time que ainda não tem e mantém nome, responsáveis e situação
@@ -71,6 +81,11 @@ export async function ensureTeamCostCenters(db: DbOrTx, tenantId: string) {
   }
 }
 
+/** Os centros dos times acompanham as mudanças em pessoas, times e organograma, no momento da mudança (consultar o orçamento não grava nada). */
+export function syncsCostCenters<T extends RouteDef<any, any, any>>(defs: T[]): T[] {
+  return defs.map((d) => (d.method === 'GET' || !/^\/admin\/(teams|users|org-chart)/.test(d.url) || /avatar|reset-password|viewers|top$/.test(d.url) ? d : { ...d, handler: async (ctx) => { const r = await d.handler(ctx); await ensureTeamCostCenters(ctx.app.db, ctx.auth.tenantId); return r; } }));
+}
+
 type CC = typeof s.costCenters.$inferSelect;
 /**
  * Associação do centro de custo: Dono do orçamento (gestor da área, um ou mais) e Responsável pela execução
@@ -92,7 +107,8 @@ export const isBudgetLeader = (auth: Pick<AuthContext, 'profiles'>) => auth.prof
 export const inCostCenter = (c: CC, userId: string) =>
   costCenterRole(c, userId) !== null || c.leaderId === userId || c.memberIds.includes(userId) || c.managerId === userId || c.directorId === userId;
 type ScopedCC = CC & { directBudgetMembers?: string[] };
-export const seesCostCenter = (auth: Pick<AuthContext, 'profiles' | 'userId'>, c: ScopedCC) => {
+export const seesCostCenter = (auth: Who & Pick<AuthContext, 'userId'>, c: ScopedCC) => {
+  if (auth.budget) return auth.budget.role === 'diretoria' || (!!auth.budget.role && auth.budget.costCenterIds.includes(c.id));
   if (auth.profiles.includes('diretoria')) return true;
   if (!isBudgetLeader(auth)) return false;
   // Supervisão não herda outros centros pela hierarquia; apenas atribuições explícitas.
@@ -100,11 +116,14 @@ export const seesCostCenter = (auth: Pick<AuthContext, 'profiles' | 'userId'>, c
   return onlyLeadership && c.directBudgetMembers ? c.directBudgetMembers.includes(auth.userId) : inCostCenter(c, auth.userId);
 };
 
+/** O que a pessoa é no centro: com a regra ativa, Liderança executa; Diretoria e Gestão respondem pelo centro. */
+export const roleInCenter = (auth: AuthContext, c: CC): 'dono' | 'execucao' | null => (auth.budget ? (!seesCostCenter(auth, c) ? null : auth.budget.role === 'lideranca' ? 'execucao' : 'dono') : costCenterRole(c, auth.userId));
+
 export type CostCenterNeed = 'ver' | 'planejar' | 'executar';
 const allows = (auth: AuthContext, c: CC, need: CostCenterNeed) => {
   if (!seesCostCenter(auth, c)) return false;
   if (isBudgetAdmin(auth)) return true;
-  const r = costCenterRole(c, auth.userId);
+  const r = roleInCenter(auth, c);
   return need === 'ver' ? true : need === 'planejar' ? r === 'dono' : r !== null;
 };
 
@@ -138,7 +157,6 @@ export async function effectiveCostCenter(db: DbOrTx, tenantId: string, id: stri
 }
 
 export async function costCentersOf(db: DbOrTx, auth: AuthContext, includeInactive = false) {
-  await ensureTeamCostCenters(db, auth.tenantId);
   const all = await effectiveCostCenters(db, auth.tenantId);
   const list = includeInactive ? all : all.filter((c) => c.active);
   return list.filter((c) => seesCostCenter(auth, c));
@@ -181,12 +199,13 @@ export async function quarterNumbers(db: DbOrTx, tenantId: string, year: number,
     .from(s.budgetAdjustments).where(and(eq(s.budgetAdjustments.tenantId, tenantId), inArray(s.budgetAdjustments.costCenterId, ccIds), eq(s.budgetAdjustments.year, year), eq(s.budgetAdjustments.quarter, quarter), sql`${s.budgetAdjustments.kind} <> 'excedente'`));
   const exp = await db.select({ cc: s.budgetExpenses.costCenterId, account: s.budgetExpenses.accountId, month: sql<string>`to_char(${s.budgetExpenses.occurredOn}, 'YYYY-MM')`, amount: s.budgetExpenses.amountCents })
     .from(s.budgetExpenses).where(and(eq(s.budgetExpenses.tenantId, tenantId), inArray(s.budgetExpenses.costCenterId, ccIds), eq(s.budgetExpenses.status, 'valido'), sql`${s.budgetExpenses.occurredOn} >= ${from} and ${s.budgetExpenses.occurredOn} < ${until}`));
+  const open = await openCommitments(db, tenantId, ccIds, months);
   const key = (cc: string, a: string, m: string) => `${cc}|${a}|${m}`;
   const map = new Map<string, Row>();
   const get = (cc: string, a: string, m: string) => {
     const k = key(cc, a, m);
     let r = map.get(k);
-    if (!r) { r = { cc, account: a, month: m, approved: 0, pending: 0, draft: 0, adjusted: 0, adjustPending: 0, realized: 0 }; map.set(k, r); }
+    if (!r) { r = { cc, account: a, month: m, approved: 0, pending: 0, draft: 0, adjusted: 0, adjustPending: 0, realized: 0, committed: 0 }; map.set(k, r); }
     return r;
   };
   for (const l of lines) {
@@ -198,23 +217,33 @@ export async function quarterNumbers(db: DbOrTx, tenantId: string, year: number,
     if (a.status === 'registrado' || a.status === 'aprovado') r.adjusted += a.delta; else if (a.status === 'pendente') r.adjustPending += a.delta;
   }
   for (const e of exp) get(e.cc, e.account, e.month).realized += e.amount;
+  for (const c of open) get(c.cc, c.account, c.month).committed += Number(c.amount);
   return { rows: [...map.values()], months };
 }
-export type Row = { cc: string; account: string; month: string; approved: number; pending: number; draft: number; adjusted: number; adjustPending: number; realized: number };
+export type Row = { cc: string; account: string; month: string; approved: number; pending: number; draft: number; adjusted: number; adjustPending: number; realized: number; /** contratado que ainda não virou despesa */ committed: number };
 
 /** Somatório com % de execução e faixa da política. Planejado = aprovado + ajustes do Guardião. */
 export function totals(rows: Row[]) {
-  const t = rows.reduce((a, r) => ({ approved: a.approved + r.approved, pending: a.pending + r.pending, draft: a.draft + r.draft, adjusted: a.adjusted + r.adjusted, adjustPending: a.adjustPending + r.adjustPending, realized: a.realized + r.realized }), { approved: 0, pending: 0, draft: 0, adjusted: 0, adjustPending: 0, realized: 0 });
+  const t = rows.reduce((a, r) => ({ approved: a.approved + r.approved, pending: a.pending + r.pending, draft: a.draft + r.draft, adjusted: a.adjusted + r.adjusted, adjustPending: a.adjustPending + r.adjustPending, realized: a.realized + r.realized, committed: a.committed + r.committed }), { approved: 0, pending: 0, draft: 0, adjusted: 0, adjustPending: 0, realized: 0, committed: 0 });
   const planned = t.approved + t.adjusted;
   const pct = executionPct(planned, t.realized);
-  return { ...t, planned, available: planned - t.realized, pct: pct === Infinity ? null : pct, over: pct === Infinity, band: executionBand(pct) };
+  return { ...t, planned, available: planned - t.realized - t.committed, pct: pct === Infinity ? null : pct, over: pct === Infinity, band: executionBand(pct) };
 }
 
-/** Disponível para gastar numa subcategoria do centro no trimestre (aprovado + ajustes − realizado). */
-export async function availableFor(db: DbOrTx, tenantId: string, ccId: string, accountId: string, year: number, quarter: number) {
+/** Disponível para gastar numa subcategoria do centro no trimestre (aprovado + ajustes − realizado − comprometido). Um gasto do próprio lançamento usa o que ele já tinha contratado. */
+export async function availableFor(db: DbOrTx, tenantId: string, ccId: string, accountId: string, year: number, quarter: number, lineId?: string | null) {
   const { rows } = await quarterNumbers(db, tenantId, year, quarter, [ccId]);
-  return totals(rows.filter((r) => r.account === accountId)).available;
+  const own = lineId ? (await openCommitments(db, tenantId, [ccId], monthsOfQuarter(year, quarter), lineId)).reduce((t, c) => t + Number(c.amount), 0) : 0;
+  return totals(rows.filter((r) => r.account === accountId)).available + own;
 }
+/** Contratado ainda não realizado, por lançamento aprovado e não encerrado (a mesma parcela nunca conta como compromisso e despesa). */
+async function openCommitments(db: DbOrTx, tenantId: string, ccIds: string[], months: string[], lineId?: string) {
+  const l = s.budgetLines, spent = sql`coalesce((select sum(e.amount_cents) from budget_expenses e where e.line_id = "budget_lines"."id" and e.status = 'valido'), 0)`;
+  return db.select({ cc: l.costCenterId, account: l.accountId, month: l.month, amount: sql<number>`greatest(${l.contractedCents} - ${spent}, 0)` }).from(l)
+    .where(and(eq(l.tenantId, tenantId), inArray(l.costCenterId, ccIds), inArray(l.month, months), isNull(l.deletedAt), eq(l.status, 'aprovado'), sql`${l.contractedCents} > 0 and ${l.executionState} <> 'encerrado'`, lineId ? eq(l.id, lineId) : undefined));
+}
+/** Uma operação por vez no saldo da conta do centro no trimestre: duas pessoas não gastam o mesmo dinheiro. */
+export const lockBalance = (tx: DbOrTx, ccId: string, year: number, quarter: number) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`saldo:${ccId}:${year}:${quarter}`}))`);
 
 export const natureOf = (a: { nature: string }) => a.nature as AccountNature;
 

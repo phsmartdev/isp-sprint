@@ -6,7 +6,7 @@ import { and, asc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import {
   ADMIN_PROFILES, BUSINESS_MODULES, BUSINESS_MODULE_LABELS, FEATURES, MODULES, MODULE_OWNER, PROFILE_KEYS, PROFILE_LABELS, ROOM_ALERTS, ROOM_SCREEN_KEYS, SENSITIVE_ACTIONS, SENSITIVE_ACTION_LABELS,
   accessSummary, defaultTenantModule, featureDef, featureOn, featureStatus,
-  type AccessLevel, type AccessSummary, type BusinessModule, type FeatureKey, type Module, type ModuleDecision, type ReleaseMode, type SensitiveAction,
+  type AccessLevel, type AccessSummary, type BudgetGrant, type BusinessModule, type FeatureKey, type Module, type ModuleDecision, type ReleaseMode, type SensitiveAction,
 } from '@isp/domain';
 import * as s from '../db/schema';
 import type { DbOrTx } from '../db/client';
@@ -21,6 +21,7 @@ type Person = UserBasics & { service: boolean; hasAvatar: boolean };
 export type Snapshot = {
   people: Person[]; tms: Tm[]; grants: Grant[]; actionRows: AuthBundle['actionRows'];
   roles: Map<string, AuthBundle['roles']>; policies: AuthBundle['policies']; memberships: Map<string, AuthBundle['memberships']>; roleIds: Map<string, string>;
+  /** papéis do orçamento; null = regra desligada */ budget: Map<string, BudgetGrant> | null;
   rooms: Map<string, NonNullable<AuthBundle['room']>>;
 };
 
@@ -29,7 +30,7 @@ const group = <T, V>(rows: T[], key: (r: T) => string, value: (r: T) => V) => { 
 /** Tudo o que a decisão precisa, para as pessoas pedidas (ou todas as ativas), em consultas fixas: o número delas não cresce com o de pessoas. */
 export async function loadSnapshot(db: DbOrTx, tenantId: string, userIds?: string[]): Promise<Snapshot> {
   const only = (col: SQL | typeof s.users.id | typeof s.userRoles.userId | typeof s.teamMemberships.userId) => (userIds ? inArray(col as typeof s.users.id, userIds.length ? userIds : ['00000000-0000-0000-0000-000000000000']) : undefined);
-  const [people, tms, grants, roles, userRoles, policies, actionRows, memberships, rooms] = await Promise.all([
+  const [people, tms, grants, roles, userRoles, policies, actionRows, memberships, budgetRules, budgetRows, rooms] = await Promise.all([
     db.select({ userId: s.users.id, tenantId: s.users.tenantId, name: s.users.name, email: s.users.email, jobTitle: s.users.jobTitle, sectors: s.users.sectors, sectorViewer: s.users.sectorViewer, sectorRole: s.users.sectorRole, ipBypass: s.users.ipBypass, service: s.users.service, timezone: s.tenants.timezone, tenantName: s.tenants.name, avatar: s.userAvatars.userId })
       .from(s.users).innerJoin(s.tenants, eq(s.tenants.id, s.users.tenantId)).leftJoin(s.userAvatars, eq(s.userAvatars.userId, s.users.id))
       .where(and(eq(s.users.tenantId, tenantId), eq(s.users.active, true), only(s.users.id))).orderBy(asc(s.users.name), asc(s.users.id)),
@@ -40,10 +41,13 @@ export async function loadSnapshot(db: DbOrTx, tenantId: string, userIds?: strin
     db.select({ roleId: s.accessPolicies.roleId, module: s.accessPolicies.module, level: s.accessPolicies.level }).from(s.accessPolicies).innerJoin(s.roles, eq(s.roles.id, s.accessPolicies.roleId)).where(eq(s.roles.tenantId, tenantId)),
     db.select({ roleId: s.actionPolicies.roleId, action: s.actionPolicies.action, allowed: s.actionPolicies.allowed }).from(s.actionPolicies).innerJoin(s.roles, eq(s.roles.id, s.actionPolicies.roleId)).where(eq(s.roles.tenantId, tenantId)),
     db.select({ userId: s.teamMemberships.userId, teamId: s.teamMemberships.teamId, isLead: s.teamMemberships.isLead }).from(s.teamMemberships).innerJoin(s.users, eq(s.users.id, s.teamMemberships.userId)).where(and(eq(s.users.tenantId, tenantId), only(s.teamMemberships.userId))),
+    db.select({ on: s.budgetAccessSettings.enforcedAt }).from(s.budgetAccessSettings).where(eq(s.budgetAccessSettings.tenantId, tenantId)),
+    db.select({ userId: s.budgetAccess.userId, role: s.budgetAccess.role, costCenterIds: s.budgetAccess.costCenterIds, canConfigure: s.budgetAccess.canConfigure }).from(s.budgetAccess).where(eq(s.budgetAccess.tenantId, tenantId)),
     db.select().from(s.reportRooms).where(eq(s.reportRooms.tenantId, tenantId)),
   ]);
   return {
     people: people.map(({ avatar, ...p }) => ({ ...p, sessionId: '', hasAvatar: !!avatar })), tms, grants, actionRows, policies, roleIds: new Map(roles.map((r) => [r.key, r.id])), rooms: new Map(rooms.map((r) => [r.userId, { ...r, members: [] }])),
+    budget: budgetRules[0]?.on ? new Map(budgetRows.map(({ userId, ...b }) => [userId, b as BudgetGrant])) : null,
     roles: group(userRoles, (r) => r.userId, (r) => ({ key: r.key, roleId: r.roleId })), memberships: group(memberships, (m) => m.userId, (m) => ({ teamId: m.teamId, isLead: m.isLead })),
   };
 }
@@ -53,6 +57,7 @@ export function authOf(snap: Snapshot, p: UserBasics): AuthContext {
   const roles = snap.roles.get(p.userId) ?? [], memberships = snap.memberships.get(p.userId) ?? [], roleIds = new Set(roles.map((r) => r.roleId)), subjects = new Set([p.userId, ...memberships.map((m) => m.teamId)]);
   return resolveAuth(p, {
     roles, memberships, members: [], tms: snap.tms, policies: snap.policies.filter((x) => roleIds.has(x.roleId)), actionRows: snap.actionRows.filter((x) => roleIds.has(x.roleId)), grants: snap.grants.filter((g) => subjects.has(g.subjectId)), room: snap.rooms.get(p.userId) ?? null,
+    budget: snap.budget && (snap.budget.get(p.userId) ?? { role: null, costCenterIds: [], canConfigure: false }),
   });
 }
 

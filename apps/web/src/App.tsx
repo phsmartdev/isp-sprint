@@ -58,6 +58,7 @@ const NewOpportunityPage = lazy(() => import('./pages/OpportunityWorkspace').the
 const PlannedDataPage = lazy(() => import('./pages/PlannedData').then((m) => ({ default: m.PlannedDataPage })));
 const ObjectJourneysPage = lazy(() => import('./pages/ObjectJourneyBoard').then((m) => ({ default: m.ObjectJourneysPage })));
 const OpportunityWorkspacePage = lazy(() => import('./pages/OpportunityWorkspace').then((m) => ({ default: m.OpportunityWorkspacePage })));
+const BudgetMovementsPage = lazy(() => import('./pages/budget/Movements').then((m) => ({ default: m.BudgetMovementsPage })));
 const BudgetPlanningPage = lazy(() => import('./pages/budget/Planning').then((m) => ({ default: m.BudgetPlanningPage })));
 const BudgetPurchasesPage = lazy(() => import('./pages/budget/Resources').then((m) => ({ default: m.BudgetPurchasesPage })));
 const BudgetToolsPage = lazy(() => import('./pages/budget/Resources').then((m) => ({ default: m.BudgetToolsPage })));
@@ -181,6 +182,12 @@ function Gate({ module, min, feature, children }: { module: Module; min?: 'propr
   if (feature && !on(feature)) return <div className="card"><EmptyState title="Módulo não liberado" description="Esta área faz parte de um módulo que ainda não foi liberado para você. Fale com a gerência se precisar." /></div>;
   if (!can(module, min)) return <div className="card"><EmptyState title="Sem acesso a este módulo" description="Seu perfil não tem acesso a esta área. Fale com a gerência se precisar." /></div>;
   return <>{children}</>;
+}
+
+/** A Liderança do orçamento executa: abre em Movimentações e não tem Planejamento nem Demonstrativo. */
+function BudgetHome({ indicators }: { indicators?: boolean }) {
+  if (useAuth().me?.budgetRole === 'lideranca') return indicators ? <Navigate replace to="/orcamento" /> : <BudgetMovementsPage />;
+  return indicators ? <BudgetIndicatorsPage /> : <BudgetPlanningPage />;
 }
 
 /** Usuário comum: o sistema. Perfil Relatórios: só a TV da sala. */
@@ -313,13 +320,13 @@ export function App() {
         <Route path="campaigns" element={<Gate module="campanhas"><CampaignsPage /></Gate>} />
         <Route path="campaigns/:id" element={<Gate module="campanhas"><CampaignDetailPage /></Gate>} />
         <Route path="contracts" element={<Gate module="contratos"><ContractsPage /></Gate>} />
-        <Route path="orcamento" element={<Gate module="orcamento" feature="orcamento.planejamento"><BudgetPlanningPage /></Gate>} />
+        <Route path="orcamento" element={<Gate module="orcamento" feature="orcamento.planejamento"><BudgetHome /></Gate>} />
         <Route path="orcamento/recursos" element={<Gate module="orcamento" feature="orcamento.recursos"><BudgetToolsPage /></Gate>} />
         <Route path="orcamento/ferramentas" element={<Navigate replace to="/orcamento/recursos?tipo=equipamento" />} />
         <Route path="orcamento/softwares" element={<Navigate replace to="/orcamento/recursos?tipo=software" />} />
         <Route path="orcamento/contratos" element={<Navigate replace to="/orcamento/recursos?tipo=contratos" />} />
         <Route path="orcamento/compras" element={<Gate module="orcamento" feature="orcamento.recursos"><BudgetPurchasesPage /></Gate>} />
-        <Route path="orcamento/indicadores" element={<Gate module="orcamento" feature="orcamento.planejamento"><BudgetIndicatorsPage /></Gate>} />
+        <Route path="orcamento/indicadores" element={<Gate module="orcamento" feature="orcamento.planejamento"><BudgetHome indicators /></Gate>} />
         <Route path="contracts/new" element={<Gate module="contratos"><NewContractPage /></Gate>} />
         <Route path="contracts/atas/:id" element={<Gate module="contratos" feature="contratos.atas"><ArpDetailPage /></Gate>} />
         <Route path="contracts/:id" element={<Gate module="contratos"><ContractDetailPage /></Gate>} />

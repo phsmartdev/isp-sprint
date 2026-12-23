@@ -740,3 +740,8 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 - **Decisão:** perfil `relatorios`. O perfil alcança todos os relatórios do catálogo (`packages/domain/src/roomScreens.ts`); cada usuário mostra só as telas marcadas no cadastro dele (`report_rooms`, migração 0261), na ordem, com o tempo, os avisos, o recorte por time e a exibição de valores. A decisão continua na `resolveAuth`.
 - **Segurança:** só leitura. O servidor recusa toda rota que não seja de uma tela marcada, inclusive rota nova. Sem tela marcada, nada abre. Valores em R$ começam ocultos. A sessão dura 30 dias e cai ao desativar o usuário ou trocar a senha.
 - **Consequência:** relatório novo precisa entrar no catálogo com as chamadas que faz; um teste confere se elas existem. Orçamento ficou de fora: o acesso dele é por centro de custo.
+
+## ADR-106 — Papéis próprios do orçamento, desligados até a ativação (23/12/2026)
+- **Contexto:** o acesso ao orçamento vinha dos perfis do sistema, sem Diretoria única nem Liderança restrita a um centro; gravação, saldo e auditoria não eram uma operação só.
+- **Decisão:** papéis em `budget_access`, lidos pela mesma `resolveAuth` da sessão. Regra ligada pela empresa, com prévia de impacto. Toda escrita do orçamento roda em transação (`atomicWrites`) e o saldo é travado antes da conferência.
+- **Consequência:** sem ativação nada muda no acesso. Com ela, quem não tem papel não entra. Detalhes em `ORCAMENTO_GOVERNANCA.md`.
