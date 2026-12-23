@@ -43,6 +43,8 @@ describe('módulos de negócio', () => {
     expect(routeFeature('GET', '/abm/:id/360')).toBe('marketing.abm');
     expect(routeFeature('PUT', '/abm/settings')).toBeNull();
     expect(routeFeature('GET', '/leads/summary')).toBe('marketing.leads');
+    expect(routeFeature('GET', '/marketing/digital/seo/dominios')).toBe('marketing.seo'); expect(routeFeature('GET', '/marketing/digital/reputacao/base')).toBe('marketing.digital');
+    expect(featureOn('marketing.seo', all(true), [])).toBe(true); expect(featureOn('marketing.seo', all(true), ['marketing.digital'])).toBe(false); expect(featureOn('marketing.digital', all(true), ['marketing.seo'])).toBe(true); expect(defaultTenantModule('marketing').disabledFeatures).toEqual(['marketing.seo']);
     expect(routeFeature('GET', '/tasks')).toBeNull(); // tarefas do CRM não dependem do módulo Projetos
     expect(routeFeature('POST', '/tasks')).toBeNull();
     expect(routeFeature('POST', '/task-templates')).toBe('projetos.tarefas');

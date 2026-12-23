@@ -179,3 +179,9 @@ test('reputação: adiciona menção por link e abre os 12 meses',async ({page},
  await expect.poll(()=>{const u=new URL(asked.at(-1)!);return Math.round((Date.parse(u.searchParams.get('to')!)-Date.parse(u.searchParams.get('from')!))/86400000);}).toBe(364);await expect(page.getByRole('button',{name:'Ver os 12 meses'})).toHaveCount(0);
  await page.getByRole('button',{name:'Adicionar por link'}).click();const box=page.getByRole('dialog');await box.getByRole('textbox').fill('https://exemplo.com.br/a\nhttps://exemplo.com.br/b');await box.getByRole('button',{name:'Adicionar',exact:true}).click();await expect(box.getByText('Não entrou')).toBeVisible();await page.screenshot({path:info.outputPath('links.png')});
 });
+
+test('SEO desligado some das abas e dos filtros',async ({page})=>{
+ await page.route('**/api/v1/me',async route=>{const r=responses['/me'] as Record<string,unknown>;return route.fulfill({contentType:'application/json',body:JSON.stringify({...r,disabledFeatures:['marketing.seo']})});});
+ await page.goto('/marketing/digital/reputacao?aba=riscos');await expect(page.getByText('Quando avisar')).toBeVisible();await expect(page.getByRole('link',{name:'Reputação Digital'}).or(page.getByRole('button',{name:'Reputação Digital'})).first()).toBeVisible();
+ await expect(page.getByRole('link',{name:'SEO',exact:true})).toHaveCount(0);await expect(page.getByLabel('Origem')).toHaveCount(0);
+});

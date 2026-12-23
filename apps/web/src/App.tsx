@@ -284,7 +284,7 @@ export function App() {
         <Route path="marketing/trafego" element={<Gate module="campanhas" feature="marketing.studio"><Gate module="campanhas" feature="marketing.trafego"><MarketingStudioPage /></Gate></Gate>} />
         <Route path="marketing/studio" element={<Gate module="campanhas" feature="marketing.studio"><MarketingStudioPage /></Gate>} />
         <Route path="marketing/digital/reputacao" element={<Gate module="campanhas" feature="marketing.digital"><ReputationPage /></Gate>} />
-        <Route path="marketing/digital/seo" element={<Gate module="campanhas" feature="marketing.digital"><SeoHubPage /></Gate>} />
+        <Route path="marketing/digital/seo" element={<Gate module="campanhas" feature="marketing.seo"><SeoHubPage /></Gate>} />
         <Route path="marketing/digital" element={<Gate module="campanhas" feature="marketing.digital"><DigitalMarketingPage /></Gate>} />
         <Route path="marketing/calendario" element={<Gate module="campanhas" feature="marketing.quadro"><EditorialCalendarPage /></Gate>} />
         <Route path="marketing/quadro" element={<Gate module="campanhas" feature="marketing.quadro"><MarketingBoardPage /></Gate>} />

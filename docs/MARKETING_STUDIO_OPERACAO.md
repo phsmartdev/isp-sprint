@@ -186,3 +186,6 @@ Canais › Newsletter. O RevOps guarda a lista, monta, envia e mede; não há fe
 
 ## Search Console sem DNS e sem convite (22/12/2026)
 A tela do Search Console e o `webResource.update` recusaram o e-mail da conta de serviço. Em SEO, **Liberar acesso** (ou Domínios → Liberar o Search Console) faz a própria conta se verificar: `getToken` com método META, código no campo "Código do Google" do plugin BKT RevOps Forms 1.6 e `webResource.insert`. Exige a Site Verification API ligada no projeto da conta de serviço. A conta vira proprietária do site no Google; o código precisa continuar na página inicial. Desde o plugin 1.7, o campo recebe também o nome de um arquivo (`google….html`), que o plugin responde sem criar arquivo no servidor: a confirmação tenta a página (META) e depois o arquivo (FILE). Se as duas falharem, a tela diz o que o RevOps vê no site e mostra a resposta do Google. Código em `services/siteOwnership.ts`.
+
+## SEO desligado (22/12/2026)
+O firewall do site recusa parte da rede do Google, então Search Console e PageSpeed não funcionam. A pedido do Paulo, o SEO virou a funcionalidade `marketing.seo`, desligada por padrão (migração 0258): somem a aba, o cartão do PageSpeed, os alertas e as coletas. Nada foi apagado. Para religar: Configurações → Permissões → Módulos e liberação → Marketing.
