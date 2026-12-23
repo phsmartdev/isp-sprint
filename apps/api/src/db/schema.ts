@@ -5894,12 +5894,25 @@ export const budgetPayments = pgTable('budget_payments', {
 export const budgetDocuments = pgTable('budget_documents', {
   id: id(),
   tenantId: tenantId(),
-  lineId: uuid('line_id').notNull().references(() => budgetLines.id),
+  lineId: uuid('line_id').references(() => budgetLines.id),
+  costCenterId: uuid('cost_center_id').references(() => costCenters.id),
+  /** o que o documento prova: item, gasto, pagamento ou compra */
+  entity: text('entity').notNull().default('item'),
+  entityId: uuid('entity_id'),
   kind: text('kind').notNull(),
   name: text('name').notNull(),
   mime: text('mime').notNull(),
   size: integer('size').notNull(),
-  data: bytea('data').notNull(),
+  /** nulo = arquivo guardado na própria despesa (budget_expenses.doc_data) ou exceção sem arquivo */
+  data: bytea('data'),
+  sha256: text('sha256'),
+  version: integer('version').notNull().default(1),
+  replacesId: uuid('replaces_id'),
+  /** enviada, validada, recusada, substituida, excecao. O conteúdo não muda (gatilho no banco) */
+  status: text('status').notNull().default('enviada'),
+  decidedBy: uuid('decided_by').references(() => users.id),
+  decidedAt: ts('decided_at'),
+  decisionNote: text('decision_note'),
   createdBy: uuid('created_by').references(() => users.id),
   createdAt: createdAt(),
   deletedAt: ts('deleted_at'),
@@ -6001,6 +6014,9 @@ export const budgetEvents = pgTable('budget_events', {
   /** campo, antes, depois e justificativa (auditoria do lançamento) */
   data: jsonb('data'),
   actorId: uuid('actor_id').references(() => users.id),
+  /** papel da pessoa no orçamento na hora do fato e a requisição que o gerou */
+  actorRole: text('actor_role'),
+  requestId: text('request_id'),
   createdAt: createdAt(),
 }, (t) => ({ idx: index('budget_events_idx').on(t.tenantId, t.createdAt), entIdx: index('budget_events_ent_idx').on(t.entity, t.entityId) }));
 
@@ -6112,6 +6128,20 @@ export const purchaseRequests = pgTable('purchase_requests', {
   kindCk: check('purchase_requests_kind_ck', inList('kind', ['consumo', 'especifica'])),
   statusCk: check('purchase_requests_status_ck', inList('status', ['solicitado', 'em_cotacao', 'aprovado', 'comprado', 'recebido', 'cancelado'])),
 }));
+
+/** Conferências da compra (só inclusão): quem conferiu, com que papel e sobre qual valor. */
+export const purchaseChecks = pgTable('purchase_checks', {
+  id: id(),
+  tenantId: tenantId(),
+  purchaseId: uuid('purchase_id').notNull().references(() => purchaseRequests.id),
+  kind: text('kind').notNull(),
+  decision: text('decision').notNull(),
+  amountCents: bigint('amount_cents', { mode: 'number' }).notNull(),
+  note: text('note'),
+  role: text('role'),
+  actorId: uuid('actor_id').references(() => users.id),
+  createdAt: ts('created_at').notNull().default(sql`clock_timestamp()`),
+}, (t) => ({ idx: index('purchase_checks_idx').on(t.purchaseId, t.createdAt) }));
 
 // ------------------------------------------------------------------ viabilidade econômica (motor financeiro)
 /** Entradas e o último resultado da viabilidade econômica de cada oportunidade. */

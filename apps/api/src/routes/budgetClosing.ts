@@ -14,10 +14,11 @@ import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { sendEmail } from '../services/email';
 import { publicLink } from '../services/alerts';
-import { decidesStages, effectiveCostCenters, isBudgetDirector, logBudget } from '../services/budget';
+import { decidesStages, effectiveCostCenters, eventBy, isBudgetDirector, logBudget } from '../services/budget';
 import { closingSnapshot, deciders, notifyBudget, reportRecipients, type ClosingSnapshot, type ClosingTotals } from '../services/budgetClosing';
 import { budgetReportSubject, budgetReportText, renderBudgetReport } from '../services/budgetReport';
-import { visibleCostCenters } from './budgetCentral';
+import { missingInMonth } from '../services/budgetEvidence';
+import { evidencePolicy, visibleCostCenters } from './budgetCentral';
 
 const M = { module: 'orcamento' as const, tag: 'Orçamento' };
 const MonthParams = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mês no formato AAAA-MM') });
@@ -133,12 +134,16 @@ export const budgetClosingRoutes = atomicWrites([
         if (body.to !== 'fechado' && body.to !== 'reaberto' && !canConduct(auth)) throw forbidden('Quem conduz o fechamento é a Gerência, a Diretoria ou o Financeiro.');
         if (body.to === 'fechado' && c.submittedBy === auth.userId) throw forbidden('Quem enviou para validação não valida o próprio fechamento.');
         if (body.to === 'reaberto' && (body.reason ?? '').length < 10) throw unprocessable('Explique a reabertura (mínimo de 10 caracteres).', [{ path: 'reason', message: 'Obrigatória' }]);
+        if (body.to === 'aguardando_validacao' && (await evidencePolicy(tx, auth.tenantId)).despesa) {
+          const n = await missingInMonth(tx, auth.tenantId, params.month);
+          if (n) throw unprocessable(`${n === 1 ? 'Há 1 despesa' : `Há ${n} despesas`} do mês sem documento aceito. Resolva em Evidências ou peça a exceção à Diretoria.`);
+        }
         const set: Partial<typeof s.budgetClosings.$inferInsert> = { status: body.to, updatedAt: new Date(), rowVersion: c.rowVersion + 1 };
         if (body.to === 'aguardando_validacao') Object.assign(set, { submittedBy: auth.userId, submittedAt: new Date() });
         if (body.to === 'fechado') Object.assign(set, { closedBy: auth.userId, closedAt: new Date(), snapshot: await closingSnapshot(tx, auth.tenantId, params.month) });
         if (body.to === 'reaberto') Object.assign(set, { reopenedBy: auth.userId, reopenedAt: new Date(), reopenReason: body.reason });
         await tx.update(s.budgetClosings).set(set).where(eq(s.budgetClosings.id, c.id));
-        await tx.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'fechamento', entityId: c.id, action: body.to, summary: `Competência ${params.month}: ${STATUS_LABEL[c.status]} → ${STATUS_LABEL[body.to]}${body.reason ? `. ${body.reason}` : ''}.`, data: { from: c.status, to: body.to, reason: body.reason ?? null }, actorId: auth.userId });
+        await tx.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'fechamento', entityId: c.id, action: body.to, summary: `Competência ${params.month}: ${STATUS_LABEL[c.status]} → ${STATUS_LABEL[body.to]}${body.reason ? `. ${body.reason}` : ''}.`, data: { from: c.status, to: body.to, reason: body.reason ?? null }, ...eventBy(auth) });
         if (body.to === 'aguardando_validacao') {
           await notifyBudget(tx, auth.tenantId, await deciders(tx, auth.tenantId, 'diretoria'), { event: 'fechamento_validacao', title: `Fechamento de ${params.month} aguardando a sua validação`, link: '/orcamento?t=fechamento', key: `fech:${c.id}:validar:${c.rowVersion}`, actorId: auth.userId });
         }

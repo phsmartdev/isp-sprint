@@ -1,4 +1,6 @@
 /** Recursos do comercial: ferramentas e equipamentos, softwares e licenças, contratos e assinaturas, compras e fornecedores. */
+import { type PurchaseCheck } from '@isp/domain';
+import { DossierDrawer } from '../../features/budget/Evidence';
 import { MASK, moneyHidden } from '../../lib/privacy';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -212,7 +214,7 @@ function ResourceModal({ st, r, onClose }: { st: Structure; r: Partial<Resource>
 
 // ================================================================== compras e fornecedores
 type Quote = { supplier: string; amountCents: number; deliveryDays: number | null; note: string | null; chosen: boolean };
-type Purchase = { id: string; costCenterId: string; accountId: string | null; title: string; specification: string; kind: 'consumo' | 'especifica'; estimatedCents: number; neededBy: string | null; quotes: Quote[]; status: PurchaseStatus; financeCheck: boolean; legalReview: boolean; directorSigned: boolean; directorRelease: string | null; requesterName: string | null; createdAt: string; pending: string[] };
+type Purchase = { id: string; costCenterId: string; accountId: string | null; title: string; specification: string; kind: 'consumo' | 'especifica'; estimatedCents: number; neededBy: string | null; quotes: Quote[]; status: PurchaseStatus; financeCheck: boolean; legalReview: boolean; directorSigned: boolean; checks?: { kind: PurchaseCheck; amountCents: number; note: string | null; at: string; actor: string | null }[]; directorRelease: string | null; requesterName: string | null; createdAt: string; pending: string[] };
 const PUR_TONE: Record<PurchaseStatus, string> = { solicitado: 'bg-surface-2 text-muted', em_cotacao: 'bg-primary-soft text-primary', aprovado: 'bg-sky-soft text-[#1F7DB8]', comprado: 'bg-success-soft text-[#15803D]', recebido: 'bg-success-soft text-[#15803D]', cancelado: 'bg-surface-2 text-muted' };
 
 export function BudgetPurchasesPage() {
@@ -275,7 +277,9 @@ export function BudgetPurchasesPage() {
 
 function PurchaseModal({ st, p, onClose }: { st: Structure; p: Partial<Purchase>; onClose: () => void }) {
   // com os papéis do orçamento ativos, a Liderança pede e quem confere é a Gestão; a assinatura é só da Diretoria
-  const role = useAuth().me?.budgetRole, asks = role === 'lideranca', signs = role ? role === 'diretoria' : st.admin;
+  const role = useAuth().me?.budgetRole, asks = role === 'lideranca', signs = role ? role === 'diretoria' : st.admin, [dossier, setDossier] = useState(false);
+  // quem conferiu, quando e sobre qual valor; marcações antigas não têm autor registrado
+  const by = (k: PurchaseCheck, on: boolean) => { const c = p.checks?.find((x) => x.kind === k); return !on || p.id === undefined ? null : c ? <span className="ml-6 block text-xs text-muted">{c.actor ?? 'Sistema'}, {fmtDate(c.at)}, sobre {fmtBRL(c.amountCents)}</span> : null; };
   const [v, setV] = useState({ costCenterId: p.costCenterId ?? '', accountId: p.accountId ?? '', title: p.title ?? '', specification: p.specification ?? '', kind: p.kind ?? 'consumo', estimated: money(p.estimatedCents), neededBy: p.neededBy ?? '', status: p.status ?? 'solicitado', financeCheck: !!p.financeCheck, legalReview: !!p.legalReview, directorSigned: !!p.directorSigned, directorRelease: p.directorRelease ?? '' });
   const [quotes, setQuotes] = useState<Quote[]>(p.quotes ?? []);
   const [nq, setNq] = useState({ supplier: '', amount: '', days: '' });
@@ -284,8 +288,9 @@ function PurchaseModal({ st, p, onClose }: { st: Structure; p: Partial<Purchase>
   const body = isNew
     ? { costCenterId: v.costCenterId, accountId: v.accountId || null, title: v.title, specification: v.specification, kind: v.kind, estimatedCents: toCents(v.estimated), neededBy: v.neededBy || null }
     : { status: v.status, quotes, financeCheck: v.financeCheck, legalReview: v.legalReview, directorSigned: v.directorSigned, directorRelease: v.directorRelease || null, specification: v.specification, estimatedCents: toCents(v.estimated) || undefined };
+  if (dossier) return <DossierDrawer entity="compra" id={p.id!} onClose={() => setDossier(false)} />;
   return (
-    <Modal open onClose={onClose} size="lg" title={isNew ? 'Novo pedido de compra' : p.title!} footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={isNew ? !v.costCenterId || v.title.trim().length < 3 || v.specification.trim().length < 10 || toCents(v.estimated) <= 0 : false} loading={save.isPending} onClick={() => save.mutate(isNew ? { url: '/budget/purchases', method: 'POST', body } : { url: `/budget/purchases/${p.id}`, method: 'PATCH', body })}>Salvar</Button></>}>
+    <Modal open onClose={onClose} size="lg" title={isNew ? 'Novo pedido de compra' : p.title!} footer={<>{!isNew && <Button className="mr-auto" onClick={() => setDossier(true)}>Dossiê</Button>}<Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={isNew ? !v.costCenterId || v.title.trim().length < 3 || v.specification.trim().length < 10 || toCents(v.estimated) <= 0 : false} loading={save.isPending} onClick={() => save.mutate(isNew ? { url: '/budget/purchases', method: 'POST', body } : { url: `/budget/purchases/${p.id}`, method: 'PATCH', body })}>Salvar</Button></>}>
       <div className="grid gap-3 sm:grid-cols-2">
         {isNew && <FormField label="O que comprar" htmlFor="pc-t" required className="sm:col-span-2"><Input id="pc-t" value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></FormField>}
         {isNew && <FormField label="Tipo de compra" htmlFor="pc-k" className="sm:col-span-2"><Select id="pc-k" value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value as 'consumo' })}>{PURCHASE_KINDS.map((k) => <option key={k} value={k}>{PURCHASE_KIND_LABELS[k]}</option>)}</Select></FormField>}
@@ -316,9 +321,9 @@ function PurchaseModal({ st, p, onClose }: { st: Structure; p: Partial<Purchase>
               </div>
             </fieldset>
             <div className="space-y-2 sm:col-span-2">
-              <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.financeCheck} disabled={asks} onChange={(e) => setV({ ...v, financeCheck: e.target.checked })} />Checagem prévia com o Financeiro feita</label>
-              {p.kind === 'especifica' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.legalReview} disabled={asks} onChange={(e) => setV({ ...v, legalReview: e.target.checked })} />Contrato ou termo analisado pelo Jurídico</label>}
-              {p.kind === 'especifica' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.directorSigned} disabled={!signs} onChange={(e) => setV({ ...v, directorSigned: e.target.checked })} />Assinado pela Diretoria Comercial{!signs ? ' (só a Diretoria marca)' : ''}</label>}
+              <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.financeCheck} disabled={asks} onChange={(e) => setV({ ...v, financeCheck: e.target.checked })} />Checagem prévia com o Financeiro feita</label>{by('financeiro', !!p.financeCheck)}
+              {p.kind === 'especifica' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.legalReview} disabled={asks} onChange={(e) => setV({ ...v, legalReview: e.target.checked })} />Contrato ou termo analisado pelo Jurídico</label>}{by('juridico', !!p.legalReview)}
+              {p.kind === 'especifica' && <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={v.directorSigned} disabled={!signs} onChange={(e) => setV({ ...v, directorSigned: e.target.checked })} />Assinado pela Diretoria Comercial{!signs ? ' (só a Diretoria marca)' : ''}</label>}{by('diretoria', !!p.directorSigned)}
               {p.kind === 'especifica' && !v.directorSigned && <Input aria-label="Liberação por escrito" placeholder="Ou: liberação formal por escrito (e-mail/WhatsApp de quem, quando)" value={v.directorRelease} onChange={(e) => setV({ ...v, directorRelease: e.target.value })} />}
             </div>
             {p.pending && p.pending.length > 0 && <p className="text-xs text-[#C2610C] sm:col-span-2">Para marcar como comprado falta: {p.pending.join(' · ')}</p>}

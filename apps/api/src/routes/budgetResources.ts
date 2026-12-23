@@ -4,13 +4,14 @@
  */
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
-import { ASSET_CATEGORIES, ASSET_STATUS, CURRENCIES, PAYMENT_METHODS, PURCHASE_KINDS, PURCHASE_STATUS, RESOURCE_KINDS, RESOURCE_PERIODS, bookValueCents, monthlyBrlCents, purchasePending } from '@isp/domain';
+import { ASSET_CATEGORIES, ASSET_STATUS, CURRENCIES, PAYMENT_METHODS, PURCHASE_KINDS, PURCHASE_CHECK_LABELS, PURCHASE_STATUS, RESOURCE_KINDS, RESOURCE_PERIODS, bookValueCents, monthlyBrlCents, purchasePending } from '@isp/domain';
 import { atomicWrites, defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
 import { decidesStages, isBudgetDirector, costCentersOf, canManageBudgetStructure, isBudgetAdmin, loadCostCenter, logBudget } from '../services/budget';
+import { checksOf, recordChecks } from '../services/budgetEvidence';
 import { supplierHistory, supplierUsage } from '../services/supplierHistory';
 import { todayIn } from '../services/vacations';
 
@@ -192,7 +193,8 @@ export const budgetResourceRoutes = atomicWrites([
       const ccs = (await costCentersOf(app.db, auth, true)).filter((c) => !query.costCenterId || c.id === query.costCenterId);
       if (!ccs.length) return { items: [] };
       const rows = await app.db.select({ p: s.purchaseRequests, requester: s.users.name }).from(s.purchaseRequests).leftJoin(s.users, eq(s.users.id, s.purchaseRequests.requestedBy)).where(and(inArray(s.purchaseRequests.costCenterId, ccs.map((c) => c.id)), query.mine ? eq(s.purchaseRequests.requestedBy, auth.userId) : undefined)).orderBy(desc(s.purchaseRequests.createdAt));
-      return { items: rows.map(({ p, requester }) => ({ ...p, requesterName: requester, pending: ['cancelado', 'recebido', 'comprado'].includes(p.status) ? [] : purchasePending({ kind: p.kind as 'consumo', financeCheck: p.financeCheck, legalReview: p.legalReview, directorSigned: p.directorSigned || !!p.directorRelease, quotes: p.quotes.length }) })) };
+      const checks = await checksOf(app.db, rows.map((r) => r.p.id));
+      return { items: rows.map(({ p, requester }) => ({ ...p, checks: checks.filter((c) => c.purchaseId === p.id && c.decision === 'registrada').map(({ kind, amountCents, note, at, actor }) => ({ kind, amountCents, note, at, actor })), requesterName: requester, pending: ['cancelado', 'recebido', 'comprado'].includes(p.status) ? [] : purchasePending({ kind: p.kind as 'consumo', financeCheck: p.financeCheck, legalReview: p.legalReview, directorSigned: p.directorSigned || !!p.directorRelease, quotes: p.quotes.length }) })) };
     },
   }),
   defineRoute({
@@ -219,13 +221,15 @@ export const budgetResourceRoutes = atomicWrites([
       // regra própria ativa: quem pediu (e a Liderança) não registra as conferências da própria compra
       if (auth.budget && (auth.budget.role === 'lideranca' || cur.requestedBy === auth.userId) && ((['financeCheck', 'legalReview', 'directorSigned'] as const).some((k) => body[k] !== undefined && body[k] !== cur[k]) || (body.directorRelease !== undefined && body.directorRelease !== cur.directorRelease))) throw forbidden('Quem pediu não registra as conferências da própria compra. Peça à Gestão ou à Diretoria.');
       const next = { ...cur, ...body };
+      const { undo, dropped } = await recordChecks(app.db, auth, cur, next as typeof cur);
+      Object.assign(next, undo);
       if (body.status && ['comprado', 'recebido'].includes(body.status)) {
         const pend = purchasePending({ kind: next.kind as 'consumo', financeCheck: next.financeCheck, legalReview: next.legalReview, directorSigned: next.directorSigned || !!next.directorRelease, quotes: next.quotes.length });
         if (pend.length) throw unprocessable(`Antes de comprar, falta: ${pend.join('; ')}.`);
       }
       if (body.quotes && body.quotes.filter((q) => q.chosen).length > 1) throw unprocessable('Escolha uma cotação só.');
-      const [p] = await app.db.update(s.purchaseRequests).set({ ...body, updatedAt: new Date() }).where(eq(s.purchaseRequests.id, cur.id)).returning();
-      const changes = [body.status && body.status !== cur.status && `situação ${cur.status} → ${body.status}`, body.quotes && `${body.quotes.length} cotação(ões)`, body.financeCheck && !cur.financeCheck && 'checagem com o Financeiro feita', body.legalReview && !cur.legalReview && 'Jurídico analisou', body.directorSigned && !cur.directorSigned && 'assinado pela Diretoria', body.directorRelease && 'liberação por escrito registrada'].filter(Boolean).join('; ');
+      const [p] = await app.db.update(s.purchaseRequests).set({ ...body, ...undo, updatedAt: new Date() }).where(eq(s.purchaseRequests.id, cur.id)).returning();
+      const changes = [body.status && body.status !== cur.status && `situação ${cur.status} → ${body.status}`, body.quotes && `${body.quotes.length} cotação(ões)`, body.financeCheck && !cur.financeCheck && 'checagem com o Financeiro feita', body.legalReview && !cur.legalReview && 'Jurídico analisou', body.directorSigned && !cur.directorSigned && 'assinado pela Diretoria', body.directorRelease && 'liberação por escrito registrada', dropped.length && `o valor subiu: refazer ${dropped.map((k) => PURCHASE_CHECK_LABELS[k].toLowerCase()).join(' e ')}`].filter(Boolean).join('; ');
       await logBudget(app.db, auth, cc.id, 'compra', cur.id, 'alterada', `${cc.code}: compra “${cur.title}” — ${changes || 'dados alterados'}.`);
       return p;
     },

@@ -99,6 +99,7 @@ export function registerRoutes(app: FastifyInstance, prefix: string, defs: Route
         if (!def.public) {
           if (!auth) throw unauthorized();
           auth.requestMethod = def.method;
+          auth.requestId = String(req.id);
           // token de webservice nunca administra a empresa (usuários, permissões, tokens), seja qual for o perfil
           if (auth.sessionId.startsWith('api:') && def.module === 'configuracoes') throw forbidden('Configurações não ficam disponíveis pela API de integração.');
           // IA (MCP): nunca administra; com liberação só de leitura, nada que grave
