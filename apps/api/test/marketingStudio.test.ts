@@ -25,6 +25,7 @@ describe('Marketing Studio',()=>{
   expect(initialApprovalStage('manager',null,'manager')).toBe('gestor');
   expect(initialApprovalStage('operator',null,'manager')).toBe('operacao');
   expect(initialApprovalStage('manager','supervisor','manager')).toBe('operacao');
+  expect(initialApprovalStage('operator',null,'manager','operator')).toBe('gestor');expect(initialApprovalStage('operator','supervisor','manager','operator')).toBe('supervisor');expect(initialApprovalStage('operator',null,'manager','manager')).toBe('operacao');
   expect(approvalStageFor('gestor',['administrador'],false,true)).toBe('concluida');
   expect(approvalStageFor('gestor',['operacao'],false,true)).toBeNull();
   expect(approvalStageFor('gestor',['gerencia'],false,false)).toBeNull();

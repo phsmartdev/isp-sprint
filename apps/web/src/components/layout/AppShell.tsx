@@ -10,6 +10,7 @@ import { MyMindButton } from '../../features/mymind/MyMindButton';
 import { APP_VERSION } from '@isp/shared';
 import { CONTRACT_MENU_TABS, type ContractTab, type FeatureKey, type Module } from '@isp/domain';
 import { useApprovalCount } from '../../pages/Approvals';
+import { usePendingPieces } from '../../pages/marketing/studio/pending';
 import { MentionsMenu, NotificationsMenu } from '../../features/MentionsMenu';
 import { settingsLocate, visibleGroups } from '../../features/settings/nav';
 import { useAuth } from '../../auth/AuthProvider';
@@ -25,7 +26,7 @@ import { HeaderSelo } from '../../features/gamification/Gamification';
 
 export type NavLeaf = {
   to: string; label: string; icon?: ReactNode; module: Module;
-  /** funcionalidade(s) da liberação de módulos: com várias, basta uma ligada; desligada(s) = o item some do menu */ feature?: FeatureKey | readonly FeatureKey[]; badge?: 'approvals'; also?: string[];
+  /** funcionalidade(s) da liberação de módulos: com várias, basta uma ligada; desligada(s) = o item some do menu */ feature?: FeatureKey | readonly FeatureKey[]; badge?: 'approvals' | 'pieces'; also?: string[];
   /** aba da Gestão de Contratos que o item abre (segue a permissão da aba por perfil) */ contractTab?: ContractTab;
   section?: 'digital';
   /** só para quem pode ver o organograma */ orgChart?: true;
@@ -76,7 +77,7 @@ export const NAV: NavEntry[] = [
     { to: '/marketing/digital', label: 'Visão Geral', module: 'campanhas', feature: 'marketing.digital', section: 'digital' },
     { to: '/marketing/studio?tab=material', label: 'Brand Hub', module: 'campanhas', feature: 'marketing.studio', section: 'digital' },
     { to: '/marketing/trafego', label: 'Gestão de Tráfego', module: 'campanhas', feature: 'marketing.trafego', section: 'digital' },
-    { to: '/marketing/studio?tab=review', label: 'Aprovações de Marketing', module: 'campanhas', feature: 'marketing.studio', section: 'digital' },
+    { to: '/marketing/studio?tab=review', label: 'Aprovações de peças', module: 'campanhas', feature: 'marketing.studio', badge: 'pieces' },
     { to: '/marketing/studio?tab=editorial', label: 'Calendário editorial', module: 'campanhas', feature: 'marketing.studio' },
     { to: '/marketing/calendario', label: 'Prazos de tarefas', module: 'campanhas', feature: 'marketing.quadro' },
     { to: '/marketing/quadro', label: 'Quadro de tarefas', module: 'campanhas', feature: 'marketing.quadro' },
@@ -173,7 +174,8 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     if (query) return loc.pathname === path && currentTab === new URLSearchParams(query).get('t');
     return loc.pathname === c.to || loc.pathname.startsWith(`${c.to}/`);
   };
-  const approvals = useApprovalCount().data?.toDecide ?? 0;
+  const approvals = useApprovalCount().data?.toDecide ?? 0, pieces = usePendingPieces();
+  const waiting = (b?: 'approvals' | 'pieces') => (b === 'approvals' ? approvals : b === 'pieces' ? pieces : 0);
   const inSettings = loc.pathname.startsWith('/settings');
   // grupos abertos/fechados lembrados neste navegador (conveniência; sem armazenamento, segue a página atual)
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => { try { return JSON.parse(localStorage.getItem('isp:nav-groups') ?? '{}') as Record<string, boolean>; } catch { return {}; } });
@@ -198,7 +200,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     {n.icon}
                     <span className="min-w-0 flex-1 text-balance">{n.label}</span>
                     {/* pendências do grupo (ex.: aprovações) aparecem também com o grupo recolhido */}
-                    {kids.some((c) => c.badge === 'approvals') && approvals > 0 && <span className="num rounded-full bg-white px-2 py-0.5 text-xs font-bold text-navy" aria-label={`${approvals} aguardando sua decisão`}>{approvals}</span>}
+                    {kids.some((c) => waiting(c.badge) > 0) && <span className="num rounded-full bg-white px-2 py-0.5 text-xs font-bold text-navy" aria-label={`${kids.reduce((t, c) => t + waiting(c.badge), 0)} aguardando sua decisão`}>{kids.reduce((t, c) => t + waiting(c.badge), 0)}</span>}
                     <ChevronDown className={clsx('h-3.5 w-3.5 shrink-0 text-white/35 transition-transform duration-200', open && 'rotate-180')} aria-hidden />
                   </button>
                   {open && (
@@ -214,7 +216,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                             const cls = (on: boolean) => clsx('relative flex items-center gap-2 px-2.5 py-[7px] text-[13px] leading-snug transition-colors', on ? 'bg-white/[0.06] font-medium text-white before:absolute before:-left-[13px] before:inset-y-1 before:w-[2px] before:bg-lime' : 'text-white/60 hover:bg-white/[0.04] hover:text-white');
                             const inner = <>
                               <span className="min-w-0 flex-1">{c.label}</span>
-                              {c.badge === 'approvals' && approvals > 0 && <span className="num rounded-full bg-white px-2 py-0.5 text-xs font-bold text-navy" aria-label={`${approvals} aguardando sua decisão`}>{approvals}</span>}
+                              {waiting(c.badge) > 0 && <span className="num rounded-full bg-white px-2 py-0.5 text-xs font-bold text-navy" aria-label={`${waiting(c.badge)} aguardando sua decisão`}>{waiting(c.badge)}</span>}
                             </>;
                             // submenus de Contratos: a aba (?t=) decide qual está ativo, não só o caminho
                             if (n.key === 'contratos'||n.key==='marketing') { const on = leafActive(c); return <Link to={c.to} onClick={onNavigate} aria-current={on ? 'page' : undefined} className={cls(on)}>{inner}</Link>; }
