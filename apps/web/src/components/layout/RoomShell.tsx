@@ -63,11 +63,11 @@ export function RoomShell() {
 const hour = (d: Date) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const Empty = () => <div className="grid h-full place-items-center p-8 text-center"><div><MonitorOff size={48} aria-hidden className="mx-auto text-muted" /><p className="mt-4 text-xl font-bold text-ink">Nenhum relatório liberado para esta sala</p><p className="mt-1 text-md text-muted">Quem administra escolhe as telas em Configurações, Usuários. Esta TV atualiza sozinha.</p></div></div>;
 
-/** Avisos do rodapé, um por vez: legível de longe e sem texto correndo. */
+/** Avisos do rodapé, um por vez: legível de longe, sem texto correndo e sempre da mesma altura (a troca de aviso não mexe no relatório). */
 function Ticker() {
   const q = useQuery({ queryKey: ['sala', 'alertas'], queryFn: () => api<{ items: Alert[] }>('/sala/alertas'), refetchInterval: MINUTE, refetchIntervalInBackground: true }), items = q.data?.items ?? [];
   const [i, setI] = useState(0); useEffect(() => { if (items.length < 2) return; const t = window.setInterval(() => setI((v) => v + 1), 8_000); return () => window.clearInterval(t); }, [items.length]);
   const a = items[i % (items.length || 1)]; if (!a) return null;
   const { icon: Icon, cls } = TONE[a.tone];
-  return <footer role="status" aria-label="Avisos da sala" className="flex shrink-0 items-center gap-4 bg-navy px-6 py-3 text-white max-sm:px-4"><Icon size={26} aria-hidden className={clsx('shrink-0', cls)} /><p className="min-w-0 flex-1 text-lg font-semibold leading-snug lg:text-2xl">{a.text}</p>{items.length > 1 && <span className="num shrink-0 text-md text-white/60">{(i % items.length) + 1}/{items.length}</span>}</footer>;
+  return <footer role="status" aria-label="Avisos da sala" className="flex h-[5.5rem] shrink-0 items-center gap-4 overflow-hidden bg-navy px-6 text-white max-sm:px-4 lg:h-24"><Icon size={26} aria-hidden className={clsx('shrink-0', cls)} /><p className="line-clamp-2 min-w-0 flex-1 text-lg font-semibold leading-snug lg:text-2xl">{a.text}</p>{items.length > 1 && <span className="num shrink-0 text-md text-white/60">{(i % items.length) + 1}/{items.length}</span>}</footer>;
 }
