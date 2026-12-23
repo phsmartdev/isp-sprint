@@ -50,6 +50,7 @@ import { mymindRoutes } from './routes/mymind';
 import { bekaRoutes } from './routes/beka';
 import { certificateRoutes } from './routes/certificates';
 import { trainingExamRoutes } from './routes/trainingExams';
+import { newsletterRoutes } from './routes/newsletter';
 import { marketingStudioRoutes } from './routes/marketingStudio';
 import { marketingBoardRoutes } from './routes/marketingBoard';
 import { contractErpRoutes } from './routes/contractErp';
@@ -183,9 +184,9 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
   app.removeContentTypeParser('text/plain');
   app.addContentTypeParser('text/plain', { parseAs: 'string' }, (req, body, done) => { (req as { rawBody: string | null }).rawBody = String(body); done(null, String(body)); });
   // o GLPI envia o webhook sem Content-Type: só o endereço dele aceita outros tipos (corpo como texto)
-  // OAuth das IAs (token, revogação): formulário urlencoded, só nesses endereços
+  // OAuth das IAs (token, revogação) e inscrição ou saída da newsletter: formulário urlencoded, só nesses endereços
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (req, body, done) => {
-    if (!req.url.startsWith('/api/oauth/')) { const e = new Error('Tipo de conteúdo não aceito') as Error & { statusCode: number }; e.statusCode = 415; done(e); return; }
+    if (!req.url.startsWith('/api/oauth/') && !req.url.startsWith('/api/v1/hooks/news/')) { const e = new Error('Tipo de conteúdo não aceito') as Error & { statusCode: number }; e.statusCode = 415; done(e); return; }
     done(null, Object.fromEntries(new URLSearchParams(String(body))));
   });
   // partes de anexo grande do GLPI (8 MB cada): binário cru, só neste endereço
@@ -325,6 +326,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...certificateRoutes,
     ...trainingExamRoutes,
     ...marketingStudioRoutes,
+    ...newsletterRoutes,
     ...marketingBoardRoutes,
     ...contractErpRoutes,
     ...publicNoticeRoutes,

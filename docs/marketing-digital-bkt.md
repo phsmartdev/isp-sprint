@@ -4,7 +4,7 @@ Site oficial: https://grupobkt.com.br
 ## WordPress
 1. Em Configurações → Integrações → WordPress, informe https://grupobkt.com.br (ou a origem canônica https://www.grupobkt.com.br).
 2. Ative, salve e clique em Testar conexão. A consulta pública usa /wp-json/wp/v2/posts; nenhuma credencial ou autorização de edição é necessária.
-3. O plugin BKT RevOps Forms permanece independente, na integração Site. Mantenha selecionados só os formulários de contato comercial. Não encaminhe formulários de newsletter ao CRM.
+3. O plugin BKT RevOps Forms permanece independente, na integração Site. Mantenha selecionados só os formulários de contato comercial. Formulário de newsletter usa a coluna própria e não vira lead.
 
 ## GA4: iniciar coleta no site
 1. No administrador do WordPress, instale/ative Site Kit by Google, caso ainda não esteja instalado.
@@ -20,7 +20,14 @@ Site oficial: https://grupobkt.com.br
 5. A Home de Marketing consulta métricas agregadas filtradas pelos hosts grupobkt.com.br e www.grupobkt.com.br; usa a Data API com escopo analytics.readonly. O cache é de 15 minutos por empresa e configuração. Falhas são exibidas sem transformar ausência de dados em zero.
 
 ## Newsletter
-Ainda não há plataforma escolhida. O indicador permanece indisponível; a futura integração deve usar o total de inscritos ativos na fonte oficial, com cancelamentos e duplicidades tratados pela plataforma. Não contar submissões de formulário como confirmação de inscrição.
+A newsletter sai do próprio RevOps (Marketing → Canais → Newsletter). Detalhes em `docs/MARKETING_STUDIO_OPERACAO.md`.
+
+1. No RevOps: Newsletter → Configurar → copie o "Endereço para o site".
+2. No WordPress: atualize o plugin BKT RevOps Forms para a versão 1.5 e cole em "Endereço da newsletter".
+3. Faça uma inscrição de teste no rodapé do site. O formulário aparece na lista do plugin.
+4. Marque o formulário na coluna Newsletter e salve. Faça outra inscrição e confirme pelo e-mail recebido.
+
+O formulário marcado como Newsletter nunca entra no CRM como lead.
 
 ## Validação antes de produção
 - Aplicar migrações 0227 e 0228 em homologação e executar build/typecheck e testes.

@@ -7,7 +7,10 @@ export const channels=['wordpress','ga4','search_console','instagram','facebook'
 export const metricNames=['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','cliques','impressoes','sessoes','usuarios','alcance','ouvintes','episodios','compartilhamentos','salvamentos','mencoes','envios','aberturas'] as const;
 const publicMetrics=new Set(['seguidores','inscritos','visualizacoes','publicacoes','curtidas','comentarios','episodios']);
 const allowLinkHosts=['bktele.com.br','www.bktele.com.br','facebook.com','www.facebook.com','wa.me','grupobkt.com.br','www.grupobkt.com.br','instagram.com','www.instagram.com','linkedin.com','www.linkedin.com','youtube.com','www.youtube.com','youtu.be','tiktok.com','www.tiktok.com','open.spotify.com','spotify.com','www.spotify.com'];
+/** Única página do RevOps aceita na Bio: a inscrição pública na newsletter. */
+const NEWS_JOIN=/^https:\/\/[a-z0-9-]+\.bktele\.com\.br\/api\/v1\/public\/news\/inscrever\/[A-Za-z0-9_-]{32}$/;
 export function approvedLink(value:string){
+ if(NEWS_JOIN.test(value))return true;
  try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&allowLinkHosts.includes(u.hostname)&&(u.hostname!=='wa.me'||/^\/\d{10,15}$/.test(u.pathname))&&!/(?:^|\/)(?:redirect|url|l\.php|login|oauth|auth)(?:\/|$)/i.test(u.pathname)&&[...u.searchParams.keys()].every(k=>(k==='text'&&u.hostname==='wa.me')||['v','si','t','utm_source','utm_medium','utm_campaign','utm_content','utm_term'].includes(k))&&!/[\\\r\n]/.test(value);}catch{return false;}
 }
 const link=z.string().max(1500).refine(approvedLink,'Use um link HTTPS em um domínio autorizado.');

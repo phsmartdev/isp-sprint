@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { visualResponses } from './marketing-fixtures';
+import { newsIssue, visualResponses } from './marketing-fixtures';
 import { seoResponses } from './seo-fixtures';
 import { reputationResponses } from './reputation-fixtures';
 
@@ -18,6 +18,10 @@ const screens = [
  ['rep-concorrentes','/marketing/digital/reputacao?aba=concorrentes','Lado a lado'],
  ['rep-termos','/marketing/digital/reputacao?aba=termos','Grupos de termos'],
  ['rep-riscos','/marketing/digital/reputacao?aba=riscos','Quando avisar'],
+ ['news-resultado','/marketing/studio?tab=metrics&channel=newsletter','Contas que estão esquentando'],
+ ['news-edicoes','/marketing/studio?tab=metrics&channel=newsletter&news=edicoes','Edições enviadas'],
+ ['news-inscritos','/marketing/studio?tab=metrics&channel=newsletter&news=inscritos','Lista de inscritos'],
+ ['news-montar','/marketing/studio?tab=metrics&channel=newsletter&news=edicoes&edicao=e13','Como chega'],
  ['conteudos','/marketing/digital?tab=content','Conteúdos publicados'],
  ['concorrentes','/marketing/studio?tab=competitors','Comparativo por perfil'],
  ['bio','/marketing/studio?tab=bio','Programar exibição'],
@@ -149,4 +153,13 @@ test('Bio: monta a página vendo tudo, salva sozinha e publica de uma vez',async
  await page.getByLabel(/^Destino/).fill('(79) 99999-1234');await page.getByLabel(/^Descrição/).fill('Resposta em horário comercial');await expect(phone.getByText('Resposta em horário comercial')).toBeVisible();
  await page.getByRole('button',{name:/^Publicar/}).click();await expect(page.getByLabel('Link da Bio')).toBeVisible();const put=sent.filter(x=>x.method==='PUT').at(-1)!;expect(put.body.blocks[2].link).toBe('https://wa.me/5579999991234');expect(put.body.blocks[0].image).toBe('manter');expect(sent.at(-1)).toMatchObject({url:B+'/publish',body:{version,confirmed:true}});
  await page.keyboard.press('Escape');await phone.getByRole('button',{name:'Editar Conheça o site da BKT'}).click();await expect(page.getByLabel(/^Título/)).toHaveValue('Conheça o site da BKT');await page.getByRole('button',{name:'Ver página'}).click();await expect(page.frameLocator('iframe[title="Página da Bio"]').getByText('Página completa')).toBeVisible();await page.screenshot({path:info.outputPath('bio-montada.png'),animations:'disabled'});
+});
+test('Newsletter: monta com o que já saiu, salva sozinha e agenda',async({page})=>{
+ const sent:{url:string;method:string;body:any}[]=[],B='/api/v1/marketing/studio/news/edicoes/e13';let version=4;
+ await page.route('**'+B,route=>{if(route.request().method()==='GET')return route.fallback();const body=route.request().postDataJSON();version++;sent.push({url:'salvar',method:'PUT',body});return route.fulfill({contentType:'application/json',body:JSON.stringify({...newsIssue,version,...body,blocks:newsIssue.blocks,recipients:1284})}).then(()=>undefined);});
+ await page.route('**'+B+'/acao',route=>{const body=route.request().postDataJSON();sent.push({url:'acao',method:'POST',body});return route.fulfill({contentType:'application/json',body:JSON.stringify({...newsIssue,version,state:'agendada',sendAt:body.sendAt})});});
+ await page.setViewportSize({width:1440,height:1000});await page.goto('/marketing/studio?tab=metrics&channel=newsletter&news=edicoes&edicao=e13');
+ await page.getByRole('button',{name:'Usar BKT na imprensa'}).click();await expect.poll(()=>sent.at(-1)?.body.blocks.find((b:any)=>b.type==='leitura').items.length).toBe(2);
+ await page.getByRole('button',{name:'Editar Pergunta de um clique'}).click();await page.getByLabel('Resposta 2').fill('Mais segurança');await expect.poll(()=>sent.at(-1)?.body.blocks.find((b:any)=>b.type==='pergunta').options[1]).toBe('Mais segurança');expect(sent.at(-1)!.body.blocks[0].image).toBe('manter');
+ await expect(page.getByText('Rascunho salvo')).toBeVisible();const box=page.getByRole('dialog');await expect(async()=>{if(!await box.count())await page.getByRole('button',{name:'Aprovar e enviar'}).click();await expect(box).toBeVisible({timeout:800});}).toPass();await expect(box).toContainText('1.284 pessoas');await box.getByLabel('Data e hora').fill('2027-01-05T09:00');await box.getByRole('button',{name:'Agendar',exact:true}).last().click();await expect(page.getByText(/Agendada para/)).toBeVisible();expect(sent.at(-1)).toMatchObject({url:'acao',body:{action:'agendar'}});
 });

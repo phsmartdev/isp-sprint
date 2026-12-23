@@ -1,7 +1,7 @@
 === BKT RevOps Forms ===
 Requires at least: 5.8
 Requires PHP: 7.4
-Stable tag: 1.4.0
+Stable tag: 1.5.0
 
 Envia os formulários de contato do site para o CRM BKT RevOps.
 
@@ -20,6 +20,11 @@ Envia os formulários de contato do site para o CRM BKT RevOps.
 Na mesma tela, para cada formulário marcado, a tabela "De → Para dos campos" lista os campos do formulário.
 Escolha para onde cada um vai no CRM: Nome, Empresa (nome da conta), CNPJ/CPF, E-mail, Telefone, Cidade,
 Mensagem, Interesse, Assunto, Anotações ou Não enviar. "Automático" reconhece pelo rótulo e mostra o resultado.
+
+== Newsletter (versão 1.5) ==
+1. No RevOps, Marketing → Canais → Newsletter → Configurar, copie o "Endereço para o site" e cole em "Endereço da newsletter".
+2. Faça uma inscrição de teste no rodapé do site: o formulário aparece na lista.
+3. Marque a coluna Newsletter dele e salve. A partir daí, ele alimenta só a lista da newsletter e não vira lead.
 
 == Formulários aceitos ==
 Formulários próprios do tema (ex.: Fale conosco do tema BKT), Contact Form 7, Elementor Pro (Formulário), WPForms e Gravity Forms. Não é preciso mudar os formulários:
