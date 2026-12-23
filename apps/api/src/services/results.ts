@@ -17,7 +17,7 @@ import { atLeast } from '@isp/domain';
 import { level } from './scope';
 
 /** Quem administra o sistema (Configurações: Total) vê todos os times; os demais, só os da própria estrutura. */
-export const seesAllTeams = (auth: AuthContext) => atLeast(level(auth, 'configuracoes'), 'total');
+export const seesAllTeams = (auth: AuthContext) => atLeast(level(auth, 'configuracoes'), 'total') || (!!auth.room && !auth.room.teamIds.length); // TV de sala da empresa toda: só leitura e só nas telas marcadas
 
 export type Perspective = 'diretoria' | 'gestao' | 'lideranca';
 export const PERSPECTIVE_LABELS: Record<Perspective, string> = { diretoria: 'Diretoria', gestao: 'Gestão', lideranca: 'Liderança' };
@@ -76,7 +76,7 @@ export async function resultsScope(db: DbOrTx, auth: AuthContext): Promise<Resul
     return { perspectives: ['diretoria', 'gestao', 'lideranca'], all: true, unitIds: active.map((u) => u.id), teamIds: teams.map((t) => t.id), userIds: allUsers, roles };
   }
   const unitIds = descendants(active, roles.filter((r) => r.unitId && !r.teamId).map((r) => r.unitId!));
-  const teamIds = [...new Set([...teams.filter((t) => t.orgUnitId && unitIds.includes(t.orgUnitId)).map((t) => t.id), ...roles.filter((r) => r.teamId).map((r) => r.teamId!)])];
+  const teamIds = [...new Set([...teams.filter((t) => t.orgUnitId && unitIds.includes(t.orgUnitId)).map((t) => t.id), ...roles.filter((r) => r.teamId).map((r) => r.teamId!), ...(auth.room?.teamIds ?? [])])];
   // nível Equipe na matriz também cobre os times que a pessoa lidera (mesmo sem estar na estrutura)
   const userIds = [...new Set([auth.userId, ...members.filter((m) => teamIds.includes(m.teamId)).map((m) => m.userId), ...(level(auth, 'resultados') === 'equipe' ? auth.teamMemberIds : [])])];
   const perspectives = (['diretoria', 'gestao', 'lideranca'] as const).filter((p) => roles.some((r) => r.perspective === p));

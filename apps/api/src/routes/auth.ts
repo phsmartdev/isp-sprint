@@ -3,6 +3,7 @@ import { ipCheck } from '../services/ipAccess';
 import { and, eq, sql } from 'drizzle-orm';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { LoginInput } from '@isp/shared';
+import { ROOM_PROFILE } from '@isp/domain';
 import { defineRoute } from '../http/route';
 import { AppError } from '../http/errors';
 import { SESSION_COOKIE, resolveSession } from '../http/context';
@@ -26,6 +27,7 @@ export function meDto(auth: NonNullable<Awaited<ReturnType<typeof resolveSession
     moduleReasons: auth.moduleReasons,
     disabledFeatures: auth.disabledFeatures,
     actions: auth.actions,
+    room: auth.room && { screens: auth.room.screens, alerts: auth.room.alerts, message: auth.room.message, seconds: auth.room.seconds },
   };
 }
 
@@ -45,7 +47,9 @@ export async function startSession(app: FastifyInstance, req: FastifyRequest, re
     throw new AppError(403, 'Acesso fora da rede autorizada', `A empresa só libera o acesso a partir dos endereços autorizados. Seu IP: ${ip.ip ?? 'desconhecido'}. Fale com a gerência.`);
   }
   const token = newSessionToken();
-  const expiresAt = new Date(now.getTime() + app.config.sessionTtlHours * 3_600_000);
+  // TV de sala fica ligada o tempo todo: 30 dias. Desativar o usuário ou trocar a senha encerra na hora.
+  const [tv] = await app.db.select({ id: s.roles.id }).from(s.userRoles).innerJoin(s.roles, and(eq(s.roles.id, s.userRoles.roleId), eq(s.roles.key, ROOM_PROFILE))).where(eq(s.userRoles.userId, user.id)).limit(1);
+  const expiresAt = new Date(now.getTime() + (tv ? 24 * 30 : app.config.sessionTtlHours) * 3_600_000);
   await app.db.insert(s.sessions).values({ userId: user.id, tenantId: user.tenantId, tokenHash: hashToken(token), expiresAt, userAgent: String(req.headers['user-agent'] ?? '').slice(0, 300) });
   await app.db.update(s.users).set({ failedLogins: 0, lockedUntil: null, lastLoginAt: now }).where(eq(s.users.id, user.id));
   await audit(app.db, req, { action: 'auth.login', tenantId: user.tenantId, actorId: user.id, metadata: { via } });

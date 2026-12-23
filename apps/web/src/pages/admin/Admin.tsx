@@ -1,3 +1,4 @@
+import { RoomConfigFields } from './RoomConfig';
 import { BUSINESS_MODULES, HOME_MODELS, HOME_LABELS, type HomeModel } from '@isp/domain';
 import { useSearchParams } from 'react-router-dom';
 import { OrgChart } from './OrgChart';
@@ -15,7 +16,7 @@ import {
   Pencil,
 } from 'lucide-react';
 import {
-  BUSINESS_MODULE_LABELS, LEVEL_LABELS, MODULE_LABELS, MODULE_OWNER, ADMIN_PROFILES, PROFILE_KEYS, PROFILE_LABELS, SEGMENTS, SEGMENT_LABELS, toCents, type AccessLevel, type Module, type ProfileKey, type Sector, type Segment,
+  BUSINESS_MODULE_LABELS, LEVEL_LABELS, MODULE_LABELS, MODULE_OWNER, ADMIN_PROFILES, EMPTY_ROOM, ROOM_PROFILE, type RoomConfig, PROFILE_KEYS, PROFILE_LABELS, SEGMENTS, SEGMENT_LABELS, toCents, type AccessLevel, type Module, type ProfileKey, type Sector, type Segment,
   PLAYBOOK_INTERNAL_ROLES, PLAYBOOK_ROLE_LABELS, type PlaybookRole,
 } from '@isp/domain';
 import type { BrandSlot } from '@isp/shared';
@@ -173,6 +174,7 @@ export function AdminOverview() {
 // =================================================================== usuários
 type AdminUser = {
   id: string; name: string; email: string; jobTitle: string | null; phone: string | null; active: boolean; ipBypass?: boolean; lastLoginAt: string | null; profile: ProfileKey | null;
+  room?: RoomConfig | null;
   goalSales: number; goalProposals: number; goalLeads: number; hasAvatar: boolean; glpiUserId?: number | null; glpiUserName?: string | null; glpiGroupIds?: number[]; glpiGroupNames?: string[]; teamIds: string[]; leadTeamIds: string[]; sectors: string[]; sectorViewer?: boolean; sectorRole?: SectorRole; isCsm?: boolean; primaryHome?: HomeModel | null; playbookRoles?: PlaybookRole[];
 };
 
@@ -296,6 +298,9 @@ function UserForm({ user, teams: allTeams, users = [], onDone }: { user?: AdminU
     user: user?.glpiUserId ? { id: user.glpiUserId, name: user.glpiUserName ?? `Usuário ${user.glpiUserId}` } : null,
     groups: (user?.glpiGroupIds ?? []).map((id, i) => ({ id, name: user?.glpiGroupNames?.[i] ?? `Grupo ${id}` })),
   });
+  const isRoom = form.profile === ROOM_PROFILE;
+  const [room, setRoom] = useState<RoomConfig>(() => { const { screens, alerts, message, seconds, teamIds, showMoney } = user?.room ?? EMPTY_ROOM; return { screens, alerts, message, seconds, teamIds, showMoney }; });
+  const [byTeam, setByTeam] = useState(!!user?.room?.teamIds.length);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
   // foto escolhida no cadastro: vai para o servidor depois de salvar a pessoa (no novo, o id só existe depois)
@@ -312,11 +317,12 @@ function UserForm({ user, teams: allTeams, users = [], onDone }: { user?: AdminU
   };
   const m = useMutation({
     mutationFn: async () => {
+      if (isRoom && byTeam && !room.teamIds.length) throw new Error('Escolha ao menos um time da sala, ou marque “Empresa toda”.');
       if (form.profile === 'supervisor' && !form.leadTeamIds.length) { setErrors({ leadTeamIds: 'Escolha ao menos um time para supervisionar.' }); throw new Error('O supervisor precisa supervisionar ao menos um time.'); }
       const leadTeamIds = form.profile === 'supervisor' ? form.leadTeamIds : [];
       const saved = await (user
-      ? api(`/admin/users/${user.id}`, { method: 'PATCH', body: { glpiUserId: glpi.user?.id ?? null, glpiUserName: glpi.user?.name ?? null, glpiGroups: glpi.groups, name: form.name, email: form.email, jobTitle: form.jobTitle || null, phone: form.phone.trim() || null, profile: form.profile, active: form.active, ipBypass: form.ipBypass, teamIds: form.teamIds, leadTeamIds, sectors: form.sectors, sectorRole: form.sectorRole, isCsm: form.isCsm, primaryHome: homeOptions.length > 1 && homeOptions.includes(form.primaryHome as HomeModel) ? form.primaryHome : null, playbookRoles: form.playbookRoles, goalSales: form.goalSales, goalProposals: form.goalProposals, goalLeads: form.goalLeads } })
-      : api<{ temporaryPassword: string }>('/admin/users', { method: 'POST', body: { glpiUserId: glpi.user?.id ?? null, glpiUserName: glpi.user?.name ?? null, glpiGroups: glpi.groups, name: form.name, email: form.email, jobTitle: form.jobTitle || null, phone: form.phone.trim() || null, profile: form.profile, teamIds: form.teamIds, leadTeamIds, sectors: form.sectors, sectorRole: form.sectorRole, isCsm: form.isCsm, primaryHome: homeOptions.length > 1 && homeOptions.includes(form.primaryHome as HomeModel) ? form.primaryHome : null, playbookRoles: form.playbookRoles } }));
+      ? api(`/admin/users/${user.id}`, { method: 'PATCH', body: { room: isRoom ? room : undefined, glpiUserId: glpi.user?.id ?? null, glpiUserName: glpi.user?.name ?? null, glpiGroups: glpi.groups, name: form.name, email: form.email, jobTitle: form.jobTitle || null, phone: form.phone.trim() || null, profile: form.profile, active: form.active, ipBypass: form.ipBypass, teamIds: form.teamIds, leadTeamIds, sectors: form.sectors, sectorRole: form.sectorRole, isCsm: form.isCsm, primaryHome: homeOptions.length > 1 && homeOptions.includes(form.primaryHome as HomeModel) ? form.primaryHome : null, playbookRoles: form.playbookRoles, goalSales: form.goalSales, goalProposals: form.goalProposals, goalLeads: form.goalLeads } })
+      : api<{ temporaryPassword: string }>('/admin/users', { method: 'POST', body: { room: isRoom ? room : undefined, glpiUserId: glpi.user?.id ?? null, glpiUserName: glpi.user?.name ?? null, glpiGroups: glpi.groups, name: form.name, email: form.email, jobTitle: form.jobTitle || null, phone: form.phone.trim() || null, profile: form.profile, teamIds: form.teamIds, leadTeamIds, sectors: form.sectors, sectorRole: form.sectorRole, isCsm: form.isCsm, primaryHome: homeOptions.length > 1 && homeOptions.includes(form.primaryHome as HomeModel) ? form.primaryHome : null, playbookRoles: form.playbookRoles } }));
       const id = user?.id ?? (saved as { id?: string }).id;
       if (photo && id) {
         try { await api(`/admin/users/${id}/avatar`, { method: 'PUT', body: { data: await fileToBase64(photo.file) } }); }
@@ -348,10 +354,11 @@ function UserForm({ user, teams: allTeams, users = [], onDone }: { user?: AdminU
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <FormField label="Cargo" htmlFor="uf-job" hint="Aparece abaixo do nome no topo"><Input id="uf-job" value={form.jobTitle} onChange={(e) => set('jobTitle', e.target.value)} placeholder="Ex.: Comercial" /></FormField>
         <FormField label="WhatsApp" htmlFor="uf-phone" hint="Para avisos internos (pedidos de aprovação)"><Input id="uf-phone" inputMode="tel" value={form.phone} onChange={(e) => set('phone', e.target.value)} placeholder="(79) 99999-0000" /></FormField>
-        <FormField label="Perfil de acesso" htmlFor="uf-profile" hint={self ? 'Você não pode tirar o próprio acesso de gerência' : 'Níveis por módulo em Segurança'}>
+        <FormField label="Perfil de acesso" htmlFor="uf-profile" hint={self ? 'Você não pode tirar o próprio acesso de gerência' : isRoom ? 'Para as TVs das salas: um usuário por sala' : 'Níveis por módulo em Segurança'}>
           <Select id="uf-profile" value={form.profile} disabled={self} onChange={(e) => { set('profile', e.target.value as ProfileKey); if (!user) set('sectorRole', defaultSectorRole(e.target.value)); }}>{PROFILE_KEYS.map((p) => <option key={p} value={p}>{PROFILE_LABELS[p]}</option>)}</Select>
         </FormField>
       </div>
+      {isRoom ? <RoomConfigFields value={room} onChange={setRoom} teams={teams} byTeam={byTeam} onByTeam={setByTeam} /> : <>
       <GlpiLink value={glpi} onChange={setGlpi} />
       {form.profile === 'supervisor' ? (
         <fieldset>
@@ -426,6 +433,7 @@ function UserForm({ user, teams: allTeams, users = [], onDone }: { user?: AdminU
           </div>
         </fieldset>
       )}
+      </>}
       {user && !self && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.active} onChange={(e) => set('active', e.target.checked)} />Usuário ativo (desativar encerra as sessões)</label>}
       {user && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.ipBypass} onChange={(e) => set('ipBypass', e.target.checked)} />Pode entrar de qualquer IP (exceção ao acesso por IP liberado)</label>}
     </form>
@@ -516,7 +524,7 @@ function AdminUserList() {
                     </span>
                   </td>
                   <td className="px-5 py-3">{u.profile ? <Chip tone={u.profile === 'administrador' ? 'red' : u.profile === 'gerencia' || u.profile === 'diretoria' ? 'purple' : u.profile === 'supervisor' ? 'blue' : 'green'}>{PROFILE_LABELS[u.profile]}</Chip> : '—'}</td>
-                  <td className="px-5 py-3 text-text">{u.teamIds.map((t) => `${teamName(t)}${u.leadTeamIds.includes(t) ? ' (lidera)' : ''}`).join(', ') || '—'}</td>
+                  <td className="px-5 py-3 text-text">{u.profile === ROOM_PROFILE ? <span className="text-muted">{`${u.room?.screens.length ?? 0} ${u.room?.screens.length === 1 ? 'tela' : 'telas'} na TV`}</span> : u.teamIds.map((t) => `${teamName(t)}${u.leadTeamIds.includes(t) ? ' (lidera)' : ''}`).join(', ') || '—'}</td>
                   <td className="px-5 py-3 text-text">{u.sectors?.map((x) => sectorList.label(x)).join(', ') || '—'}{u.sectorRole && <span className="ml-1 text-xs text-muted">({SECTOR_ROLE_LABELS[u.sectorRole].toLowerCase()})</span>}{u.isCsm && <Chip tone="green">CSM</Chip>}</td>
                   <td className="num px-5 py-3 text-text">{u.goalSales} / {u.goalProposals} / {u.goalLeads}</td>
                   <td className="num px-5 py-3 text-text">{u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'Nunca'}</td>

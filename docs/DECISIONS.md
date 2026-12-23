@@ -734,3 +734,9 @@ O visual segue o Brand Book BKT (GUIA_BKT_v4):
 - **Contexto:** a administração de módulos, regras, ações e prévia ficava numa página só, sem matriz nem prévia de impacto.
 - **Decisão:** a decisão de acesso virou uma função pura (`resolveAuth`), usada pela sessão e por toda a governança. Matriz e impacto leem as políticas em lote e decidem com ela. Gravações ganharam transação, trava por empresa e conferência de versão opcional.
 - **Consequência:** a tela não tem regra própria e não diverge do servidor. Sem migração e sem cache. Detalhes, divergências e limitações em `GOVERNANCA_DE_ACESSOS.md`.
+
+## ADR-107 — Perfil Relatórios para as TVs das salas (23/12/2026)
+- **Contexto:** as salas vão mostrar relatórios e avisos em TVs, cada uma com informações diferentes, em vários usuários.
+- **Decisão:** perfil `relatorios`. O perfil alcança todos os relatórios do catálogo (`packages/domain/src/roomScreens.ts`); cada usuário mostra só as telas marcadas no cadastro dele (`report_rooms`, migração 0261), na ordem, com o tempo, os avisos, o recorte por time e a exibição de valores. A decisão continua na `resolveAuth`.
+- **Segurança:** só leitura. O servidor recusa toda rota que não seja de uma tela marcada, inclusive rota nova. Sem tela marcada, nada abre. Valores em R$ começam ocultos. A sessão dura 30 dias e cai ao desativar o usuário ou trocar a senha.
+- **Consequência:** relatório novo precisa entrar no catálogo com as chamadas que faz; um teste confere se elas existem. Orçamento ficou de fora: o acesso dele é por centro de custo.

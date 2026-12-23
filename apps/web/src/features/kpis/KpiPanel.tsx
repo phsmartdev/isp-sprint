@@ -38,7 +38,7 @@ export function KpiPanel() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <Select aria-label="Ano" className="h-10 w-auto" value={String(y)} onChange={(e) => setY(Number(e.target.value))}>{[year - 1, year, year + 1].map((v) => <option key={v} value={v}>{v}</option>)}</Select>
-        <p className="text-sm text-muted">Clique num indicador para ver a ficha e lançar o resultado.</p>
+        <p className="fora-da-sala text-sm text-muted">Clique num indicador para ver a ficha e lançar o resultado.</p>
         <span className="flex-1" />
         {d.canEnter && d.items.length > 0 && <Button variant="outline" icon={<PenLine className="h-4 w-4" />} onClick={() => setEntry('escolher')}>Lançar resultado</Button>}
         {d.canImport && <Button variant="outline" icon={<FileUp className="h-4 w-4" />} onClick={() => setImporting(true)}>Importar fichas (.xlsx)</Button>}

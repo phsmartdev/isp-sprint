@@ -1,3 +1,4 @@
+import { useInRoom } from '../../lib/room';
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, ChevronDown } from 'lucide-react';
 import { Button } from './primitives';
@@ -11,6 +12,7 @@ const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.ge
  * Com `emptyLabel`, o período pode ficar vazio (ex.: "Todo o período"), com um atalho para limpar.
  */
 export function DateRange({ from, to, onChange, emptyLabel, label }: { from: string; to: string; onChange: (r: { from: string; to: string }) => void; emptyLabel?: string; label?: string }) {
+  const inRoom = useInRoom();
   const [open, setOpen] = useState(false);
   const [f, setF] = useState(from);
   const [t, setT] = useState(to);
@@ -28,6 +30,7 @@ export function DateRange({ from, to, onChange, emptyLabel, label }: { from: str
     { label: 'Últimos 30 dias', from: iso(new Date(now.getTime() - 29 * 86_400_000)), to: iso(now) },
     { label: 'Últimos 90 dias', from: iso(new Date(now.getTime() - 89 * 86_400_000)), to: iso(now) },
   ];
+  if (inRoom) return null;
   return (
     <div className="relative" ref={ref}>
       <button

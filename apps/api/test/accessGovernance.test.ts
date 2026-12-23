@@ -140,6 +140,6 @@ describe('governança de acesso', () => {
     const small = await count('/admin/access-matrix?pageSize=1'), big = await count('/admin/access-matrix?pageSize=50'); expect(small).toBeGreaterThan(0); expect(big, 'uma a mais é a renovação da sessão').toBeLessThanOrEqual(small + 1); spy.mockRestore();
     const p1 = ok(await carlos.get('/admin/access-matrix?pageSize=2')).json(), p2 = ok(await carlos.get('/admin/access-matrix?pageSize=2&page=2')).json(); expect(p1.columns).toHaveLength(2); expect(p1.columns[0].id).not.toBe(p2.columns[0]?.id); expect(p1.total).toBe(p2.total);
     expect(ok(await carlos.get('/admin/access-matrix?q=LÚCAS')).json().columns.map((c: { id: string }) => c.id)).toContain(lucas.me.user.id);
-    const perfil = ok(await carlos.get('/admin/access-matrix?view=perfil')).json(); expect(perfil.columns).toHaveLength(5); const eq = ok(await carlos.get('/admin/access-matrix?view=equipe')).json(); expect(eq.columns[0].cells.crm).toMatchObject({ total: expect.any(Number), on: expect.any(Number) });
+    const perfil = ok(await carlos.get('/admin/access-matrix?view=perfil')).json(); expect(perfil.columns).toHaveLength(6); const eq = ok(await carlos.get('/admin/access-matrix?view=equipe')).json(); expect(eq.columns[0].cells.crm).toMatchObject({ total: expect.any(Number), on: expect.any(Number) });
   });
 });
