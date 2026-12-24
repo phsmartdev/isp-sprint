@@ -605,13 +605,14 @@ type Panel = {
   expenses: { id: string; occurredOn: string; description: string; amountCents: number; status: string }[];
   adjustments: { id: string; deltaCents: number; justification: string; status: string; requestedByName: string | null; decidedByName: string | null; decisionNote: string | null; fromReserve: string | null; createdAt: string }[];
   payables: { id: string; invoiceNumber: string | null; installment: number; installments: number; amountCents: number; competence: string; dueOn: string; flags: PaymentFlag[]; paidCents: number; openCents: number; payments: { id: string; kind: string; paidOn: string; amountCents: number; interestCents: number; fineCents: number; discountCents: number; method: string | null; reason: string | null; reconciledAt: string | null; reversed: boolean; createdByName: string | null }[] }[];
-  can: { edit: boolean; submit: boolean; decide: boolean; ask: boolean; answer: boolean; execute: boolean; finance: boolean; guardian: boolean; decideGuardian: boolean };
+  can: { edit: boolean; submit: boolean; decide: boolean; ask: boolean; answer: boolean; execute: boolean; finance: boolean; guardian: boolean; decideGuardian: boolean; cancel?: boolean };
 };
 
 function LinePanel({ id, tab, onTab, onClose, st, options }: { id: string; tab: PanelTab; onTab: (t: PanelTab) => void; onClose: () => void; st: Structure; options: CentralData['options'] }) {
   const q = useQuery({ queryKey: ['budget', 'line', id], queryFn: () => api<Panel>(`/budget/lines/${id}`) });
-  const p = q.data, [dossier, setDossier] = useState(false);
+  const p = q.data, [dossier, setDossier] = useState(false), [cancelling, setCancelling] = useState(false);
   if (dossier) return <DossierDrawer entity="item" id={id} onClose={() => setDossier(false)} />;
+  if (cancelling && p) return <CancelLine id={id} label={`${p.line.code} · ${p.line.what}`} onClose={() => setCancelling(false)} onDone={onClose} />;
   return (
     <Drawer open onClose={onClose} width="lg" title={p ? `${p.line.code} · ${p.line.what}` : 'Lançamento'}>
       {q.isLoading ? <LoadingRows /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : (
@@ -621,7 +622,10 @@ function LinePanel({ id, tab, onTab, onClose, st, options }: { id: string; tab: 
             <Chip tone="neutral">{EXECUTION_STATE_LABELS[p!.line.executionState]}</Chip>
             <Chip tone={FIN_TONE(p!.financial)}>{PAYMENT_FLAG_LABELS[p!.financial]}</Chip>
             <span className="text-muted">{p!.costCenter.code} · {p!.costCenter.name}</span>
-            <Button size="sm" className="ml-auto" onClick={() => setDossier(true)}>Dossiê</Button>
+            <span className="ml-auto flex gap-2">
+              {p!.can.cancel && <Button size="sm" variant="ghost" onClick={() => setCancelling(true)}>Cancelar lançamento</Button>}
+              <Button size="sm" onClick={() => setDossier(true)}>Dossiê</Button>
+            </span>
           </div>
           <Tabs<PanelTab> label="Seções do lançamento" value={tab} onChange={onTab} tabs={[
             { key: 'planejamento', label: 'Planejamento' }, { key: 'aprovacao', label: 'Aprovação', count: p!.questions.filter((x) => x.status === 'aberto').length || undefined }, { key: 'execucao', label: 'Execução' },
@@ -636,6 +640,38 @@ function LinePanel({ id, tab, onTab, onClose, st, options }: { id: string; tab: 
         </div>
       )}
     </Drawer>
+  );
+}
+
+type CancelPreview = { expenses: { count: number; cents: number }; payments: { count: number; cents: number }; payables: { count: number }; blockers: string[] };
+/** Cancelar lançamento aprovado: mostra o que será desfeito (despesas, pagamentos, títulos) e pede o motivo. */
+function CancelLine({ id, label, onClose, onDone }: { id: string; label: string; onClose: () => void; onDone: () => void }) {
+  const qc = useQueryClient(), toast = useToast(), [reason, setReason] = useState('');
+  const q = useQuery({ queryKey: ['budget', 'line', id, 'cancel'], queryFn: () => api<CancelPreview>(`/budget/lines/${id}/cancel`) });
+  const m = useMutation({
+    mutationFn: () => api(`/budget/lines/${id}/cancel`, { method: 'POST', body: { reason: reason.trim() } }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['budget'] }); toast({ tone: 'success', message: 'Lançamento cancelado. O saldo voltou e tudo ficou na auditoria.' }); onDone(); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  const d = q.data, blocked = !!d?.blockers.length, short = reason.trim().length < 10;
+  return (
+    <Modal open onClose={onClose} title={`Cancelar lançamento · ${label}`}
+      footer={<><Button variant="ghost" onClick={onClose}>Voltar</Button><Button variant="danger" loading={m.isPending} disabled={!d || blocked || short} onClick={() => m.mutate()}>Cancelar lançamento</Button></>}>
+      {q.isLoading ? <LoadingRows /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : (
+        <div className="space-y-4 text-sm">
+          <p className="text-muted">O lançamento sai do orçamento e o valor aprovado volta a ficar livre. Nada é apagado: tudo fica na auditoria e no dossiê.</p>
+          <dl className="grid grid-cols-1 gap-px border border-line bg-line sm:grid-cols-3">
+            {[['Despesas canceladas', d!.expenses.count, d!.expenses.cents], ['Pagamentos estornados', d!.payments.count, d!.payments.cents], ['Títulos encerrados', d!.payables.count, null]].map(([k, n, v]) => (
+              <div key={k as string} className="bg-surface px-4 py-3"><dt className="text-xs text-muted">{k}</dt><dd className="mt-1 tabular-nums text-ink"><span className="font-semibold">{n as number}</span>{v != null && <span className="text-muted"> · {fmtBRL(v as number)}</span>}</dd></div>
+            ))}
+          </dl>
+          {d!.payments.count > 0 && <p className="text-muted">Os estornos entram com a data de hoje.</p>}
+          {blocked ? <Notice tone="warning"><div><p className="font-semibold">Antes de cancelar</p><ul className="mt-1 list-disc space-y-1 pl-5">{d!.blockers.map((b) => <li key={b}>{b.charAt(0).toUpperCase() + b.slice(1)}</li>)}</ul></div></Notice> : (
+            <FormField label="Motivo" htmlFor="cl-reason" required hint="Mínimo de 10 caracteres. Vai para a auditoria."><Textarea id="cl-reason" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} /></FormField>
+          )}
+        </div>
+      )}
+    </Modal>
   );
 }
 

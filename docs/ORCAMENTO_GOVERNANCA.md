@@ -167,5 +167,17 @@ Medido com 138 mil despesas em 20 centros e 3 anos. Detalhes em `docs/ORCAMENTO_
 - O planejamento futuro sugerido a partir de contratos recorrentes e as preferências de aviso por pessoa não foram feitos.
 - Os números de desempenho são do ambiente de desenvolvimento. A conferência na VM fica para depois da publicação, com os dados reais.
 
+## Depois da fase 6: cancelar lançamento aprovado
+- Botão **Cancelar lançamento**, no painel do lançamento aprovado. Pode usar a Diretoria ou a Gestão do centro; a Liderança não.
+- A janela mostra antes o que será desfeito: as despesas canceladas, os pagamentos estornados (com a data de hoje) e os títulos encerrados. O motivo é obrigatório (mínimo de 10 caracteres).
+- Tudo acontece numa ação só e numa transação. O lançamento sai das telas e dos saldos, e o valor aprovado volta a ficar livre. Nada é apagado: o lançamento continua no banco com autor, data e motivo; cada despesa e cada estorno ficam na auditoria com o motivo.
+- **O que impede o cancelamento:**
+  - compra em andamento ligada ao lançamento;
+  - pedido ao Guardião esperando decisão;
+  - revisão ou remanejamento pendente;
+  - mês fechado (o do lançamento, de alguma despesa ou o mês atual, quando há estorno). Nesse caso, reabra o mês antes.
+- Observação: aqui a Gestão do centro também estorna pagamentos, por decisão do Paulo. O estorno avulso continua só com o Financeiro.
+- Migração 0268 (só acrescenta três colunas em `budget_lines`).
+
 ## Fases seguintes
 Todas as fases foram entregues. Pendências na seção da fase 6.

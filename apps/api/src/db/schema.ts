@@ -5757,6 +5757,10 @@ export const budgetLines = pgTable('budget_lines', {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
   deletedAt: ts('deleted_at'),
+  /** cancelamento do lançamento aprovado (deleted_at marca a saída; aqui ficam autor e motivo) */
+  cancelledAt: ts('cancelled_at'),
+  cancelledBy: uuid('cancelled_by').references(() => users.id),
+  cancelReason: text('cancel_reason'),
 }, (t) => ({
   idx: index('budget_lines_idx').on(t.tenantId, t.costCenterId, t.month),
   codeUq: uniqueIndex('budget_lines_code_uq').on(t.tenantId, t.code),

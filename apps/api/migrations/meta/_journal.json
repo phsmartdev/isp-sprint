@@ -1870,6 +1870,13 @@
       "when": 1799531704000,
       "tag": "0267_fase6_nota_indices",
       "breakpoints": true
+    },
+    {
+      "idx": 267,
+      "version": "7",
+      "when": 1799618104000,
+      "tag": "0268_cancelar_lancamento",
+      "breakpoints": true
     }
   ]
 }
