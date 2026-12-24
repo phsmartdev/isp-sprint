@@ -54,8 +54,11 @@ describe('evidências do orçamento', () => {
     ok(await dir.put('/budget/evidence-policy', { ...rules, despesa: true })); ok(await dir.put('/budget/evidence-policy', rules)); expect(ok(await dir.get('/budget/evidence-policy')).json().rules.despesa).toBe(true);
     const n = await count(); expect((await spend(ger)).statusCode).toBe(422); expect((await spend(ger, { noDocReason: 'Fornecedor não emite nota' })).statusCode).toBe(403); expect(await count()).toBe(n);
     const ex = ok(await spend(dir, { noDocReason: 'Fornecedor não emite nota' }), 201).json().id; expect((await row(ex)).state).toBe('excecao');
-    ok(await ger.post(`/budget/closings/${month}/transition`, { to: 'em_conferencia' })); expect(ok(await ger.post(`/budget/closings/${month}/transition`, { to: 'aguardando_validacao' }), 422).json().detail).toMatch(/sem documento aceito/);
+    ok(await ger.post(`/budget/closings/${month}/transition`, { to: 'em_conferencia' })); expect(ok(await ger.post(`/budget/closings/${month}/transition`, { to: 'aguardando_validacao' }), 422).json().detail).toMatch(/sem documento validado/);
     const reason = 'Recibo perdido na viagem'; expect((await ger.post('/budget/evidences/exception', { entity: 'gasto', entityId: free, reason })).statusCode).toBe(403); ok(await dir.post('/budget/evidences/exception', { entity: 'gasto', entityId: free, reason }), 201);
+    // o checklist do fechamento (fase 5) também pede documento validado e desvio justificado: resolve e segue
+    for (const it of (await list(dir, '&state=enviada')).items.filter((x: { can: { validate: boolean } }) => x.can.validate)) ok(await dir.post(`/budget/evidences/${it.doc.id}/decide`, { decision: 'validar' }));
+    const chk = ok(await ger.get(`/budget/closings/${month}`)).json().checklist; if (chk.find((c: { key: string; state: string }) => c.key === 'desvios')?.state === 'bloqueia') ok(await ger.post('/budget/reviews', { costCenterId: A, month, accountId: acc, justification: 'Gasto menor que o previsto no teste' }), 201);
     ok(await ger.post(`/budget/closings/${month}/transition`, { to: 'aguardando_validacao' })); ok(await ger.post(`/budget/closings/${month}/transition`, { to: 'em_conferencia' }));
     const sm = (await list(ger)).summary; expect(sm.excecao.count).toBe(2); expect(sm.pendente.count).toBe(0); ok(await dir.put('/budget/evidence-policy', { ...rules, despesa: false }));
   });

@@ -82,6 +82,13 @@ export async function alertsOf(db: DbOrTx, auth: AuthContext, centers: Center[],
   if (d && d.n) out.push({ key: 'sem-documento', level: 'atencao', title: 'Despesas sem documento há mais de 15 dias', detail: `${d.n} despesa(s) sem nota aceita.`, link: `/orcamento?t=evidencias&y=${year}`, count: d.n });
   const [r] = (await db.execute<{ n: number }>(sql`select count(*)::int n from budget_reservations r where r.tenant_id = ${auth.tenantId} and r.status = 'ativa' and r.cost_center_id in ${inList} and r.created_at < now() - interval '30 days' and not exists (select 1 from budget_expenses e where e.purchase_id = r.purchase_id and e.status = 'valido' and e.created_at > now() - interval '30 days')`)).rows;
   if (r && r.n) out.push({ key: 'reserva-parada', level: 'atencao', title: 'Reservas paradas há mais de 30 dias', detail: `${r.n} compra(s) com saldo reservado e sem despesa recente. Encerre o que não vai ser recebido.`, link: '/orcamento/compras', count: r.n });
+  // contratos e licenças: renovação em até 30 dias; recorrente sem nada planejado no próximo trimestre
+  const [ren] = (await db.execute<{ n: number }>(sql`select count(*)::int n from resource_contracts where tenant_id = ${auth.tenantId} and status = 'ativo' and cost_center_id in ${inList} and coalesce(renewal_on, end_on) between ${today}::date and (${today}::date + 30)`)).rows;
+  if (ren && ren.n) out.push({ key: 'renovacao', level: 'atencao', title: 'Contratos e licenças para decidir a renovação', detail: `${ren.n} vence(m) ou renova(m) em até 30 dias.`, link: '/orcamento/recursos?tipo=contratos', count: ren.n });
+  const ny = quarter === 4 ? year + 1 : year, nq = quarter === 4 ? 1 : quarter + 1, next = [1, 2, 3].map((i) => `${ny}-${String((nq - 1) * 3 + i).padStart(2, '0')}`);
+  const [rec] = (await db.execute<{ n: number }>(sql`select count(*)::int n from resource_contracts r where r.tenant_id = ${auth.tenantId} and r.status = 'ativo' and r.account_id is not null and r.cost_center_id in ${inList} and r.period in ('mensal', 'trimestral', 'anual')
+      and (r.end_on is null or r.end_on >= ${next[0] + '-01'}::date) and not exists (select 1 from budget_lines l where l.cost_center_id = r.cost_center_id and l.account_id = r.account_id and l.deleted_at is null and l.month in (${sql.join(next.map((m) => sql`${m}`), sql`, `)}))`)).rows;
+  if (rec && rec.n) out.push({ key: 'sem-plano', level: 'atencao', title: `Contratos recorrentes sem planejamento no ${nq}º trimestre de ${ny}`, detail: `${rec.n} contrato(s) ou licença(s) ativos sem nenhum item planejado na conta deles. Planeje para não estourar.`, link: `/orcamento?t=ano&y=${ny}`, count: rec.n });
   return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'critico' ? -1 : 1));
 }
 

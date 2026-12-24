@@ -5804,6 +5804,22 @@ export const budgetClosings = pgTable('budget_closings', {
   updatedAt: updatedAt(),
 }, (t) => ({ uq: uniqueIndex('budget_closings_uq').on(t.tenantId, t.month), statusCk: check('budget_closings_status_ck', inList('status', ['aberto', 'em_conferencia', 'aguardando_validacao', 'fechado', 'reaberto'])) }));
 
+/** Cada fechamento da competência (fase 5): fotografia e checklist imutáveis; reabrir anota na versão e não apaga. */
+export const budgetClosingVersions = pgTable('budget_closing_versions', {
+  id: id(),
+  tenantId: tenantId(),
+  closingId: uuid('closing_id').notNull().references(() => budgetClosings.id),
+  month: text('month').notNull(),
+  version: integer('version').notNull(),
+  snapshot: jsonb('snapshot').notNull(),
+  checklist: jsonb('checklist'),
+  closedBy: uuid('closed_by').references(() => users.id),
+  closedAt: ts('closed_at').notNull().defaultNow(),
+  reopenedBy: uuid('reopened_by').references(() => users.id),
+  reopenedAt: ts('reopened_at'),
+  reopenReason: text('reopen_reason'),
+}, (t) => ({ uq: uniqueIndex('budget_closing_versions_uq').on(t.closingId, t.version) }));
+
 /** Relatório mensal por e-mail: um disparo por destinatário, com o conteúdo que ele pode ver, aprovação, tentativas e histórico. */
 export const budgetReportDispatches = pgTable('budget_report_dispatches', {
   id: id(),

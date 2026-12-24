@@ -3,6 +3,7 @@
  * Estados: aberto → em conferência → aguardando validação → fechado; reaberto só pela Diretoria, com justificativa.
  * Quem envia para validação não valida. Fechado = fotografia gravada e período travado para alterações retroativas.
  */
+import { blocking, monthChecklist, type CheckItem } from '../services/budgetChecklist';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { atomicWrites, defineRoute } from '../http/route';
@@ -17,8 +18,7 @@ import { publicLink } from '../services/alerts';
 import { decidesStages, effectiveCostCenters, eventBy, isBudgetDirector, logBudget } from '../services/budget';
 import { closingSnapshot, deciders, notifyBudget, reportRecipients, type ClosingSnapshot, type ClosingTotals } from '../services/budgetClosing';
 import { budgetReportSubject, budgetReportText, renderBudgetReport } from '../services/budgetReport';
-import { missingInMonth } from '../services/budgetEvidence';
-import { evidencePolicy, visibleCostCenters } from './budgetCentral';
+import { visibleCostCenters } from './budgetCentral';
 
 const M = { module: 'orcamento' as const, tag: 'Orçamento' };
 const MonthParams = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mês no formato AAAA-MM') });
@@ -120,7 +120,11 @@ export const budgetClosingRoutes = atomicWrites([
       const dispatches = c.id && (canConduct(auth) || isDirector(auth)) ? await app.db.select({ id: s.budgetReportDispatches.id, email: s.budgetReportDispatches.email, role: s.budgetReportDispatches.role, status: s.budgetReportDispatches.status, attempts: s.budgetReportDispatches.attempts, lastError: s.budgetReportDispatches.lastError, sentAt: s.budgetReportDispatches.sentAt, createdAt: s.budgetReportDispatches.createdAt, name: s.users.name })
         .from(s.budgetReportDispatches).innerJoin(s.users, eq(s.users.id, s.budgetReportDispatches.userId)).where(eq(s.budgetReportDispatches.closingId, c.id)).orderBy(desc(s.budgetReportDispatches.createdAt)) : [];
       const events = !c.id ? [] : await app.db.select({ summary: s.budgetEvents.summary, at: s.budgetEvents.createdAt, actor: s.users.name }).from(s.budgetEvents).leftJoin(s.users, eq(s.users.id, s.budgetEvents.actorId)).where(and(eq(s.budgetEvents.tenantId, auth.tenantId), eq(s.budgetEvents.entity, 'fechamento'), eq(s.budgetEvents.entityId, c.id))).orderBy(desc(s.budgetEvents.createdAt));
-      return { closing: { ...c, snapshot: undefined, label: STATUS_LABEL[c.status], live: c.status !== 'fechado' }, snapshot: snap, dispatches, events, can: { conduct: canConduct(auth), validate: isDirector(auth) && c.submittedBy !== auth.userId, reopen: isDirector(auth), next: TRANSITIONS[c.status] ?? [] } };
+      // checklist: o gravado na versão (fechado) ou o calculado agora; versões, da mais nova para a mais antiga
+      const versions = c.id ? await app.db.select({ version: s.budgetClosingVersions.version, closedAt: s.budgetClosingVersions.closedAt, closedBy: s.users.name, checklist: s.budgetClosingVersions.checklist, reopenedAt: s.budgetClosingVersions.reopenedAt, reopenReason: s.budgetClosingVersions.reopenReason })
+        .from(s.budgetClosingVersions).leftJoin(s.users, eq(s.users.id, s.budgetClosingVersions.closedBy)).where(eq(s.budgetClosingVersions.closingId, c.id)).orderBy(desc(s.budgetClosingVersions.version)) : [];
+      const checklist = c.status === 'fechado' && versions[0]?.checklist ? (versions[0].checklist as CheckItem[]) : await monthChecklist(app.db, auth.tenantId, params.month);
+      return { closing: { ...c, snapshot: undefined, label: STATUS_LABEL[c.status], live: c.status !== 'fechado' }, snapshot: snap, checklist, versions: versions.map(({ checklist: _, ...v }) => v), dispatches, events, can: { conduct: canConduct(auth), validate: isDirector(auth) && c.submittedBy !== auth.userId, reopen: isDirector(auth), next: TRANSITIONS[c.status] ?? [] } };
     },
   }),
   defineRoute({
@@ -134,14 +138,22 @@ export const budgetClosingRoutes = atomicWrites([
         if (body.to !== 'fechado' && body.to !== 'reaberto' && !canConduct(auth)) throw forbidden('Quem conduz o fechamento é a Gerência, a Diretoria ou o Financeiro.');
         if (body.to === 'fechado' && c.submittedBy === auth.userId) throw forbidden('Quem enviou para validação não valida o próprio fechamento.');
         if (body.to === 'reaberto' && (body.reason ?? '').length < 10) throw unprocessable('Explique a reabertura (mínimo de 10 caracteres).', [{ path: 'reason', message: 'Obrigatória' }]);
-        if (body.to === 'aguardando_validacao' && (await evidencePolicy(tx, auth.tenantId)).despesa) {
-          const n = await missingInMonth(tx, auth.tenantId, params.month);
-          if (n) throw unprocessable(`${n === 1 ? 'Há 1 despesa' : `Há ${n} despesas`} do mês sem documento aceito. Resolva em Evidências ou peça a exceção à Diretoria.`);
-        }
+        // checklist dos fatos do mês: o que bloqueia impede enviar para validação e fechar (sem marcação manual)
+        const checklist = body.to === 'aguardando_validacao' || body.to === 'fechado' ? await monthChecklist(tx, auth.tenantId, params.month) : null;
+        const stop = checklist ? blocking(checklist) : [];
+        if (stop.length) throw unprocessable(`Antes de ${body.to === 'fechado' ? 'fechar' : 'enviar para validação'}, resolva: ${stop.map((x) => x.detail.replace(/\.$/, '')).join('; ')}.`, stop.map((x) => ({ path: x.key, message: x.detail })));
         const set: Partial<typeof s.budgetClosings.$inferInsert> = { status: body.to, updatedAt: new Date(), rowVersion: c.rowVersion + 1 };
         if (body.to === 'aguardando_validacao') Object.assign(set, { submittedBy: auth.userId, submittedAt: new Date() });
-        if (body.to === 'fechado') Object.assign(set, { closedBy: auth.userId, closedAt: new Date(), snapshot: await closingSnapshot(tx, auth.tenantId, params.month) });
-        if (body.to === 'reaberto') Object.assign(set, { reopenedBy: auth.userId, reopenedAt: new Date(), reopenReason: body.reason });
+        if (body.to === 'fechado') {
+          const snapshot = await closingSnapshot(tx, auth.tenantId, params.month), [v] = await tx.select({ n: sql<number>`coalesce(max(${s.budgetClosingVersions.version}), 0)::int` }).from(s.budgetClosingVersions).where(eq(s.budgetClosingVersions.closingId, c.id));
+          Object.assign(set, { closedBy: auth.userId, closedAt: new Date(), snapshot });
+          // cada fechamento é uma versão nova; a anterior fica como estava
+          await tx.insert(s.budgetClosingVersions).values({ tenantId: auth.tenantId, closingId: c.id, month: params.month, version: (v?.n ?? 0) + 1, snapshot, checklist, closedBy: auth.userId });
+        }
+        if (body.to === 'reaberto') {
+          Object.assign(set, { reopenedBy: auth.userId, reopenedAt: new Date(), reopenReason: body.reason });
+          await tx.execute(sql`update budget_closing_versions set reopened_by = ${auth.userId}, reopened_at = now(), reopen_reason = ${body.reason} where id = (select id from budget_closing_versions where closing_id = ${c.id} order by version desc limit 1)`);
+        }
         await tx.update(s.budgetClosings).set(set).where(eq(s.budgetClosings.id, c.id));
         await tx.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'fechamento', entityId: c.id, action: body.to, summary: `Competência ${params.month}: ${STATUS_LABEL[c.status]} → ${STATUS_LABEL[body.to]}${body.reason ? `. ${body.reason}` : ''}.`, data: { from: c.status, to: body.to, reason: body.reason ?? null }, ...eventBy(auth) });
         if (body.to === 'aguardando_validacao') {

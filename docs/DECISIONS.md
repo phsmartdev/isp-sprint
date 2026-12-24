@@ -763,3 +763,8 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 **Por quê:** a especificação pede uma área única de decisões sem um segundo motor de autorização. Duplicar as regras de decisão abriria divergência.
 **Consequência:** cada nova tela de decisão precisa entrar no painel (`services/budgetPanel.ts`).
 
+## ADR-111 — Fechamento por checklist calculado e versionado; automações na rotina diária (23/12/2026)
+**Decisão:** o checklist do fechamento é calculado no servidor a cada consulta e transição (`services/budgetChecklist.ts`), separando o que bloqueia do que é aviso. Cada fechamento grava uma versão imutável em `budget_closing_versions`, e a reabertura anota sem apagar. As automações rodam na rotina diária existente (`services/budgetAutomations.ts`) e avisam pelo sino com chave estável por pessoa e dia.
+**Por quê:** a especificação proíbe marcação manual que contorne verificação real e exige histórico íntegro na reabertura. Pede também avisos sem ruído e reaproveitando a infraestrutura existente.
+**Consequência:** com pendência real no mês, não dá para enviar para validação. A regra antiga (só documento, com a política ligada) virou um item do checklist.
+
