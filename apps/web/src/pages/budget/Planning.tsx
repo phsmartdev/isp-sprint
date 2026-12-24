@@ -15,6 +15,7 @@ import { Modal, useToast } from '../../components/ui/overlay';
 import { BudgetLaunches } from './Launches';
 import { BudgetCentral } from './Central';
 import { EvidencePanel } from '../../features/budget/Evidence';
+import { DecisionBoard } from '../../features/budget/DecisionBoard';
 import { ClosingPanel } from '../../features/budget/ClosingPanel';
 import { RevisionsPanel } from '../../features/budget/RevisionsPanel';
 import { AccountSelect, BandChip, BudgetShell, ExecBar, QuarterPicker, Stat, ccLabel, ccTree, errMsg, neg, useStructure, type Account, type CostCenter, type Structure, type Totals } from '../../features/budget/shared';
@@ -44,8 +45,8 @@ export function BudgetPlanningPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const setup = useMutation({ mutationFn: () => api('/budget/setup', { method: 'POST' }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['budget'] }); toast({ tone: 'success', message: 'Estrutura criada' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
-  const section = ['ano', 'revisoes', 'centro', 'estrutura'].includes(f.t) ? 'ano' : ['consumos', 'lancamentos', 'visao'].includes(f.t) ? 'consumos' : f.t === 'fechamento' || f.t === 'historico' || f.t === 'evidencias' ? f.t : 'central';
-  const tabs = [{ key: 'central', label: 'Dashboard' }, { key: 'ano', label: 'Planejamento' }, { key: 'consumos', label: 'Consumos' }, { key: 'evidencias', label: 'Evidências' }, { key: 'fechamento', label: 'Fechamento' }, { key: 'historico', label: 'Auditoria' }];
+  const section = ['ano', 'revisoes', 'centro', 'estrutura'].includes(f.t) ? 'ano' : ['consumos', 'lancamentos', 'visao'].includes(f.t) ? 'consumos' : f.t === 'fechamento' || f.t === 'historico' || f.t === 'evidencias' || f.t === 'decisoes' ? f.t : 'central';
+  const tabs = [{ key: 'central', label: 'Dashboard' }, { key: 'decisoes', label: 'Decisões' }, { key: 'ano', label: 'Planejamento' }, { key: 'consumos', label: 'Consumos' }, { key: 'evidencias', label: 'Evidências' }, { key: 'fechamento', label: 'Fechamento' }, { key: 'historico', label: 'Auditoria' }];
   const subtabs = section === 'ano' ? [{ key: 'ano', label: 'Planejar o ano' }, { key: 'revisoes', label: 'Revisões e projeção' }, { key: 'centro', label: 'Plano trimestral' }, ...(st.data?.admin ? [{ key: 'estrutura', label: 'Configurar estrutura' }] : [])] : section === 'consumos' ? [{ key: 'consumos', label: 'Lançamentos e comprovações' }, { key: 'lancamentos', label: 'Operação trimestral' }, { key: 'visao', label: 'Por centro de custo' }] : [];
   return (
     <BudgetShell subtitle="Planejamento, execução e governança dos recursos." actions={section === 'central' || section === 'ano' && f.t !== 'centro' || f.t === 'consumos' || f.t === 'historico' || f.t === 'fechamento' || f.t === 'evidencias' ? <Select aria-label="Exercício orçamentário" className="w-auto" value={String(year)} onChange={(e) => setF({ y: e.target.value })}>{[...new Set([year, now.getFullYear() - 2, now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1, now.getFullYear() + 2])].sort((a, b) => a - b).map((y) => <option key={y} value={y}>{y}</option>)}</Select> : <QuarterPicker year={year} quarter={quarter} onChange={(y, q) => setF({ y: String(y), q: String(q) })} />}>
@@ -62,6 +63,7 @@ export function BudgetPlanningPage() {
           {f.t === 'ano' && <AnnualPlanner st={st.data!} year={year} />}
           {section === 'central' && <BudgetCentral key={`dashboard-${year}`} st={st.data!} year={year} mode="dashboard" onPlan={() => setF({ t: 'ano' })} onConsume={() => setF({ t: 'consumos' })} onAudit={() => setF({ t: 'historico' })} />}
           {f.t === 'consumos' && <BudgetCentral key={`consumos-${year}`} st={st.data!} year={year} mode="consumos" />}
+          {f.t === 'decisoes' && <DecisionBoard year={year} quarter={quarter} />}
           {f.t === 'evidencias' && <EvidencePanel key={year} year={year} />}
           {f.t === 'fechamento' && <ClosingPanel year={year} />}
           {f.t === 'revisoes' && <RevisionsPanel year={year} />}

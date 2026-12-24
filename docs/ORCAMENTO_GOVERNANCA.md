@@ -77,5 +77,17 @@ Configurações → Módulos e liberação → Recursos e Orçamento → **Confi
 
 **Publicação:** migração 0265. Só acrescenta a tabela `budget_reservations` e três colunas em `budget_expenses`. Nada muda até a Diretoria ligar a regra.
 
+## Fase 4: decisões, alertas e conformidade
+Planejamento orçamentário → aba **Decisões** (Diretoria e Gestão).
+
+- **Para você decidir**: tudo que espera a decisão desta pessoa, com as mesmas regras de alçada e segregação das telas onde se decide: lançamentos (etapa da Gestão ou aprovação final), Budget Guardião, revisões e remanejamentos, compras sem a conferência do Financeiro ou a assinatura da Diretoria, documentos para validar e o fechamento esperando a Diretoria. Quem pediu ou enviou não vê o próprio item. "Decidir" abre direto o lançamento (na aprovação) ou a compra.
+- **Alertas do Guardião** no trimestre: centro acima do aprovado (realizado mais comprometido), ritmo de gasto que fecha o trimestre acima do aprovado, gastos fora do planejamento, despesas sem documento há mais de 15 dias e reservas de compra paradas há mais de 30 dias.
+- **Conformidade do ano**, sempre "quantos de quantos" (sem operação aparece como "Sem operações", não 100%): despesas com documento validado (exceção separada), despesas ligadas a item ou compra, decisões com responsável e data, eventos com autor, compras com conferência registrada e possíveis despesas em dobro. "Ver o que falta" lista os registros (até 200). Registros antigos sem autor ficam como pendência histórica: nada é inventado.
+- Só leitura: o painel não decide nada, e não há endpoint novo de decisão.
+
+**Fica para as próximas fases:** cenários (simular cortes e remanejamentos), a visão "minhas solicitações" da Liderança e o registro de tentativas negadas.
+
+**Publicação:** sem migração.
+
 ## Fases seguintes
 3: integração das etapas. 4: painel, indicadores e cenários. 5: fechamento, automações e avisos. 6: testes de carga, segurança e publicação. As metas técnicas do documento ainda não foram medidas.

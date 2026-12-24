@@ -7,6 +7,7 @@
 import { EVIDENCE_STATE_LABELS } from '@isp/domain';
 import { DossierDrawer } from '../../features/budget/Evidence';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { AlertTriangle, ChevronDown, ChevronRight, Columns3, Download, FileUp, Plus, Search, ShieldAlert, SlidersHorizontal } from 'lucide-react';
@@ -75,7 +76,9 @@ export function BudgetCentral({ st, year, mode = 'consumos', onPlan, onConsume, 
   const [f, setF] = useState({ from: `${year}-01`, to: `${year}-12`, costCenterId: '', accountId: '', ownerId: '', projectId: '', campaignId: '', supplierId: '', approval: '', execution: '', financial: '', q: '' });
   const params = { year, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) };
   const q = useQuery({ queryKey: ['budget', 'central', params], queryFn: () => api<CentralData>(`/budget/central${qs(params)}`) });
-  const [open, setOpen] = useState<{ id: string; tab: PanelTab } | null>(null);
+  // ?lancamento=<id> (vindo do painel de decisões) já abre o lançamento na aprovação
+  const [sp, setSp] = useSearchParams(), [open, setOpenRaw] = useState<{ id: string; tab: PanelTab } | null>(() => (sp.get('lancamento') ? { id: sp.get('lancamento')!, tab: 'aprovacao' } : null));
+  const setOpen = (v: { id: string; tab: PanelTab } | null) => { setOpenRaw(v); if (!v && sp.get('lancamento')) setSp((x) => { const n = new URLSearchParams(x); n.delete('lancamento'); return n; }, { replace: true }); };
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [batch, setBatch] = useState(false);

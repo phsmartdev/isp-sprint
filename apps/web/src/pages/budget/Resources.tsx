@@ -4,6 +4,7 @@ import { DossierDrawer } from '../../features/budget/Evidence';
 import { ReservationPanel, ReservePolicy, type PurchaseExpense, type Reservation } from '../../features/budget/PurchaseFlow';
 import { MASK, moneyHidden } from '../../lib/privacy';
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { FileSignature, KeyRound, Laptop, Plus, Repeat, ShieldCheck } from 'lucide-react';
@@ -223,6 +224,9 @@ export function BudgetPurchasesPage() {
   const [f, setF] = useUrlState({ cc: '', t: 'compras' });
   const q = useQuery({ queryKey: ['budget', 'purchases', f.cc], enabled: f.t === 'compras', queryFn: () => api<{ items: Purchase[] }>(`/budget/purchases${qs({ costCenterId: f.cc || undefined })}`) });
   const [edit, setEdit] = useState<Partial<Purchase> | null>(null);
+  // ?abrir=<id> (vindo do painel de decisões) abre a compra assim que a lista chega
+  const [sp, setSp] = useSearchParams(), want = sp.get('abrir');
+  useEffect(() => { const hit = want ? q.data?.items.find((x) => x.id === want) : undefined; if (hit) { setEdit(hit); setSp((x) => { const n = new URLSearchParams(x); n.delete('abrir'); return n; }, { replace: true }); } }, [want, q.data, setSp]);
   const [sup, setSup] = useState<Partial<Structure['suppliers'][number]> | null>(null);
   const [card, setCard] = useState<string | null>(null);
   const [noCenter, setNoCenter] = useState(false);
