@@ -127,16 +127,37 @@ export const glpiCategories = (c: GlpiCfg, q?: string) => glpiCall<Named[]>(c, '
 export const glpiGroups = (c: GlpiCfg, q?: string) => glpiCall<Named[]>(c, 'GET', '/Administration/Group', { query: { limit: 100, filter: like(q), sort: 'name' } });
 
 /** Usuários do GLPI (busca pelo login ou pelo nome), para ligar cada pessoa do RevOps ao seu usuário no GLPI. */
-export async function glpiUsers(c: GlpiCfg, q?: string) {
-  const term = q?.trim().replace(/["\\]/g, '');
-  const rows = await glpiCall<{ id: number; username?: string; name?: string; realname?: string | null; firstname?: string | null }[]>(c, 'GET', '/Administration/User', {
-    query: { limit: 50, sort: 'username', filter: term ? `username=ilike="*${term}*",realname=ilike="*${term}*",firstname=ilike="*${term}*"` : undefined },
-  });
-  return (rows ?? []).map((u) => {
-    const login = u.username ?? u.name ?? String(u.id);
-    const full = [u.firstname, u.realname].filter(Boolean).join(' ').trim();
-    return { id: u.id, name: full ? `${full} (${login})` : login };
-  });
+type GlpiUserRow = { id: number; username?: string; name?: string; realname?: string | null; firstname?: string | null };
+const userLabel = (u: GlpiUserRow) => { const login = u.username ?? u.name ?? String(u.id), full = [u.firstname, u.realname].filter(Boolean).join(' ').trim(); return { id: Number(u.id), name: full ? `${full} (${login})` : login }; };
+/**
+ * Usuários do GLPI para ligar ao cadastro. O GLPI só lista quem tem autorização na entidade ativa da sessão: busca na raiz
+ * com as filhas e, sem resultado, em cada entidade visível. Número = busca direta pelo id. Recusa de permissão vira mensagem clara.
+ */
+export async function glpiUsers(c: GlpiCfg, q?: string, rootEntityId = 0) {
+  const term = q?.trim().replace(/["\\]/g, '') ?? '';
+  if (/^\d+$/.test(term)) {
+    try { const u = await glpiCall<GlpiUserRow>(c, 'GET', `/Administration/User/${term}`, { entityId: rootEntityId, recursive: true }); return u?.id ? [userLabel(u)] : []; }
+    catch (e) { if (e instanceof GlpiError && e.glpiStatus === 404) return []; throw permissionHint(e); }
+  }
+  const query = { limit: 50, sort: 'username', filter: term ? `username=ilike="*${term}*",realname=ilike="*${term}*",firstname=ilike="*${term}*"` : undefined };
+  const found = new Map<number, { id: number; name: string }>();
+  let refused: unknown = null;
+  const take = async (scope: { entityId: number; recursive?: boolean }) => {
+    try { for (const u of (await glpiCall<GlpiUserRow[]>(c, 'GET', '/Administration/User', { query, ...scope })) ?? []) if (u?.id != null) found.set(Number(u.id), userLabel(u)); }
+    catch (e) { refused ??= e; }
+  };
+  await take({ entityId: rootEntityId, recursive: true });
+  if (!found.size) {
+    let entities: { id: number }[] = [];
+    try { entities = ((await glpiCall<{ id: number }[]>(c, 'GET', '/Administration/Entity', { query: { limit: 200 }, entityId: rootEntityId, recursive: true })) ?? []).filter((e) => Number(e.id) !== rootEntityId).slice(0, 30); } catch { /* fica só a raiz */ }
+    for (const e of entities) { await take({ entityId: Number(e.id) }); if (found.size >= 50) break; }
+  }
+  if (!found.size && refused) throw permissionHint(refused);
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')).slice(0, 50);
+}
+function permissionHint(e: unknown) {
+  if (e instanceof GlpiError && e.glpiStatus === 403) return new GlpiError('O usuário da integração não pode listar usuários no GLPI. No perfil dele, libere Administração › Usuários: Ler (nas entidades e subentidades). Enquanto isso, busque pelo número (id) do usuário no GLPI ou por alguém que já aparece nos chamados.', 502, 403);
+  return e;
 }
 
 export async function glpiCreateTicket(c: GlpiCfg, t: { title: string; content: string; author: string; type: number; urgency: number; entityId: number; categoryId?: number | null; groupId?: number | null }) {
