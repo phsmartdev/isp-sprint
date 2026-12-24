@@ -4315,6 +4315,9 @@ export const accountOrgUnits = pgTable(
     notes: text('notes'),
     /** ordem entre as unidades do mesmo nível (a do cadastro) */
     position: integer('position').notNull().default(0),
+    /** quem ocupa a unidade, enquanto ainda não é stakeholder (ao marcar, vira stakeholder ligado à unidade) */
+    holderName: text('holder_name'),
+    holderTitle: text('holder_title'),
     active: boolean('active').notNull().default(true),
     createdBy: uuid('created_by').references(() => users.id),
     rowVersion: integer('row_version').notNull().default(1),

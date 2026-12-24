@@ -88,7 +88,7 @@ export function Abm360Page() {
       <Tabs<Tab> label="Conta 360" value={tab} onChange={(t) => setU({ t })} tabs={TABS.map((t) => ({ key: t.key, label: t.label, count: t.key === 'comercial' ? d.opportunities.length : t.key === 'contratos' ? d.contracts.length : undefined }))} className="mb-4" />
       {tab === 'resumo' && <Summary d={d} />}
       {tab === 'dados' && <Organization d={d} />}
-      {tab === 'estrutura' && <OrgStructure abmId={d.abm.id} orgName={d.organization.name} isPublic={d.organization.nature === 'publica'} units={d.units} />}
+      {tab === 'estrutura' && <OrgStructure abmId={d.abm.id} contactId={d.abm.contactId} orgName={d.organization.name} isPublic={d.organization.nature === 'publica'} units={d.units} />}
       {tab === 'stakeholders' && <StakeholdersPanel contactId={d.abm.contactId} />}
       {tab === 'relacoes' && <AccountRelationsPanel contactId={d.abm.contactId} prefer="abm" />}
       {tab === 'mapa' && <InfluenceMapPanel contactId={d.abm.contactId} />}

@@ -76,7 +76,14 @@ describe('Conta 360 ABM', () => {
     const row = (await ctx.db.execute(`select row_version from account_stakeholders where id='${st.id}'`)).rows[0] as { row_version: number };
     ok(await lucas.patch(`/stakeholders/${st.id}`, { rowVersion: row.row_version, unitId: prefeito.id }));
     d = ok(await lucas.get(`/abm/${id}/360`)).json();
-    expect(d.units.find((u: { name: string }) => u.name === 'Prefeito').holders).toEqual([{ name: 'Prefeita Fictícia', title: null }]);
+    expect(d.units.find((u: { name: string }) => u.name === 'Prefeito').holders).toEqual([{ id: st.id, name: 'Prefeita Fictícia', title: null, roles: [], stance: 'desconhecido', interest: 'desconhecido', notes: null, history: null, resistance: null, sources: 0 }]);
+    // ocupante antes de virar stakeholder, e o que o marketing mapeou sobre a unidade
+    const vice = d.units.find((u: { name: string }) => u.name === 'Vice-Prefeito');
+    ok(await lucas.patch(`/abm/units/${vice.id}`, { abmId: id, rowVersion: vice.rowVersion, holderName: 'Vice Fictício', holderTitle: 'Vice-prefeito', notes: 'Coordena a articulação com a Câmara' }));
+    const sec = ok(await lucas.post(`/abm/${id}/units`, { name: 'Secretaria Municipal de Cultura', kind: 'secretaria', parentId: block.id, holderName: 'Secretária Fictícia', holderTitle: 'Secretária' }), 201).json();
+    d = ok(await lucas.get(`/abm/${id}/360`)).json();
+    expect(d.units.find((u: { id: string }) => u.id === vice.id)).toMatchObject({ holderName: 'Vice Fictício', holderTitle: 'Vice-prefeito', notes: 'Coordena a articulação com a Câmara', holders: [] });
+    expect(d.units.find((u: { id: string }) => u.id === sec.id)).toMatchObject({ holderName: 'Secretária Fictícia', holderTitle: 'Secretária' });
     // organização privada não usa o modelo de prefeitura
     const priv = ok(await lucas.post('/abm/new-account', { name: `Empresa Fictícia ${stamp}`, nature: 'privada', segment: 'governamental', city: 'Aracaju', reason: 'Mapear a estrutura da empresa' }), 201).json().id as string;
     expect((await lucas.post(`/abm/${priv}/units/template`)).statusCode).toBe(422);

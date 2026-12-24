@@ -52,7 +52,8 @@ export const abm360Routes = [
         app.db.select({ id: s.activities.id, title: s.activities.title, type: s.activities.type, at: s.activities.completedAt, ownerId: s.activities.ownerId }).from(s.activities).where(and(eq(s.activities.contactId, cid), sql`${s.activities.deletedAt} is null`, eq(s.activities.status, 'concluida'))).orderBy(desc(s.activities.completedAt)).limit(100),
       ]);
       // quem ocupa cada unidade (stakeholders ligados a ela): vai no organograma
-      const holders = await app.db.select({ unitId: s.accountStakeholders.unitId, title: s.accountStakeholders.title, name: s.people.name }).from(s.accountStakeholders).innerJoin(s.people, eq(s.people.id, s.accountStakeholders.personId))
+      const holders = await app.db.select({ id: s.accountStakeholders.id, unitId: s.accountStakeholders.unitId, title: s.accountStakeholders.title, name: s.people.name, roles: s.accountStakeholders.roles, stance: s.accountStakeholders.stance, interest: s.accountStakeholders.interest,
+        notes: s.accountStakeholders.notes, history: s.accountStakeholders.institutionalHistory, resistance: s.accountStakeholders.resistancePoints, sources: sql<number>`jsonb_array_length(${s.accountStakeholders.sources})::int` }).from(s.accountStakeholders).innerJoin(s.people, eq(s.people.id, s.accountStakeholders.personId))
         .where(and(eq(s.accountStakeholders.contactId, cid), eq(s.accountStakeholders.tenantId, auth.tenantId), eq(s.accountStakeholders.active, true), isNotNull(s.accountStakeholders.unitId)));
       const oppIds = opps.map((o) => o.id);
       const oppEvents = oppIds.length ? await app.db.select({ id: s.opportunityEvents.id, oppId: s.opportunityEvents.opportunityId, type: s.opportunityEvents.type, at: s.opportunityEvents.occurredAt, actorId: s.opportunityEvents.actorId, to: s.opportunityEvents.toValue }).from(s.opportunityEvents).where(and(inArray(s.opportunityEvents.opportunityId, oppIds), inArray(s.opportunityEvents.type, ['created', 'stage_changed']))).orderBy(desc(s.opportunityEvents.occurredAt)).limit(100) : [];
@@ -70,7 +71,7 @@ export const abm360Routes = [
         classification: cls ? { classKey: cls.classKey, at: cls.at } : null,
         lastInteraction: lastAct[0] ?? null, nextActivity: nextAct[0] ? { ...nextAct[0], ownerName: uname(nextAct[0].ownerId) } : null,
         objectives: objectives.map((o) => ({ ...o, ownerName: uname(o.ownerId) })),
-        units: orgUnitTree(units).map((u) => ({ ...u, holders: holders.filter((h) => h.unitId === u.id).map((h) => ({ name: h.name, title: h.title })) })),
+        units: orgUnitTree(units).map((u) => ({ ...u, holders: holders.filter((h) => h.unitId === u.id).map(({ unitId: _u, ...h }) => ({ ...h, sources: Number(h.sources) })) })),
         leads: leads.map((l) => ({ ...l, ownerName: uname(l.ownerId) })),
         opportunities: opps.map((o) => ({ ...o, ownerName: uname(o.ownerId) })),
         contracts, history,
@@ -140,7 +141,7 @@ export const abm360Routes = [
   // ------------------------------------------------------------ estrutura organizacional da conta
   defineRoute({
     method: 'POST', url: '/abm/:id/units', summary: 'Inclui unidade/departamento/secretaria na estrutura da organização (vínculo explícito com o pai)', tag: 'Marketing', module: 'clientes', params: IdParams,
-    body: z.object({ name: z.string().trim().min(2).max(160), kind: z.enum(ORG_UNIT_KINDS), parentId: z.string().uuid().nullable().default(null), notes: z.string().trim().max(1000).nullable().default(null) }),
+    body: z.object({ name: z.string().trim().min(2).max(160), kind: z.enum(ORG_UNIT_KINDS), parentId: z.string().uuid().nullable().default(null), notes: z.string().trim().max(1000).nullable().default(null), holderName: z.string().trim().max(160).nullable().default(null), holderTitle: z.string().trim().max(160).nullable().default(null) }),
     handler: async ({ app, auth, params, body, reply }) => app.db.transaction(async (tx) => {
       const a = await loadAbm(tx, auth, params.id);
       if (body.parentId) { const [p] = await tx.select({ id: s.accountOrgUnits.id }).from(s.accountOrgUnits).where(and(eq(s.accountOrgUnits.id, body.parentId), eq(s.accountOrgUnits.contactId, a.contactId))).limit(1); if (!p) throw unprocessable('A unidade superior não é desta organização.', [{ path: 'parentId', message: 'Inválida' }]); }
@@ -186,7 +187,7 @@ export const abm360Routes = [
   }),
   defineRoute({
     method: 'PATCH', url: '/abm/units/:id', summary: 'Altera unidade da estrutura (nome, tipo, pai — sem ciclos — ou desativa); nada é apagado', tag: 'Marketing', module: 'clientes', params: IdParams,
-    body: z.object({ rowVersion: z.number().int(), name: z.string().trim().min(2).max(160).optional(), kind: z.enum(ORG_UNIT_KINDS).optional(), parentId: z.string().uuid().nullable().optional(), notes: z.string().trim().max(1000).nullable().optional(), active: z.boolean().optional(), abmId: z.string().uuid() }),
+    body: z.object({ rowVersion: z.number().int(), name: z.string().trim().min(2).max(160).optional(), kind: z.enum(ORG_UNIT_KINDS).optional(), parentId: z.string().uuid().nullable().optional(), notes: z.string().trim().max(1000).nullable().optional(), holderName: z.string().trim().max(160).nullable().optional(), holderTitle: z.string().trim().max(160).nullable().optional(), active: z.boolean().optional(), abmId: z.string().uuid() }),
     handler: async ({ app, auth, params, body }) => app.db.transaction(async (tx) => {
       const a = await loadAbm(tx, auth, body.abmId);
       const [u] = await tx.select().from(s.accountOrgUnits).where(and(eq(s.accountOrgUnits.id, params.id), eq(s.accountOrgUnits.contactId, a.contactId))).limit(1).for('update');
