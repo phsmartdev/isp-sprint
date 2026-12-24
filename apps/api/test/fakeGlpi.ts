@@ -29,6 +29,8 @@ export type FakeGlpi = {
   failNext: (status: number) => void;
   /** Simula perfil sem direito recursivo: GLPI-Entity-Recursive é ignorado (só a entidade ativa). */
   setRecursion: (on: boolean) => void;
+  /** usuários: todos; só nas subentidades (a raiz não lista ninguém, como quando as autorizações ficam nas filhas); ou recusa (sem o direito de ler usuários) */
+  setUsers: (mode: 'todos' | 'subentidades' | 'recusa') => void;
 };
 
 /** Como o GLPI: data local do servidor (aqui, Brasília), sem fuso. */
@@ -41,6 +43,7 @@ const filterBy = <T extends { name: string }>(list: T[], filter: string | null) 
 };
 
 export async function startFakeGlpi(port = 0): Promise<FakeGlpi> {
+  let usersMode: 'todos' | 'subentidades' | 'recusa' = 'todos';
   const tickets = new Map<number, Ticket>();
   const tokens = new Set<string>();
   const v1Sessions = new Map<string, number>();
@@ -123,7 +126,11 @@ export async function startFakeGlpi(port = 0): Promise<FakeGlpi> {
       if (req.method === 'GET' && path === '/Administration/Entity') return json(res, 200, filterBy(ENTITIES, u.searchParams.get('filter')));
       if (req.method === 'GET' && path === '/Administration/Group') return json(res, 200, filterBy(GROUPS, u.searchParams.get('filter')));
       if (req.method === 'GET' && path === '/Dropdowns/ITILCategory') return json(res, 200, filterBy(CATEGORIES, u.searchParams.get('filter')));
-      if (req.method === 'GET' && path === '/Administration/User') {
+      if (req.method === 'GET' && /^\/Administration\/User(\/\d+)?$/.test(path)) {
+        if (usersMode === 'recusa') return json(res, 403, { status: 'ERROR_RIGHT_MISSING', title: 'You do not have permission to perform this action.' });
+        const one = path.match(/\/(\d+)$/);
+        if (one) { const x = USERS.find((y) => y.id === Number(one[1])); return x ? json(res, 200, x) : json(res, 404, { status: 'ERROR_ITEM_NOT_FOUND', title: 'Item not found' }); }
+        if (usersMode === 'subentidades' && Number(req.headers['glpi-entity'] ?? 0) === 0) return json(res, 200, []);
         const f = u.searchParams.get('filter');
         const m = f?.match(/username=ilike="\*(.*?)\*"/);
         return json(res, 200, m ? USERS.filter((x) => `${x.username} ${x.firstname} ${x.realname}`.toLowerCase().includes(m[1]!.toLowerCase())) : USERS);
@@ -211,6 +218,7 @@ export async function startFakeGlpi(port = 0): Promise<FakeGlpi> {
     close: () => new Promise((ok) => server.close(() => ok())),
     failNext: (status) => { failNext = status; },
     setRecursion: (on) => { recursion = on; },
+    setUsers: (mode) => { usersMode = mode; },
     seed: (x) => {
       const id = ++seq;
       tickets.set(id, { id, name: x.name, content: x.content ?? x.name, type: 1, urgency: 3, entity: x.entity ?? 3, category: null, status: x.status ?? 2, date: x.date, date_mod: now(), date_solve: x.date_solve ?? null, date_close: null, timeline: x.timeline ?? [], team: x.team.map((m) => ({ type: m.type, id: m.id, role: m.role ?? 'assigned' })), resolution_date: x.resolution_date ?? null, take_into_account_date: x.take_into_account_date ?? null });

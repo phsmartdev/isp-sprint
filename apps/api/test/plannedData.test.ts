@@ -215,4 +215,19 @@ describe('Dados Planejados', () => {
     const com = ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30&sector=Comercial')).json();
     expect(com.pending.map((p: { glpiId: number }) => p.glpiId)).not.toContain(ids.H);
   });
+
+  it('busca do usuário do GLPI: nas subentidades, pelo número e, sem permissão, pelos chamados já lidos', async () => {
+    try {
+      glpi.setUsers('subentidades');
+      expect(ok(await carlos.get('/admin/glpi/users?q=lucas')).json().items).toEqual([{ id: 31, name: 'Lucas Lima (lucas.lima)' }]);
+      expect(ok(await carlos.get('/admin/glpi/users?q=32')).json().items).toEqual([{ id: 32, name: 'Ana Souza (ana.souza)' }]);
+      expect(ok(await carlos.get('/admin/glpi/users?q=999')).json().items).toEqual([]);
+      glpi.setUsers('recusa');
+      const none = await carlos.get('/admin/glpi/users?q=ninguem-aqui'); expect(none.statusCode).toBe(502); expect(none.body).toMatch(/Administração › Usuários: Ler/);
+      const [seen] = (await ctx.db.execute(sql`select u.id, u.name from glpi_queue_tickets t, unnest(t.glpi_user_ids, t.glpi_user_names) as u(id, name) where t.tenant_id=${tenantId} limit 1`)).rows as { id: number; name: string }[];
+      const r = ok(await carlos.get(`/admin/glpi/users?q=${encodeURIComponent(seen!.name.slice(0, 4))}`)).json();
+      expect(r.items).toContainEqual({ id: Number(seen!.id), name: `${seen!.name} (visto nos chamados)` }); expect(r.warning).toMatch(/Administração › Usuários: Ler/);
+    } finally { glpi.setUsers('todos'); }
+  });
 });
+

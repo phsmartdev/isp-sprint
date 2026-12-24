@@ -10,7 +10,7 @@ import { AppError, unauthorized } from '../http/errors';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { level } from '../services/scope';
-import { glpiConfig, glpiGroups, glpiUsers } from '../services/glpi';
+import { GlpiError, glpiConfig, glpiGroups, glpiUsers } from '../services/glpi';
 import { glpiPeople, isMonitored, isWatched, runGlpiSla, runGlpiSlaAll, settingsOf, slaSettingsRow } from '../services/glpiSla';
 import { runApprovalEscalations } from './approvals';
 
@@ -40,6 +40,9 @@ const SettingsBody = z.object({
     mentionReplyHours: z.number().min(0.25).max(720).nullable().optional(), approvalReplyHours: z.number().min(0.25).max(720).nullable().optional(),
   }),
 });
+
+/** Recusa ou falha do GLPI vira resposta com o motivo (não erro interno). */
+const glpiHttp = (e: unknown) => (e instanceof GlpiError ? new AppError(e.status === 404 ? 404 : 502, 'Falha no GLPI', e.message) : e);
 
 export const plannedDataRoutes = [
   defineRoute({
@@ -230,11 +233,22 @@ export const plannedDataRoutes = [
   }),
   defineRoute({
     method: 'GET', url: '/admin/glpi/users', summary: 'Usuários do GLPI (para o cadastro de usuários)', tag: 'Dados Planejados', ...ADMIN, query: z.object({ q: z.string().max(80).optional() }),
-    handler: async ({ app, auth, query }) => ({ items: await glpiUsers(await glpiConfig(app.db, auth.tenantId), query.q) }),
+    handler: async ({ app, auth, query }) => {
+      // quem já aparece nos chamados lidos (atribuído na equipe): não depende de permissão para listar usuários no GLPI
+      const term = (query.q ?? '').trim().toLowerCase();
+      const seen = term ? (await app.db.execute<{ id: number; name: string }>(sql`select distinct u.id, u.name from glpi_queue_tickets t, unnest(t.glpi_user_ids, t.glpi_user_names) as u(id, name)
+        where t.tenant_id = ${auth.tenantId} and (lower(u.name) like ${'%' + term + '%'} or u.id::text = ${term}) limit 20`)).rows : [];
+      const st = await slaSettingsRow(app.db, auth.tenantId);
+      let items: { id: number; name: string }[] = [], error: Error | null = null;
+      try { items = await glpiUsers(await glpiConfig(app.db, auth.tenantId), query.q, st.rootEntityId); } catch (e) { error = e as Error; }
+      for (const u of seen) if (!items.some((x) => x.id === Number(u.id))) items.push({ id: Number(u.id), name: `${u.name} (visto nos chamados)` });
+      if (!items.length && error) throw glpiHttp(error);
+      return { items, warning: error?.message ?? null };
+    },
   }),
   defineRoute({
     method: 'GET', url: '/admin/glpi/groups', summary: 'Grupos do GLPI (para o cadastro de usuários)', tag: 'Dados Planejados', ...ADMIN, query: z.object({ q: z.string().max(80).optional() }),
-    handler: async ({ app, auth, query }) => ({ items: (await glpiGroups(await glpiConfig(app.db, auth.tenantId), query.q)).map((g) => ({ id: g.id, name: g.completename ?? g.name })) }),
+    handler: async ({ app, auth, query }) => { try { return { items: (await glpiGroups(await glpiConfig(app.db, auth.tenantId), query.q)).map((g) => ({ id: g.id, name: g.completename ?? g.name })) }; } catch (e) { throw glpiHttp(e); } },
   }),
   defineRoute({
     method: 'GET', url: '/cron/glpi-sla', summary: 'Rotina dos Dados Planejados para um agendador externo (a cada 5 min). Exige Authorization: Bearer CRON_SECRET.', tag: 'Dados Planejados', public: true,

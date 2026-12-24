@@ -893,8 +893,8 @@ function GlpiLink({ value, onChange }: { value: { user: { id: number; name: stri
   const [uq, setUq] = useState('');
   const [gq, setGq] = useState('');
   const [search, setSearch] = useState<{ kind: 'users' | 'groups'; q: string } | null>(null);
-  const res = useQuery({ queryKey: ['glpi-lookup', search], enabled: !!search, retry: false, queryFn: () => api<{ items: { id: number; name: string }[] }>(`/admin/glpi/${search!.kind}?q=${encodeURIComponent(search!.q)}`) });
-  const items = res.data?.items ?? [];
+  const res = useQuery({ queryKey: ['glpi-lookup', search], enabled: !!search, retry: false, queryFn: () => api<{ items: { id: number; name: string }[]; warning?: string | null }>(`/admin/glpi/${search!.kind}?q=${encodeURIComponent(search!.q)}`) });
+  const items = res.data?.items ?? [], warning = res.data?.warning ?? null;
   return (
     <fieldset className="border border-line p-3" aria-label="GLPI">
       <legend className="px-1 text-sm font-semibold text-ink">GLPI (Dados Planejados)</legend>
@@ -906,7 +906,7 @@ function GlpiLink({ value, onChange }: { value: { user: { id: number; name: stri
             <p className="mt-1 flex items-center gap-2 text-sm"><span className="bg-primary-soft px-2 py-1 font-semibold text-primary" data-testid="glpi-user">{value.user.name}</span><button type="button" className="text-xs font-semibold text-danger hover:underline" onClick={() => onChange({ ...value, user: null })}>Tirar</button></p>
           ) : (
             <div className="mt-1 flex gap-1.5">
-              <Input onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setSearch({ kind: 'users', q: uq }); } }} aria-label="Buscar usuário no GLPI" placeholder="login ou nome" value={uq} onChange={(e) => setUq(e.target.value)} />
+              <Input onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setSearch({ kind: 'users', q: uq }); } }} aria-label="Buscar usuário no GLPI" placeholder="login, nome ou número (id)" value={uq} onChange={(e) => setUq(e.target.value)} />
               <Button type="button" size="sm" onClick={() => setSearch({ kind: 'users', q: uq })}>Buscar</Button>
             </div>
           )}
@@ -921,14 +921,14 @@ function GlpiLink({ value, onChange }: { value: { user: { id: number; name: stri
         </div>
       </div>
       {search && (res.isLoading ? <p className="mt-2 text-xs text-muted">Buscando no GLPI…</p> : res.isError ? <p className="mt-2 text-xs text-danger" role="alert">{(res.error as Error).message}</p> : (
-        <ul className="mt-2 max-h-40 divide-y divide-line overflow-y-auto border border-line" aria-label={search.kind === 'users' ? 'Usuários do GLPI' : 'Grupos do GLPI'}>
-          {!items.length ? <li className="px-2 py-1.5 text-xs text-muted">Nada encontrado no GLPI.</li> : items.map((it) => (
+        <><ul className="mt-2 max-h-40 divide-y divide-line overflow-y-auto border border-line" aria-label={search.kind === 'users' ? 'Usuários do GLPI' : 'Grupos do GLPI'}>
+          {!items.length ? <li className="px-2 py-1.5 text-xs text-muted">{search.kind === 'users' ? 'Nada encontrado no GLPI. Tente o login, parte do nome ou o número (id) do usuário no GLPI (aparece no endereço da ficha dele).' : 'Nada encontrado no GLPI.'}</li> : items.map((it) => (
             <li key={it.id}><button type="button" className="w-full px-2 py-1.5 text-left text-sm hover:bg-primary-soft" onClick={() => {
               if (search.kind === 'users') { onChange({ ...value, user: it }); setUq(''); } else if (!value.groups.some((g) => g.id === it.id)) { onChange({ ...value, groups: [...value.groups, it] }); setGq(''); }
               setSearch(null);
             }}>{it.name} <span className="text-xs text-muted">· id {it.id}</span></button></li>
           ))}
-        </ul>
+        </ul>{warning && <p className="mt-1 text-xs text-warning-text" role="status">{warning}</p>}</>
       ))}
     </fieldset>
   );
