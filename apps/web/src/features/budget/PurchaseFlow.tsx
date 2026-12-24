@@ -34,10 +34,11 @@ export function ReservePolicy() {
 }
 
 /** Números da reserva, despesas já lançadas e as ações da compra aprovada. */
-export function ReservationPanel({ purchaseId, status, reservation, expenses, suggested }: { purchaseId: string; status: string; reservation: Reservation | null; expenses: PurchaseExpense[]; suggested: number }) {
+export function ReservationPanel({ purchaseId, status, reservation, expenses, suggested, onAsset }: { purchaseId: string; status: string; reservation: Reservation | null; expenses: PurchaseExpense[]; suggested: number; onAsset?: () => void }) {
   const [launch, setLaunch] = useState(false), [closing, setClosing] = useState(false);
   const can = ['aprovado', 'comprado', 'recebido'].includes(status) && (!reservation || reservation.status === 'ativa');
   if (!reservation && !expenses.length && !can) return null;
+  const received = status === 'recebido' && expenses.length > 0;
   const r = reservation;
   return <section aria-label="Reserva e despesas da compra" className="space-y-3 border border-line p-3 sm:col-span-2">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold text-ink">Reserva e despesas</h3>{r && <Chip tone={r.status === 'ativa' ? 'blue' : 'neutral'}>{RESERVATION_STATUS_LABELS[r.status]}</Chip>}</div>
@@ -45,6 +46,7 @@ export function ReservationPanel({ purchaseId, status, reservation, expenses, su
       : <p className="text-sm text-muted">Esta compra não reservou saldo (a regra estava desligada quando foi aprovada). A despesa sai do disponível ao ser lançada.</p>}
     {r?.closeReason && <p className="text-sm text-muted">Encerrada: {r.closeReason}</p>}
     {expenses.length > 0 && <ul className="divide-y divide-line border border-line">{expenses.map((e) => <li key={e.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"><span className="min-w-0 text-ink">{fmtDate(e.occurredOn)} · {e.description}{e.invoiceNumber ? <span className="text-muted"> · nota {e.invoiceNumber}</span> : null}</span><span className="num font-semibold text-ink">{fmtBRL(e.amountCents)}</span></li>)}</ul>}
+    {received && onAsset && <div className="flex flex-wrap items-center justify-between gap-2 border border-line bg-surface-2 px-3 py-2"><p className="text-sm text-text">Compra recebida. Se for equipamento, cadastre já preenchido com centro, conta, valor e data.</p><Button size="sm" onClick={onAsset}>Cadastrar equipamento</Button></div>}
     {can && <div className="flex flex-wrap gap-2"><Button variant="primary" onClick={() => setLaunch(true)}>Lançar despesa desta compra</Button>{r?.status === 'ativa' && <Button onClick={() => setClosing(true)}>Encerrar e liberar o resto</Button>}</div>}
     {launch && <PurchaseExpenseModal purchaseId={purchaseId} open={r?.status === 'ativa' ? r.open : null} suggested={r?.status === 'ativa' ? r.open || suggested : suggested} onClose={() => setLaunch(false)} />}
     {closing && r && <CloseModal purchaseId={purchaseId} open={r.open} onClose={() => setClosing(false)} />}

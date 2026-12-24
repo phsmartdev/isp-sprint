@@ -89,5 +89,20 @@ Planejamento orçamentário → aba **Decisões** (Diretoria e Gestão).
 
 **Publicação:** sem migração.
 
+## Fase 5: fechamento verificável, automações e avisos
+- **Checklist do fechamento**, calculado dos fatos do mês (sem caixa para marcar): lançamentos decididos, Guardião decidido, desvios justificados, documentos validados, pagamentos conciliados, reservas conferidas e possíveis duplicidades. **Bloqueia** enviar para validação e fechar: lançamento do mês esperando decisão, pedido ao Guardião em aberto, desvio acima do limite sem justificativa e, com a regra "Despesa só com documento" ligada, despesa sem documento validado (inclusive o que só foi enviado). O resto é **aviso**: obrigação legítima em aberto continua classificada e fica gravada.
+- **Versões do fechamento**: cada fechamento grava uma versão (fotografia e checklist), imutável no banco. Reabrir (Diretoria, com motivo) anota na versão vigente; fechar de novo cria a próxima. Fechamentos já gravados viraram a versão 1.
+- **Automações na rotina diária** (avisos no sino, consolidados por pessoa e dia, sem valores no título, sem repetir e parando quando a pendência some):
+  - decisão parada há mais de 3 dias, para quem decide (nunca quem pediu); mais de 7 dias, a Diretoria também recebe;
+  - nos primeiros dias do mês, desvio do mês anterior sem justificativa, para os responsáveis do centro;
+  - contrato ou licença que vence ou renova em até 30 dias, para o dono e os responsáveis do centro.
+- **Alertas novos na aba Decisões**: renovação em até 30 dias e contrato recorrente sem item planejado no próximo trimestre.
+- **Compra recebida**: "Cadastrar equipamento" já preenchido com centro, conta, valor, data e origem.
+- Já existiam e foram mantidos: reserva ao aprovar e liberação ao cancelar (fase 3), conversão da reserva na despesa (fase 3), avisos de pagamento, relatório mensal por destinatário.
+
+**Fica para depois:** sugerir o planejamento futuro a partir do contrato recorrente (hoje é só o alerta) e a central de preferências de aviso por pessoa.
+
+**Publicação:** migração 0266 (cria `budget_closing_versions` e grava os fechamentos existentes como versão 1). Atenção: o checklist passa a impedir o envio para validação quando houver pendências reais do mês.
+
 ## Fases seguintes
 3: integração das etapas. 4: painel, indicadores e cenários. 5: fechamento, automações e avisos. 6: testes de carga, segurança e publicação. As metas técnicas do documento ainda não foram medidas.

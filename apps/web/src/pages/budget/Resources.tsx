@@ -284,7 +284,7 @@ export function BudgetPurchasesPage() {
 
 function PurchaseModal({ st, p, live, onClose }: { st: Structure; p: Partial<Purchase>; live?: Purchase; onClose: () => void }) {
   // com os papéis do orçamento ativos, a Liderança pede e quem confere é a Gestão; a assinatura é só da Diretoria
-  const role = useAuth().me?.budgetRole, asks = role === 'lideranca', signs = role ? role === 'diretoria' : st.admin, [dossier, setDossier] = useState(false);
+  const role = useAuth().me?.budgetRole, asks = role === 'lideranca', signs = role ? role === 'diretoria' : st.admin, [dossier, setDossier] = useState(false), [asset, setAsset] = useState<Partial<Asset> | null>(null);
   // quem conferiu, quando e sobre qual valor; marcações antigas não têm autor registrado
   const by = (k: PurchaseCheck, on: boolean) => { const c = p.checks?.find((x) => x.kind === k); return !on || p.id === undefined ? null : c ? <span className="ml-6 block text-xs text-muted">{c.actor ?? 'Sistema'}, {fmtDate(c.at)}, sobre {fmtBRL(c.amountCents)}</span> : null; };
   const [v, setV] = useState({ costCenterId: p.costCenterId ?? '', accountId: p.accountId ?? '', title: p.title ?? '', specification: p.specification ?? '', kind: p.kind ?? 'consumo', estimated: money(p.estimatedCents), neededBy: p.neededBy ?? '', status: p.status ?? 'solicitado', financeCheck: !!p.financeCheck, legalReview: !!p.legalReview, directorSigned: !!p.directorSigned, directorRelease: p.directorRelease ?? '', supplierId: p.supplierId ?? '' });
@@ -298,6 +298,7 @@ function PurchaseModal({ st, p, live, onClose }: { st: Structure; p: Partial<Pur
     ? { costCenterId: v.costCenterId, accountId: v.accountId || null, title: v.title, specification: v.specification, kind: v.kind, estimatedCents: toCents(v.estimated), neededBy: v.neededBy || null }
     : { status: v.status, quotes, financeCheck: v.financeCheck, legalReview: v.legalReview, directorSigned: v.directorSigned, directorRelease: v.directorRelease || null, specification: v.specification, estimatedCents: toCents(v.estimated) || undefined, ...(locked ? {} : { accountId: v.accountId || null }), supplierId: v.supplierId || null };
   if (dossier) return <DossierDrawer entity="compra" id={p.id!} onClose={() => setDossier(false)} />;
+  if (asset) return <AssetModal st={st} a={asset} onClose={() => setAsset(null)} />;
   return (
     <Modal open onClose={onClose} size="lg" title={isNew ? 'Novo pedido de compra' : p.title!} footer={<>{!isNew && <Button className="mr-auto" onClick={() => setDossier(true)}>Dossiê</Button>}<Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={isNew ? !v.costCenterId || v.title.trim().length < 3 || v.specification.trim().length < 10 || toCents(v.estimated) <= 0 : false} loading={save.isPending} onClick={() => save.mutate(isNew ? { url: '/budget/purchases', method: 'POST', body } : { url: `/budget/purchases/${p.id}`, method: 'PATCH', body })}>Salvar</Button></>}>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -337,7 +338,7 @@ function PurchaseModal({ st, p, live, onClose }: { st: Structure; p: Partial<Pur
               {p.kind === 'especifica' && !v.directorSigned && <Input aria-label="Liberação por escrito" placeholder="Ou: liberação formal por escrito (e-mail/WhatsApp de quem, quando)" value={v.directorRelease} onChange={(e) => setV({ ...v, directorRelease: e.target.value })} />}
             </div>
             {p.pending && p.pending.length > 0 && <p className="text-xs text-[#C2610C] sm:col-span-2">Para marcar como comprado falta: {p.pending.join(' · ')}</p>}
-            <ReservationPanel purchaseId={p.id!} status={(live ?? p).status!} reservation={(live ?? p).reservation ?? null} expenses={(live ?? p).expenses ?? []} suggested={(p.quotes ?? []).find((q) => q.chosen)?.amountCents ?? p.estimatedCents ?? 0} />
+            <ReservationPanel onAsset={() => { const ex = (live ?? p).expenses ?? []; setAsset({ costCenterId: p.costCenterId, accountId: p.accountId ?? null, name: p.title ?? '', category: 'outro', acquiredOn: ex.at(-1)?.occurredOn ?? new Date().toISOString().slice(0, 10), valueCents: ex.reduce((t, e) => t + e.amountCents, 0), notes: `Recebido da compra “${p.title}”.` }); }} purchaseId={p.id!} status={(live ?? p).status!} reservation={(live ?? p).reservation ?? null} expenses={(live ?? p).expenses ?? []} suggested={(p.quotes ?? []).find((q) => q.chosen)?.amountCents ?? p.estimatedCents ?? 0} />
           </>
         )}
       </div>

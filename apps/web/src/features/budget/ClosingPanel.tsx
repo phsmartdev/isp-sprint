@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
+import { Link } from 'react-router-dom';
 import { api, qs } from '../../lib/api';
 import { fmtBRL, fmtDateTime } from '../../lib/format';
 import { Button, Chip, ErrorState, FormField, Input, LoadingRows, Notice, Select, type Tone } from '../../components/ui/primitives';
@@ -18,6 +19,8 @@ type Detail = {
   snapshot: { centers: Center[]; total: Center & { overdueCount: number; latePayments: number; guardianUsed: number; pendingApproval: number }; performance: { wins: number; resultCents: number; efficiency: number | null }; unplanned?: { id: string; code: string | null; what: string; centerCode: string; amountCents: number; approvalState: string; concession: string | null }[] };
   dispatches: { id: string; name: string; email: string; role: string; status: string; attempts: number; lastError: string | null; sentAt: string | null }[];
   events: { summary: string; at: string; actor: string | null }[];
+  checklist: { key: string; label: string; state: 'ok' | 'bloqueia' | 'aviso'; count: number; detail: string; link: string }[];
+  versions: { version: number; closedAt: string; closedBy: string | null; reopenedAt: string | null; reopenReason: string | null }[];
   can: { conduct: boolean; validate: boolean; reopen: boolean; next: string[] };
 };
 const TONE: Record<string, Tone> = { aberto: 'neutral', em_conferencia: 'blue', aguardando_validacao: 'orange', fechado: 'green', reaberto: 'red' };
@@ -76,6 +79,7 @@ function MonthDetail({ month }: { month: string }) {
           </div>
         </div>
         {d.closing.reopenReason && d.closing.status === 'reaberto' && <Notice tone="warning">Reaberto: {d.closing.reopenReason}</Notice>}
+        <Checklist items={d.checklist} live={d.closing.live} />
         <dl className="grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-4 lg:grid-cols-8">
           {([['Aprovado', t.approved], ['Revisado', t.revised], ['Comprometido', t.committed], ['Realizado', t.realized], ['Pago', t.paid], ['Saldo', t.balance], ['Desvio', t.deviation], ['Economia', t.economy], ['Excedentes', t.excess], ['Guardião consumido', t.guardianUsed], ['Vencidos em aberto', t.overdueCents], ['Juros e multas', t.charges], ['Aguardando aprovação', t.pendingApproval], ['Resultado (vendas)', d.snapshot.performance.resultCents]] as const).map(([k, v]) => (
             <div key={k} className="bg-surface px-3 py-2"><dt className="text-xs text-muted">{k}</dt><dd className={clsx('num font-bold', k === 'Desvio' && v > 0 ? 'text-danger' : 'text-ink')}>{fmtBRL(v)}</dd></div>
@@ -126,6 +130,11 @@ function MonthDetail({ month }: { month: string }) {
           ) : <p className="text-sm text-muted">Nenhum relatório preparado.</p>}
         </section>
       )}
+      {d.versions.length > 0 && (
+        <section className="card p-4" aria-label="Versões do fechamento"><h2 className="mb-2 text-sm font-semibold text-ink">Versões do fechamento</h2>
+          <ul className="divide-y divide-line text-sm">{d.versions.map((v) => <li key={v.version} className="flex flex-wrap items-baseline justify-between gap-2 py-2"><span className="text-ink"><b>Versão {v.version}</b> · fechada em {fmtDateTime(v.closedAt)}{v.closedBy ? ` por ${v.closedBy}` : ''}</span>{v.reopenedAt ? <span className="text-muted">Reaberta em {fmtDateTime(v.reopenedAt)}: {v.reopenReason}</span> : <Chip tone="green">Vigente</Chip>}</li>)}</ul>
+        </section>
+      )}
       {d.events.length > 0 && (
         <section className="card p-4" aria-label="Histórico do fechamento"><h2 className="mb-2 text-sm font-semibold text-ink">Histórico</h2><ul className="space-y-1 text-sm">{d.events.map((e, i) => <li key={i}><span className="text-xs text-muted">{fmtDateTime(e.at)} · {e.actor}</span> {e.summary}</li>)}</ul></section>
       )}
@@ -169,3 +178,14 @@ function PolicyPanel() {
     </section>
   );
 }
+
+/** Checklist calculado dos fatos do mês: o que bloqueia impede enviar para validação e fechar; aviso fica registrado. */
+function Checklist({ items, live }: { items: Detail['checklist']; live: boolean }) {
+  const stop = items.filter((i) => i.state === 'bloqueia').length;
+  const mark = { ok: { t: 'green' as Tone, l: 'Ok' }, bloqueia: { t: 'red' as Tone, l: 'Bloqueia' }, aviso: { t: 'orange' as Tone, l: 'Atenção' } };
+  return <section aria-label="Checklist do fechamento" className="mb-4 border border-line">
+    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2"><h3 className="text-sm font-bold text-ink">Checklist {live ? '(calculado agora)' : '(gravado no fechamento)'}</h3><span className="text-sm text-muted">{stop ? `${stop} item(ns) impede(m) o fechamento` : 'Nada impede o fechamento'}</span></header>
+    <ul className="divide-y divide-line">{items.map((i) => <li key={i.key} className="grid items-center gap-x-3 gap-y-1 px-3 py-2 text-sm sm:grid-cols-[110px_minmax(0,1fr)_auto]"><span><Chip tone={mark[i.state].t}>{mark[i.state].l}</Chip></span><span className="min-w-0"><b className="text-ink">{i.label}.</b> <span className="text-text">{i.detail}</span></span>{i.state !== 'ok' && live && <Link to={i.link} className="text-sm font-semibold text-primary hover:underline">Resolver</Link>}</li>)}</ul>
+  </section>;
+}
+

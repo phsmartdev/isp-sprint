@@ -1856,6 +1856,13 @@
       "when": 1799358904000,
       "tag": "0265_reservas_compras",
       "breakpoints": true
+    },
+    {
+      "idx": 265,
+      "version": "7",
+      "when": 1799445304000,
+      "tag": "0266_fechamento_versoes",
+      "breakpoints": true
     }
   ]
 }

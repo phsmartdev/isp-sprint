@@ -15,6 +15,7 @@ import { usersWithModule } from '../services/moduleAccess';
 import { collectMarketingDaily } from '../services/marketingSocialCron';
 import { runBudgetReports } from './budgetClosing';
 import { runBudgetPaymentAlerts } from '../services/budgetClosing';
+import { runBudgetAutomations } from '../services/budgetAutomations';
 import { ensureTeamCostCenters } from '../services/budget';
 import { drainAutomationQueue, pollIxcReturns } from '../services/automationQueue';
 import { timingSafeEqual } from 'node:crypto';
@@ -438,7 +439,8 @@ export const settingsRoutes = [
         try {
           const [tz] = await app.db.select({ tz: s.tenants.timezone }).from(s.tenants).where(eq(s.tenants.id, t.id)).limit(1);
           await ensureTeamCostCenters(app.db, t.id);
-          budget[t.id] = { alerts: await runBudgetPaymentAlerts(app.db, t.id, new Intl.DateTimeFormat('en-CA', { timeZone: tz?.tz ?? 'America/Sao_Paulo' }).format(new Date())), reports: await runBudgetReports(app.db, app.config, t.id) };
+          const today = new Intl.DateTimeFormat('en-CA', { timeZone: tz?.tz ?? 'America/Sao_Paulo' }).format(new Date());
+          budget[t.id] = { alerts: await runBudgetPaymentAlerts(app.db, t.id, today), reports: await runBudgetReports(app.db, app.config, t.id), automations: await runBudgetAutomations(app.db, t.id, today) };
         } catch (e) { budget[t.id] = { error: (e as Error).message }; }
       }
       // Gestão de Resultados: apuração oficial das metas vencidas e metas mensais recorrentes do mês
