@@ -35,7 +35,7 @@ export function RoomShell() {
   useEffect(() => { if (!ready) return; void qc.invalidateQueries({ predicate: (q) => !['me', 'lookups', 'sala', 'tv'].includes(String(q.queryKey[0])) }); setReadAt(new Date()); }, [round, ready, qc]);
   // relógio, e o que a administração mudar nas telas chega sozinho
   useEffect(() => { const a = window.setInterval(() => setNow(new Date()), 10_000), b = window.setInterval(() => void refresh(), MINUTE); return () => { window.clearInterval(a); window.clearInterval(b); }; }, [refresh]);
-  useEffect(() => { if (!room.screens.includes('chamados')) return; const tick = () => void api('/dados-planejados/tick', { method: 'POST' }).catch(() => undefined), t = window.setInterval(tick, 5 * MINUTE); tick(); return () => window.clearInterval(t); }, [room.screens]);
+  useEffect(() => { if (!room.screens.some((k) => k.startsWith('chamados'))) return; const tick = () => void api('/dados-planejados/tick', { method: 'POST' }).catch(() => undefined), t = window.setInterval(tick, 5 * MINUTE); tick(); return () => window.clearInterval(t); }, [room.screens]);
   // controles e cursor somem quando ninguém mexe
   const wake = useCallback(() => { setAwake(true); window.clearTimeout(sleep.current); sleep.current = window.setTimeout(() => setAwake(false), 5_000); }, []);
   useEffect(() => { wake(); window.addEventListener('mousemove', wake); window.addEventListener('keydown', wake); return () => { window.clearTimeout(sleep.current); window.removeEventListener('mousemove', wake); window.removeEventListener('keydown', wake); }; }, [wake]);

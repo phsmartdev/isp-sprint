@@ -358,7 +358,7 @@ function UserForm({ user, teams: allTeams, users = [], onDone }: { user?: AdminU
           <Select id="uf-profile" value={form.profile} disabled={self} onChange={(e) => { set('profile', e.target.value as ProfileKey); if (!user) set('sectorRole', defaultSectorRole(e.target.value)); }}>{PROFILE_KEYS.map((p) => <option key={p} value={p}>{PROFILE_LABELS[p]}</option>)}</Select>
         </FormField>
       </div>
-      {isRoom ? <RoomConfigFields value={room} onChange={setRoom} teams={teams} byTeam={byTeam} onByTeam={setByTeam} /> : <>
+      {isRoom ? <RoomConfigFields userId={user?.id} value={room} onChange={setRoom} teams={teams} byTeam={byTeam} onByTeam={setByTeam} /> : <>
       <GlpiLink value={glpi} onChange={setGlpi} />
       {form.profile === 'supervisor' ? (
         <fieldset>

@@ -4,7 +4,7 @@
  * É só leitura, e o servidor recusa tudo o que não pertence aos relatórios marcados.
  */
 import type { AccessLevel, Module } from './access';
-import type { FeatureKey } from './modules';
+import { MODULE_OWNER, featureDef, type BusinessModule, type FeatureKey, type ModuleDecision } from './modules';
 
 export const ROOM_PROFILE = 'relatorios' as const;
 export type RoomScreenDef = {
@@ -53,6 +53,9 @@ export const ROOM_SCREENS: readonly RoomScreenDef[] = [
   at('Times', ['desempenho'], 'gestao_time.desempenho')('times_metas', 'Metas e indicadores', '/times/metas', '/performance/goals'),
   at('Projetos', ['projetos', 'inteligencia'], 'projetos.projetos')('projetos', 'Carteira de projetos', '/intelligence?v=projetos', '/projects/portfolio'),
   { ...at('Operação', ['inicio'], undefined)('chamados', 'Dados Planejados (chamados)', '/dados-planejados', '/dados-planejados'), routes: ['GET /dados-planejados', 'POST /dados-planejados/tick'] },
+  // chamados do GLPI separados por visão: o que está atribuído ao Comercial e o que o Comercial pediu a outros times
+  { ...at('Operação', ['inicio'], undefined)('chamados_atribuidos', 'Chamados do GLPI · Atribuídos', '/dados-planejados?v=atribuidos', '/dados-planejados'), routes: ['GET /dados-planejados', 'POST /dados-planejados/tick'] },
+  { ...at('Operação', ['inicio'], undefined)('chamados_requisitados', 'Chamados do GLPI · Requisitados', '/dados-planejados?v=requisitados', '/dados-planejados'), routes: ['GET /dados-planejados', 'POST /dados-planejados/tick'] },
 ];
 export const ROOM_SCREEN_KEYS = ROOM_SCREENS.map((x) => x.key);
 export const ROOM_GROUPS = [...new Set(ROOM_SCREENS.map((x) => x.group))];
@@ -80,3 +83,17 @@ export function roomMayCall(cfg: RoomConfig, method: string, url: string) {
   const call = `${method.toUpperCase()} ${url}`;
   return ROOM_BASE.includes(call) || (call === 'GET /opportunities/recent-wins' && cfg.alerts.includes('vendas')) || roomScreens(cfg.screens).some((x) => x.routes.includes(call));
 }
+
+/** Por que uma tela marcada não aparece na TV: o módulo dela não está liberado para o usuário da sala, ou a funcionalidade está desligada na empresa. null = aparece. */
+export type RoomScreenBlock = { kind: 'modulo'; module: BusinessModule; reason: ModuleDecision['reason'] } | { kind: 'funcionalidade'; feature: FeatureKey; label: string };
+export function roomScreenBlock(x: RoomScreenDef, modules: Record<BusinessModule, boolean>, reasons: Partial<Record<BusinessModule, ModuleDecision['reason']>>, disabledFeatures: readonly string[]): RoomScreenBlock | null {
+  const owners = [...new Set([...x.modules.map((m) => MODULE_OWNER[m]), ...(x.feature ? [featureDef(x.feature).module] : [])])].filter((m): m is BusinessModule => m !== 'fundacao');
+  for (const m of owners) if (!modules[m]) return { kind: 'modulo', module: m, reason: reasons[m] ?? 'nao_liberado' };
+  if (x.feature) {
+    const f = featureDef(x.feature);
+    if ((f.requires ?? []).some((m) => !modules[m])) { const m = (f.requires ?? []).find((r) => !modules[r])!; return { kind: 'modulo', module: m, reason: reasons[m] ?? 'nao_liberado' }; }
+    if (disabledFeatures.includes(x.feature) || (f.within && disabledFeatures.includes(f.within))) return { kind: 'funcionalidade', feature: x.feature, label: f.label };
+  }
+  return null;
+}
+
