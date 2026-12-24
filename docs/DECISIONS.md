@@ -778,3 +778,14 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 **Por quê:** o Paulo pediu para "excluir provisionamento e reverter as movimentações". Escolheu cancelar guardando o histórico, revertendo tudo junto.
 **Consequência:** compra em andamento, pedido ao Guardião pendente, revisão pendente e mês fechado impedem o cancelamento, com mensagem clara. A Gestão estorna pagamentos nesse fluxo, e só nele.
 
+## ADR-114 — Chamados do GLPI que a integração atual não enxerga saem da lista e dos avisos (24/12/2026)
+**Decisão:** na releitura completa ("Ler GLPI agora"), cada chamado da cópia local que a leitura não trouxe é consultado no GLPI atual, na entidade dele.
+- Resposta 404 ou 403, ou o mesmo número com outro título (outra instalação), marca o chamado como removido (`removed_at` e `removed_reason`).
+- O chamado removido sai do painel dos Dados Planejados, dos avisos, do escalonamento por WhatsApp, das jornadas e da busca.
+- Erro de rede ou do servidor não remove nada.
+- Se o chamado aparecer de novo numa leitura, volta.
+- São no máximo 300 conferências por leitura.
+
+**Por quê:** chamados lidos com a configuração anterior do GLPI continuavam na lista e nos alertas, porque a cópia local só era atualizada, nunca limpa. O Paulo pediu para remover.
+**Consequência:** migração 0269 (duas colunas). Nada é apagado.
+

@@ -44,7 +44,7 @@ export async function collectWaSubjects(db: DbOrTx, config: Config, tenantId: st
     const [tn] = await db.select({ tz: s.tenants.timezone }).from(s.tenants).where(eq(s.tenants.id, tenantId)).limit(1);
     const tz = tn?.tz ?? 'America/Sao_Paulo';
     const glpi = await glpiConfig(db, tenantId).catch(() => null);
-    const rows = await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, tenantId), isNull(s.glpiQueueTickets.solvedAt), isNull(s.glpiQueueTickets.closedAt)));
+    const rows = await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, tenantId), isNull(s.glpiQueueTickets.removedAt), isNull(s.glpiQueueTickets.solvedAt), isNull(s.glpiQueueTickets.closedAt)));
     const byGroup = (g: number[]) => [...users.values()].filter((u) => u.glpiGroupIds?.some((x) => g.includes(x))).map((u) => u.id);
     return rows.filter((r) => isOpenStatus(r.status)).map((r) => {
       const due = ticketDue(r, sla, tz);
