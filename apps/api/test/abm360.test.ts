@@ -56,4 +56,30 @@ describe('Conta 360 ABM', () => {
     expect((await lucas.patch(`/abm/${abmId}/organization`, { rowVersion: d.organization.rowVersion - 1, city: 'Lagarto' })).statusCode).toBe(409);
     expect(d.history.some((h: { type: string }) => h.type === 'organizacao')).toBe(true);
   });
+
+  it('organograma público: modelo de prefeitura, cargos políticos primeiro, várias unidades na ordem digitada e quem ocupa cada uma', async () => {
+    const id = ok(await lucas.post('/abm/new-account', { name: `Prefeitura Fictícia ${stamp}`, nature: 'publica', segment: 'governamental', city: 'Aracaju', reason: 'Mapear a estrutura da prefeitura' }), 201).json().id as string;
+    ok(await lucas.post(`/abm/${id}/units/template`), 201);
+    expect((await lucas.post(`/abm/${id}/units/template`)).statusCode).toBe(422); // só com a estrutura vazia
+    let d = ok(await lucas.get(`/abm/${id}/360`)).json();
+    const top = d.units.filter((u: { depth: number }) => u.depth === 0).map((u: { name: string }) => u.name);
+    expect(top.slice(0, 2)).toEqual(['Prefeito', 'Vice-Prefeito']);
+    const block = d.units.find((u: { name: string }) => u.name === 'Secretarias finalísticas');
+    const bulk = ok(await lucas.post(`/abm/${id}/units/bulk`, { names: ['Secretaria Municipal de Saúde (SMS)', 'Secretaria Municipal de Educação (SEMED)', 'Secretaria Municipal de Saúde (SMS)'], kind: 'secretaria', parentId: block.id }), 201).json();
+    expect(bulk).toEqual({ created: 2, skipped: 1 });
+    expect(ok(await lucas.post(`/abm/${id}/units/bulk`, { names: ['secretaria municipal de saúde (sms)'], kind: 'secretaria', parentId: block.id }), 201).json()).toEqual({ created: 0, skipped: 1 });
+    d = ok(await lucas.get(`/abm/${id}/360`)).json();
+    expect(d.units.filter((u: { parentId: string | null }) => u.parentId === block.id).map((u: { name: string }) => u.name)).toEqual(['Secretaria Municipal de Saúde (SMS)', 'Secretaria Municipal de Educação (SEMED)']);
+    const prefeito = d.units.find((u: { name: string }) => u.name === 'Prefeito');
+    const contactId = d.abm.contactId as string;
+    const st = ok(await lucas.post(`/accounts/${contactId}/stakeholders`, { person: { name: 'Prefeita Fictícia' } }), 201).json();
+    const row = (await ctx.db.execute(`select row_version from account_stakeholders where id='${st.id}'`)).rows[0] as { row_version: number };
+    ok(await lucas.patch(`/stakeholders/${st.id}`, { rowVersion: row.row_version, unitId: prefeito.id }));
+    d = ok(await lucas.get(`/abm/${id}/360`)).json();
+    expect(d.units.find((u: { name: string }) => u.name === 'Prefeito').holders).toEqual([{ name: 'Prefeita Fictícia', title: null }]);
+    // organização privada não usa o modelo de prefeitura
+    const priv = ok(await lucas.post('/abm/new-account', { name: `Empresa Fictícia ${stamp}`, nature: 'privada', segment: 'governamental', city: 'Aracaju', reason: 'Mapear a estrutura da empresa' }), 201).json().id as string;
+    expect((await lucas.post(`/abm/${priv}/units/template`)).statusCode).toBe(422);
+  });
 });
+

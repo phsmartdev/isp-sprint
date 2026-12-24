@@ -1884,6 +1884,13 @@
       "when": 1799704504000,
       "tag": "0269_glpi_chamados_removidos",
       "breakpoints": true
+    },
+    {
+      "idx": 269,
+      "version": "7",
+      "when": 1799790904000,
+      "tag": "0270_organograma_publico",
+      "breakpoints": true
     }
   ]
 }

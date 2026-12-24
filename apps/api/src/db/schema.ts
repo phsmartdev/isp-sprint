@@ -4313,6 +4313,8 @@ export const accountOrgUnits = pgTable(
     name: text('name').notNull(),
     kind: text('kind').notNull(),
     notes: text('notes'),
+    /** ordem entre as unidades do mesmo nível (a do cadastro) */
+    position: integer('position').notNull().default(0),
     active: boolean('active').notNull().default(true),
     createdBy: uuid('created_by').references(() => users.id),
     rowVersion: integer('row_version').notNull().default(1),
@@ -4321,7 +4323,7 @@ export const accountOrgUnits = pgTable(
   },
   (t) => ({
     idx: index('account_org_units_idx').on(t.tenantId, t.contactId),
-    kindCk: check('account_org_units_kind_ck', inList('kind', ['unidade', 'filial', 'diretoria', 'secretaria', 'departamento', 'setor', 'equipe', 'orgao_relacionado'])),
+    kindCk: check('account_org_units_kind_ck', inList('kind', ['cargo_politico', 'bloco', 'gabinete', 'secretaria', 'secretaria_especial', 'orgao', 'unidade', 'filial', 'diretoria', 'departamento', 'setor', 'equipe', 'orgao_relacionado'])),
   }),
 );
 

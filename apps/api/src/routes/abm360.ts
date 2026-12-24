@@ -2,9 +2,9 @@
  * ABM Fase 3 — Conta 360: tudo da conta em um lugar, a partir dos registros existentes (sem cópias):
  * cabeçalho estratégico, objetivos, dados da organização, estrutura, leads/oportunidades, contratos, trabalho e histórico unificado.
  */
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { ABM_OBJECTIVE_KINDS, ABM_OBJECTIVE_STATUSES, ORG_UNIT_KINDS, objectiveTransition, onlyDigits, orgUnitCycle, orgUnitTree, type AbmObjectiveStatus } from '@isp/domain';
+import { ABM_OBJECTIVE_KINDS, ABM_OBJECTIVE_STATUSES, CITY_HALL_TEMPLATE, ORG_UNIT_KINDS, objectiveTransition, onlyDigits, orgUnitCycle, orgUnitTree, type AbmObjectiveStatus } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { conflict, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
@@ -22,6 +22,12 @@ async function loadAbm(db: DbOrTx, auth: AuthContext, id: string) {
   const [a] = await db.select().from(s.abmAccounts).where(and(eq(s.abmAccounts.id, id), vis(auth))).limit(1);
   if (!a) throw notFound('Conta não encontrada no ABM.');
   return a;
+}
+
+/** Próxima posição entre as unidades do mesmo nível (a nova entra no fim). */
+async function nextPosition(tx: DbOrTx, contactId: string, parentId: string | null) {
+  const [r] = await tx.select({ m: sql<number>`coalesce(max(${s.accountOrgUnits.position}), 0)::int` }).from(s.accountOrgUnits).where(and(eq(s.accountOrgUnits.contactId, contactId), parentId ? eq(s.accountOrgUnits.parentId, parentId) : isNull(s.accountOrgUnits.parentId)));
+  return Number(r?.m ?? 0) + 1;
 }
 
 export const abm360Routes = [
@@ -45,6 +51,9 @@ export const abm360Routes = [
         app.db.select({ id: s.abmEvents.id, type: s.abmEvents.type, payload: s.abmEvents.payload, at: s.abmEvents.createdAt, actorId: s.abmEvents.actorId }).from(s.abmEvents).where(eq(s.abmEvents.abmId, a.id)).orderBy(desc(s.abmEvents.createdAt)).limit(100),
         app.db.select({ id: s.activities.id, title: s.activities.title, type: s.activities.type, at: s.activities.completedAt, ownerId: s.activities.ownerId }).from(s.activities).where(and(eq(s.activities.contactId, cid), sql`${s.activities.deletedAt} is null`, eq(s.activities.status, 'concluida'))).orderBy(desc(s.activities.completedAt)).limit(100),
       ]);
+      // quem ocupa cada unidade (stakeholders ligados a ela): vai no organograma
+      const holders = await app.db.select({ unitId: s.accountStakeholders.unitId, title: s.accountStakeholders.title, name: s.people.name }).from(s.accountStakeholders).innerJoin(s.people, eq(s.people.id, s.accountStakeholders.personId))
+        .where(and(eq(s.accountStakeholders.contactId, cid), eq(s.accountStakeholders.tenantId, auth.tenantId), eq(s.accountStakeholders.active, true), isNotNull(s.accountStakeholders.unitId)));
       const oppIds = opps.map((o) => o.id);
       const oppEvents = oppIds.length ? await app.db.select({ id: s.opportunityEvents.id, oppId: s.opportunityEvents.opportunityId, type: s.opportunityEvents.type, at: s.opportunityEvents.occurredAt, actorId: s.opportunityEvents.actorId, to: s.opportunityEvents.toValue }).from(s.opportunityEvents).where(and(inArray(s.opportunityEvents.opportunityId, oppIds), inArray(s.opportunityEvents.type, ['created', 'stage_changed']))).orderBy(desc(s.opportunityEvents.occurredAt)).limit(100) : [];
       // histórico unificado: cada fato aparece uma vez, com a origem
@@ -61,7 +70,7 @@ export const abm360Routes = [
         classification: cls ? { classKey: cls.classKey, at: cls.at } : null,
         lastInteraction: lastAct[0] ?? null, nextActivity: nextAct[0] ? { ...nextAct[0], ownerName: uname(nextAct[0].ownerId) } : null,
         objectives: objectives.map((o) => ({ ...o, ownerName: uname(o.ownerId) })),
-        units: orgUnitTree(units),
+        units: orgUnitTree(units).map((u) => ({ ...u, holders: holders.filter((h) => h.unitId === u.id).map((h) => ({ name: h.name, title: h.title })) })),
         leads: leads.map((l) => ({ ...l, ownerName: uname(l.ownerId) })),
         opportunities: opps.map((o) => ({ ...o, ownerName: uname(o.ownerId) })),
         contracts, history,
@@ -135,10 +144,44 @@ export const abm360Routes = [
     handler: async ({ app, auth, params, body, reply }) => app.db.transaction(async (tx) => {
       const a = await loadAbm(tx, auth, params.id);
       if (body.parentId) { const [p] = await tx.select({ id: s.accountOrgUnits.id }).from(s.accountOrgUnits).where(and(eq(s.accountOrgUnits.id, body.parentId), eq(s.accountOrgUnits.contactId, a.contactId))).limit(1); if (!p) throw unprocessable('A unidade superior não é desta organização.', [{ path: 'parentId', message: 'Inválida' }]); }
-      const [u] = await tx.insert(s.accountOrgUnits).values({ tenantId: auth.tenantId, contactId: a.contactId, ...body, createdBy: auth.userId }).returning();
+      const [u] = await tx.insert(s.accountOrgUnits).values({ tenantId: auth.tenantId, contactId: a.contactId, ...body, position: await nextPosition(tx, a.contactId, body.parentId), createdBy: auth.userId }).returning();
       await event(tx, auth, a.id, 'estrutura', { unitId: u!.id, name: body.name, kind: body.kind, parentId: body.parentId, action: 'incluida' });
       reply.code(201);
       return u!;
+    }),
+  }),
+  defineRoute({
+    method: 'POST', url: '/abm/:id/units/bulk', summary: 'Inclui várias unidades de uma vez (uma por linha), do mesmo tipo e abaixo da mesma unidade, na ordem informada; nomes já existentes no mesmo nível são ignorados', tag: 'Marketing', module: 'clientes', params: IdParams,
+    body: z.object({ names: z.array(z.string().trim().min(2).max(160)).min(1).max(60), kind: z.enum(ORG_UNIT_KINDS), parentId: z.string().uuid().nullable().default(null) }),
+    handler: async ({ app, auth, params, body, reply }) => app.db.transaction(async (tx) => {
+      const a = await loadAbm(tx, auth, params.id);
+      if (body.parentId) { const [p] = await tx.select({ id: s.accountOrgUnits.id }).from(s.accountOrgUnits).where(and(eq(s.accountOrgUnits.id, body.parentId), eq(s.accountOrgUnits.contactId, a.contactId))).limit(1); if (!p) throw unprocessable('A unidade superior não é desta organização.', [{ path: 'parentId', message: 'Inválida' }]); }
+      const siblings = await tx.select({ name: s.accountOrgUnits.name }).from(s.accountOrgUnits).where(and(eq(s.accountOrgUnits.contactId, a.contactId), body.parentId ? eq(s.accountOrgUnits.parentId, body.parentId) : isNull(s.accountOrgUnits.parentId), eq(s.accountOrgUnits.active, true)));
+      const have = new Set(siblings.map((x) => x.name.trim().toLowerCase()));
+      const names = [...new Map(body.names.map((n) => [n.replace(/\s+/g, ' ').trim().toLowerCase(), n.replace(/\s+/g, ' ').trim()])).entries()].filter(([k]) => !have.has(k)).map(([, n]) => n);
+      let pos = await nextPosition(tx, a.contactId, body.parentId);
+      const rows = names.length ? await tx.insert(s.accountOrgUnits).values(names.map((name) => ({ tenantId: auth.tenantId, contactId: a.contactId, name, kind: body.kind, parentId: body.parentId, position: pos++, createdBy: auth.userId }))).returning() : [];
+      if (rows.length) await event(tx, auth, a.id, 'estrutura', { count: rows.length, kind: body.kind, parentId: body.parentId, action: 'incluidas' });
+      reply.code(201);
+      return { created: rows.length, skipped: body.names.length - rows.length };
+    }),
+  }),
+  defineRoute({
+    method: 'POST', url: '/abm/:id/units/template', summary: 'Começa a estrutura de uma organização pública pelo modelo de prefeitura (cargos políticos, gabinetes e blocos); só com a estrutura vazia', tag: 'Marketing', module: 'clientes', params: IdParams,
+    handler: async ({ app, auth, params, reply }) => app.db.transaction(async (tx) => {
+      const a = await loadAbm(tx, auth, params.id);
+      const [c] = await tx.select({ nature: s.contacts.nature }).from(s.contacts).where(eq(s.contacts.id, a.contactId)).limit(1);
+      if (c?.nature !== 'publica') throw unprocessable('O modelo de prefeitura é para organização pública (defina a natureza em Dados da organização).');
+      const [any] = await tx.select({ id: s.accountOrgUnits.id }).from(s.accountOrgUnits).where(and(eq(s.accountOrgUnits.contactId, a.contactId), eq(s.accountOrgUnits.active, true))).limit(1);
+      if (any) throw unprocessable('A estrutura já tem unidades: o modelo só serve para começar do zero.');
+      const ids = new Map<string, string>(); let pos = 1;
+      for (const t of CITY_HALL_TEMPLATE) {
+        const [u] = await tx.insert(s.accountOrgUnits).values({ tenantId: auth.tenantId, contactId: a.contactId, name: t.name, kind: t.kind, parentId: t.parent ? ids.get(t.parent)! : null, position: pos++, createdBy: auth.userId }).returning({ id: s.accountOrgUnits.id });
+        ids.set(t.name, u!.id);
+      }
+      await event(tx, auth, a.id, 'estrutura', { count: CITY_HALL_TEMPLATE.length, action: 'modelo_prefeitura' });
+      reply.code(201);
+      return { created: CITY_HALL_TEMPLATE.length };
     }),
   }),
   defineRoute({
