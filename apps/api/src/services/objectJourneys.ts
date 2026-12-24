@@ -316,7 +316,7 @@ export async function runTimedObjectTriggers(db: DB, config: Config) {
     } else if (j.object === 'chamado' && t.tipo === 'atrasado') {
       rows = (await db.execute<{ id: string; k: string }>(sql`
         select t.id, 'atrasado:' || to_char(t.due_solve_at, 'YYYYMMDDHH24MISS') as k from glpi_queue_tickets t
-        where t.tenant_id = ${j.tenantId} and t.solved_at is null and t.closed_at is null and t.due_solve_at is not null and t.due_solve_at < now() limit 500`)).rows;
+        where t.tenant_id = ${j.tenantId} and t.removed_at is null and t.solved_at is null and t.closed_at is null and t.due_solve_at is not null and t.due_solve_at < now() limit 500`)).rows;
     }
     for (const r of rows) {
       const res = await runFor(db, config, j, { object: j.object as JourneyObject, objectId: r.id, type: t.tipo, actorId: null }, 0, { automationId: a.id, dedupeKey: r.k });

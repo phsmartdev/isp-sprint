@@ -81,7 +81,7 @@ async function searchObjects(db: DbOrTx, tenantId: string, object: JourneyObject
     contrato: sql`select k.id from contracts k join contacts c on c.id = k.contact_id where k.tenant_id = ${tenantId} and (c.name ilike ${like} or k.code::text = ${term}) order by k.created_at desc limit 20`,
     atividade: sql`select a.id from activities a where a.tenant_id = ${tenantId} and a.deleted_at is null and a.title ilike ${like} order by a.created_at desc limit 20`,
     conta: sql`select c.id from contacts c where c.tenant_id = ${tenantId} and c.deleted_at is null and c.name ilike ${like} order by c.name limit 20`,
-    chamado: sql`select t.id from glpi_queue_tickets t where t.tenant_id = ${tenantId} and (t.title ilike ${like} or t.glpi_id::text = ${term}) order by t.opened_at desc limit 20`,
+    chamado: sql`select t.id from glpi_queue_tickets t where t.tenant_id = ${tenantId} and t.removed_at is null and (t.title ilike ${like} or t.glpi_id::text = ${term}) order by t.opened_at desc limit 20`,
   }[object];
   return (await db.execute<{ id: string }>(q)).rows.map((r) => r.id);
 }

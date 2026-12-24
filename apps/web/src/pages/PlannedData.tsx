@@ -59,7 +59,7 @@ export function PlannedDataPage() {
     refetchInterval: 60_000,
   });
   const run = useMutation({
-    mutationFn: () => api<{ sync?: { read?: number; error?: string; entities?: { name: string; count: number }[]; mentionsFound?: number; unlinkedMentions?: { id: number; name: string | null }[] } }>('/admin/dados-planejados/run', { method: 'POST' }),
+    mutationFn: () => api<{ sync?: { read?: number; error?: string; entities?: { name: string; count: number }[]; mentionsFound?: number; removed?: number; unlinkedMentions?: { id: number; name: string | null }[] } }>('/admin/dados-planejados/run', { method: 'POST' }),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ['dados-planejados'] });
       // o que o GLPI devolveu: se faltar alguma entidade, o perfil da integração no GLPI não a enxerga
@@ -68,7 +68,9 @@ export function PlannedDataPage() {
       // menções: quantas viraram aviso e quem foi citado no GLPI sem ninguém ligado no cadastro de usuários
       const unl = r.sync?.unlinkedMentions ?? [];
       const ment = r.sync?.mentionsFound != null ? ` · ${r.sync.mentionsFound} menção(ões) a pessoas do cadastro${unl.length ? `. Citados no GLPI sem usuário ligado: ${unl.map((u) => `${u.name ?? 'sem nome'} (GLPI ${u.id})`).join(', ')}. Ligue o usuário do GLPI no cadastro de cada um` : ''}` : '';
-      toast({ tone: r.sync?.error ? 'error' : 'success', message: r.sync?.error ? `GLPI: ${r.sync.error}` : `GLPI lido e avisos conferidos${detail}${ment}` });
+      // chamados da cópia local que a integração atual não enxerga (outra instância ou outro usuário): saíram da lista e dos avisos
+      const gone = r.sync?.removed ? ` · ${r.sync.removed} chamado(s) que a integração atual não enxerga saíram da lista e dos avisos` : '';
+      toast({ tone: r.sync?.error ? 'error' : 'success', message: r.sync?.error ? `GLPI: ${r.sync.error}` : `GLPI lido e avisos conferidos${detail}${ment}${gone}` });
     },
     onError: (e) => toast({ tone: 'error', message: (e as Error).message }),
   });

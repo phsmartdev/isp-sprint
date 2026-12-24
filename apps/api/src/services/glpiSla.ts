@@ -9,7 +9,7 @@
  *
  * Validação real pendente: conferido contra o GLPI simulado dos testes; os nomes de campo seguem o esquema público da API.
  */
-import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import {
   ALERT_STAGE_LABELS, DEFAULT_SLA_SETTINGS, GLPI_WA_DETAILS_MAX, dueText, glpiContentText, glpiWaDetails, glpiStatusLabel, localParts, slaOutboundChannels, ticketDue,
   type AlertStage, type SlaSettings,
@@ -17,7 +17,7 @@ import {
 import type { Config } from '../config';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
-import { glpiCall, glpiConfig, glpiDate, type GlpiCfg } from './glpi';
+import { GlpiError, glpiCall, glpiConfig, glpiDate, type GlpiCfg } from './glpi';
 import { brandMailHtml, emailLink, emailMetrics } from './emailBrand';
 import { sendAlert, smtpConfig } from './email';
 import { emailTemplateOf, renderTemplate } from '@isp/shared';
@@ -259,7 +259,7 @@ export async function syncGlpiQueue(db: DbOrTx, tenantId: string, now = new Date
           firstResponseAt: facts.firstResponseAt, firstResponseBy: facts.firstResponseBy, mentions: facts.mentions, approvals: facts.approvals,
           relatedUserIds: [...new Set([...facts.mentions.map((m) => m.userId), ...facts.approvals.map((a) => a.userId).filter((x): x is string => !!x)])],
         } : {}),
-        glpiUpdatedAt: t.date_mod ?? null, lastSyncAt: now,
+        glpiUpdatedAt: t.date_mod ?? null, lastSyncAt: now, removedAt: null, removedReason: null,
       };
       const { tenantId: _t, glpiId: _g, ...upd } = values;
       await db.insert(s.glpiQueueTickets).values(values).onConflictDoUpdate({ target: [s.glpiQueueTickets.tenantId, s.glpiQueueTickets.glpiId], set: upd });
@@ -267,8 +267,35 @@ export async function syncGlpiQueue(db: DbOrTx, tenantId: string, now = new Date
     }
     if (items.length < limit) break;
   }
+  // releitura completa: confere no GLPI cada chamado da cópia local que esta leitura não trouxe. O que a integração
+  // atual não enxerga (404 ou 403: de outra instância ou de outro usuário de integração) sai da lista e dos avisos.
+  // Erro de rede ou do servidor não remove nada.
+  let removed = 0;
+  if (opts.full) {
+    const local = await db.select({ id: s.glpiQueueTickets.id, glpiId: s.glpiQueueTickets.glpiId, entityId: s.glpiQueueTickets.entityId, title: s.glpiQueueTickets.title }).from(s.glpiQueueTickets)
+      .where(and(eq(s.glpiQueueTickets.tenantId, tenantId), isNull(s.glpiQueueTickets.removedAt))).orderBy(desc(s.glpiQueueTickets.lastSyncAt)).limit(2000);
+    let checks = 0;
+    for (const r of local) {
+      if (seen.has(r.glpiId) || checks >= 300) continue;
+      checks++;
+      try {
+        const t = await glpiCall<HlTicket>(cfg, 'GET', `/Assistance/Ticket/${r.glpiId}`, { entityId: r.entityId ?? st.rootEntityId });
+        // mesmo número, outro chamado (outra instalação do GLPI): sai, sem copiar nada dele
+        const name = (t?.name ?? `Chamado ${r.glpiId}`).slice(0, 300);
+        if (name !== r.title) { await db.update(s.glpiQueueTickets).set({ removedAt: now, removedReason: 'No GLPI da integração atual este número é de outro chamado' }).where(eq(s.glpiQueueTickets.id, r.id)); removed++; continue; }
+        const status = refId(t?.status);
+        if (status != null) await db.update(s.glpiQueueTickets).set({ status, statusName: refName(t.status) ?? glpiStatusLabel(status), solvedAt: glpiDate(t.date_solve, tz) ?? (status >= 5 ? glpiDate(t.date_close, tz) : null), closedAt: glpiDate(t.date_close, tz), lastSyncAt: now }).where(eq(s.glpiQueueTickets.id, r.id));
+      } catch (e) {
+        const code = e instanceof GlpiError ? e.glpiStatus : null;
+        if (code === 404 || code === 403) {
+          await db.update(s.glpiQueueTickets).set({ removedAt: now, removedReason: code === 404 ? 'Não existe no GLPI da integração atual' : 'A integração atual não tem acesso a este chamado' }).where(eq(s.glpiQueueTickets.id, r.id));
+          removed++;
+        }
+      }
+    }
+  }
   await db.update(s.glpiSlaSettings).set({ lastSyncAt: now, lastError: null }).where(eq(s.glpiSlaSettings.tenantId, tenantId));
-  return { read, stored, entitiesRead: scopes.length, entities: [...seenEntities].map(([name, count]) => ({ name, count })), mentionsFound, unlinkedMentions: [...unlinked].slice(0, 20).map(([id, name]) => ({ id, name })) };
+  return { read, stored, removed, entitiesRead: scopes.length, entities: [...seenEntities].map(([name, count]) => ({ name, count })), mentionsFound, unlinkedMentions: [...unlinked].slice(0, 20).map(([id, name]) => ({ id, name })) };
 }
 
 // ------------------------------------------------------------------ avisos
@@ -368,7 +395,7 @@ export async function runSlaAlerts(db: DbOrTx, config: Config, tenantId: string,
   const zapi = set.whatsapp ? await zapiCfg(db, tenantId) : null;
   const channels: ('email' | 'whatsapp')[] = [...(email ? ['email' as const] : []), ...(set.whatsapp && zapi ? ['whatsapp' as const] : [])];
   if (!channels.length) return { sent: 0, note: 'Nenhum canal pronto (SMTP ou Z-API).' };
-  const rows = (await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, tenantId), or(isNull(s.glpiQueueTickets.status), lt(s.glpiQueueTickets.status, 5)))))
+  const rows = (await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, tenantId), isNull(s.glpiQueueTickets.removedAt), or(isNull(s.glpiQueueTickets.status), lt(s.glpiQueueTickets.status, 5)))))
     .filter((r) => isMonitored(r, groups));
   const managers = [...new Set(st.managerIds)].filter((id) => byId.has(id));
   const leaders = (r: Row) => [...new Set(r.groupIds.flatMap((g) => st.groupLeaders[String(g)] ?? []))].filter((id) => byId.has(id));
@@ -399,7 +426,7 @@ export async function runSlaAlerts(db: DbOrTx, config: Config, tenantId: string,
     }
   }
   if (!mentionChannels.length && !digestChannels.length) return { sent };
-  const watched = await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, tenantId), sql`(jsonb_array_length(${s.glpiQueueTickets.mentions}) > 0 or jsonb_array_length(${s.glpiQueueTickets.approvals}) > 0)`));
+  const watched = await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, tenantId), isNull(s.glpiQueueTickets.removedAt), sql`(jsonb_array_length(${s.glpiQueueTickets.mentions}) > 0 or jsonb_array_length(${s.glpiQueueTickets.approvals}) > 0)`));
   for (const r of watched) for (const m of r.mentions) {
     if (m.answeredAt || !m.at || now.getTime() - new Date(m.at).getTime() > 3 * 86_400_000) continue;
     const p = byId.get(m.userId);

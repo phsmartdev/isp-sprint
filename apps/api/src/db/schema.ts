@@ -8542,6 +8542,9 @@ export const glpiQueueTickets = pgTable(
     /** visto pela primeira vez pelo monitoramento (o aviso "chegou" só vale para o que chegou depois de ligar) */
     firstSeenAt: ts('first_seen_at').notNull().defaultNow(),
     lastSyncAt: ts('last_sync_at').notNull().defaultNow(),
+    /** a integração atual não enxerga mais o chamado (404/403 na conferência): fora da lista e dos avisos; volta se aparecer de novo */
+    removedAt: ts('removed_at'),
+    removedReason: text('removed_reason'),
   },
   (t) => ({
     uq: uniqueIndex('glpi_queue_tickets_uq').on(t.tenantId, t.glpiId),

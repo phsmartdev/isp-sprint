@@ -1877,6 +1877,13 @@
       "when": 1799618104000,
       "tag": "0268_cancelar_lancamento",
       "breakpoints": true
+    },
+    {
+      "idx": 268,
+      "version": "7",
+      "when": 1799704504000,
+      "tag": "0269_glpi_chamados_removidos",
+      "breakpoints": true
     }
   ]
 }
