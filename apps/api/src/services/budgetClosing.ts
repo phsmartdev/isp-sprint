@@ -38,23 +38,28 @@ export async function closingSnapshot(db: DbOrTx, tenantId: string, month: strin
   const adj = ids.length ? await db.select().from(s.budgetAdjustments).where(and(eq(s.budgetAdjustments.tenantId, tenantId), inArray(s.budgetAdjustments.costCenterId, ids), eq(s.budgetAdjustments.month, month), eq(s.budgetAdjustments.status, 'aprovado'))) : [];
   const toInput = (x: typeof allPays[number]): PaymentInput => ({ id: x.id, reversesId: x.reversesId, payableId: x.payableId, amountCents: x.amountCents, interestCents: x.interestCents, fineCents: x.fineCents, discountCents: x.discountCents, paidOn: x.paidOn, kind: x.kind as 'pagamento', reconciled: !!x.reconciledAt });
   const sign = (k: string) => (k === 'estorno' ? -1 : 1);
+  // agrupados uma vez (antes: cada centro/título/lançamento percorria as listas inteiras)
+  const group = <T, K>(xs: T[], key: (x: T) => K) => { const m = new Map<K, T[]>(); for (const x of xs) { const k = key(x); const g = m.get(k); if (g) g.push(x); else m.set(k, [x]); } return m; };
+  const linesBy = group(lines, (l) => l.costCenterId), adjBy = group(adj, (a) => a.costCenterId), paysBy = group(pays, (p) => p.cc), payablesBy = group(payables, (p) => p.costCenterId), allPaysBy = group(allPays, (x) => x.payableId);
+  const spentByLine = new Map<string, number>(), spentByCc = new Map<string, number>(), looseByCc = new Map<string, number>();
+  for (const e of exps) { spentByCc.set(e.cc, (spentByCc.get(e.cc) ?? 0) + e.v); if (e.lineId) spentByLine.set(e.lineId, (spentByLine.get(e.lineId) ?? 0) + e.v); else looseByCc.set(e.cc, (looseByCc.get(e.cc) ?? 0) + e.v); }
   const centers: CenterFigures[] = ccs.map((c) => {
-    const ls = lines.filter((l) => l.costCenterId === c.id);
+    const ls = linesBy.get(c.id) ?? [], cadj = adjBy.get(c.id) ?? [];
     const approvedL = ls.filter((l) => l.approvalState === 'aprovado' || l.approvalState === 'aprovado_ressalvas');
     const approved = approvedL.reduce((t, l) => t + (l.approvedCents ?? 0), 0);
     const original = ls.reduce((t, l) => t + (l.firstApprovedCents ?? 0), 0);
-    const guard = adj.filter((a) => a.costCenterId === c.id && a.kind === 'guardiao').reduce((t, a) => t + a.deltaCents, 0);
-    const excess = adj.filter((a) => a.costCenterId === c.id && (a.kind === 'guardiao' || a.kind === 'excedente') && a.deltaCents > 0).reduce((t, a) => t + a.deltaCents, 0);
-    const guardianUsed = adj.filter((a) => a.costCenterId === c.id && a.kind === 'excedente' && a.fromReserve).reduce((t, a) => t + a.deltaCents, 0);
+    const guard = cadj.filter((a) => a.kind === 'guardiao').reduce((t, a) => t + a.deltaCents, 0);
+    const excess = cadj.filter((a) => (a.kind === 'guardiao' || a.kind === 'excedente') && a.deltaCents > 0).reduce((t, a) => t + a.deltaCents, 0);
+    const guardianUsed = cadj.filter((a) => a.kind === 'excedente' && a.fromReserve).reduce((t, a) => t + a.deltaCents, 0);
     const committed = approvedL.reduce((t, l) => t + (l.contractedCents ?? 0), 0);
-    const realized = exps.filter((e) => e.cc === c.id).reduce((t, e) => t + e.v, 0);
-    const myPays = pays.filter((p) => p.cc === c.id);
+    const realized = spentByCc.get(c.id) ?? 0;
+    const myPays = paysBy.get(c.id) ?? [];
     const paid = myPays.reduce((t, p) => t + sign(p.p.kind) * p.p.amountCents, 0);
     const charges = myPays.reduce((t, p) => t + sign(p.p.kind) * (p.p.interestCents + p.p.fineCents), 0);
     const latePayments = myPays.filter((p) => p.p.kind === 'pagamento' && p.p.paidOn > p.dueOn).length;
-    const overdue = payables.filter((p) => p.costCenterId === c.id).map((p) => payableSituation({ id: p.id, amountCents: p.amountCents, dueOn: p.dueOn, status: 'aberto' }, allPays.filter((x) => x.payableId === p.id).map(toInput), until)).filter((x) => x.openCents > 0);
-    const consumption = approvedL.reduce((t, l) => { const r = exps.filter((e) => e.lineId === l.id).reduce((a, e) => a + e.v, 0); return t + Math.max(l.contractedCents ?? 0, r); }, 0) + exps.filter((e) => e.cc === c.id && !e.lineId).reduce((t, e) => t + e.v, 0);
-    const economy = approvedL.filter((l) => l.executionState === 'encerrado' || l.contractedCents).reduce((t, l) => t + Math.max(0, (l.approvedCents ?? 0) - Math.max(l.contractedCents ?? 0, exps.filter((e) => e.lineId === l.id).reduce((a, e) => a + e.v, 0))), 0);
+    const overdue = (payablesBy.get(c.id) ?? []).map((p) => payableSituation({ id: p.id, amountCents: p.amountCents, dueOn: p.dueOn, status: 'aberto' }, (allPaysBy.get(p.id) ?? []).map(toInput), until)).filter((x) => x.openCents > 0);
+    const consumption = approvedL.reduce((t, l) => t + Math.max(l.contractedCents ?? 0, spentByLine.get(l.id) ?? 0), 0) + (looseByCc.get(c.id) ?? 0);
+    const economy = approvedL.filter((l) => l.executionState === 'encerrado' || l.contractedCents).reduce((t, l) => t + Math.max(0, (l.approvedCents ?? 0) - Math.max(l.contractedCents ?? 0, spentByLine.get(l.id) ?? 0)), 0);
     return {
       id: c.id, code: c.code, name: c.name, original, revised: approved + guard, approved, committed, realized, paid, balance: approved + guard - consumption,
       deviation: realized - approved, deviationPct: approved ? Math.round(((realized - approved) / approved) * 1000) / 10 : null, excess, guardianUsed,

@@ -118,7 +118,7 @@ export async function openEvidence(db: DbOrTx, auth: AuthContext, id: string) {
 export const stateSql = (entity: 'gasto' | 'pagamento', id: ReturnType<typeof sql>) => sql`coalesce((select b.status from budget_documents b where b.entity = ${entity} and b.entity_id = ${id} and b.status <> 'substituida' and b.deleted_at is null order by b.version desc limit 1), 'pendente')`;
 /** Despesas do mês ainda sem documento aceito (falta ou recusado). */
 export async function missingInMonth(db: DbOrTx, tenantId: string, month: string) {
-  const [r] = (await db.execute(sql`select count(*)::int n from budget_expenses e where e.tenant_id = ${tenantId} and e.status = 'valido' and to_char(e.occurred_on, 'YYYY-MM') = ${month} and ${stateSql('gasto', sql`e.id`)} in ('pendente', 'recusada')`)).rows as { n: number }[];
+  const [r] = (await db.execute(sql`select count(*)::int n from budget_expenses e where e.tenant_id = ${tenantId} and e.status = 'valido' and e.occurred_on >= (${month} || '-01')::date and e.occurred_on < ((${month} || '-01')::date + interval '1 month') and ${stateSql('gasto', sql`e.id`)} in ('pendente', 'recusada')`)).rows as { n: number }[];
   return r!.n;
 }
 

@@ -1,6 +1,6 @@
-# Gestão orçamentária: governança (fases 0 e 1)
+# Gestão orçamentária: governança (fases 0 a 6)
 
-Especificação de 23/12/2026. Esta entrega cobre o diagnóstico (fase 0) e a autorização com integridade transacional (fase 1). As fases 2 a 6 **não** foram entregues aqui.
+Especificação de 23/12/2026, entregue em sete fases, uma por PR. Este documento registra o que cada fase mudou. O desempenho medido está em `docs/ORCAMENTO_DESEMPENHO.md`.
 
 ## Fase 0: diagnóstico
 
@@ -104,5 +104,68 @@ Planejamento orçamentário → aba **Decisões** (Diretoria e Gestão).
 
 **Publicação:** migração 0266 (cria `budget_closing_versions` e grava os fechamentos existentes como versão 1). Atenção: o checklist passa a impedir o envio para validação quando houver pendências reais do mês.
 
+## Fase 6: testes, desempenho, segurança e publicação
+
+### Segurança (testes automáticos, com a regra de papéis ligada)
+- **Sem papel:** todas as rotas do orçamento são recusadas. A varredura percorre o registro de rotas, então rota nova entra no teste sozinha.
+- **Acesso cruzado (IDOR):** a Diretoria cria no centro B uma linha, uma despesa com documento, uma compra, um equipamento, um software, um título e um pagamento. Alguém da Gestão que só tem o centro A tenta cada rota com identificador, inclusive downloads e dossiê com exportação. Nenhuma devolve sucesso, e nenhuma resposta traz o texto marcado do centro B. Controle: os mesmos identificadores abrem para a Diretoria.
+- **Listagens e buscas:** nenhuma listagem, busca ou exportação traz o texto marcado do outro centro, mesmo pedindo o centro B pelo filtro.
+- **Campos extras no corpo** (tenant, autor, situação, id, assinatura da Diretoria) não mudam o que é gravado.
+- **Papel retirado** vale na requisição seguinte, sem cache. Devolvido, volta.
+- Liderança fora da lista de rotas, segregação e Diretoria única já eram testadas desde a fase 1.
+
+### Concorrência (6 pedidos iguais ao mesmo tempo)
+O efeito acontece uma vez só, e quem perde a corrida recebe erro claro (nunca 500) em todas estas operações:
+- aprovar a mesma compra (uma reserva);
+- lançar a mesma entrega da compra (uma despesa);
+- despesas avulsas além do saldo (o saldo não fica negativo);
+- cancelar a mesma despesa (um cancelamento auditado);
+- pagar com a mesma chave (um pagamento) e estornar o mesmo pagamento (um estorno);
+- decidir o mesmo excedente do Guardião (uma aprovação);
+- decidir o mesmo lançamento (uma decisão);
+- fechar o mesmo mês (uma versão).
+
+**Defeito encontrado e corrigido:** compra aprovada **sem fornecedor** aceitava a mesma nota quantas vezes fosse lançada, mesmo um pedido depois do outro. A conferência da nota só existia por fornecedor. Agora, sem fornecedor, a nota é conferida dentro da compra, e um índice no banco garante isso também sob concorrência.
+
+### Desempenho
+Medido com 138 mil despesas em 20 centros e 3 anos. Detalhes em `docs/ORCAMENTO_DESEMPENHO.md`.
+- **Corrigido:** a situação do documento passou de mais de 45 s para 0,15 s; o fechamento do mês, de 12,5 s para 0,4 s; movimentações, de 9,5 s para 0,07 s; projeção, de 2,6 s para 0,2 s; governança, de 21,7 s para 3,8 s.
+- **Declarado e não resolvido:** a central do ano devolve 5 MB para a Diretoria (precisa de paginação na tela); a governança leva 3,8 s; o painel da Diretoria leva 1,1 s.
+
+### Antes de publicar (na VM)
+1. **Cópia do banco, com a restauração testada:** `sudo bash /opt/revops/deploy/vm/backup-banco.sh`. Guarda em `/opt/revops-backups`, restaura numa base temporária, compara as contagens e apaga a base temporária.
+2. **Relatório de inconsistências (só leitura):** `psql "$DATABASE_URL" -f /opt/revops/deploy/vm/orcamento-pre-publicacao.sql`. Mostra:
+   - papéis e Diretoria única;
+   - Liderança com mais de um centro;
+   - centros sem Gestão;
+   - perfis Diretoria sem papel;
+   - despesas sem documento validado e sem origem;
+   - compras aprovadas sem reserva;
+   - notas repetidas na mesma compra;
+   - possíveis duplicidades;
+   - meses fechados sem versão;
+   - títulos vencidos;
+   - volume.
+
+   Nada é corrigido automaticamente: o que aparecer é decisão de quem administra.
+3. **Atualizar:** `sudo bash /opt/revops/deploy/vm/instalar-revops.sh atualizar` (migrações 0266 e 0267, só acréscimo).
+4. **Depois de atualizar:** rodar o relatório de novo. O item 11 (meses fechados sem versão) tem que vir vazio. Abrir o orçamento como Diretoria, Gestão e Liderança. Abrir o fechamento do mês e conferir o checklist.
+
+### Voltar atrás
+- **Código:** voltar ao commit anterior e rodar o `atualizar` de novo. As migrações 0266 e 0267 só acrescentam (uma tabela e índices), então o código anterior funciona com o banco novo. Não é preciso restaurar o banco.
+- **Banco** (só se algo grave acontecer): o comando de restauração aparece no fim do `backup-banco.sh`. Ele para o serviço, restaura a cópia e sobe de novo. Atenção: perde o que foi gravado depois da cópia.
+- **Papéis:** "Desligar a regra", na tela de papéis, volta aos perfis do sistema.
+
+### Manual rápido por perfil
+- **Diretoria:** aba Decisões (aprovações, alertas do Guardião e conformidade). Fecha e reabre o mês, com motivo, e decide exceções de documento. Recebe a escalada das decisões paradas há mais de 7 dias.
+- **Gestão:** planeja e decide a primeira etapa nos próprios centros. Conduz a conferência do fechamento e justifica desvios. Recebe aviso de decisões paradas há mais de 3 dias e de desvios sem justificativa.
+- **Liderança:** lança despesas e pede compras no próprio centro, envia documentos e acompanha as próprias solicitações. Não vê planejamento, indicadores nem fechamento.
+- **Financeiro:** títulos, pagamentos, conciliação e validação de documentos.
+
+### Limitações que continuam
+- A central do ano precisa de paginação para volumes grandes (ver o relatório de desempenho).
+- O planejamento futuro sugerido a partir de contratos recorrentes e as preferências de aviso por pessoa não foram feitos.
+- Os números de desempenho são do ambiente de desenvolvimento. A conferência na VM fica para depois da publicação, com os dados reais.
+
 ## Fases seguintes
-3: integração das etapas. 4: painel, indicadores e cenários. 5: fechamento, automações e avisos. 6: testes de carga, segurança e publicação. As metas técnicas do documento ainda não foram medidas.
+Todas as fases foram entregues. Pendências na seção da fase 6.

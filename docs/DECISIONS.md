@@ -768,3 +768,8 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 **Por quê:** a especificação proíbe marcação manual que contorne verificação real e exige histórico íntegro na reabertura. Pede também avisos sem ruído e reaproveitando a infraestrutura existente.
 **Consequência:** com pendência real no mês, não dá para enviar para validação. A regra antiga (só documento, com a política ligada) virou um item do checklist.
 
+## ADR-112 — Validação do orçamento por varredura automática, concorrência e medição com volume (24/12/2026)
+**Decisão:** a segurança do orçamento é testada por varreduras que percorrem o registro de rotas (sem papel, acesso cruzado por identificador, listagens com texto marcado), e não por uma lista escrita à mão. A concorrência é testada disparando pedidos iguais em paralelo em cada operação crítica. O desempenho é medido por um script reproduzível (`apps/api/bench`) numa cópia do banco com volume gerado. Antes de publicar, rodam um relatório de inconsistências só de leitura e um backup com a restauração testada.
+**Por quê:** a especificação pede segurança, concorrência e desempenho comprovados, sem declarar conformidade sem evidência. A varredura cobre rotas futuras sozinha.
+**Consequência:** a migração 0267 trouxe quatro índices medidos e a unicidade da nota por compra. A central do ano para a Diretoria e o demonstrativo da governança ficam registrados como pontos acima do desejável.
+
