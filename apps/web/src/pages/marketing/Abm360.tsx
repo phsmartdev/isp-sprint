@@ -5,13 +5,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { Building2, Plus } from 'lucide-react';
 import {
-  ABM_OBJECTIVE_KIND_LABELS, ABM_OBJECTIVE_STATUS_LABELS, ABM_ORIGIN_LABELS, ORG_UNIT_KIND_LABELS, objectiveTransition,
-  type AbmObjectiveKind, type AbmObjectiveStatus, type AbmOrigin, type AbmPriority, type AbmStatus, type CommercialStatus, type ContractStage, type OrgUnitKind,
+  ABM_OBJECTIVE_KIND_LABELS, ABM_OBJECTIVE_STATUS_LABELS, ABM_ORIGIN_LABELS, objectiveTransition,
+  type AbmObjectiveKind, type AbmObjectiveStatus, type AbmOrigin, type AbmPriority, type AbmStatus, type CommercialStatus, type ContractStage,
 } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtBRL, fmtDate, fmtDateTime } from '../../lib/format';
 import { useLookups, useUrlState } from '../../lib/hooks';
-import { Breadcrumb, Button, Chip, ErrorState, FormField, Input, LoadingRows, Select, Tabs, Textarea, type Tone } from '../../components/ui/primitives';
+import { Breadcrumb, Button, Chip, ErrorState, FormField, Input, LoadingRows, Select, Tabs, type Tone } from '../../components/ui/primitives';
 import { useToast } from '../../components/ui/overlay';
 import { errMsg, StageChip } from '../../features/contracts/shared';
 import { WorkLinks } from '../../features/tasks/WorkLinks';
@@ -23,11 +23,12 @@ import { InfluenceMapPanel, StakeholdersPanel } from '../../features/abm/stakeho
 import { AccountEvolution } from '../../features/account/AccountEvolution';
 import { AccountRelationsPanel } from '../../features/accounts/AccountRelations';
 import { AccountPlaysPanel } from '../../features/abm/plays';
+import { OrgStructure, type OrgUnit } from '../../features/abm/OrgStructure';
 import { CoverageCard } from '../../features/abm/intel';
 import { AccountFollowup } from '../../features/abm/followup';
 
 type Objective = { id: string; kind: AbmObjectiveKind; title: string; ownerName: string; ownerId: string; dueOn: string | null; status: AbmObjectiveStatus; successCriteria: string | null; result: string | null; rowVersion: number };
-type Unit = { id: string; name: string; kind: OrgUnitKind; parentId: string | null; notes: string | null; active: boolean; depth: number; rowVersion: number };
+type Unit = OrgUnit;
 type D360 = {
   commercial: CommercialStatus;
   abm: { id: string; contactId: string; status: AbmStatus; priority: AbmPriority; ownerName: string; objective: string | null; origin: AbmOrigin | null; reason: string; nextStep: string | null; nextStepOn: string | null };
@@ -87,7 +88,7 @@ export function Abm360Page() {
       <Tabs<Tab> label="Conta 360" value={tab} onChange={(t) => setU({ t })} tabs={TABS.map((t) => ({ key: t.key, label: t.label, count: t.key === 'comercial' ? d.opportunities.length : t.key === 'contratos' ? d.contracts.length : undefined }))} className="mb-4" />
       {tab === 'resumo' && <Summary d={d} />}
       {tab === 'dados' && <Organization d={d} />}
-      {tab === 'estrutura' && <Structure d={d} />}
+      {tab === 'estrutura' && <OrgStructure abmId={d.abm.id} orgName={d.organization.name} isPublic={d.organization.nature === 'publica'} units={d.units} />}
       {tab === 'stakeholders' && <StakeholdersPanel contactId={d.abm.contactId} />}
       {tab === 'relacoes' && <AccountRelationsPanel contactId={d.abm.contactId} prefer="abm" />}
       {tab === 'mapa' && <InfluenceMapPanel contactId={d.abm.contactId} />}
@@ -223,43 +224,6 @@ function ExternalIds({ contactId }: { contactId: string }) {
       <h3 className="text-sm font-bold text-ink">Identificadores em outros sistemas</h3>
       {!q.data.items.length ? <p className="text-sm text-muted">Conta criada no próprio CRM, sem código em outros sistemas.</p> : <ul className="mt-1 space-y-0.5 text-sm">{q.data.items.map((x) => <li key={x.system + x.externalId}><b className="uppercase">{x.system}</b> · <span className="num">{x.externalId}</span></li>)}</ul>}
       <p className="mt-1 text-xs text-muted">Somente leitura: o ABM nunca altera esses códigos, para a integração continuar casando os registros.</p>
-    </div>
-  );
-}
-
-function Structure({ d }: { d: D360 }) {
-  const toast = useToast();
-  const qc = useQueryClient();
-  const [f, setF] = useState({ name: '', kind: 'departamento' as OrgUnitKind, parentId: '' });
-  const refresh = () => void qc.invalidateQueries({ queryKey: ['abm'] });
-  const add = useMutation({
-    mutationFn: () => api(`/abm/${d.abm.id}/units`, { method: 'POST', body: { name: f.name, kind: f.kind, parentId: f.parentId || null } }),
-    onSuccess: () => { setF({ ...f, name: '' }); refresh(); toast({ tone: 'success', message: 'Unidade incluída na estrutura' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
-  });
-  const toggle = useMutation({
-    mutationFn: (u: Unit) => api(`/abm/units/${u.id}`, { method: 'PATCH', body: { abmId: d.abm.id, rowVersion: u.rowVersion, active: !u.active } }),
-    onSuccess: () => refresh(), onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
-  });
-  return (
-    <div className="grid gap-4 xl:grid-cols-[1fr_360px]">
-      <section className="card p-4" aria-label="Estrutura organizacional">
-        <p className="mb-3 text-sm text-muted">Hierarquia formal da organização (quem está abaixo de quem). Ela não mede poder de influência — isso é avaliado nos stakeholders.</p>
-        {!d.units.length ? <p className="text-sm text-muted">Nenhuma unidade mapeada ainda.</p> : (
-          <ul className="space-y-1">{d.units.map((u) => (
-            <li key={u.id} className={clsx('flex items-center gap-2 rounded px-2 py-1.5 text-sm', !u.active && 'text-muted')} style={{ marginLeft: u.depth * 20 }}>
-              <span className="min-w-0 flex-1"><b className={clsx(!u.active && 'line-through')}>{u.name}</b> <span className="text-xs text-muted">· {ORG_UNIT_KIND_LABELS[u.kind]}</span></span>
-              <button type="button" className="text-xs font-semibold text-muted hover:underline" onClick={() => toggle.mutate(u)}>{u.active ? 'Desativar' : 'Reativar'}</button>
-            </li>
-          ))}</ul>
-        )}
-      </section>
-      <section className="card space-y-3 p-4">
-        <h2 className="font-bold text-ink">Incluir na estrutura</h2>
-        <FormField label="Nome" htmlFor="un-n" required><Input id="un-n" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></FormField>
-        <FormField label="Tipo" htmlFor="un-k"><Select id="un-k" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value as OrgUnitKind })}>{(Object.keys(ORG_UNIT_KIND_LABELS) as OrgUnitKind[]).map((k) => <option key={k} value={k}>{ORG_UNIT_KIND_LABELS[k]}</option>)}</Select></FormField>
-        <FormField label="Fica abaixo de" htmlFor="un-p"><Select id="un-p" value={f.parentId} onChange={(e) => setF({ ...f, parentId: e.target.value })}><option value="">Topo da organização</option>{d.units.filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>{'— '.repeat(u.depth)}{u.name}</option>)}</Select></FormField>
-        <Button variant="primary" disabled={f.name.trim().length < 2} loading={add.isPending} onClick={() => add.mutate()}>Incluir</Button>
-      </section>
     </div>
   );
 }

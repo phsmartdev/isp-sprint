@@ -798,3 +798,14 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 **Por quê:** o Paulo marcava relatórios e eles não apareciam. Com módulos privados, o servidor tirava a tela da TV sem avisar ninguém. A governança proíbe liberar o módulo automaticamente, por isso a liberação é um clique explícito.
 **Consequência:** nada muda para quem já tem as telas liberadas. A tela antiga "Dados Planejados (chamados)" continua no catálogo.
 
+## ADR-116 — Organograma da conta: cargos políticos no topo, estrutura administrativa em blocos (24/12/2026)
+**Decisão:** a estrutura organizacional da conta (ABM 360) virou um organograma. A organização fica no topo, depois os cargos políticos (prefeito, vice) e abaixo os blocos que agrupam as unidades administrativas. A lista continua como segunda visão, para conferir a hierarquia e desativar.
+- Tipos novos de unidade: cargo político, bloco, gabinete, secretaria especial e órgão.
+- A ordem entre unidades do mesmo nível é a do cadastro (coluna `position`), e os cargos políticos e os blocos vêm primeiro.
+- Inclusão em lote (uma por linha), ignorando nomes que já existem no mesmo nível.
+- Modelo de prefeitura para começar uma conta pública vazia.
+- Cada caixa mostra quem ocupa a unidade, a partir dos stakeholders ligados a ela.
+
+**Por quê:** o Paulo precisa montar a estrutura das prefeituras como o organograma oficial, com os cargos políticos e depois os administrativos.
+**Consequência:** migração 0270 (amplia os tipos permitidos e acrescenta a ordem; o que já existe mantém a ordem alfabética de hoje). Nada é apagado.
+

@@ -130,9 +130,28 @@ export function objectiveTransition(from: AbmObjectiveStatus, to: AbmObjectiveSt
   return null;
 }
 
-export const ORG_UNIT_KINDS = ['unidade', 'filial', 'diretoria', 'secretaria', 'departamento', 'setor', 'equipe', 'orgao_relacionado'] as const;
+export const ORG_UNIT_KINDS = ['cargo_politico', 'bloco', 'gabinete', 'secretaria', 'secretaria_especial', 'orgao', 'unidade', 'filial', 'diretoria', 'departamento', 'setor', 'equipe', 'orgao_relacionado'] as const;
 export type OrgUnitKind = (typeof ORG_UNIT_KINDS)[number];
-export const ORG_UNIT_KIND_LABELS: Record<OrgUnitKind, string> = { unidade: 'Unidade', filial: 'Filial', diretoria: 'Diretoria', secretaria: 'Secretaria', departamento: 'Departamento', setor: 'Setor', equipe: 'Equipe', orgao_relacionado: 'Órgão relacionado' };
+export const ORG_UNIT_KIND_LABELS: Record<OrgUnitKind, string> = {
+  cargo_politico: 'Cargo político', bloco: 'Bloco (agrupa unidades)', gabinete: 'Gabinete', secretaria: 'Secretaria', secretaria_especial: 'Secretaria especial', orgao: 'Órgão (controladoria, procuradoria, guarda…)',
+  unidade: 'Unidade', filial: 'Filial', diretoria: 'Diretoria', departamento: 'Departamento', setor: 'Setor', equipe: 'Equipe', orgao_relacionado: 'Órgão relacionado',
+};
+/** Organograma do setor público: primeiro os cargos políticos (prefeito, vice), depois a estrutura administrativa, agrupada em blocos. */
+export const ORG_UNIT_KIND_GROUPS: { label: string; kinds: OrgUnitKind[] }[] = [
+  { label: 'Político', kinds: ['cargo_politico'] },
+  { label: 'Agrupamento', kinds: ['bloco'] },
+  { label: 'Administrativo', kinds: ['gabinete', 'secretaria', 'secretaria_especial', 'orgao', 'diretoria', 'departamento', 'setor', 'unidade', 'filial', 'equipe', 'orgao_relacionado'] },
+];
+const KIND_RANK: Partial<Record<string, number>> = { cargo_politico: 0, bloco: 1 };
+/** Modelo para começar a estrutura de uma prefeitura (só o esqueleto; as secretarias de cada uma entram depois). */
+export const CITY_HALL_TEMPLATE: { name: string; kind: OrgUnitKind; parent?: string }[] = [
+  { name: 'Prefeito', kind: 'cargo_politico' }, { name: 'Vice-Prefeito', kind: 'cargo_politico' },
+  { name: 'Assessoramento direto ao Prefeito e ao Vice-Prefeito', kind: 'bloco' },
+  { name: 'Gabinete do Prefeito', kind: 'gabinete', parent: 'Assessoramento direto ao Prefeito e ao Vice-Prefeito' },
+  { name: 'Gabinete do Vice-Prefeito', kind: 'gabinete', parent: 'Assessoramento direto ao Prefeito e ao Vice-Prefeito' },
+  { name: 'Estrutura institucional (atividades-meio)', kind: 'bloco' },
+  { name: 'Secretarias finalísticas', kind: 'bloco' },
+];
 /** O novo pai não pode estar abaixo da própria unidade (evita ciclo na hierarquia). */
 export function orgUnitCycle(units: { id: string; parentId: string | null }[], id: string, parentId: string | null) {
   if (!parentId) return false;
@@ -143,9 +162,11 @@ export function orgUnitCycle(units: { id: string; parentId: string | null }[], i
   return false;
 }
 /** Árvore em ordem de exibição (pai antes dos filhos), com profundidade. Unidades com pai inexistente aparecem na raiz. */
-export function orgUnitTree<T extends { id: string; parentId: string | null; name: string }>(units: T[]) {
+export function orgUnitTree<T extends { id: string; parentId: string | null; name: string; kind?: string; position?: number | null }>(units: T[]) {
   const ids = new Set(units.map((u) => u.id));
-  const kids = (p: string | null) => units.filter((u) => (p === null ? !u.parentId || !ids.has(u.parentId) : u.parentId === p)).sort((a, b) => a.name.localeCompare(b.name));
+  // cargos políticos, depois blocos, depois o resto; dentro de cada um, a ordem em que foram incluídos
+  const rank = (u: T) => KIND_RANK[u.kind ?? ''] ?? 2;
+  const kids = (p: string | null) => units.filter((u) => (p === null ? !u.parentId || !ids.has(u.parentId) : u.parentId === p)).sort((a, b) => rank(a) - rank(b) || (a.position ?? 0) - (b.position ?? 0) || a.name.localeCompare(b.name));
   const out: (T & { depth: number })[] = [];
   const walk = (p: string | null, d: number) => { for (const u of kids(p)) { out.push({ ...u, depth: d }); if (d < 12) walk(u.id, d + 1); } };
   walk(null, 0);
