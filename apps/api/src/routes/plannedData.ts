@@ -59,7 +59,7 @@ export const plannedDataRoutes = [
       const all = level(auth, 'inicio') === 'total';
       // abertos (qualquer data) + os do período (abertos ou resolvidos nele)
       const fromTs = new Date(new Date(`${from}T00:00:00Z`).getTime() - 86_400_000);
-      const base = await app.db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, auth.tenantId),
+      const base = await app.db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, auth.tenantId), isNull(s.glpiQueueTickets.removedAt),
         or(isNull(s.glpiQueueTickets.status), lt(s.glpiQueueTickets.status, 5), gte(s.glpiQueueTickets.openedAt, fromTs), gte(s.glpiQueueTickets.solvedAt, fromTs))));
       const groupsOf = new Map(people.map((p) => [p.id, p.glpiGroupIds]));
       const myGroups = me?.glpiGroupIds ?? [];
@@ -120,7 +120,7 @@ export const plannedDataRoutes = [
       const link = (glpiId: number) => (cfg ? `${cfg.baseUrl}/front/ticket.form.php?id=${glpiId}` : null);
       // menções e aprovações podem acontecer a qualquer momento, em qualquer situação do chamado: sem resposta (de
       // qualquer data) e as respondidas no período; aprovações aguardando, de qualquer data
-      const watched = await app.db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, auth.tenantId),
+      const watched = await app.db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, auth.tenantId), isNull(s.glpiQueueTickets.removedAt),
         sql`(jsonb_array_length(${s.glpiQueueTickets.mentions}) > 0 or jsonb_array_length(${s.glpiQueueTickets.approvals}) > 0)`));
       const inPeriodIso = (v: string | null) => !!v && inPeriod(new Date(v));
       const mentions = watched.filter(isWatched).flatMap((r) => r.mentions.filter((m) => personOk(m.userId) && (!m.answeredAt || inPeriodIso(m.at))).map((m) => ({

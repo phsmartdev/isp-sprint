@@ -36,7 +36,8 @@ export type GlpiCfg = { tenantId: string; baseUrl: string; clientId: string; cli
   /** App-Token da API REST v1 (só para anexos, quando o GLPI exige) */
   appToken?: string | null };
 export class GlpiError extends Error {
-  constructor(message: string, public readonly status = 502) { super(message); }
+  /** glpiStatus: o código que o GLPI devolveu (403, 404...), quando houve resposta */
+  constructor(message: string, public readonly status = 502, public readonly glpiStatus: number | null = null) { super(message); }
 }
 
 const isProd = () => process.env.NODE_ENV === 'production';
@@ -111,9 +112,9 @@ export async function glpiCall<T>(c: GlpiCfg, method: 'GET' | 'POST' | 'PATCH', 
   if (!r.ok) {
     const b = (j ?? {}) as { title?: string; detail?: unknown };
     const detail = typeof b.detail === 'string' ? b.detail : b.title ?? text.slice(0, 200);
-    if (r.status === 403) throw new GlpiError(`O usuário de integração não tem permissão no GLPI para isso (${detail}).`, 502);
-    if (r.status === 404) throw new GlpiError('Não encontrado no GLPI.', 404);
-    throw new GlpiError(`O GLPI respondeu ${r.status}: ${detail}`, 502);
+    if (r.status === 403) throw new GlpiError(`O usuário de integração não tem permissão no GLPI para isso (${detail}).`, 502, 403);
+    if (r.status === 404) throw new GlpiError('Não encontrado no GLPI.', 404, 404);
+    throw new GlpiError(`O GLPI respondeu ${r.status}: ${detail}`, 502, r.status);
   }
   return j as T;
 }
