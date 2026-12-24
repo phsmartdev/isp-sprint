@@ -773,3 +773,8 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 **Por quê:** a especificação pede segurança, concorrência e desempenho comprovados, sem declarar conformidade sem evidência. A varredura cobre rotas futuras sozinha.
 **Consequência:** a migração 0267 trouxe quatro índices medidos e a unicidade da nota por compra. A central do ano para a Diretoria e o demonstrativo da governança ficam registrados como pontos acima do desejável.
 
+## ADR-113 — Cancelar lançamento aprovado desfaz as movimentações numa ação só (24/12/2026)
+**Decisão:** `POST /budget/lines/:id/cancel` cancela as despesas válidas do lançamento, estorna os pagamentos ainda não estornados (data de hoje), encerra os títulos abertos e tira o lançamento das telas e dos saldos (`deleted_at` mais `cancelled_at/by` e `cancel_reason`), numa transação. `GET` na mesma rota mostra a prévia e o que impede. Quem pode: a Diretoria ou a Gestão do centro, por decisão do Paulo.
+**Por quê:** o Paulo pediu para "excluir provisionamento e reverter as movimentações". Escolheu cancelar guardando o histórico, revertendo tudo junto.
+**Consequência:** compra em andamento, pedido ao Guardião pendente, revisão pendente e mês fechado impedem o cancelamento, com mensagem clara. A Gestão estorna pagamentos nesse fluxo, e só nele.
+

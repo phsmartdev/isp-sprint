@@ -22,7 +22,7 @@ import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
-import { accountsOf, roleInCenter, isBudgetDirector, isBudgetManager, canConfigureBudget, canManageBudgetStructure, decidesStages, effectiveCostCenter, effectiveCostCenters, isBudgetAdmin, isFinance, loadCostCenter, seesCostCenter, eventBy, logBudget, nextLineCode } from '../services/budget';
+import { accountsOf, isBudgetRestricted, roleInCenter, isBudgetDirector, isBudgetManager, canConfigureBudget, canManageBudgetStructure, decidesStages, effectiveCostCenter, effectiveCostCenters, isBudgetAdmin, isFinance, loadCostCenter, seesCostCenter, eventBy, logBudget, nextLineCode } from '../services/budget';
 import { groupBy } from '../services/group';
 import { todayIn } from '../services/vacations';
 import { assertOpenPeriod, checkCostCenterLimit, deciders, notifyBudget } from '../services/budgetClosing';
@@ -78,6 +78,28 @@ export async function logLine(db: DbOrTx, auth: AuthContext, l: Pick<Line, 'id' 
 /** Diferenças campo a campo (valor anterior e novo) para a auditoria. */
 function diff(before: Record<string, unknown>, after: Record<string, unknown>) {
   return Object.keys(after).filter((k) => after[k] !== undefined && JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null)).map((k) => ({ field: k, before: before[k] ?? null, after: after[k] ?? null }));
+}
+const CANCEL_WHO = 'Só a Diretoria ou a Gestão deste centro cancelam lançamento aprovado.';
+/** O que o cancelamento do lançamento aprovado vai desfazer, e o que impede. */
+async function cancelPlan(db: DbOrTx, auth: AuthContext, l: Line) {
+  const blockers: string[] = [];
+  if (!isApproved(l.approvalState as ApprovalState)) blockers.push('só lançamento aprovado é cancelado aqui (rascunho sai pelo planejamento; em aprovação, peça ajustes ou rejeite).');
+  const expenseRows = await db.select().from(s.budgetExpenses).where(and(eq(s.budgetExpenses.lineId, l.id), eq(s.budgetExpenses.status, 'valido')));
+  const pays = await db.select().from(s.budgetPayments).where(eq(s.budgetPayments.lineId, l.id));
+  const paymentRows = pays.filter((p) => p.kind === 'pagamento' && !pays.some((x) => x.reversesId === p.id));
+  const [payables] = await db.select({ n: sql<number>`count(*)::int` }).from(s.budgetPayables).where(and(eq(s.budgetPayables.lineId, l.id), eq(s.budgetPayables.status, 'aberto')));
+  const purchases = await db.select({ title: s.purchaseRequests.title }).from(s.purchaseRequests).where(and(eq(s.purchaseRequests.lineId, l.id), notInArray(s.purchaseRequests.status, ['cancelado', 'recebido'])));
+  if (purchases.length) blockers.push(`há compra em andamento ligada a ele (${purchases.map((p) => `“${p.title}”`).join(', ')}); cancele ou conclua a compra antes.`);
+  const [adj] = await db.select({ n: sql<number>`count(*)::int` }).from(s.budgetAdjustments).where(and(eq(s.budgetAdjustments.lineId, l.id), eq(s.budgetAdjustments.status, 'pendente')));
+  if (adj!.n) blockers.push('há pedido ao Budget Guardião esperando decisão; decida antes.');
+  const [rev] = await db.select({ n: sql<number>`count(*)::int` }).from(s.budgetRevisions).where(and(eq(s.budgetRevisions.tenantId, auth.tenantId), eq(s.budgetRevisions.status, 'pendente'), sql`${s.budgetRevisions.items} @> ${JSON.stringify([{ lineId: l.id }])}::jsonb`));
+  if (rev!.n) blockers.push('há revisão ou remanejamento pendente com este lançamento; decida antes.');
+  // nada é desfeito em mês fechado: reabra o mês antes
+  const months = [...new Set([l.month, ...expenseRows.map((e) => e.occurredOn.slice(0, 7)), ...(paymentRows.length ? [todayIn(auth.timezone ?? 'America/Sao_Paulo').slice(0, 7)] : [])])].sort();
+  const closed = months.length ? (await db.select({ m: s.budgetClosings.month }).from(s.budgetClosings).where(and(eq(s.budgetClosings.tenantId, auth.tenantId), inArray(s.budgetClosings.month, months), eq(s.budgetClosings.status, 'fechado')))).map((x) => x.m) : [];
+  if (closed.length) blockers.push(`o mês ${closed.map((m) => m.split('-').reverse().join('/')).join(', ')} está fechado; reabra antes.`);
+  const sum = <T extends { amountCents: number }>(xs: T[]) => xs.reduce((t, x) => t + Number(x.amountCents), 0);
+  return { expenses: { count: expenseRows.length, cents: sum(expenseRows) }, payments: { count: paymentRows.length, cents: sum(paymentRows) }, payables: { count: payables!.n }, purchases: purchases.length, blockers, expenseRows, paymentRows };
 }
 async function syncPlan(db: DbOrTx, planId: string) {
   const lines = await db.select({ status: s.budgetLines.status }).from(s.budgetLines).where(and(eq(s.budgetLines.planId, planId), isNull(s.budgetLines.deletedAt)));
@@ -403,6 +425,7 @@ export const budgetCentralRoutes = atomicWrites([
           edit: editable, submit: editable, decide: decidableNow(auth, l) && canDecide(auth, l), ask: decidesStages(auth).length > 0 && l.approvalState !== 'rascunho',
           answer: access.plan || l.ownerId === auth.userId || l.createdBy === auth.userId, execute: access.execute && isApproved(l.approvalState as ApprovalState) && l.executionState !== 'encerrado',
           finance: isFinance(auth), guardian: access.plan && isApproved(l.approvalState as ApprovalState), decideGuardian: isBudgetDirector(auth) && decidesStages(auth).includes('diretoria'),
+          cancel: access.plan && !isBudgetRestricted(auth) && isApproved(l.approvalState as ApprovalState),
         },
       };
     },
@@ -657,6 +680,40 @@ export const budgetCentralRoutes = atomicWrites([
   }),
 
   // ------------------------------------------------------------------ Budget Guardião no lançamento
+  // ------------------------------------------------------------------ cancelar lançamento aprovado
+  defineRoute({
+    method: 'GET', url: '/budget/lines/:id/cancel', summary: 'Prévia do cancelamento: despesas que serão canceladas, pagamentos que serão estornados, títulos que serão encerrados e o que impede', ...M, params: IdParams,
+    handler: async ({ app, auth, params }) => {
+      const { l, access } = await loadLine(app.db, auth, params.id);
+      if (!access.plan || isBudgetRestricted(auth)) throw forbidden(CANCEL_WHO);
+      return cancelPlan(app.db, auth, l);
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/budget/lines/:id/cancel', summary: 'Cancela o lançamento aprovado: cancela as despesas, estorna os pagamentos e encerra os títulos dele, numa ação só (motivo obrigatório; histórico guardado)', ...M, params: IdParams,
+    body: z.object({ reason: z.string().trim().min(10).max(1000) }),
+    handler: async ({ app, auth, params, body }) => app.db.transaction(async (tx) => {
+      const { l, c, access } = await loadLine(tx, auth, params.id, true);
+      if (!access.plan || isBudgetRestricted(auth)) throw forbidden(CANCEL_WHO);
+      const plan = await cancelPlan(tx, auth, l);
+      if (plan.blockers.length) throw unprocessable(`Não dá para cancelar: ${plan.blockers.join(' ')}`);
+      const today = todayIn(auth.timezone ?? 'America/Sao_Paulo'), now = new Date(), why = `Lançamento ${l.code ?? ''} cancelado: ${body.reason}`.replace(/\s+/g, ' ');
+      for (const e of plan.expenseRows) {
+        await tx.update(s.budgetExpenses).set({ status: 'cancelado', cancelReason: why.slice(0, 500), cancelledAt: now, cancelledBy: auth.userId }).where(eq(s.budgetExpenses.id, e.id));
+        await logBudget(tx, auth, c.id, 'gasto', e.id, 'cancelado', `${c.code}: gasto “${e.description}” (−${brl(e.amountCents)}) cancelado junto com o lançamento ${l.code ?? ''}: ${body.reason}`, { lineId: l.id });
+      }
+      for (const p of plan.paymentRows) {
+        const [r] = await tx.insert(s.budgetPayments).values({ tenantId: auth.tenantId, payableId: p.payableId, lineId: p.lineId, kind: 'estorno', reversesId: p.id, paidOn: today, amountCents: p.amountCents, interestCents: p.interestCents, fineCents: p.fineCents, discountCents: p.discountCents, method: p.method, reason: why.slice(0, 1000), idempotencyKey: `estorno:${p.id}`, createdBy: auth.userId }).returning();
+        await logLine(tx, auth, l, 'estorno', `estorno de ${brl(p.amountCents)} no cancelamento do lançamento: ${body.reason}`, { paymentId: p.id, reversalId: r!.id });
+      }
+      if (plan.payables.count) await tx.update(s.budgetPayables).set({ status: 'cancelado' }).where(and(eq(s.budgetPayables.lineId, l.id), eq(s.budgetPayables.status, 'aberto')));
+      await tx.update(s.budgetLines).set({ deletedAt: now, cancelledAt: now, cancelledBy: auth.userId, cancelReason: body.reason, updatedAt: now }).where(eq(s.budgetLines.id, l.id));
+      await logLine(tx, auth, l, 'cancelado', `lançamento aprovado cancelado (${brl(l.approvedCents ?? l.amountCents)}): ${plan.expenses.count} despesa(s) cancelada(s) (${brl(plan.expenses.cents)}), ${plan.payments.count} pagamento(s) estornado(s) (${brl(plan.payments.cents)}), ${plan.payables.count} título(s) encerrado(s). Motivo: ${body.reason}`,
+        { reason: body.reason, expenses: plan.expenseRows.map((e) => e.id), payments: plan.paymentRows.map((p) => p.id) });
+      await syncPlan(tx, l.planId);
+      return { ok: true, expenses: plan.expenses, payments: plan.payments, payables: plan.payables };
+    }),
+  }),
   defineRoute({
     method: 'POST', url: '/budget/lines/:id/guardian', summary: 'Pede valor adicional (excedente) para o lançamento aprovado: justificativa obrigatória; a Diretoria decide', ...M, params: IdParams,
     body: z.object({ deltaCents: cents, justification: z.string().trim().min(10).max(2000) }),
