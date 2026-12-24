@@ -47,7 +47,7 @@ async function validateItems(tx: DbOrTx, auth: AuthContext, kind: 'revisao' | 'r
   if (kind === 'remanejamento' && items.reduce((t, i) => t + i.afterCents - i.beforeCents, 0) !== 0) throw unprocessable('No remanejamento, o que sai de um lançamento entra no outro: a soma precisa ser zero.');
   return items;
 }
-const needsDirector = (kind: string, items: Item[]) => kind === 'revisao' ? items.some((i) => i.afterCents > i.beforeCents) : new Set(items.map((i) => i.costCenterId)).size > 1;
+export const needsDirector = (kind: string, items: Item[]) => kind === 'revisao' ? items.some((i) => i.afterCents > i.beforeCents) : new Set(items.map((i) => i.costCenterId)).size > 1;
 
 export const budgetRevisionRoutes = atomicWrites([
   defineRoute({

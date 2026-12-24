@@ -37,6 +37,7 @@ import { institutionalRoutes } from './routes/institutional';
 import { webserviceRoutes } from './routes/webservice';
 import { csContractRoutes } from './routes/csContracts';
 import { budgetEvidenceRoutes } from './routes/budgetEvidence';
+import { budgetPanelRoutes } from './routes/budgetPanel';
 import { budgetResourceRoutes } from './routes/budgetResources';
 import { insightsRoutes } from './routes/insights';
 import { integrationRoutes } from './routes/integrations';
@@ -315,6 +316,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...csContractRoutes,
     ...budgetResourceRoutes,
     ...budgetEvidenceRoutes,
+    ...budgetPanelRoutes,
     ...insightsRoutes,
     ...integrationRoutes,
     ...customFieldRoutes,

@@ -66,8 +66,8 @@ export async function loadLine(db: DbOrTx, auth: AuthContext, id: string, lock =
 }
 const stageOf = (auth: AuthContext) => (isBudgetDirector(auth) || isBudgetManager(auth) ? 'diretoria' : 'gerencia');
 /** Pode decidir agora: aguardando decisão; ou, para a Diretoria, a proposta ainda não enviada (planejado). */
-const decidableNow = (auth: AuthContext, l: Line) => DECIDABLE_STATES.includes(l.approvalState as ApprovalState) || (l.approvalState === 'planejado' && isBudgetDirector(auth) && decidesStages(auth).includes('diretoria'));
-const canDecide = (auth: AuthContext, l: Line) => {
+export const decidableNow = (auth: AuthContext, l: Line) => DECIDABLE_STATES.includes(l.approvalState as ApprovalState) || (l.approvalState === 'planejado' && isBudgetDirector(auth) && decidesStages(auth).includes('diretoria'));
+export const canDecide = (auth: AuthContext, l: Line) => {
   const st = decidesStages(auth);
   return st.includes((l.approvalStage ?? 'diretoria') as 'gerencia' | 'diretoria') && l.createdBy !== auth.userId && l.ownerId !== auth.userId;
 };

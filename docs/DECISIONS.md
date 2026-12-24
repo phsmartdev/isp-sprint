@@ -758,3 +758,8 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 **Por quê:** a especificação pede comprometer o saldo antes de comprar e eliminar retrabalho e lançamento em dobro, sem travar quem já usa compras sem conta.
 **Consequência:** compra ligada a item planejado com valor contratado não reserva de novo (o item já compromete). Compras aprovadas antes ficam sem reserva até mudarem de situação.
 
+## ADR-110 — Painel de decisões só de leitura, com as regras de cada tela (23/12/2026)
+**Decisão:** a central de aprovações junta as pendências lendo as mesmas funções de alçada e segregação das telas onde se decide (`decidableNow`, `canDecide`, `needsDirector`, `mayValidate`), e leva até lá para decidir. Os indicadores de conformidade guardam numerador e denominador separados, e sem operação não viram 100%.
+**Por quê:** a especificação pede uma área única de decisões sem um segundo motor de autorização. Duplicar as regras de decisão abriria divergência.
+**Consequência:** cada nova tela de decisão precisa entrar no painel (`services/budgetPanel.ts`).
+
