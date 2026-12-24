@@ -43,7 +43,7 @@ beforeAll(async () => {
   const pay = await dir.post(`/budget/lines/${ids.line}/payables`, { amountCents: 10_00, competence: month, firstDueOn: day, externalId: `sec-${stamp}` }); ok(pay, 201); ids.payable = (await one<{ id: string }>(sql`select id from budget_payables where line_id=${ids.line} limit 1`)).id;
   const pm = await dir.post(`/budget/payables/${ids.payable}/payments`, { amountCents: 10_00, paidOn: day, idempotencyKey: `sec-pay-${stamp}` }); ok(pm, 201); ids.payment = (await one<{ id: string }>(sql`select id from budget_payments where payable_id=${ids.payable} limit 1`)).id;
 });
-afterAll(async () => { await ctx.db.execute(sql`delete from budget_access where tenant_id=${t}`); await ctx.db.execute(sql`delete from budget_access_settings where tenant_id=${t}`); await ctx.close(); });
+afterAll(async () => { await ctx.db.execute(sql`update users set active=false where email like ${'sec-%-' + stamp + '@yepnet.test'}`); await ctx.db.execute(sql`delete from budget_access where tenant_id=${t}`); await ctx.db.execute(sql`delete from budget_access_settings where tenant_id=${t}`); await ctx.close(); });
 
 describe('segurança do orçamento (fase 6)', () => {
   it('sem papel: toda rota do orçamento é recusada', async () => {

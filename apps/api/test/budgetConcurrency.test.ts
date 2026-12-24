@@ -29,7 +29,7 @@ beforeAll(async () => {
   rules = (await dir.get('/budget/evidence-policy')).json().rules; ok(await dir.put('/budget/evidence-policy', { ...rules, reserva: true }));
   supplier = ok(await ger.post('/budget/suppliers', { name: `Fornecedor Concorrência ${stamp}` }), 201).json().id;
 });
-afterAll(async () => { await dir.put('/budget/evidence-policy', { ...rules, reserva: false }); await ctx.db.execute(sql`update resource_contracts set status='cancelado' where cost_center_id=${A}`); await ctx.close(); });
+afterAll(async () => { await dir.put('/budget/evidence-policy', { ...rules, reserva: false }); await ctx.db.execute(sql`update users set active=false where email like ${'cc-%-' + stamp + '@yepnet.test'}`); await ctx.db.execute(sql`update resource_contracts set status='cancelado' where cost_center_id=${A}`); await ctx.close(); });
 
 describe('concorrência nas operações críticas (fase 6)', () => {
   it('aprovar a mesma compra ao mesmo tempo cria uma reserva só', async () => {
