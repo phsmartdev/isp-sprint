@@ -809,3 +809,13 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 **Por quê:** o Paulo precisa montar a estrutura das prefeituras como o organograma oficial, com os cargos políticos e depois os administrativos.
 **Consequência:** migração 0270 (amplia os tipos permitidos e acrescenta a ordem; o que já existe mantém a ordem alfabética de hoje). Nada é apagado.
 
+## ADR-117 — Organograma com as pessoas: ocupante, balão do que foi mapeado e marcação como stakeholder (24/12/2026)
+**Decisão:**
+- Cada unidade guarda quem a ocupa (`holder_name` e `holder_title`), antes mesmo de a pessoa virar stakeholder.
+- Na caixa, um balão ao lado do nome abre o que o marketing mapeou. Aparece quando a unidade tem observações e quando o stakeholder tem algo além do nome: papéis, posição, interesse, observações, histórico institucional, pontos de resistência ou fontes.
+- "Marcar como stakeholder" cria o stakeholder com nome, cargo e unidade preenchidos (e papéis, se escolhidos), tira o ocupante de texto da caixa e abre o perfil para completar o resto.
+- O lápis da caixa edita a unidade, o ocupante e o que foi mapeado sobre ela.
+
+**Por quê:** o Paulo quer ver no organograma, em cada nome, o que o marketing já sabe, e marcar ali mesmo quem é stakeholder. Isso alimenta as Plays.
+**Consequência:** migração 0271 (duas colunas). Nenhum cadastro duplicado: o stakeholder é o mesmo da aba Stakeholders.
+

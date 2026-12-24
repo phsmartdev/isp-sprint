@@ -20,7 +20,22 @@ test('organograma público: modelo, blocos com várias secretarias e ocupante do
   await form.getByRole('button', { name: 'Várias' }).click(); await form.getByLabel(/Nomes/).fill('Secretaria Municipal de Educação (SEMED)\nSecretaria Municipal de Saúde (SMS)\nSecretaria Municipal da Família, Inclusão e Assistência Social (SEMFAS)');
   await form.getByLabel('Tipo').selectOption('secretaria'); await form.getByLabel('Fica abaixo de').selectOption({ label: 'Foco em desenvolvimento humano e social' }); await form.getByRole('button', { name: 'Incluir 3' }).click();
   await expect(chart.getByRole('region', { name: 'Foco em desenvolvimento humano e social' })).toContainText('Secretaria Municipal de Saúde (SMS)');
+  // ocupante, informação mapeada e marcação como stakeholder, direto na caixa
+  await chart.getByRole('button', { name: 'Editar Prefeito' }).click();
+  const ed = page.getByRole('dialog', { name: /Editar · Prefeito/ }); await ed.getByLabel('Quem ocupa').fill('Padre Inaldo'); await ed.getByLabel('Cargo').fill('Prefeito'); await ed.getByLabel(/O que o marketing mapeou/).fill('Segundo mandato. Prioriza conectividade nas escolas.'); await ed.getByRole('button', { name: 'Salvar' }).click();
+  await chart.getByRole('button', { name: 'Editar Secretaria Municipal de Saúde (SMS)' }).click();
+  const ed2 = page.getByRole('dialog', { name: /Editar · Secretaria Municipal de Saúde/ }); await ed2.getByLabel('Quem ocupa').fill('Dra. Fictícia'); await ed2.getByLabel('Cargo').fill('Secretária'); await ed2.getByRole('button', { name: 'Salvar' }).click();
+  await chart.getByRole('button', { name: 'Informações da unidade Prefeito' }).click();
+  await expect(page.getByRole('dialog', { name: /Mapeado pelo marketing · Prefeito/ })).toContainText('Prioriza conectividade'); await shot(page, 'balao'); await page.getByRole('button', { name: 'Fechar' }).last().click();
   await chart.scrollIntoViewIfNeeded(); await shot(page, 'prefeitura');
+  await chart.getByRole('group', { name: 'Cargos políticos' }).getByRole('button', { name: 'Marcar como stakeholder' }).click();
+  const mk = page.getByRole('dialog', { name: /Marcar como stakeholder · Prefeito/ }); await expect(mk.getByLabel('Nome')).toHaveValue('Padre Inaldo'); await expect(mk.getByLabel('Cargo')).toHaveValue('Prefeito');
+  await mk.getByRole('button', { name: 'Decisor' }).click(); await shot(page, 'marcar'); await mk.getByRole('button', { name: 'Marcar e completar o perfil' }).click();
+  await expect(page.getByText('Stakeholder criado. Complete o perfil.')).toBeVisible(); await expect(page.getByRole('dialog').filter({ hasText: 'Padre Inaldo' }).first()).toBeVisible(); await shot(page, 'perfil');
+  await page.keyboard.press('Escape');
+  const pol = chart.getByRole('group', { name: 'Cargos políticos' }); await expect(pol.getByText('Stakeholder', { exact: true })).toBeVisible(); await expect(pol.getByRole('button', { name: 'Marcar como stakeholder' })).toHaveCount(0);
+  await expect(pol.getByRole('button', { name: 'Informações mapeadas de Padre Inaldo' })).toBeVisible();
+  await shot(page, 'prefeitura-depois');
   await chart.getByRole('button', { name: 'Lista' }).click(); await expect(chart.getByText('Cargo político').first()).toBeVisible(); await shot(page, 'lista');
   await page.setViewportSize({ width: 390, height: 844 }); await chart.getByRole('button', { name: 'Organograma' }).click(); await shot(page, 'celular');
 });
