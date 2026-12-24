@@ -216,6 +216,22 @@ describe('Dados Planejados', () => {
     expect(com.pending.map((p: { glpiId: number }) => p.glpiId)).not.toContain(ids.H);
   });
 
+  it('chamado da integração anterior (o GLPI atual não o enxerga) sai da lista e dos avisos na releitura completa; os outros ficam', async () => {
+    const before = ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30')).json();
+    const model = (await ctx.db.execute(sql`select group_ids, group_names, user_ids from glpi_queue_tickets where tenant_id=${tenantId} and removed_at is null and status < 5 and cardinality(group_ids) > 0 limit 1`)).rows[0] as { group_ids: number[]; group_names: string[]; user_ids: string[] };
+    await ctx.db.insert(s.glpiQueueTickets).values({ tenantId, glpiId: 990001, title: 'Chamado da integração antiga', status: 2, statusName: 'Em atendimento', openedAt: new Date('2026-11-20T12:00:00Z'), groupIds: model.group_ids, groupNames: model.group_names, userIds: model.user_ids });
+    const mid = ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30')).json();
+    expect(mid.pending.map((p: { glpiId: number }) => p.glpiId)).toContain(990001);
+    const run = ok(await carlos.post('/admin/dados-planejados/run')).json();
+    expect(run.sync.removed).toBe(1);
+    const after = ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30')).json();
+    expect(after.pending.map((p: { glpiId: number }) => p.glpiId)).not.toContain(990001);
+    const kept = new Set(after.pending.map((p: { glpiId: number }) => p.glpiId)); expect(before.pending.filter((p: { glpiId: number }) => !kept.has(p.glpiId))).toEqual([]);
+    expect((await ctx.db.execute(sql`select removed_reason from glpi_queue_tickets where tenant_id=${tenantId} and glpi_id=990001`)).rows[0]).toEqual({ removed_reason: 'Não existe no GLPI da integração atual' });
+    // releitura de novo não conta o mesmo chamado outra vez
+    expect(ok(await carlos.post('/admin/dados-planejados/run')).json().sync.removed).toBe(0);
+  });
+
   it('busca do usuário do GLPI: nas subentidades, pelo número e, sem permissão, pelos chamados já lidos', async () => {
     try {
       glpi.setUsers('subentidades');

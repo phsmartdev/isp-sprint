@@ -4,7 +4,7 @@
  * o evento antigo é invalidado com registro no histórico; se o fato acontecer de novo, nasce outro evento.
  * O mesmo código faz a carga histórica (backfill) e a atualização incremental.
  */
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { DEFAULT_PERFORMANCE_CONFIG, computeCredits, eventTypeDef, glpiScoreEvents, type BusinessEventType, type PerformanceConfig } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
@@ -186,7 +186,7 @@ async function glpiCandidates(db: DbOrTx, t: string): Promise<Candidate[]> {
   const settings = slaSettingsOf(st);
   const [tn] = await db.select({ tz: s.tenants.timezone }).from(s.tenants).where(eq(s.tenants.id, t)).limit(1);
   // últimos 120 dias com alguma ação; as chaves já gravadas são puladas (a sincronização pode rodar quantas vezes for)
-  const tickets = await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, t), sql`${s.glpiQueueTickets.openedAt} > now() - interval '120 days'`,
+  const tickets = await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, t), isNull(s.glpiQueueTickets.removedAt), sql`${s.glpiQueueTickets.openedAt} > now() - interval '120 days'`,
     sql`(${s.glpiQueueTickets.takenAt} is not null or ${s.glpiQueueTickets.solvedAt} is not null or ${s.glpiQueueTickets.closedAt} is not null or jsonb_array_length(${s.glpiQueueTickets.mentions}) > 0 or jsonb_array_length(${s.glpiQueueTickets.approvals}) > 0)`));
   if (!tickets.length) return [];
   const done = new Set((await rows<{ k: string }>(db, sql`select idem_key as k from business_events where tenant_id = ${t} and idem_key like 'glpi_%'`)).map((r) => r.k));
