@@ -27,7 +27,7 @@ export const LEADER_BUDGET_ROUTES: readonly string[] = [
   'GET /budget/assets', 'POST /budget/assets', 'PATCH /budget/assets/:id',
   'GET /budget/resources', 'POST /budget/resources', 'PATCH /budget/resources/:id',
   'GET /budget/evidences', 'POST /budget/evidences', 'GET /budget/documents/:id', 'GET /budget/dossier/:entity/:id',
-  'GET /budget/purchases', 'POST /budget/purchases', 'PATCH /budget/purchases/:id',
+  'GET /budget/purchases', 'POST /budget/purchases', 'PATCH /budget/purchases/:id', 'POST /budget/purchases/:id/expense', 'POST /budget/purchases/:id/close',
 ];
 export const leaderMayCall = (method: string, url: string) => LEADER_BUDGET_ROUTES.includes(`${method.toUpperCase()} ${url}`);
 

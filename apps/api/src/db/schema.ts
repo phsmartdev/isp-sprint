@@ -5982,6 +5982,10 @@ export const budgetExpenses = pgTable('budget_expenses', {
   resourceId: uuid('resource_id'),
   assetId: uuid('asset_id'),
   purchaseId: uuid('purchase_id'),
+  /** número da nota como digitado, e a forma comparável (sem pontos nem zeros à esquerda) */
+  invoiceNumber: text('invoice_number'),
+  invoiceKey: text('invoice_key'),
+  idempotencyKey: text('idempotency_key'),
   status: text('status').notNull().default('valido'),
   cancelReason: text('cancel_reason'),
   cancelledAt: ts('cancelled_at'),
@@ -6130,6 +6134,24 @@ export const purchaseRequests = pgTable('purchase_requests', {
   kindCk: check('purchase_requests_kind_ck', inList('kind', ['consumo', 'especifica'])),
   statusCk: check('purchase_requests_status_ck', inList('status', ['solicitado', 'em_cotacao', 'aprovado', 'comprado', 'recebido', 'cancelado'])),
 }));
+
+/** Reserva de saldo da compra aprovada: consome com as despesas da compra; ao encerrar ou cancelar, o resto volta ao disponível. */
+export const budgetReservations = pgTable('budget_reservations', {
+  id: id(),
+  tenantId: tenantId(),
+  purchaseId: uuid('purchase_id').notNull().references(() => purchaseRequests.id),
+  costCenterId: uuid('cost_center_id').notNull().references(() => costCenters.id),
+  accountId: uuid('account_id').notNull().references(() => budgetAccounts.id),
+  month: text('month').notNull(),
+  amountCents: bigint('amount_cents', { mode: 'number' }).notNull(),
+  status: text('status').notNull().default('ativa'),
+  closeReason: text('close_reason'),
+  createdBy: uuid('created_by').references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+  closedBy: uuid('closed_by').references(() => users.id),
+  closedAt: ts('closed_at'),
+}, (t) => ({ purchaseUq: uniqueIndex('budget_reservations_purchase_uq').on(t.purchaseId), statusCk: check('budget_reservations_status_ck', inList('status', ['ativa', 'encerrada', 'cancelada'])) }));
 
 /** Conferências da compra (só inclusão): quem conferiu, com que papel e sobre qual valor. */
 export const purchaseChecks = pgTable('purchase_checks', {

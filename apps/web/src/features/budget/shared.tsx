@@ -88,9 +88,9 @@ export function CcSelect({ value, onChange, list, all = true, label = 'Centro de
   );
 }
 /** Só subcategorias (analíticas) recebem planejamento e gasto; o rótulo mostra o caminho. */
-export function AccountSelect({ value, onChange, accounts, id, required }: { value: string; onChange: (v: string) => void; accounts: Account[]; id?: string; required?: boolean }) {
+export function AccountSelect({ value, onChange, accounts, id, required, disabled }: { value: string; onChange: (v: string) => void; accounts: Account[]; id?: string; required?: boolean; disabled?: boolean }) {
   return (
-    <Select id={id} required={required} value={value} onChange={(e) => onChange(e.target.value)}>
+    <Select id={id} required={required} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">Escolha a subcategoria</option>
       {accounts.filter((a) => a.leaf && a.active).map((a) => <option key={a.id} value={a.id}>{a.code} · {a.path.split(' › ').slice(1).join(' › ') || a.name}</option>)}
     </Select>

@@ -4,14 +4,17 @@
  */
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
-import { ASSET_CATEGORIES, ASSET_STATUS, CURRENCIES, PAYMENT_METHODS, PURCHASE_KINDS, PURCHASE_CHECK_LABELS, PURCHASE_STATUS, RESOURCE_KINDS, RESOURCE_PERIODS, bookValueCents, monthlyBrlCents, purchasePending } from '@isp/domain';
+import { ASSET_CATEGORIES, ASSET_STATUS, CURRENCIES, PAYMENT_METHODS, PURCHASE_KINDS, PURCHASE_CHECK_LABELS, PURCHASE_STATUS, RESERVED_PURCHASE, RESOURCE_KINDS, RESOURCE_PERIODS, bookValueCents, monthlyBrlCents, purchasePending } from '@isp/domain';
 import { atomicWrites, defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { brl } from '../services/email';
 import { decidesStages, isBudgetDirector, costCentersOf, canManageBudgetStructure, isBudgetAdmin, loadCostCenter, logBudget } from '../services/budget';
-import { checksOf, recordChecks } from '../services/budgetEvidence';
+import { DocInput, checksOf, recordChecks } from '../services/budgetEvidence';
+import { createExpense } from '../services/budgetExpense';
+import { close as closeReservation, reservationOf, syncReservation } from '../services/budgetReservation';
+import { NoDoc } from './budgetCentral';
 import { supplierHistory, supplierUsage } from '../services/supplierHistory';
 import { todayIn } from '../services/vacations';
 
@@ -193,8 +196,10 @@ export const budgetResourceRoutes = atomicWrites([
       const ccs = (await costCentersOf(app.db, auth, true)).filter((c) => !query.costCenterId || c.id === query.costCenterId);
       if (!ccs.length) return { items: [] };
       const rows = await app.db.select({ p: s.purchaseRequests, requester: s.users.name }).from(s.purchaseRequests).leftJoin(s.users, eq(s.users.id, s.purchaseRequests.requestedBy)).where(and(inArray(s.purchaseRequests.costCenterId, ccs.map((c) => c.id)), query.mine ? eq(s.purchaseRequests.requestedBy, auth.userId) : undefined)).orderBy(desc(s.purchaseRequests.createdAt));
-      const checks = await checksOf(app.db, rows.map((r) => r.p.id));
-      return { items: rows.map(({ p, requester }) => ({ ...p, checks: checks.filter((c) => c.purchaseId === p.id && c.decision === 'registrada').map(({ kind, amountCents, note, at, actor }) => ({ kind, amountCents, note, at, actor })), requesterName: requester, pending: ['cancelado', 'recebido', 'comprado'].includes(p.status) ? [] : purchasePending({ kind: p.kind as 'consumo', financeCheck: p.financeCheck, legalReview: p.legalReview, directorSigned: p.directorSigned || !!p.directorRelease, quotes: p.quotes.length }) })) };
+      const checks = await checksOf(app.db, rows.map((r) => r.p.id)), ids = rows.map((r) => r.p.id);
+      const spent = ids.length ? await app.db.select({ purchaseId: s.budgetExpenses.purchaseId, id: s.budgetExpenses.id, description: s.budgetExpenses.description, amountCents: s.budgetExpenses.amountCents, occurredOn: s.budgetExpenses.occurredOn, invoiceNumber: s.budgetExpenses.invoiceNumber }).from(s.budgetExpenses).where(and(inArray(s.budgetExpenses.purchaseId, ids), eq(s.budgetExpenses.status, 'valido'))).orderBy(asc(s.budgetExpenses.occurredOn)) : [];
+      const res = new Map(await Promise.all(ids.map(async (x) => [x, await reservationOf(app.db, x)] as const)));
+      return { items: rows.map(({ p, requester }) => ({ ...p, reservation: res.get(p.id) ?? null, expenses: spent.filter((e) => e.purchaseId === p.id).map(({ purchaseId: _, ...e }) => e), checks: checks.filter((c) => c.purchaseId === p.id && c.decision === 'registrada').map(({ kind, amountCents, note, at, actor }) => ({ kind, amountCents, note, at, actor })), requesterName: requester, pending: ['cancelado', 'recebido', 'comprado'].includes(p.status) ? [] : purchasePending({ kind: p.kind as 'consumo', financeCheck: p.financeCheck, legalReview: p.legalReview, directorSigned: p.directorSigned || !!p.directorRelease, quotes: p.quotes.length }) })) };
     },
   }),
   defineRoute({
@@ -212,6 +217,7 @@ export const budgetResourceRoutes = atomicWrites([
     body: z.object({
       status: z.enum(PURCHASE_STATUS).optional(), quotes: z.array(QuoteBody).max(10).optional(), supplierId: uuid.nullable().optional(), financeCheck: z.boolean().optional(), legalReview: z.boolean().optional(),
       directorSigned: z.boolean().optional(), directorRelease: z.string().trim().max(500).nullable().optional(), specification: z.string().trim().min(10).max(4000).optional(), estimatedCents: z.number().int().positive().optional(),
+      accountId: uuid.nullable().optional(), neededBy: day.nullable().optional(),
     }),
     handler: async ({ app, auth, params, body }) => {
       const [cur] = await app.db.select().from(s.purchaseRequests).where(and(eq(s.purchaseRequests.id, params.id), eq(s.purchaseRequests.tenantId, auth.tenantId))).for('update').limit(1);
@@ -229,9 +235,53 @@ export const budgetResourceRoutes = atomicWrites([
       }
       if (body.quotes && body.quotes.filter((q) => q.chosen).length > 1) throw unprocessable('Escolha uma cotação só.');
       const [p] = await app.db.update(s.purchaseRequests).set({ ...body, ...undo, updatedAt: new Date() }).where(eq(s.purchaseRequests.id, cur.id)).returning();
+      // a compra aprovada reserva o saldo; trocar a cotação ajusta; cancelar libera o que não virou despesa
+      await syncReservation(app.db, auth, cc, cur, p!);
       const changes = [body.status && body.status !== cur.status && `situação ${cur.status} → ${body.status}`, body.quotes && `${body.quotes.length} cotação(ões)`, body.financeCheck && !cur.financeCheck && 'checagem com o Financeiro feita', body.legalReview && !cur.legalReview && 'Jurídico analisou', body.directorSigned && !cur.directorSigned && 'assinado pela Diretoria', body.directorRelease && 'liberação por escrito registrada', dropped.length && `o valor subiu: refazer ${dropped.map((k) => PURCHASE_CHECK_LABELS[k].toLowerCase()).join(' e ')}`].filter(Boolean).join('; ');
       await logBudget(app.db, auth, cc.id, 'compra', cur.id, 'alterada', `${cc.code}: compra “${cur.title}” — ${changes || 'dados alterados'}.`);
       return p;
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/budget/purchases/:id/expense', summary: 'Lança a despesa da compra: centro, conta, fornecedor e descrição vêm da compra; consome a reserva. Última entrega encerra e libera o resto', tag: 'Orçamento', ...M, params: IdParams, bodyLimit: 8_000_000,
+    body: z.object({
+      amountCents: z.number().int().positive().max(100_000_000_000), occurredOn: day, invoiceNumber: z.string().trim().max(60).nullable().optional(), description: z.string().trim().min(3).max(300).optional(),
+      paymentMethod: z.enum(PAYMENT_METHODS).nullable().optional(), doc: DocInput.nullable().optional(), noDocReason: NoDoc, last: z.boolean().default(false), idempotencyKey: z.string().trim().min(8).max(80).nullable().optional(),
+    }),
+    handler: async ({ app, auth, params, body, req, reply }) => {
+      const [p] = await app.db.select().from(s.purchaseRequests).where(and(eq(s.purchaseRequests.id, params.id), eq(s.purchaseRequests.tenantId, auth.tenantId))).for('update').limit(1);
+      if (!p) throw notFound();
+      const cc = await loadCostCenter(app.db, auth, p.costCenterId, 'executar');
+      if (!(RESERVED_PURCHASE as readonly string[]).includes(p.status)) throw unprocessable(p.status === 'cancelado' ? 'Compra cancelada não recebe despesa.' : 'A compra ainda não foi aprovada: aprove (e reserve o saldo) antes de lançar a despesa.');
+      const rv = await reservationOf(app.db, p.id);
+      if (rv && rv.status !== 'ativa') throw unprocessable('A compra já foi encerrada: o saldo que sobrou voltou ao disponível. Para comprar de novo, abra outro pedido.');
+      const pend = purchasePending({ kind: p.kind as 'consumo', financeCheck: p.financeCheck, legalReview: p.legalReview, directorSigned: p.directorSigned || !!p.directorRelease, quotes: p.quotes.length });
+      if (pend.length) throw unprocessable(`Antes da despesa, falta: ${pend.join('; ')}.`);
+      const accountId = p.accountId ?? (p.lineId ? (await app.db.select({ a: s.budgetLines.accountId }).from(s.budgetLines).where(eq(s.budgetLines.id, p.lineId)))[0]?.a : null);
+      if (!accountId) throw unprocessable('Escolha a conta do orçamento na compra antes de lançar a despesa.', [{ path: 'accountId', message: 'Obrigatório' }]);
+      const quote = p.quotes.find((q) => q.chosen), out = await createExpense(app.db, auth, req, {
+        costCenterId: cc.id, accountId, lineId: p.lineId, occurredOn: body.occurredOn, description: body.description ?? (quote ? `${p.title} (${quote.supplier})` : p.title), amountCents: body.amountCents,
+        supplierId: p.supplierId, paymentMethod: body.paymentMethod ?? null, financeCheck: p.financeCheck, doc: body.doc, noDocReason: body.noDocReason, purchaseId: p.id, invoiceNumber: body.invoiceNumber, idempotencyKey: body.idempotencyKey,
+      });
+      if (out.replay) return { ...out, reservation: await reservationOf(app.db, p.id) };
+      const status = body.last ? 'recebido' : p.status === 'aprovado' ? 'comprado' : p.status;
+      await app.db.update(s.purchaseRequests).set({ status, expenseId: p.expenseId ?? out.id, updatedAt: new Date() }).where(eq(s.purchaseRequests.id, p.id));
+      if (body.last) await closeReservation(app.db, auth, cc, p, 'encerrada', 'última entrega da compra');
+      reply.code(201);
+      return { ...out, reservation: await reservationOf(app.db, p.id) };
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/budget/purchases/:id/close', summary: 'Encerra a reserva da compra (nada mais a receber): o que não virou despesa volta ao disponível', tag: 'Orçamento', ...M, params: IdParams,
+    body: z.object({ reason: z.string().trim().min(5).max(500) }),
+    handler: async ({ app, auth, params, body }) => {
+      const [p] = await app.db.select().from(s.purchaseRequests).where(and(eq(s.purchaseRequests.id, params.id), eq(s.purchaseRequests.tenantId, auth.tenantId))).for('update').limit(1);
+      if (!p) throw notFound();
+      const cc = await loadCostCenter(app.db, auth, p.costCenterId, 'executar');
+      const f = await closeReservation(app.db, auth, cc, p, 'encerrada', body.reason);
+      if (!f) throw unprocessable('Esta compra não tem saldo reservado.');
+      if (p.status === 'aprovado' || p.status === 'comprado') await app.db.update(s.purchaseRequests).set({ status: f.realized ? 'recebido' : 'cancelado', updatedAt: new Date() }).where(eq(s.purchaseRequests.id, p.id));
+      return { reservation: await reservationOf(app.db, p.id) };
     },
   }),
 ]);

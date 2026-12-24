@@ -10,6 +10,7 @@ import { useUrlState } from '../../lib/hooks';
 import { Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, Pagination, Select, Tabs } from '../../components/ui/primitives';
 import { Modal, useToast } from '../../components/ui/overlay';
 import { AttachButton, DossierDrawer, EvidenceChip } from '../../features/budget/Evidence';
+import { useSendKey } from '../../features/budget/PurchaseFlow';
 import { AccountSelect, BudgetShell, QuarterPicker, Stat, errMsg, useStructure, type Structure } from '../../features/budget/shared';
 
 type Limits = { limitCents: number; realizedCents: number; committedCents: number; availableCents: number };
@@ -55,11 +56,11 @@ function Quarter({ st, year, quarter }: { st: Structure; year: number; quarter: 
 }
 
 function ExpenseModal({ st, center, item, onClose }: { st: Structure; center: string; item: Authorized | null; onClose: () => void }) {
-  const qc = useQueryClient(), toast = useToast(), [file, setFile] = useState<File | null>(null);
-  const [v, setV] = useState({ accountId: item?.accountId ?? '', description: item?.what ?? '', amount: '', occurredOn: day(), paymentMethod: '', supplierId: '', financeCheck: false }), set = (p: Partial<typeof v>) => setV((x) => ({ ...x, ...p }));
+  const qc = useQueryClient(), toast = useToast(), [file, setFile] = useState<File | null>(null), key = useSendKey();
+  const [v, setV] = useState({ accountId: item?.accountId ?? '', description: item?.what ?? '', amount: '', occurredOn: day(), paymentMethod: '', supplierId: '', financeCheck: false, invoice: '' }), set = (p: Partial<typeof v>) => setV((x) => ({ ...x, ...p }));
   const save = useMutation({
-    mutationFn: async () => api<{ repeatedIn: { description: string } | null }>('/budget/expenses', { method: 'POST', body: { costCenterId: center, accountId: v.accountId, lineId: item?.id ?? null, occurredOn: v.occurredOn, description: v.description.trim(), amountCents: cents(v.amount), paymentMethod: v.paymentMethod || null, supplierId: v.supplierId || null, financeCheck: v.financeCheck, doc: file ? { name: file.name, data: await fileToBase64(file) } : null } }),
-    onSuccess: (r) => { for (const k of ['movements', 'events']) void qc.invalidateQueries({ queryKey: ['budget', k] }); toast(r.repeatedIn ? { tone: 'error', message: `Despesa lançada, mas o mesmo arquivo já está em “${r.repeatedIn.description}”. Confira se não é a mesma nota.` } : { tone: 'success', message: 'Despesa lançada' }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+    mutationFn: async () => api<{ repeatedIn: { description: string } | null; possibleDuplicate: { description: string; occurredOn: string } | null }>('/budget/expenses', { method: 'POST', body: { idempotencyKey: key, invoiceNumber: v.invoice.trim() || null, costCenterId: center, accountId: v.accountId, lineId: item?.id ?? null, occurredOn: v.occurredOn, description: v.description.trim(), amountCents: cents(v.amount), paymentMethod: v.paymentMethod || null, supplierId: v.supplierId || null, financeCheck: v.financeCheck, doc: file ? { name: file.name, data: await fileToBase64(file) } : null } }),
+    onSuccess: (r) => { for (const k of ['movements', 'events']) void qc.invalidateQueries({ queryKey: ['budget', k] }); toast(r.repeatedIn ? { tone: 'error', message: `Despesa lançada, mas o mesmo arquivo já está em “${r.repeatedIn.description}”. Confira se não é a mesma nota.` } : r.possibleDuplicate ? { tone: 'error', message: `Despesa lançada, mas já existe outra igual no mês: “${r.possibleDuplicate.description}” (${r.possibleDuplicate.occurredOn.split('-').reverse().join('/')}). Confira se não foi lançada duas vezes.` } : { tone: 'success', message: 'Despesa lançada' }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   const ready = v.accountId && v.description.trim().length >= 3 && cents(v.amount) > 0 && v.occurredOn && v.financeCheck;
   return <Modal open onClose={onClose} size="lg" title={item ? `Lançar despesa: ${item.what}` : 'Nova despesa'} footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={!ready} loading={save.isPending} onClick={() => save.mutate()}>Lançar despesa</Button></>}><div className="grid gap-4 sm:grid-cols-2">
@@ -69,7 +70,8 @@ function ExpenseModal({ st, center, item, onClose }: { st: Structure; center: st
     <FormField label="Data" htmlFor="mv-data" required><Input id="mv-data" type="date" value={v.occurredOn} onChange={(e) => set({ occurredOn: e.target.value })} /></FormField>
     <FormField label="Forma de pagamento" htmlFor="mv-forma"><Select id="mv-forma" value={v.paymentMethod} onChange={(e) => set({ paymentMethod: e.target.value })}><option value="">Não informada</option>{PAYMENT_METHODS.map((p) => <option key={p} value={p}>{PAYMENT_METHOD_LABELS[p]}</option>)}</Select></FormField>
     <FormField label="Fornecedor" htmlFor="mv-forn"><Select id="mv-forn" value={v.supplierId} onChange={(e) => set({ supplierId: e.target.value })}><option value="">Não informado</option>{st.suppliers.filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></FormField>
-    <FormField className="sm:col-span-2" label="Comprovante" htmlFor="mv-doc" hint="PDF ou imagem, até 5 MB."><input id="mv-doc" type="file" accept=".pdf,.png,.jpg,.jpeg" className="block w-full text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></FormField>
+    <FormField label="Número da nota" htmlFor="mv-nf" hint="A mesma nota do mesmo fornecedor não entra duas vezes."><Input id="mv-nf" maxLength={60} value={v.invoice} onChange={(e) => set({ invoice: e.target.value })} /></FormField>
+    <FormField label="Comprovante" htmlFor="mv-doc" hint="PDF ou imagem, até 5 MB."><input id="mv-doc" type="file" accept=".pdf,.png,.jpg,.jpeg" className="block w-full text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></FormField>
     <label className="flex items-start gap-3 text-sm text-ink sm:col-span-2"><input type="checkbox" className="mt-0.5 h-5 w-5 accent-primary" checked={v.financeCheck} onChange={(e) => set({ financeCheck: e.target.checked })} />Conferi com o Financeiro o recurso e a data de pagamento</label>
   </div></Modal>;
 }

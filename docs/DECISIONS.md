@@ -753,3 +753,8 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 **Por quê:** o documento pede trilha que não se perca e segregação de funções, sem inventar histórico. Por isso os registros anteriores ficam sem autor.
 **Consequência:** o arquivo das despesas antigas continua em `budget_expenses`. O dossiê lê de lá, e nada é copiado.
 
+## ADR-109 — Reserva de saldo da compra e uma regra só de lançamento (23/12/2026)
+**Decisão:** a compra aprovada reserva o saldo em `budget_reservations` (uma por compra). O disponível desconta a reserva menos o que já virou despesa da compra. Encerrar ou cancelar devolve só o resto. A reserva é uma regra da política, desligada até a Diretoria ligar. Despesa avulsa e despesa da compra passam pela mesma função, com chave do envio e nota única por fornecedor garantidas por índice no banco.
+**Por quê:** a especificação pede comprometer o saldo antes de comprar e eliminar retrabalho e lançamento em dobro, sem travar quem já usa compras sem conta.
+**Consequência:** compra ligada a item planejado com valor contratado não reserva de novo (o item já compromete). Compras aprovadas antes ficam sem reserva até mudarem de situação.
+

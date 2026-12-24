@@ -27,7 +27,8 @@ const uuid = z.string().uuid();
 const cents = z.number().int().positive().max(100_000_000_000);
 const Q = z.object({ year: z.coerce.number().int().min(2020).max(2100), quarter: z.coerce.number().int().min(1).max(4) });
 import { DocInput, currentDoc, openEvidence, readEvidence, stateSql } from '../services/budgetEvidence';
-import { NoDoc, expenseEvidence, requireExpenseDoc } from './budgetCentral';
+import { NoDoc } from './budgetCentral';
+import { createExpense } from '../services/budgetExpense';
 
 const M = { module: 'orcamento' as const };
 const ADMIN = { module: 'orcamento' as const, min: 'total' as const };
@@ -527,34 +528,12 @@ export const budgetRoutes = atomicWrites([
       supplierId: uuid.nullable().optional(), paymentMethod: z.enum(PAYMENT_METHODS).nullable().optional(), financeCheck: z.boolean(),
       doc: DocInput.nullable().optional(), noDocReason: NoDoc,
       resourceId: uuid.nullable().optional(), assetId: uuid.nullable().optional(), purchaseId: uuid.nullable().optional(),
+      invoiceNumber: z.string().trim().max(60).nullable().optional(), idempotencyKey: z.string().trim().min(8).max(80).nullable().optional(),
     }),
     handler: async ({ app, auth, body, req, reply }) => {
-      const cc = await loadCostCenter(app.db, auth, body.costCenterId, 'executar');
-      if (!body.financeCheck) throw unprocessable('Antes de executar, faça a checagem prévia com o Financeiro (política 11.2).', [{ path: 'financeCheck', message: 'Obrigatório' }]);
-      await assertOpenPeriod(app.db, auth.tenantId, body.occurredOn.slice(0, 7));
-      await leafAccount(app.db, auth.tenantId, body.accountId);
-      if (body.lineId) {
-        const [l] = await app.db.select().from(s.budgetLines).where(and(eq(s.budgetLines.id, body.lineId), eq(s.budgetLines.costCenterId, cc.id), isNull(s.budgetLines.deletedAt))).limit(1);
-        if (!l || l.status !== 'aprovado') throw unprocessable('O item planejado escolhido não está aprovado.');
-        if (l.accountId !== body.accountId) throw unprocessable('O gasto precisa estar na mesma conta do item planejado.');
-      }
-      const year = Number(body.occurredOn.slice(0, 4)), quarter = quarterOfMonth(body.occurredOn.slice(0, 7));
-      await lockBalance(app.db, cc.id, year, quarter);
-      const available = await availableFor(app.db, auth.tenantId, cc.id, body.accountId, year, quarter, body.lineId);
-      const chk = spendCheck(available, body.amountCents);
-      if (!chk.ok) throw unprocessable(`Sem saldo aprovado nesta conta no ${quarterLabel(year, quarter)} (disponível ${brl(Math.max(0, available))}; faltam ${brl(chk.missingCents)}). Acione o Budget Guardião.`, [{ path: 'amountCents', message: 'guardiao' }]);
-      const doc = body.doc ? readEvidence(body.doc) : null;
-      await requireExpenseDoc(app.db, auth, !!doc, body.noDocReason);
-      const [e] = await app.db.insert(s.budgetExpenses).values({
-        tenantId: auth.tenantId, costCenterId: cc.id, accountId: body.accountId, lineId: body.lineId ?? null, occurredOn: body.occurredOn, description: body.description, amountCents: body.amountCents,
-        supplierId: body.supplierId ?? null, paymentMethod: body.paymentMethod ?? null, financeCheck: true, docName: doc?.name ?? null, docMime: doc?.mime ?? null, docSize: doc?.size ?? null, docData: doc?.data ?? null,
-        resourceId: body.resourceId ?? null, assetId: body.assetId ?? null, purchaseId: body.purchaseId ?? null, createdBy: auth.userId,
-      }).returning({ id: s.budgetExpenses.id });
-      await logBudget(app.db, auth, cc.id, 'gasto', e!.id, 'lancado', `${cc.code}: gasto “${body.description}” de −${brl(body.amountCents)} em ${body.occurredOn}${doc ? ' (com comprovante)' : ''}.`);
-      const repeatedIn = await expenseEvidence(app.db, auth, { entity: 'gasto', entityId: e!.id, costCenterId: cc.id, lineId: body.lineId ?? null, createdBy: auth.userId, label: body.description }, doc, body.noDocReason);
-      await audit(app.db, req, { action: 'budget.expense', entityType: 'budget_expense', entityId: e!.id, metadata: { amountCents: body.amountCents } });
-      reply.code(201);
-      return { id: e!.id, availableAfter: available - body.amountCents, repeatedIn };
+      const r = await createExpense(app.db, auth, req, body);
+      reply.code(r.replay ? 200 : 201);
+      return r;
     },
   }),
   defineRoute({
