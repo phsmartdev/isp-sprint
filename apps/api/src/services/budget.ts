@@ -201,7 +201,7 @@ export async function quarterNumbers(db: DbOrTx, tenantId: string, year: number,
     .from(s.budgetAdjustments).where(and(eq(s.budgetAdjustments.tenantId, tenantId), inArray(s.budgetAdjustments.costCenterId, ccIds), eq(s.budgetAdjustments.year, year), eq(s.budgetAdjustments.quarter, quarter), sql`${s.budgetAdjustments.kind} <> 'excedente'`));
   const exp = await db.select({ cc: s.budgetExpenses.costCenterId, account: s.budgetExpenses.accountId, month: sql<string>`to_char(${s.budgetExpenses.occurredOn}, 'YYYY-MM')`, amount: s.budgetExpenses.amountCents })
     .from(s.budgetExpenses).where(and(eq(s.budgetExpenses.tenantId, tenantId), inArray(s.budgetExpenses.costCenterId, ccIds), eq(s.budgetExpenses.status, 'valido'), sql`${s.budgetExpenses.occurredOn} >= ${from} and ${s.budgetExpenses.occurredOn} < ${until}`));
-  const open = await openCommitments(db, tenantId, ccIds, months);
+  const open = [...await openCommitments(db, tenantId, ccIds, months), ...await openReservations(db, tenantId, ccIds, months)];
   const key = (cc: string, a: string, m: string) => `${cc}|${a}|${m}`;
   const map = new Map<string, Row>();
   const get = (cc: string, a: string, m: string) => {
@@ -233,9 +233,11 @@ export function totals(rows: Row[]) {
 }
 
 /** Disponível para gastar numa subcategoria do centro no trimestre (aprovado + ajustes − realizado − comprometido). Um gasto do próprio lançamento usa o que ele já tinha contratado. */
-export async function availableFor(db: DbOrTx, tenantId: string, ccId: string, accountId: string, year: number, quarter: number, lineId?: string | null) {
+export async function availableFor(db: DbOrTx, tenantId: string, ccId: string, accountId: string, year: number, quarter: number, lineId?: string | null, purchaseId?: string | null) {
   const { rows } = await quarterNumbers(db, tenantId, year, quarter, [ccId]);
-  const own = lineId ? (await openCommitments(db, tenantId, [ccId], monthsOfQuarter(year, quarter), lineId)).reduce((t, c) => t + Number(c.amount), 0) : 0;
+  // o que a própria linha ou a própria compra já comprometeu está disponível para ela
+  const own = (lineId ? (await openCommitments(db, tenantId, [ccId], monthsOfQuarter(year, quarter), lineId)).reduce((t, c) => t + Number(c.amount), 0) : 0)
+    + (purchaseId ? (await openReservations(db, tenantId, [ccId], monthsOfQuarter(year, quarter), purchaseId)).filter((c) => c.account === accountId).reduce((t, c) => t + Number(c.amount), 0) : 0);
   return totals(rows.filter((r) => r.account === accountId)).available + own;
 }
 /** Contratado ainda não realizado, por lançamento aprovado e não encerrado (a mesma parcela nunca conta como compromisso e despesa). */
@@ -243,6 +245,12 @@ async function openCommitments(db: DbOrTx, tenantId: string, ccIds: string[], mo
   const l = s.budgetLines, spent = sql`coalesce((select sum(e.amount_cents) from budget_expenses e where e.line_id = "budget_lines"."id" and e.status = 'valido'), 0)`;
   return db.select({ cc: l.costCenterId, account: l.accountId, month: l.month, amount: sql<number>`greatest(${l.contractedCents} - ${spent}, 0)` }).from(l)
     .where(and(eq(l.tenantId, tenantId), inArray(l.costCenterId, ccIds), inArray(l.month, months), isNull(l.deletedAt), eq(l.status, 'aprovado'), sql`${l.contractedCents} > 0 and ${l.executionState} <> 'encerrado'`, lineId ? eq(l.id, lineId) : undefined));
+}
+/** Reservas ativas das compras, menos o que já virou despesa delas. */
+async function openReservations(db: DbOrTx, tenantId: string, ccIds: string[], months: string[], purchaseId?: string) {
+  const r = s.budgetReservations, used = sql`coalesce((select sum(e.amount_cents) from budget_expenses e where e.purchase_id = "budget_reservations"."purchase_id" and e.status = 'valido'), 0)`;
+  return db.select({ cc: r.costCenterId, account: r.accountId, month: r.month, amount: sql<number>`greatest(${r.amountCents} - ${used}, 0)`.mapWith(Number) }).from(r)
+    .where(and(eq(r.tenantId, tenantId), inArray(r.costCenterId, ccIds), inArray(r.month, months), eq(r.status, 'ativa'), purchaseId ? eq(r.purchaseId, purchaseId) : undefined));
 }
 /** Uma operação por vez no saldo da conta do centro no trimestre: duas pessoas não gastam o mesmo dinheiro. */
 export const lockBalance = (tx: DbOrTx, ccId: string, year: number, quarter: number) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`saldo:${ccId}:${year}:${quarter}`}))`);

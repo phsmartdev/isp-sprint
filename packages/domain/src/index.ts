@@ -96,3 +96,4 @@ export * from './reputation';
 export * from './newsletter';
 export * from './roomScreens';
 export * from './budgetEvidence';
+export * from './budgetReservation';

@@ -1849,6 +1849,13 @@
       "when": 1799272504000,
       "tag": "0264_caixa_servidor_manual",
       "breakpoints": true
+    },
+    {
+      "idx": 264,
+      "version": "7",
+      "when": 1799358904000,
+      "tag": "0265_reservas_compras",
+      "breakpoints": true
     }
   ]
 }

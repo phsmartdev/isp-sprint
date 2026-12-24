@@ -64,5 +64,18 @@ Configurações → Módulos e liberação → Recursos e Orçamento → **Confi
 
 **Publicação:** migração 0263. Só acrescenta colunas e uma tabela (`purchase_checks`). Os comprovantes já existentes entram como "aguardando validação", com hash calculado. Os arquivos ficam onde estão. Nada é apagado.
 
+## Fase 3: etapas ligadas, sem retrabalho
+- **Reserva da compra** (regra "Compra aprovada reserva o saldo", nasce desligada; a Diretoria liga em Compras). Ligada, aprovar a compra exige a conta do orçamento e reserva o valor escolhido no mês da necessidade (ou no atual), sob a mesma trava do saldo. Sem saldo, não aprova: o aviso manda acionar o Budget Guardião. Nada de disponível fictício.
+- A reserva entra no **comprometido** do centro e sai do disponível. Trocar a cotação ajusta a reserva (aumentar exige saldo). Com reserva ativa, a conta não muda.
+- **Despesa da compra**: "Lançar despesa desta compra" pede só valor, data, número da nota e arquivo; centro, conta, fornecedor e descrição vêm da compra. Cada despesa consome a reserva. "É a última entrega" encerra a compra e devolve o que sobrou. "Encerrar e liberar o resto" faz o mesmo sem nova despesa. Cancelar libera só o que não virou despesa. Compra encerrada não recebe despesa.
+- O dossiê da compra mostra reservado, realizado e liberado, e as despesas; o da despesa já trazia os documentos da compra.
+- **Duplicidade.** O mesmo envio (clique duplo, nova tentativa) não vira duas despesas: chave do envio, com índice único no banco. A mesma nota do mesmo fornecedor entra uma vez só (número comparado sem espaços, pontos e zeros à esquerda; índice único). Mesmo centro, valor e mês com o mesmo fornecedor ou a mesma descrição geram só um aviso.
+- Uma regra só de lançamento para a despesa avulsa e a da compra (`services/budgetExpense.ts`).
+- Compras aprovadas antes desta fase seguem como estavam (sem reserva) e continuam editáveis.
+
+**Fica para depois:** central de aprovações única; cadastro do recurso a partir da compra recebida.
+
+**Publicação:** migração 0265. Só acrescenta a tabela `budget_reservations` e três colunas em `budget_expenses`. Nada muda até a Diretoria ligar a regra.
+
 ## Fases seguintes
 3: integração das etapas. 4: painel, indicadores e cenários. 5: fechamento, automações e avisos. 6: testes de carga, segurança e publicação. As metas técnicas do documento ainda não foram medidas.

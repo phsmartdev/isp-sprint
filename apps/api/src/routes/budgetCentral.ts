@@ -165,9 +165,9 @@ export async function createLines(db: DbOrTx, auth: AuthContext, body: NewLineIn
 
 const EVIDENCE_KINDS = ['cotacao', 'pedido', 'nota_fiscal', 'entrega', 'comprovante'] as const;
 const EvidenceRule = z.array(z.enum(EVIDENCE_KINDS)).max(EVIDENCE_KINDS.length).transform((kinds) => [...new Set(kinds)]);
-const EvidencePolicy = z.object({ recorrente: EvidenceRule, pontual: EvidenceRule, investimento: EvidenceRule, /** despesa só com documento (nota, recibo) */ despesa: z.boolean().optional() });
+const EvidencePolicy = z.object({ recorrente: EvidenceRule, pontual: EvidenceRule, investimento: EvidenceRule, /** despesa só com documento (nota, recibo) */ despesa: z.boolean().optional(), /** compra aprovada reserva o saldo (fase 3) */ reserva: z.boolean().optional() });
 type EvidenceRules = z.infer<typeof EvidencePolicy>;
-const emptyEvidence = (): EvidenceRules => ({ recorrente: [], pontual: [], investimento: [], despesa: false });
+const emptyEvidence = (): EvidenceRules => ({ recorrente: [], pontual: [], investimento: [], despesa: false, reserva: false });
 /** Política versionada no histórico append-only do orçamento. */
 export async function evidencePolicy(db: DbOrTx, tenantId: string) {
   const [row] = await db.select({ data: s.budgetEvents.data }).from(s.budgetEvents).where(and(eq(s.budgetEvents.tenantId, tenantId), eq(s.budgetEvents.entity, 'politica_comprovacao'), eq(s.budgetEvents.action, 'alterada'))).orderBy(desc(s.budgetEvents.createdAt), desc(s.budgetEvents.id)).limit(1);
@@ -222,8 +222,8 @@ export const budgetCentralRoutes = atomicWrites([
     method: 'PUT', url: '/budget/evidence-policy', summary: 'Publica a política de comprovação com histórico', ...M, min: 'total', body: EvidencePolicy,
     handler: async ({ app, auth, body }) => {
       if (!canManageBudgetStructure(auth) || !canConfigureBudget(auth)) throw forbidden('Somente Diretoria ou Administração configura documentos obrigatórios.');
-      const before = await evidencePolicy(app.db, auth.tenantId), rules = { ...body, despesa: body.despesa ?? before.despesa ?? false };
-      await app.db.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'politica_comprovacao', action: 'alterada', summary: `Política de comprovação publicada${rules.despesa !== !!before.despesa ? `: despesa ${rules.despesa ? 'passa a exigir' : 'deixa de exigir'} documento` : ''}`, data: rules, ...eventBy(auth) });
+      const before = await evidencePolicy(app.db, auth.tenantId), rules = { ...body, despesa: body.despesa ?? before.despesa ?? false, reserva: body.reserva ?? before.reserva ?? false };
+      await app.db.insert(s.budgetEvents).values({ tenantId: auth.tenantId, entity: 'politica_comprovacao', action: 'alterada', summary: `Política de comprovação publicada${rules.despesa !== !!before.despesa ? `: despesa ${rules.despesa ? 'passa a exigir' : 'deixa de exigir'} documento` : ''}${rules.reserva !== !!before.reserva ? `: compra aprovada ${rules.reserva ? 'passa a reservar' : 'deixa de reservar'} o saldo` : ''}`, data: rules, ...eventBy(auth) });
       return { rules };
     },
   }),

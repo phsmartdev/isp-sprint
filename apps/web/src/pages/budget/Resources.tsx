@@ -1,8 +1,9 @@
 /** Recursos do comercial: ferramentas e equipamentos, softwares e licenças, contratos e assinaturas, compras e fornecedores. */
 import { type PurchaseCheck } from '@isp/domain';
 import { DossierDrawer } from '../../features/budget/Evidence';
+import { ReservationPanel, ReservePolicy, type PurchaseExpense, type Reservation } from '../../features/budget/PurchaseFlow';
 import { MASK, moneyHidden } from '../../lib/privacy';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { FileSignature, KeyRound, Laptop, Plus, Repeat, ShieldCheck } from 'lucide-react';
@@ -214,7 +215,7 @@ function ResourceModal({ st, r, onClose }: { st: Structure; r: Partial<Resource>
 
 // ================================================================== compras e fornecedores
 type Quote = { supplier: string; amountCents: number; deliveryDays: number | null; note: string | null; chosen: boolean };
-type Purchase = { id: string; costCenterId: string; accountId: string | null; title: string; specification: string; kind: 'consumo' | 'especifica'; estimatedCents: number; neededBy: string | null; quotes: Quote[]; status: PurchaseStatus; financeCheck: boolean; legalReview: boolean; directorSigned: boolean; checks?: { kind: PurchaseCheck; amountCents: number; note: string | null; at: string; actor: string | null }[]; directorRelease: string | null; requesterName: string | null; createdAt: string; pending: string[] };
+type Purchase = { id: string; costCenterId: string; accountId: string | null; title: string; specification: string; kind: 'consumo' | 'especifica'; estimatedCents: number; neededBy: string | null; quotes: Quote[]; status: PurchaseStatus; financeCheck: boolean; legalReview: boolean; directorSigned: boolean; checks?: { kind: PurchaseCheck; amountCents: number; note: string | null; at: string; actor: string | null }[]; reservation?: Reservation | null; expenses?: PurchaseExpense[]; supplierId?: string | null; directorRelease: string | null; requesterName: string | null; createdAt: string; pending: string[] };
 const PUR_TONE: Record<PurchaseStatus, string> = { solicitado: 'bg-surface-2 text-muted', em_cotacao: 'bg-primary-soft text-primary', aprovado: 'bg-sky-soft text-[#1F7DB8]', comprado: 'bg-success-soft text-[#15803D]', recebido: 'bg-success-soft text-[#15803D]', cancelado: 'bg-surface-2 text-muted' };
 
 export function BudgetPurchasesPage() {
@@ -235,6 +236,7 @@ export function BudgetPurchasesPage() {
         </div>
         {f.t === 'compras' && st.data && <CcSelect value={f.cc} onChange={(cc) => setF({ cc })} list={st.data.costCenters} />}
       </div>
+      {f.t === 'compras' && <ReservePolicy />}
       {f.t === 'compras' ? (
         <section className="card p-0" aria-label="Pedidos de compra">
           {q.isLoading || !st.data ? <LoadingRows /> : !items.length ? <EmptyState title="Nenhum pedido de compra" description="Bens de consumo vão para o setor de Compras cotar; compras específicas ou grandes passam por negociação, Jurídico e assinatura da Diretoria." /> : (
@@ -245,6 +247,7 @@ export function BudgetPurchasesPage() {
                     <p className="text-sm font-semibold text-ink">{p.title}</p>
                     <p className="text-xs text-muted">{ccName(st.data!, p.costCenterId)} · {p.kind === 'consumo' ? 'bem de consumo' : 'compra específica'} · {p.requesterName ?? ''} · {fmtDate(p.createdAt)}{p.quotes.length ? ` · ${p.quotes.length} cotação(ões)` : ''}</p>
                     {p.pending.length > 0 && <p className="mt-0.5 text-xs text-[#C2610C]">Falta: {p.pending.join(' · ')}</p>}
+                    {p.reservation && <p className="mt-0.5 text-xs text-muted">{p.reservation.status === 'ativa' ? `Reservado ${fmtBRL(p.reservation.reserved)} · realizado ${fmtBRL(p.reservation.realized)}` : `Encerrada · realizado ${fmtBRL(p.reservation.realized)} · ${fmtBRL(p.reservation.released)} liberados`}</p>}
                   </div>
                   <span className="text-sm font-semibold tabular-nums text-ink">{fmtBRL(p.quotes.find((x) => x.chosen)?.amountCents ?? p.estimatedCents)}</span>
                   <Tag className={PUR_TONE[p.status]}>{PURCHASE_STATUS_LABELS[p.status]}</Tag>
@@ -267,7 +270,7 @@ export function BudgetPurchasesPage() {
           )}
         </section>
       )}
-      {edit && st.data && <PurchaseModal st={st.data} p={edit} onClose={() => setEdit(null)} />}
+      {edit && st.data && <PurchaseModal st={st.data} p={edit} live={edit.id ? q.data?.items.find((x) => x.id === edit.id) : undefined} onClose={() => setEdit(null)} />}
       <Modal open={noCenter} onClose={() => setNoCenter(false)} title="Novo pedido de compra" size="md">{st.data && <NoLaunchCenter st={st.data} what="pedidos de compra" />}</Modal>
       {sup && <SupplierModal s={sup} onClose={() => setSup(null)} />}
       {card && <SupplierDrawer id={card} onEdit={(s) => setSup(s)} onClose={() => setCard(null)} />}
@@ -275,19 +278,21 @@ export function BudgetPurchasesPage() {
   );
 }
 
-function PurchaseModal({ st, p, onClose }: { st: Structure; p: Partial<Purchase>; onClose: () => void }) {
+function PurchaseModal({ st, p, live, onClose }: { st: Structure; p: Partial<Purchase>; live?: Purchase; onClose: () => void }) {
   // com os papéis do orçamento ativos, a Liderança pede e quem confere é a Gestão; a assinatura é só da Diretoria
   const role = useAuth().me?.budgetRole, asks = role === 'lideranca', signs = role ? role === 'diretoria' : st.admin, [dossier, setDossier] = useState(false);
   // quem conferiu, quando e sobre qual valor; marcações antigas não têm autor registrado
   const by = (k: PurchaseCheck, on: boolean) => { const c = p.checks?.find((x) => x.kind === k); return !on || p.id === undefined ? null : c ? <span className="ml-6 block text-xs text-muted">{c.actor ?? 'Sistema'}, {fmtDate(c.at)}, sobre {fmtBRL(c.amountCents)}</span> : null; };
-  const [v, setV] = useState({ costCenterId: p.costCenterId ?? '', accountId: p.accountId ?? '', title: p.title ?? '', specification: p.specification ?? '', kind: p.kind ?? 'consumo', estimated: money(p.estimatedCents), neededBy: p.neededBy ?? '', status: p.status ?? 'solicitado', financeCheck: !!p.financeCheck, legalReview: !!p.legalReview, directorSigned: !!p.directorSigned, directorRelease: p.directorRelease ?? '' });
+  const [v, setV] = useState({ costCenterId: p.costCenterId ?? '', accountId: p.accountId ?? '', title: p.title ?? '', specification: p.specification ?? '', kind: p.kind ?? 'consumo', estimated: money(p.estimatedCents), neededBy: p.neededBy ?? '', status: p.status ?? 'solicitado', financeCheck: !!p.financeCheck, legalReview: !!p.legalReview, directorSigned: !!p.directorSigned, directorRelease: p.directorRelease ?? '', supplierId: p.supplierId ?? '' });
   const [quotes, setQuotes] = useState<Quote[]>(p.quotes ?? []);
+  // a despesa da compra muda a situação (comprado, recebido): o formulário acompanha, para salvar não desfazer
+  useEffect(() => { if (live?.status) setV((x) => (x.status === live.status ? x : { ...x, status: live.status })); }, [live?.status]);
   const [nq, setNq] = useState({ supplier: '', amount: '', days: '' });
   const save = useSave(onClose);
-  const isNew = !p.id;
+  const isNew = !p.id, locked = p.reservation?.status === 'ativa';
   const body = isNew
     ? { costCenterId: v.costCenterId, accountId: v.accountId || null, title: v.title, specification: v.specification, kind: v.kind, estimatedCents: toCents(v.estimated), neededBy: v.neededBy || null }
-    : { status: v.status, quotes, financeCheck: v.financeCheck, legalReview: v.legalReview, directorSigned: v.directorSigned, directorRelease: v.directorRelease || null, specification: v.specification, estimatedCents: toCents(v.estimated) || undefined };
+    : { status: v.status, quotes, financeCheck: v.financeCheck, legalReview: v.legalReview, directorSigned: v.directorSigned, directorRelease: v.directorRelease || null, specification: v.specification, estimatedCents: toCents(v.estimated) || undefined, ...(locked ? {} : { accountId: v.accountId || null }), supplierId: v.supplierId || null };
   if (dossier) return <DossierDrawer entity="compra" id={p.id!} onClose={() => setDossier(false)} />;
   return (
     <Modal open onClose={onClose} size="lg" title={isNew ? 'Novo pedido de compra' : p.title!} footer={<>{!isNew && <Button className="mr-auto" onClick={() => setDossier(true)}>Dossiê</Button>}<Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={isNew ? !v.costCenterId || v.title.trim().length < 3 || v.specification.trim().length < 10 || toCents(v.estimated) <= 0 : false} loading={save.isPending} onClick={() => save.mutate(isNew ? { url: '/budget/purchases', method: 'POST', body } : { url: `/budget/purchases/${p.id}`, method: 'PATCH', body })}>Salvar</Button></>}>
@@ -296,7 +301,8 @@ function PurchaseModal({ st, p, onClose }: { st: Structure; p: Partial<Purchase>
         {isNew && <FormField label="Tipo de compra" htmlFor="pc-k" className="sm:col-span-2"><Select id="pc-k" value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value as 'consumo' })}>{PURCHASE_KINDS.map((k) => <option key={k} value={k}>{PURCHASE_KIND_LABELS[k]}</option>)}</Select></FormField>}
         <FormField label="Especificação completa" htmlFor="pc-s" required className="sm:col-span-2" hint="Quantidade, modelo, padrão de qualidade, prazo — o que Compras precisa para cotar"><Textarea id="pc-s" rows={3} value={v.specification} onChange={(e) => setV({ ...v, specification: e.target.value })} /></FormField>
         {isNew && <FormField label="Centro de custo" htmlFor="pc-cc" required><CcSelect className="w-full" value={v.costCenterId} onChange={(x) => setV({ ...v, costCenterId: x })} list={launchCenters(st)} all={false} /></FormField>}
-        {isNew && <FormField label="Conta (subcategoria)" htmlFor="pc-a"><AccountSelect id="pc-a" value={v.accountId} onChange={(x) => setV({ ...v, accountId: x })} accounts={st.accounts} /></FormField>}
+        <FormField label="Conta (subcategoria)" htmlFor="pc-a" hint={locked ? 'Com saldo reservado, a conta não muda.' : isNew ? undefined : 'Obrigatória para aprovar quando a compra reserva saldo.'}><AccountSelect id="pc-a" value={v.accountId} onChange={(x) => setV({ ...v, accountId: x })} accounts={st.accounts} disabled={locked} /></FormField>
+        {!isNew && <FormField label="Fornecedor" htmlFor="pc-f" hint="Usado na despesa e para barrar nota repetida."><Select id="pc-f" value={v.supplierId} onChange={(e) => setV({ ...v, supplierId: e.target.value })}><option value="">Não informado</option>{st.suppliers.filter((x) => x.active || x.id === v.supplierId).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></FormField>}
         <FormField label="Valor estimado (R$)" htmlFor="pc-e" required><Input id="pc-e" inputMode="decimal" value={v.estimated} onChange={(e) => setV({ ...v, estimated: e.target.value })} /></FormField>
         {isNew ? <FormField label="Preciso até" htmlFor="pc-n"><Input id="pc-n" type="date" value={v.neededBy} onChange={(e) => setV({ ...v, neededBy: e.target.value })} /></FormField> : (
           <FormField label="Situação" htmlFor="pc-st"><Select id="pc-st" value={v.status} onChange={(e) => setV({ ...v, status: e.target.value as PurchaseStatus })}>{Object.entries(PURCHASE_STATUS_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></FormField>
@@ -327,6 +333,7 @@ function PurchaseModal({ st, p, onClose }: { st: Structure; p: Partial<Purchase>
               {p.kind === 'especifica' && !v.directorSigned && <Input aria-label="Liberação por escrito" placeholder="Ou: liberação formal por escrito (e-mail/WhatsApp de quem, quando)" value={v.directorRelease} onChange={(e) => setV({ ...v, directorRelease: e.target.value })} />}
             </div>
             {p.pending && p.pending.length > 0 && <p className="text-xs text-[#C2610C] sm:col-span-2">Para marcar como comprado falta: {p.pending.join(' · ')}</p>}
+            <ReservationPanel purchaseId={p.id!} status={(live ?? p).status!} reservation={(live ?? p).reservation ?? null} expenses={(live ?? p).expenses ?? []} suggested={(p.quotes ?? []).find((q) => q.chosen)?.amountCents ?? p.estimatedCents ?? 0} />
           </>
         )}
       </div>

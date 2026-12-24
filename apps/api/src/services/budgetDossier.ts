@@ -1,4 +1,5 @@
 /** Dossiê: junta o que já está registrado sobre um lançamento, uma despesa ou uma compra. Nada é copiado; é montado na hora. */
+import { reservationOf } from './budgetReservation';
 import PizZip from 'pizzip';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { APPROVAL_STATE_LABELS, EVIDENCE_KIND_LABELS, EVIDENCE_STATE_LABELS, EXECUTION_STATE_LABELS, PURCHASE_CHECKS, PURCHASE_CHECK_LABELS, PURCHASE_STATUS_LABELS, purchaseAmount, purchasePending, type ApprovalState, type EvidenceState, type ExecutionState, type PurchaseStatus } from '@isp/domain';
@@ -45,6 +46,10 @@ export async function dossierOf(db: DbOrTx, auth: AuthContext, entity: DossierEn
   } else {
     const [p] = await db.select().from(s.purchaseRequests).where(eq(s.purchaseRequests.id, id));
     status = PURCHASE_STATUS_LABELS[p!.status as PurchaseStatus]; accountId = p!.accountId; supplierId = p!.supplierId; reason = p!.specification; money.push({ label: 'Estimado', cents: p!.estimatedCents }, { label: 'Valor em análise', cents: purchaseAmount(p!) }); person('Solicitou', p!.requestedBy); buyIds.push(id);
+    // reserva e despesas da compra: o dossiê da compra mostra o caminho até a despesa
+    const rv = await reservationOf(db, id); if (rv) money.push({ label: 'Reservado', cents: rv.reserved }, { label: 'Realizado', cents: rv.realized }, { label: rv.status === 'ativa' ? 'Ainda reservado' : 'Liberado', cents: rv.status === 'ativa' ? rv.open : rv.released });
+    const ex = await db.select({ id: s.budgetExpenses.id, by: s.budgetExpenses.createdBy }).from(s.budgetExpenses).where(and(eq(s.budgetExpenses.purchaseId, id), eq(s.budgetExpenses.status, 'valido')));
+    for (const x of ex) person('Lançou despesa', x.by); expenseIds.push(...ex.map((x) => x.id)); ids.push(...ex.map((x) => x.id));
     if (!['cancelado', 'recebido', 'comprado'].includes(p!.status)) pending.push(...purchasePending({ kind: p!.kind as 'consumo', financeCheck: p!.financeCheck, legalReview: p!.legalReview, directorSigned: p!.directorSigned || !!p!.directorRelease, quotes: p!.quotes.length }));
   }
   const d = s.budgetDocuments;
