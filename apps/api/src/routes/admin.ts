@@ -1,4 +1,5 @@
-import { HOME_MODELS } from '@isp/domain';
+import { HOME_MODELS, roomScreenBlock, roomScreens } from '@isp/domain';
+import { authForUser } from '../http/context';
 import { ensureTeamCostCenters } from '../services/budget';
 import { openTeamWork, transferTeamWork, workTotal } from '../services/teamTransfer';
 import { assertSectors } from './contractSectors';
@@ -285,6 +286,15 @@ export const adminRoutes = [
     },
   }),
 
+  defineRoute({
+    method: 'POST', url: '/admin/users/:id/room-status', summary: 'Perfil Relatórios: quais telas escolhidas aparecem na TV e, das que não aparecem, o motivo (módulo não liberado para este usuário ou funcionalidade desligada)', tag: 'Administração', ...ADMIN, params: IdParams,
+    body: z.object({ screens: z.array(z.string().max(60)).max(100) }),
+    handler: async ({ app, auth, params, body }) => {
+      const who = await authForUser(app.db as never, auth.tenantId, params.id);
+      if (!who) throw notFound('Usuário não encontrado.');
+      return { hidden: roomScreens(body.screens).map((x) => ({ key: x.key, label: x.label, block: roomScreenBlock(x, who.modules, who.moduleReasons, who.disabledFeatures) })).filter((x) => x.block) };
+    },
+  }),
   defineRoute({
     method: 'PATCH',
     url: '/admin/users/:id',

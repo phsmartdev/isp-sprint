@@ -59,4 +59,26 @@ describe('TV de sala', () => {
   it('a matriz de acessos usa a mesma decisão', async () => {
     const d = ok(await carlos.get('/admin/access-matrix?view=perfil')).json(); expect(d.columns.map((c: { id: string }) => c.id)).toContain('relatorios');
   });
+
+  it('relatório de módulo não liberado para a sala: o cadastro mostra o motivo; liberado, aparece na TV. Chamados por visão', async () => {
+    const note = 'Teste automatizado da sala de relatórios', [mod] = (await ctx.db.execute(sql`select enabled, mode, disabled_features from tenant_modules where tenant_id=${carlos.me.tenant.id} and module='projetos'`)).rows as { enabled: boolean; mode: string; disabled_features: string[] }[];
+    const e2 = `sala2-${Date.now().toString(36)}@yepnet.test`, u2 = ok(await carlos.post('/admin/users', { name: 'Sala Operação', email: e2, profile: 'relatorios', room: room() }), 201).json(), id2 = u2.id as string, tv2 = await login(ctx.app, e2, u2.temporaryPassword);
+    const set2 = async (x: object) => ok(await carlos.patch(`/admin/users/${id2}`, { room: room(x) })), me2 = async () => ok(await tv2.get('/me')).json();
+    try {
+      ok(await carlos.put('/admin/modules/projetos', { enabled: true, mode: 'liberados', disabledFeatures: mod?.disabled_features ?? [], note }));
+      await set2({ screens: ['projetos', 'chamados_atribuidos', 'chamados_requisitados'] });
+      const st = ok(await carlos.post(`/admin/users/${id2}/room-status`, { screens: ['projetos', 'chamados_atribuidos', 'chamados_requisitados'] })).json();
+      expect(st.hidden).toEqual([{ key: 'projetos', label: 'Carteira de projetos', block: { kind: 'modulo', module: 'projetos', reason: 'nao_liberado' } }]);
+      expect((await me2()).room.screens).toEqual(['chamados_atribuidos', 'chamados_requisitados']);
+      ok(await tv2.get('/dados-planejados?view=requisitados'));
+      ok(await carlos.post('/admin/modules/projetos/grants', { subjectType: 'usuario', subjectId: id2, effect: 'liberar', reason: note }), 201);
+      expect(ok(await carlos.post(`/admin/users/${id2}/room-status`, { screens: ['projetos'] })).json().hidden).toEqual([]);
+      expect((await me2()).room.screens).toEqual(['projetos', 'chamados_atribuidos', 'chamados_requisitados']);
+    } finally {
+      await ctx.db.execute(sql`delete from module_grants where tenant_id=${carlos.me.tenant.id} and module='projetos' and subject_id=${id2}`);
+      await carlos.patch(`/admin/users/${id2}`, { active: false });
+      ok(await carlos.put('/admin/modules/projetos', { enabled: mod?.enabled ?? true, mode: mod?.mode ?? 'todos', disabledFeatures: mod?.disabled_features ?? [], note }));
+    }
+  });
 });
+

@@ -789,3 +789,12 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 **Por quê:** chamados lidos com a configuração anterior do GLPI continuavam na lista e nos alertas, porque a cópia local só era atualizada, nunca limpa. O Paulo pediu para remover.
 **Consequência:** migração 0269 (duas colunas). Nada é apagado.
 
+## ADR-115 — Sala de relatórios: chamados do GLPI por visão, e o motivo de cada relatório que não aparece (24/12/2026)
+**Decisão:**
+- Duas telas novas no catálogo da TV: "Chamados do GLPI · Atribuídos" e "Chamados do GLPI · Requisitados" (`/dados-planejados?v=...`). A tela de chamados passou a ler a visão no endereço.
+- O cadastro do usuário de sala consulta `POST /admin/users/:id/room-status` e lista cada relatório marcado que não vai aparecer, com o motivo: módulo não liberado para o usuário, bloqueado, desligado na empresa, ou funcionalidade desligada.
+- Quando o motivo é o módulo, um botão libera o módulo para aquela sala pela regra de liberação que já existe, com auditoria.
+
+**Por quê:** o Paulo marcava relatórios e eles não apareciam. Com módulos privados, o servidor tirava a tela da TV sem avisar ninguém. A governança proíbe liberar o módulo automaticamente, por isso a liberação é um clique explícito.
+**Consequência:** nada muda para quem já tem as telas liberadas. A tela antiga "Dados Planejados (chamados)" continua no catálogo.
+

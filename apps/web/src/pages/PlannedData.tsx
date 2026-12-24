@@ -49,7 +49,8 @@ export function PlannedDataPage() {
   const [sector, setSector] = useState<string | null>(null);
   const [person, setPerson] = useState('');
   const [period, setPeriod] = useState<string>('30d');
-  const [view, setView] = useState<'atribuidos' | 'requisitados'>('atribuidos');
+  // a visão pode vir no endereço (?v=requisitados): é assim que a TV da sala abre cada uma
+  const [view, setView] = useState<'atribuidos' | 'requisitados'>(() => (new URLSearchParams(window.location.search).get('v') === 'requisitados' ? 'requisitados' : 'atribuidos'));
   const [range, setRange] = useState({ from: back(29), to: todayIso() });
   const [config, setConfig] = useState(false);
   const q = useQuery({
