@@ -152,11 +152,13 @@ export const budgetRevisionRoutes = atomicWrites([
       const futurePay = await app.db.select({ v: sql<number>`coalesce(sum(${s.budgetPayables.amountCents}), 0)::bigint` }).from(s.budgetPayables).where(and(eq(s.budgetPayables.tenantId, auth.tenantId), inArray(s.budgetPayables.costCenterId, ids), eq(s.budgetPayables.status, 'aberto'), gt(s.budgetPayables.dueOn, today)));
       const resources = await app.db.select().from(s.resourceContracts).where(and(eq(s.resourceContracts.tenantId, auth.tenantId), inArray(s.resourceContracts.costCenterId, ids), eq(s.resourceContracts.status, 'ativo'))).orderBy(asc(s.resourceContracts.name));
       const approvedL = lines.filter((l) => isApproved(l.approvalState as ApprovalState));
-      const realizedOf = (lineId: string) => exps.filter((e) => e.lineId === lineId).reduce((t, e) => t + e.v, 0);
+      // somados uma vez por lançamento e por mês (antes: cada consulta percorria todas as despesas)
+      const byLine = new Map<string, number>(), byMonth = new Map<string, number>(); for (const e of exps) { if (e.lineId) byLine.set(e.lineId, (byLine.get(e.lineId) ?? 0) + e.v); byMonth.set(e.m, (byMonth.get(e.m) ?? 0) + e.v); }
+      const realizedOf = (lineId: string) => byLine.get(lineId) ?? 0;
       const rows = months.map((m) => {
         const ls = approvedL.filter((l) => l.month === m);
         const approved = ls.reduce((t, l) => t + (l.approvedCents ?? 0), 0) + adj.filter((a) => a.month === m).reduce((t, a) => t + a.deltaCents, 0);
-        const realized = exps.filter((e) => e.m === m).reduce((t, e) => t + e.v, 0);
+        const realized = byMonth.get(m) ?? 0;
         const committed = ls.reduce((t, l) => t + (l.contractedCents ?? 0), 0);
         // contratos e assinaturas ativos sem lançamento no mês: custo que vai acontecer e não está planejado
         const unplanned = m > cur ? resources.filter((r) => !lines.some((l) => l.resourceId === r.id && l.month === m)).reduce((t, r) => t + (resourceMonths({ amountCents: r.amountCents, currency: r.currency as 'BRL', fxRate: r.fxRate, period: r.period as 'mensal', startOn: r.startOn, endOn: r.endOn }, [m])[0]?.cents ?? 0), 0) : 0;

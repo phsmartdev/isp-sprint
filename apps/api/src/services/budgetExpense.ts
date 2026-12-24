@@ -57,6 +57,11 @@ export async function createExpense(db: DbOrTx, auth: AuthContext, req: FastifyR
     const [dup] = await db.select({ description: e.description, on: e.occurredOn }).from(e).where(and(eq(e.tenantId, auth.tenantId), eq(e.supplierId, supplierId), eq(e.invoiceKey, key), eq(e.status, 'valido'))).limit(1);
     if (dup) throw unprocessable(`A nota ${body.invoiceNumber} deste fornecedor já foi lançada em “${dup.description}” (${dup.on.split('-').reverse().join('/')}).`, [{ path: 'invoiceNumber', message: 'Nota já lançada' }]);
   }
+  if (key && !supplierId && body.purchaseId) {
+    // compra sem fornecedor: a mesma nota não entra duas vezes na mesma compra
+    const [dup] = await db.select({ description: e.description, on: e.occurredOn }).from(e).where(and(eq(e.tenantId, auth.tenantId), eq(e.purchaseId, body.purchaseId), eq(e.invoiceKey, key), eq(e.status, 'valido'))).limit(1);
+    if (dup) throw unprocessable(`A nota ${body.invoiceNumber} já foi lançada nesta compra em “${dup.description}” (${dup.on.split('-').reverse().join('/')}).`, [{ path: 'invoiceNumber', message: 'Nota já lançada' }]);
+  }
   const year = Number(body.occurredOn.slice(0, 4)), quarter = quarterOfMonth(body.occurredOn.slice(0, 7));
   await lockBalance(db, cc.id, year, quarter);
   const available = await availableFor(db, auth.tenantId, cc.id, body.accountId, year, quarter, body.lineId, body.purchaseId);
