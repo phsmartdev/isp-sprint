@@ -24,7 +24,7 @@ test('modelo com seções automáticas: configurar, preencher serviços com foto
   // configurar pela tela
   await page.goto('/settings/modelos?aba=propostas');
   await page.getByRole('listitem').filter({ hasText: `Seções ${st}` }).getByRole('button', { name: 'Editar' }).click();
-  const ed = page.getByRole('dialog', { name: `Modelo: Seções ${st}` });
+  const ed = page.getByRole("dialog", { name: `Proposta: Seções ${st}` });
   await ed.getByLabel(/Gerar páginas com Serviços propostos/).check();
   await ed.getByLabel('Página de fundo das seções').selectOption({ label: 'Página 2' });
   await ed.getByLabel('Prazo da proposta (dias)').fill('20');

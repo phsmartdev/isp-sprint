@@ -507,6 +507,7 @@ export const pipelineStages = pgTable(
 );
 
 /** Filial que vende (ex.: BKT Soluções, UPNET). Lista da empresa, mantida pela gerência. */
+export type BranchProposalData = { legalName?: string; ie?: string; address?: string; postalCode?: string; phone?: string; email?: string; bankName?: string; bankAgency?: string; bankAccount?: string };
 export const salesBranches = pgTable('sales_branches', {
   id: id(),
   tenantId: tenantId(),
@@ -522,6 +523,8 @@ export const salesBranches = pgTable('sales_branches', {
   fiscalKinds: text('fiscal_kinds').array().notNull().default(sql`'{}'::text[]`),
   /** Modelo de proposta padrão da filial: gerado ao entrar na etapa Proposta. */
   defaultProposalTemplateId: uuid('default_proposal_template_id'),
+  /** Dados da filial nas propostas: razão social, IE, endereço, CEP, telefone, e-mail e dados bancários. */
+  proposalData: jsonb('proposal_data').$type<BranchProposalData>().notNull().default(sql`'{}'::jsonb`),
   createdAt: createdAt(),
 }, (t) => ({
   uq: uniqueIndex('sales_branches_name_uq').on(t.tenantId, t.name),
@@ -698,6 +701,9 @@ export const opportunityItems = pgTable('opportunity_items', {
   discountCents: bigint('discount_cents', { mode: 'number' }).notNull().default(0),
   surchargeCents: bigint('surcharge_cents', { mode: 'number' }).notNull().default(0),
   notes: text('notes'),
+  /** Número do item no contrato ou na ata (sai na coluna ITEM da proposta) e a unidade original (EVENTO, FOLHA, UST). */
+  itemCode: text('item_code'),
+  unitLabel: text('unit_label'),
   /** Licitação: valor do lance por unidade deste item. */
   bidUnitCents: bigint('bid_unit_cents', { mode: 'number' }),
   /** Licitação, resultado do pregão: nosso preço unitário final (depois da disputa de lances). */

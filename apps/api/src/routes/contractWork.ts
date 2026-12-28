@@ -7,6 +7,7 @@ import {
   ALERT_LABELS, DOC_TYPES, PROCESS_LABELS, TIMELINE_CATEGORIES, SECTOR_KEY, sectorLabel, timelineCategory, timelineCritical, upcomingOf, SECTORS, SECTOR_LABELS, adjustedCents, documentName, endFromTerm, fillSubject, fillTemplate,
   type AlertKind, type ProcessKind, type StepDef, type Upcoming,
   featureOn,
+  dateValues, isoToday,
 } from '@isp/domain';
 import { defineRoute } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
@@ -26,7 +27,6 @@ const P = z.object({ id: z.string().uuid(), pid: z.string().uuid() });
 const StepP = P.extend({ key: z.string().regex(/^[a-z0-9_]{2,40}$/) });
 const DocP = z.object({ id: z.string().uuid(), docId: z.string().uuid() });
 const today = () => new Date().toISOString().slice(0, 10);
-const longDate = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 async function loadProcess(db: DbOrTx, c: ContractRow, pid: string) {
   const [p] = await db.select().from(s.contractProcesses).where(and(eq(s.contractProcesses.id, pid), eq(s.contractProcesses.contractId, c.id))).limit(1);
@@ -285,7 +285,7 @@ export const contractWorkRoutes = [
       const sum = await contractSummary(app.db, c, app.config);
       const [addr] = await app.db.select().from(s.addresses).where(eq(s.addresses.contactId, c.contactId)).orderBy(desc(s.addresses.validFrom)).limit(1);
       const vars: Record<string, string> = {
-        cidade: body.city, data_extenso: longDate(today()), oficio_numero: body.oficioNumber,
+        cidade: body.city, ...dateValues(isoToday(auth.timezone), body.city), oficio_numero: body.oficioNumber,
         'cliente.nome': sum.contact?.name ?? '', 'cliente.documento': sum.contact?.document ?? '',
         'cliente.endereco': addr ? [addr.street, addr.number, addr.district, addr.city, addr.state].filter(Boolean).join(', ') : '',
         'contrato.numero': sum.v.number, 'contrato.objeto': sum.v.object, 'contrato.inicio': sum.v.startAt ?? '', 'contrato.termino': sum.v.endAt ?? '',

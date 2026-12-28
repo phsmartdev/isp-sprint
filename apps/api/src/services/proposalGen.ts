@@ -5,12 +5,12 @@
 import { createHash } from 'node:crypto';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { normalizeSections, proposalTitle, validityDate } from '@isp/domain';
+import { normalizeSections, numberWords, proposalTitle, validityDate } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { unprocessable } from '../http/errors';
 import { ensureProposalNumber } from './proposalNumber';
-import { buildProposalPdf, systemValues } from './proposals';
+import { branchOf, buildProposalPdf, systemValues } from './proposals';
 import { todayIn } from './vacations';
 
 const Photo = z.object({ data: z.string().max(1_400_000), mime: z.enum(['image/jpeg', 'image/png']) });
@@ -23,20 +23,32 @@ export type GenInput = z.infer<typeof GenBody>;
 type Who = { tenantId: string; userId: string; timezone: string };
 type Tpl = typeof s.proposalTemplates.$inferSelect;
 
+/** Assinatura da filial da oportunidade (imagem digitalizada, nome e cargo) para o bloco de assinatura. */
+async function signerOf(db: DbOrTx, tenantId: string, oppId: string) {
+  const [o] = await db.select({ branchId: s.opportunities.branchId }).from(s.opportunities).where(and(eq(s.opportunities.id, oppId), eq(s.opportunities.tenantId, tenantId))).limit(1);
+  const br = await branchOf(db, tenantId, o?.branchId);
+  if (!br) return null;
+  const [g] = await db.select().from(s.branchSigners).where(eq(s.branchSigners.branchId, br.id)).limit(1);
+  if (!g) return null;
+  const ok = g.signatureData && (g.signatureMime === 'image/png' || g.signatureMime === 'image/jpeg');
+  return { image: ok ? { data: Buffer.from(g.signatureData!), mime: g.signatureMime! } : null, name: g.signerName, role: g.signerRole, legalName: g.legalName };
+}
+
 /** Variáveis + seções automáticas (serviços, itens da aba Produto, validade) e o PDF. */
 export async function renderProposal(db: DbOrTx, who: Who, oppId: string, t: Tpl, body: GenInput) {
   const cfg = normalizeSections(t.sections);
   const days = body.validityDays ?? cfg.validityDays;
   const today = todayIn(who.timezone);
   const custom = Object.fromEntries(t.variables.map((v) => [v.key, body.values[v.key] ?? v.default]));
-  const vars = { ...(await systemValues(db, who.tenantId, oppId, who.timezone)), 'proposta.validade_dias': String(days), 'proposta.validade_data': validityDate(today, days).split('-').reverse().join('/'), ...custom };
+  const vars = { ...(await systemValues(db, who.tenantId, oppId, who.timezone)), 'proposta.validade_dias': String(days), 'proposta.validade_data': validityDate(today, days).split('-').reverse().join('/'), 'proposta.validade_extenso': numberWords(days), ...custom };
   const items = await db.select().from(s.opportunityItems).where(eq(s.opportunityItems.opportunityId, oppId)).orderBy(asc(s.opportunityItems.position));
   const photos = body.services.photos.map((p) => ({ data: Buffer.from(p.data, 'base64'), mime: p.mime }));
   for (const ph of photos) {
     const ok = ph.mime === 'image/png' ? ph.data.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])) : ph.data[0] === 0xff && ph.data[1] === 0xd8;
     if (!ok) throw unprocessable('Foto inválida: envie JPG ou PNG.');
   }
-  return buildProposalPdf(db, who.tenantId, t.id, vars, { servicesText: body.services.text, photos, items: items.map((i) => ({ description: i.description, unit: i.unit, qtyMilli: Number(i.qtyMilli), unitCents: Number(i.unitCents), discountCents: Number(i.discountCents), surchargeCents: Number(i.surchargeCents) })) });
+  const signer = await signerOf(db, who.tenantId, oppId);
+  return buildProposalPdf(db, who.tenantId, t.id, vars, { signer, servicesText: body.services.text, photos, items: items.map((i) => ({ description: i.description, unit: i.unit, itemCode: i.itemCode, unitLabel: i.unitLabel, qtyMilli: Number(i.qtyMilli), unitCents: Number(i.unitCents), discountCents: Number(i.discountCents), surchargeCents: Number(i.surchargeCents) })) });
 }
 
 /**

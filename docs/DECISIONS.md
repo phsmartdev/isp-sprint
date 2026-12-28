@@ -862,3 +862,46 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 - A trilha fica em `abm_change_log`.
 
 **Consequência:** migração 0273, só tabelas novas. Para reverter, basta apagá-las.
+
+## ADR-121 — Data de hoje nos modelos: cinco formatos iguais em todo lugar (28/12/2026)
+**Decisão:** propostas, contratos, ofício de renovação e chamados do GLPI usam as mesmas variáveis de data (`packages/domain/src/dateVars.ts`):
+- `data_hoje` = 28/12/2026
+- `data_extenso` = 28 de Dezembro de 2026
+- `data_mes_ano` = Dezembro 2026
+- `data_mes_abrev` = Dez/2026
+- `data_local` = Aracaju, Dezembro 2026
+
+**Regras:**
+- O dia é calculado no fuso da empresa. Antes, o contrato usava UTC e podia mostrar o dia seguinte à noite.
+- A cidade vem da filial: da oportunidade na proposta, do contrato no contrato. Sem filial, vale a primeira filial ativa com cidade. No ofício, vale a cidade digitada. Sem cidade, `data_local` mostra só mês e ano.
+- `data.hoje` das propostas continua valendo.
+- `data_extenso` passou a escrever o mês com inicial maiúscula, a pedido do Paulo.
+
+## ADR-122 — Modelo de proposta: editor com negrito, itálico, sublinhado e listas por trecho (28/12/2026)
+**Decisão:** o campo de texto do modelo virou um editor com barra de botões: negrito, itálico, sublinhado, lista com marcadores, lista numerada e limpar formatação. Ctrl+B, Ctrl+I e Ctrl+U funcionam. A variável entra onde está o cursor, e o que se cola entra como texto simples.
+- **Formato salvo:** o texto continua simples, com marcações leves: `**negrito**`, `*itálico*`, `__sublinhado__`, linhas com `- ` e `1. `. Os modelos existentes continuam iguais, e o formato funciona com `{{variáveis}}`.
+- **Mesmo parser e mesma quebra de linha** na prévia da arte e no PDF. No PDF entram Helvetica Oblique e Bold Oblique, e o marcador da lista é desenhado.
+- O valor de uma variável nunca ativa formatação: um nome com `*` ou `_` sai como está.
+- A caixa "Negrito" do campo passou a se chamar "Tudo em negrito".
+
+## ADR-123 — Corpo da proposta em blocos e o modelo pronto de Proposta Comercial (28/12/2026)
+**Decisão:** as páginas geradas da proposta viram uma lista de blocos que a pessoa monta e reordena:
+- serviços propostos;
+- tabela de investimento, com colunas escolhidas, renomeadas e com largura e alinhamento próprios;
+- título e parágrafo;
+- duas colunas;
+- local, data e assinatura;
+- espaço e quebra de página.
+
+**Aparência:** títulos numerados ou com barra; tabela em grade (cabeçalho escuro, bordas, faixa do total) ou listrada; tamanho do texto; texto justificado.
+
+**Item da oportunidade:** ganhou `item_code` (o número do item no contrato ou na ata) e `unit_label` (a unidade original). Os dois vêm do consumo do contrato. As telas que salvam a lista sem esses campos não os apagam, porque o servidor mantém o valor do item com a mesma descrição.
+
+**Filial:** ganhou `proposal_data` (razão social, IE, endereço, CEP, telefone, e-mail e banco), que alimenta as variáveis `empresa.*` e `banco.*`. A assinatura vem do assinante da filial.
+
+**Modelo pronto "Proposta Comercial":** traz a capa com campos editáveis e o corpo em blocos, sem arte. A capa entra como página 1, e o timbrado como página 2, usado só de fundo.
+
+**Compatibilidade:** modelos sem blocos continuam com o layout antigo, idêntico ao de antes.
+
+**Por quê:** o Paulo quer a proposta do RevOps igual ao documento comercial da BKT (exemplo: SEPLAN, nº 261221).
+**Consequência:** migração 0274, que só acrescenta colunas.

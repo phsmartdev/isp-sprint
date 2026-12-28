@@ -1654,7 +1654,7 @@ async function syncContractProducts(tx: DbOrTx, auth: AuthContext, o: { id: stri
       const qtyMilli = Math.max(1, Math.round(l.qty * 1000));
       const price4 = linePriceAt(d, x.id, competence);
       added.push({
-        tenantId: auth.tenantId, opportunityId: o.id, position: kept.length + k, description: x.description.slice(0, 300), fiscalDocTypeId: await docFor(x.description, DEAL_OF[x.classification] ?? 'servico'), unit: UNIT_OF(x.unit), qtyMilli,
+        tenantId: auth.tenantId, opportunityId: o.id, position: kept.length + k, description: x.description.slice(0, 300), fiscalDocTypeId: await docFor(x.description, DEAL_OF[x.classification] ?? 'servico'), unit: UNIT_OF(x.unit), itemCode: x.itemNumber ? String(x.itemNumber).slice(0, 20) : null, unitLabel: x.unit ? String(x.unit).slice(0, 20) : null, qtyMilli,
         unitCents: Math.round(price4 / 100), priceDefined: true, notes: `Consumo do contrato ${ver?.number ?? ''} (${x.unit})`.slice(0, 1000), dealKind: DEAL_OF[x.classification] ?? 'servico', createdBy: auth.userId,
       });
     }

@@ -1,5 +1,6 @@
 /** Configurações → Modelos de proposta e de contrato: arte (timbrado/Canva) como fundo, campos variáveis posicionados por clique. */
-import { normalizeSections, type ProposalSectionsConfig } from '@isp/domain';
+import { DEFAULT_BODY_LOOK, dateValues, normalizeSections, richPlain, standardBody, type ProposalSectionsConfig } from '@isp/domain';
+import { BodyEditor } from '../../features/proposals/bodyEditor';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, Lock, Plus, Trash2, Upload } from 'lucide-react';
@@ -9,6 +10,7 @@ import { compressImage, fileToBase64 } from '../../lib/files';
 import { Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, Select, Textarea } from '../../components/ui/primitives';
 import { Modal, useToast } from '../../components/ui/overlay';
 import { ProposalCanvas, type PField, type PPage } from '../../features/ProposalCanvas';
+import { RichTextEditor, type RichEditorHandle } from '../../features/proposals/richText';
 
 type Variable = { key: string; label: string; type: 'texto' | 'texto_longo' | 'moeda'; default: string };
 type Purpose = 'proposta' | 'contrato';
@@ -21,7 +23,7 @@ const SAMPLE: Record<string, string> = {
   'contrato.numero': '045/2025', 'contrato.codigo': 'CT-12', 'contrato.objeto': 'Link dedicado 300 Mbps com IP fixo', 'contrato.tipo': 'Recorrente', 'contrato.assinatura': '10/01/2026', 'contrato.inicio': '15/01/2026', 'contrato.termino': '14/01/2027',
   'contrato.prazo_meses': '12', 'contrato.valor_mensal': 'R$ 1.890,00', 'contrato.valor_global': 'R$ 22.680,00', 'contrato.saldo': 'R$ 120.000,00', 'contrato.dia_faturamento': '10', 'contrato.condicoes_faturamento': 'Fatura mensal, vencimento no dia 10',
   'contrato.indice_reajuste': 'IPCA', 'contrato.data_base': '15/01/2026', 'contrato.condicoes_especificas': 'SLA de 99,5%', 'contrato.orgao': 'Secretaria Municipal', 'contrato.processo': 'PROC-2025-0099',
-  'contrato.itens_texto': '1 × Link dedicado 300 Mbps — R$ 1.890,00', 'responsavel.nome': 'Responsável Exemplo', data_hoje: new Date().toLocaleDateString('pt-BR'), data_extenso: new Date().toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' }),
+  'contrato.itens_texto': '1 × Link dedicado 300 Mbps — R$ 1.890,00', 'responsavel.nome': 'Responsável Exemplo', ...dateValues(new Date().toLocaleDateString('en-CA'), 'Aracaju'),
   'oportunidade.taxa_ativacao': 'R$ 0,00', 'oportunidade.titulo': 'Link dedicado escritório', 'proposta.numero': 'PC 261109', 'proposta.titulo': 'PC 261109 - EMPRESA EXEMPLO LTDA', 'proposta.validade_dias': '15', 'proposta.validade_data': '24/11/2026', 'vendedor.nome': 'Vendedor Exemplo', 'vendedor.email': 'vendas@exemplo.com', 'empresa.nome': 'BKT', 'data.hoje': new Date().toLocaleDateString('pt-BR'),
 };
 const newId = () => Math.random().toString(36).slice(2, 10);
@@ -31,6 +33,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
   const qc = useQueryClient();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<RichEditorHandle>(null);
   const [t, setT] = useState(template);
   const [pageIdx, setPageIdx] = useState(0);
   const [sel, setSel] = useState<string | null>(null);
@@ -74,7 +77,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
             {page && <Button size="sm" variant="ghost" onClick={() => { if (confirm('Remover esta página e os campos dela?')) delPage.mutate(page); }} icon={<Trash2 className="h-4 w-4 text-danger" />}>Remover página</Button>}
           </div>
           <p className="flex items-center gap-2 text-xs text-muted"><Lock className="h-4 w-4 shrink-0" /> Arte oficial como fundo protegido</p>
-          {page && <div className="space-y-2"><h3 className="font-semibold text-ink">Campos da página</h3>{t.fields.filter((f) => f.page === pageIdx).map((f) => <button key={f.id} type="button" onClick={() => setSel(f.id)} className={`block w-full truncate border p-2 text-left text-xs ${sel === f.id ? "border-primary bg-primary-soft" : "border-line"}`}>{f.text || "Campo sem texto"}</button>)}<Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setPlacing(true)}>Adicionar campo</Button></div>}
+          {page && <div className="space-y-2"><h3 className="font-semibold text-ink">Campos da página</h3>{t.fields.filter((f) => f.page === pageIdx).map((f) => <button key={f.id} type="button" onClick={() => setSel(f.id)} className={`block w-full truncate border p-2 text-left text-xs ${sel === f.id ? "border-primary bg-primary-soft" : "border-line"}`}>{richPlain(f.text) || "Campo sem texto"}</button>)}<Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setPlacing(true)}>Adicionar campo</Button></div>}
           {t.purpose === "proposta" && <div><h3 className="mb-2 font-semibold text-ink">Componentes automáticos</h3><p className="text-xs text-muted">Serviços, investimento e condições. Configure as seções no painel de propriedades.</p><Button size="sm" className="mt-2" onClick={() => update({ sections: { ...normalizeSections(t.sections), enabled: true } })}>Ativar seções</Button></div>}
         </aside>
         <div className="min-w-0 space-y-3 bg-surface-2 p-4">
@@ -113,8 +116,9 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
           {field ? (
             <fieldset className="space-y-2 rounded-md border border-primary/40 bg-primary-soft/40 p-3">
               <legend className="px-1 text-sm font-semibold text-ink">Campo selecionado</legend>
-              <FormField label="Texto (use variáveis)" htmlFor="pf-text"><Textarea id="pf-text" className="min-h-[80px] font-mono text-xs" value={field.text} onChange={(e) => setField({ text: e.target.value })} /></FormField>
-              <Select aria-label="Inserir variável" value="" onChange={(e) => { if (e.target.value) setField({ text: `${field.text}{{${e.target.value}}}` }); }}>
+              <FormField label="Texto (use variáveis)" htmlFor="pf-text"><RichTextEditor key={field.id} ref={editorRef} id="pf-text" label="Texto do campo" value={field.text} onChange={(v) => setField({ text: v })} /></FormField>
+              <p className="text-xs text-muted">Selecione um trecho e use a barra (ou Ctrl+B, Ctrl+I, Ctrl+U). As variáveis entram onde está o cursor.</p>
+              <Select aria-label="Inserir variável" value="" onChange={(e) => { if (e.target.value) { if (editorRef.current) editorRef.current.insertText(`{{${e.target.value}}}`); else setField({ text: `${field.text}{{${e.target.value}}}` }); } }}>
                 <option value="">+ Inserir variável…</option>
                 {allVars.map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}
               </Select>
@@ -125,7 +129,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
               </div>
               <div className="flex flex-wrap items-center gap-3 text-sm">
                 <Select aria-label="Alinhamento" className="h-9 w-auto" value={field.align} onChange={(e) => setField({ align: e.target.value as PField['align'] })}><option value="left">Esquerda</option><option value="center">Centro</option><option value="right">Direita</option></Select>
-                <label className="flex items-center gap-1"><input type="checkbox" checked={field.bold} onChange={(e) => setField({ bold: e.target.checked })} />Negrito</label>
+                <label className="flex items-center gap-1"><input type="checkbox" checked={field.bold} onChange={(e) => setField({ bold: e.target.checked })} />Tudo em negrito</label>
                 <label className="flex items-center gap-1"><input type="checkbox" checked={!!field.strike} onChange={(e) => setField({ strike: e.target.checked })} />Riscado</label>
               </div>
               <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4 text-danger" />} onClick={() => { update({ fields: t.fields.filter((f) => f.id !== sel) }); setSel(null); }}>Remover campo</Button>
@@ -133,7 +137,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
           ) : <p className="rounded-md bg-surface-2 p-3 text-sm text-muted">Selecione um campo na arte para editar, ou use “Adicionar campo”.</p>}
 
           {t.purpose === 'proposta' && <BranchDefaults templateId={t.id} branches={branches} current={t.defaultBranchIds ?? []} />}
-          {t.purpose === 'proposta' && <SectionsPanel s={normalizeSections(t.sections)} pages={t.pages.length} set={(sections) => update({ sections })} />}
+          {t.purpose === 'proposta' && <SectionsPanel s={normalizeSections(t.sections)} pages={t.pages.length} vars={allVars} set={(sections) => update({ sections })} />}
 
           <fieldset className="space-y-2">
             <legend className="mb-1 text-sm font-semibold text-ink">Suas variáveis</legend>
@@ -201,6 +205,11 @@ function TemplatesAdmin({ purpose }: { purpose: Purpose }) {
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['admin', 'proposal-templates'] }).then(() => setEditing(r.id)); toast({ tone: 'success', message: 'Modelo criado. Envie as páginas da arte.' }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
+  const standard = useMutation({
+    mutationFn: () => api<{ id: string }>('/admin/proposal-templates/standard', { method: 'POST', body: {} }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['admin', 'proposal-templates'] }).then(() => setEditing(r.id)); toast({ tone: 'success', message: 'Modelo pronto criado. Envie a capa (página 1) e o timbrado (página 2).' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
   if (q.isLoading) return <div className="card"><LoadingRows /></div>;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const current = q.data!.items.find((t) => t.id === editing);
@@ -211,7 +220,10 @@ function TemplatesAdmin({ purpose }: { purpose: Purpose }) {
           <h2 className="text-lg font-bold text-ink">{copy.title}</h2>
           <p className="max-w-3xl text-sm text-muted">{copy.intro}</p>
         </div>
-        <Button variant="primary" icon={<Plus className="h-4 w-4" />} loading={create.isPending} onClick={() => create.mutate()}>Novo modelo</Button>
+        <div className="flex flex-wrap gap-2">
+          {purpose === 'proposta' && <Button variant="secondary" loading={standard.isPending} onClick={() => standard.mutate()}>Criar modelo pronto: Proposta Comercial</Button>}
+          <Button variant="primary" icon={<Plus className="h-4 w-4" />} loading={create.isPending} onClick={() => create.mutate()}>Novo modelo</Button>
+        </div>
       </div>
       {!q.data!.items.length ? <EmptyState title="Nenhum modelo" description={copy.empty} /> : (
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -233,7 +245,7 @@ function TemplatesAdmin({ purpose }: { purpose: Purpose }) {
 }
 
 /** Seções automáticas: serviços propostos (texto + fotos), composição do investimento (aba Produto) e condição. */
-function SectionsPanel({ s, pages, set }: { s: ProposalSectionsConfig; pages: number; set: (s: ProposalSectionsConfig) => void }) {
+function SectionsPanel({ s, pages, set, vars }: { s: ProposalSectionsConfig; pages: number; set: (s: ProposalSectionsConfig) => void; vars: { key: string; label: string }[] }) {
   const pg = Array.from({ length: pages }, (_, i) => i);
   return (
     <fieldset className="space-y-3 border border-line p-3">
@@ -252,14 +264,29 @@ function SectionsPanel({ s, pages, set }: { s: ProposalSectionsConfig; pages: nu
             {(['top', 'bottom', 'left', 'right'] as const).map((k) => <FormField key={k} label={{ top: 'Topo %', bottom: 'Base %', left: 'Esq. %', right: 'Dir. %' }[k]} htmlFor={`ps-m-${k}`}><Input id={`ps-m-${k}`} type="number" min={0} max={40} value={s.margins[k]} onChange={(e) => set({ ...s, margins: { ...s.margins, [k]: Math.max(0, Math.min(40, Number(e.target.value) || 0)) } })} /></FormField>)}
           </div>
           <p className="-mt-1 text-xs text-muted">Margens: deixe livre o cabeçalho e o rodapé da arte de fundo.</p>
+          <FormField label="Cor da tabela e dos destaques" htmlFor="ps-color"><input id="ps-color" type="color" className="h-10 w-full cursor-pointer border border-line" value={s.color} onChange={(e) => set({ ...s, color: e.target.value.toUpperCase() })} /></FormField>
+          <FormField label="Prazo da proposta (dias)" htmlFor="ps-days"><Input id="ps-days" type="number" min={1} max={365} value={s.validityDays} onChange={(e) => set({ ...s, validityDays: Math.max(1, Math.min(365, Number(e.target.value) || 15)) })} /></FormField>
+          {s.blocks ? (
+            <div className="space-y-2 border-t border-line pt-3">
+              <div className="flex items-center gap-2"><h4 className="text-sm font-semibold text-ink">Corpo da proposta</h4><Button size="sm" variant="ghost" className="ml-auto" onClick={() => set({ ...s, blocks: standardBody(), look: { ...DEFAULT_BODY_LOOK } })}>Restaurar estrutura padrão</Button></div>
+              <BodyEditor blocks={s.blocks} look={s.look} vars={vars} onChange={(blocks) => set({ ...s, blocks })} onLook={(look) => set({ ...s, look })} />
+            </div>
+          ) : (
+            <>
+              <div className="border border-primary/40 bg-primary-soft p-3 text-sm">
+                <p className="font-semibold text-ink">Montar o corpo em blocos</p>
+                <p className="text-xs text-muted">Títulos numerados, tabela em grade, dados da empresa e do banco, encerramento e assinatura, como a proposta comercial padrão.</p>
+                <Button size="sm" className="mt-2" onClick={() => set({ ...s, blocks: standardBody(), look: { ...DEFAULT_BODY_LOOK } })}>Usar a estrutura padrão</Button>
+              </div>
           <div className="grid grid-cols-[1fr_80px] gap-2">
             <FormField label="Título: serviços" htmlFor="ps-t1"><Input id="ps-t1" value={s.titles.services} onChange={(e) => set({ ...s, titles: { ...s.titles, services: e.target.value } })} /></FormField>
             <FormField label="Cor" htmlFor="ps-color"><input id="ps-color" type="color" className="h-10 w-full cursor-pointer border border-line" value={s.color} onChange={(e) => set({ ...s, color: e.target.value.toUpperCase() })} /></FormField>
           </div>
           <FormField label="Título: investimento" htmlFor="ps-t2"><Input id="ps-t2" value={s.titles.investment} onChange={(e) => set({ ...s, titles: { ...s.titles, investment: e.target.value } })} /></FormField>
           <FormField label="Título: condição" htmlFor="ps-t3"><Input id="ps-t3" value={s.titles.condition} onChange={(e) => set({ ...s, titles: { ...s.titles, condition: e.target.value } })} /></FormField>
-          <FormField label="Prazo da proposta (dias)" htmlFor="ps-days"><Input id="ps-days" type="number" min={1} max={365} value={s.validityDays} onChange={(e) => set({ ...s, validityDays: Math.max(1, Math.min(365, Number(e.target.value) || 15)) })} /></FormField>
-          <FormField label="Texto da condição" hint="{{proposta.validade_dias}} e {{proposta.validade_data}} viram o prazo" htmlFor="ps-cond"><Textarea id="ps-cond" rows={3} value={s.conditionText} onChange={(e) => set({ ...s, conditionText: e.target.value })} /></FormField>
+                    <FormField label="Texto da condição" hint="{{proposta.validade_dias}} e {{proposta.validade_data}} viram o prazo" htmlFor="ps-cond"><Textarea id="ps-cond" rows={3} value={s.conditionText} onChange={(e) => set({ ...s, conditionText: e.target.value })} /></FormField>
+            </>
+          )}
         </div>
       )}
     </fieldset>

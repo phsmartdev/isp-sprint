@@ -5,6 +5,7 @@
  * 3. Condição da proposta (prazo de validade).
  */
 import { itemTotal } from './items';
+import { LEGACY_BODY_LOOK, DEFAULT_BODY_LOOK, normalizeBody, normalizeLook, type BodyBlock, type BodyLook } from './proposalBody';
 
 export type ProposalSectionsConfig = {
   enabled: boolean;
@@ -18,6 +19,9 @@ export type ProposalSectionsConfig = {
   titles: { services: string; investment: string; condition: string };
   validityDays: number;
   conditionText: string;
+  /** Corpo em blocos (null = layout antigo: serviços, investimento e condição). */
+  blocks: BodyBlock[] | null;
+  look: BodyLook;
 };
 
 export const DEFAULT_PROPOSAL_SECTIONS: ProposalSectionsConfig = {
@@ -26,6 +30,7 @@ export const DEFAULT_PROPOSAL_SECTIONS: ProposalSectionsConfig = {
   titles: { services: 'SERVIÇOS PROPOSTOS', investment: 'COMPOSIÇÃO DO INVESTIMENTO', condition: 'CONDIÇÃO DA PROPOSTA' },
   validityDays: 15,
   conditionText: 'Proposta válida por {{proposta.validade_dias}} dias, até {{proposta.validade_data}}.',
+  blocks: null, look: LEGACY_BODY_LOOK,
 };
 
 export function normalizeSections(v: unknown): ProposalSectionsConfig {
@@ -41,6 +46,8 @@ export function normalizeSections(v: unknown): ProposalSectionsConfig {
     titles: { services: x.titles?.services?.trim() || d.titles.services, investment: x.titles?.investment?.trim() || d.titles.investment, condition: x.titles?.condition?.trim() || d.titles.condition },
     validityDays: typeof x.validityDays === 'number' && x.validityDays >= 1 && x.validityDays <= 365 ? Math.floor(x.validityDays) : d.validityDays,
     conditionText: typeof x.conditionText === 'string' && x.conditionText.trim() ? x.conditionText.slice(0, 2000) : d.conditionText,
+    blocks: normalizeBody(x.blocks),
+    look: normalizeLook(x.look, Array.isArray(x.blocks) ? DEFAULT_BODY_LOOK : LEGACY_BODY_LOOK),
   };
 }
 

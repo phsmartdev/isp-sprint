@@ -100,3 +100,6 @@ export * from './budgetEvidence';
 export * from './budgetReservation';
 export * from './abmPlan';
 export * from './abmCatalog';
+export * from './richText';
+export * from './dateVars';
+export * from './proposalBody';

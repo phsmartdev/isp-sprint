@@ -28,6 +28,8 @@ const ItemBody = z.object({
   /** endereço de entrega do item (um dos outros endereços da oportunidade); vazio = o principal */ deliveryAddressId: z.string().uuid().nullable().optional(),
   /** perfil de custo derivado do tipo; valor recebido é normalizado pelo servidor */ costProfile: z.enum(['fornecimento', 'implantacao', 'instalacao']).nullable().optional(),
   section: z.number().int().min(0).max(9).default(0),
+  /** número do item no contrato/ata e unidade original (EVENTO, FOLHA, UST): saem na tabela da proposta */
+  itemCode: z.string().trim().max(20).nullable().optional(), unitLabel: z.string().trim().max(20).nullable().optional(),
 });
 
 type AllocationItem = ItemValues & { description: string; priceDefined?: boolean; basketKind?: string | null; dealKind: string };
@@ -197,7 +199,7 @@ export const opportunityItemRoutes = [
         for (const b of before) { const k = b.description.trim().toLowerCase(); prevRes.set(k, [...(prevRes.get(k) ?? []), b]); }
         const carry = (desc: string) => {
           const b = prevRes.get(desc.trim().toLowerCase())?.shift();
-          return b ? { linkBandwidthMilliMbps: b.linkBandwidthMilliMbps, linkProtected: b.linkProtected, finalUnitCents: b.finalUnitCents, winnerIsUs: b.winnerIsUs, winnerCompany: b.winnerCompany, winnerUnitCents: b.winnerUnitCents } : {};
+          return b ? { linkBandwidthMilliMbps: b.linkBandwidthMilliMbps, linkProtected: b.linkProtected, finalUnitCents: b.finalUnitCents, winnerIsUs: b.winnerIsUs, winnerCompany: b.winnerCompany, winnerUnitCents: b.winnerUnitCents, itemCode: b.itemCode, unitLabel: b.unitLabel } : {};
         };
         if (body.items.length) {
           await tx.insert(s.opportunityItems).values(body.items.map((it, position) => {
@@ -205,12 +207,13 @@ export const opportunityItemRoutes = [
             const linkBandwidthMilliMbps = scoped && isMonthlyKind(it.basketKind ?? it.dealKind)
               ? it.linkBandwidthMilliMbps === undefined ? prior.linkBandwidthMilliMbps ?? null : it.linkBandwidthMilliMbps
               : null;
+            const { itemCode: priorCode, unitLabel: priorUnit, ...priorBid } = prior as typeof prior & { itemCode?: string | null; unitLabel?: string | null };
             return {
-              ...(bid ? prior : {}),
+              ...(bid ? priorBid : {}),
               linkBandwidthMilliMbps,
               linkProtected: linkBandwidthMilliMbps != null && (it.linkProtected ?? prior.linkProtected ?? false),
               basketKind: scoped ? it.basketKind : null, referenceUnitCents: scoped && opp.referencePricing ? it.referenceUnitCents : null,
-              tenantId: auth.tenantId, opportunityId: opp.id, position, description: it.description, unit: it.unit, qtyMilli: it.qtyMilli, unitCents: it.unitCents, priceDefined: it.priceDefined ?? (it.unitCents > 0 || it.surchargeCents > 0),
+              tenantId: auth.tenantId, opportunityId: opp.id, position, description: it.description, unit: it.unit, itemCode: (it.itemCode === undefined ? priorCode : it.itemCode) || null, unitLabel: (it.unitLabel === undefined ? priorUnit : it.unitLabel) || null, qtyMilli: it.qtyMilli, unitCents: it.unitCents, priceDefined: it.priceDefined ?? (it.unitCents > 0 || it.surchargeCents > 0),
               discountCents: it.discountCents, surchargeCents: it.surchargeCents, notes: it.notes ?? null, bidUnitCents: bid ? it.bidUnitCents ?? null : null, fiscalDocTypeId: it.fiscalDocTypeId ?? null, deliveryAddressId: it.deliveryAddressId ?? null, costProfile: defaultCostProfile(it.dealKind), dealKind: it.dealKind, section: it.section ?? 0, createdBy: auth.userId,
             };
           }));

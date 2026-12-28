@@ -1,7 +1,7 @@
 /** Modelos de proposta (arte + campos variáveis) e geração do PDF da proposta na oportunidade. */
 import { GenBody, branchDefaultTemplate, generateProposal, renderProposal } from '../services/proposalGen';
 import { todayIn } from '../services/vacations';
-import { normalizeSections, proposalTitle, validityDate } from '@isp/domain';
+import { normalizeSections, proposalTitle, validityDate, normalizeBody, normalizeLook, DEFAULT_BODY_LOOK, LEGACY_BODY_LOOK, standardTemplate } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import type { AuthContext } from '../http/context';
 import { createHash } from 'node:crypto';
@@ -34,7 +34,9 @@ const TemplateBody = z.object({
     margins: z.object({ top: z.number().min(0).max(40), bottom: z.number().min(0).max(40), left: z.number().min(0).max(40), right: z.number().min(0).max(40) }),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/), titles: z.object({ services: z.string().max(80), investment: z.string().max(80), condition: z.string().max(80) }),
     validityDays: z.number().int().min(1).max(365), conditionText: z.string().max(2000),
-  }).nullable().optional(),
+    /** corpo em blocos e aparência (limpos pelo domínio; bloco desconhecido é descartado) */
+    blocks: z.array(z.record(z.string(), z.unknown())).max(60).nullable().optional(), look: z.record(z.string(), z.unknown()).optional(),
+  }).transform((x) => ({ ...x, blocks: normalizeBody(x.blocks ?? null), look: normalizeLook(x.look, Array.isArray(x.blocks) ? DEFAULT_BODY_LOOK : LEGACY_BODY_LOOK) })).nullable().optional(),
 });
 const PageParams = z.object({ id: z.string().uuid(), pageId: z.string().uuid() });
 
@@ -92,6 +94,19 @@ export const proposalRoutes = [
       for (const t of rows) items.push({ ...t, pages: await pagesOf(app.db, auth.tenantId, t.id), defaultBranchIds: branches.filter((b) => b.defaultTemplateId === t.id).map((b) => b.id) });
       const systemVariables = query.purpose === 'contrato' ? CONTRACT_TEMPLATE_VARIABLES : SYSTEM_VARIABLES.map(([key, label]) => ({ key, label }));
       return { items, systemVariables, branches: branches.map((b) => ({ id: b.id, name: b.name })) };
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/admin/proposal-templates/standard', summary: 'Cria o modelo pronto de Proposta Comercial: capa com campos editáveis e corpo em blocos (sem arte: envie a capa como página 1 e o timbrado como página 2)', tag: 'Propostas', ...ADMIN,
+    body: z.object({ name: z.string().trim().min(2).max(80).default('Proposta Comercial') }),
+    handler: async ({ app, auth, body, reply, req }) => {
+      let name = body.name, n = 1;
+      while ((await app.db.select({ id: s.proposalTemplates.id }).from(s.proposalTemplates).where(and(eq(s.proposalTemplates.tenantId, auth.tenantId), eq(s.proposalTemplates.name, name))).limit(1)).length) name = `${body.name} (${++n})`;
+      const tpl = standardTemplate(name);
+      const [t] = await app.db.insert(s.proposalTemplates).values({ tenantId: auth.tenantId, ...tpl, segments: [], sections: tpl.sections as never }).returning();
+      await audit(app.db, req, { action: 'proposal_template.create', entityType: 'proposal_template', entityId: t!.id, metadata: { name, standard: true } });
+      reply.code(201);
+      return t;
     },
   }),
   defineRoute({
