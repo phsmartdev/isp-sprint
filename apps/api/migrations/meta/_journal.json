@@ -1933,6 +1933,13 @@
       "when": 1800309304000,
       "tag": "0276_abm_avaliacao",
       "breakpoints": true
+    },
+    {
+      "idx": 276,
+      "version": "7",
+      "when": 1800395704000,
+      "tag": "0277_abm_investimento",
+      "breakpoints": true
     }
   ]
 }

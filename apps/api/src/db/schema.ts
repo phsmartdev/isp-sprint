@@ -9261,6 +9261,7 @@ export const abmQuarterPlays = pgTable('abm_quarter_plays', {
   startOn: date('start_on', { mode: 'string' }), deadlineOn: date('deadline_on', { mode: 'string' }), status: text('status').notNull().default('rascunho'), statusReason: text('status_reason'),
   measurement: jsonb('measurement').$type<import('@isp/domain').MeasurementPlan>().notNull(),
   approvedBy: uuid('approved_by').references(() => users.id), approvedAt: ts('approved_at'), startedAt: ts('started_at'), closedAt: ts('closed_at'),
+  zeroCostValidatedBy: uuid('zero_cost_validated_by').references(() => users.id), zeroCostValidatedAt: ts('zero_cost_validated_at'),
   createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(), updatedAt: updatedAt(), rowVersion: rowVersion(),
 }, (t) => ({ idx: index('abm_quarter_plays_idx').on(t.tenantId, t.planId, t.status) }));
 export const abmQuarterPlayAccounts = pgTable('abm_quarter_play_accounts', {
@@ -9286,3 +9287,28 @@ export const abmQplayEvaluations = pgTable('abm_qplay_evaluations', {
   submittedBy: uuid('submitted_by').references(() => users.id), submittedAt: ts('submitted_at'), validatedBy: uuid('validated_by').references(() => users.id), validatedAt: ts('validated_at'),
   returnReason: text('return_reason'), reopenReason: text('reopen_reason'), createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(), rowVersion: rowVersion(),
 }, (t) => ({ uq: uniqueIndex('abm_qplay_evaluations_uq').on(t.quarterPlayId, t.version) }));
+
+/** ABM fase 5: investimento e retorno da play do trimestre (dimensão analítica do orçamento; nada aqui lança dinheiro). */
+export const abmQplayEstimates = pgTable('abm_qplay_estimates', {
+  id: id(), tenantId: tenantId(), quarterPlayId: uuid('quarter_play_id').notNull().references(() => abmQuarterPlays.id), description: text('description').notNull(),
+  competence: text('competence').notNull(), qty: integer('qty').notNull().default(1), unitCents: bigint('unit_cents', { mode: 'number' }).notNull(),
+  costCenterId: uuid('cost_center_id').notNull().references(() => costCenters.id), accountId: uuid('account_id').notNull().references(() => budgetAccounts.id),
+  lineId: uuid('line_id').references(() => budgetLines.id), createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(), deletedAt: ts('deleted_at'),
+});
+export const abmQplayAllocations = pgTable('abm_qplay_allocations', {
+  id: id(), tenantId: tenantId(), quarterPlayId: uuid('quarter_play_id').notNull().references(() => abmQuarterPlays.id), lineId: uuid('line_id').notNull().references(() => budgetLines.id),
+  capCents: bigint('cap_cents', { mode: 'number' }).notNull(), status: text('status').notNull().default('proposta'), version: integer('version').notNull().default(1), note: text('note'),
+  requestedBy: uuid('requested_by').references(() => users.id), requestedAt: ts('requested_at').notNull().defaultNow(), decidedBy: uuid('decided_by').references(() => users.id), decidedAt: ts('decided_at'), decisionNote: text('decision_note'),
+});
+export const abmQplayCostLinks = pgTable('abm_qplay_cost_links', {
+  id: id(), tenantId: tenantId(), quarterPlayId: uuid('quarter_play_id').notNull().references(() => abmQuarterPlays.id), factType: text('fact_type').notNull(), factId: uuid('fact_id').notNull(),
+  shareCents: bigint('share_cents', { mode: 'number' }).notNull(), criterion: text('criterion').notNull(), status: text('status').notNull().default('ativo'),
+  createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(), revertedBy: uuid('reverted_by').references(() => users.id), revertedAt: ts('reverted_at'), revertReason: text('revert_reason'),
+});
+export const abmQplayAttributions = pgTable('abm_qplay_attributions', {
+  id: id(), tenantId: tenantId(), quarterPlayId: uuid('quarter_play_id').notNull().references(() => abmQuarterPlays.id), opportunityId: uuid('opportunity_id').notNull().references(() => opportunities.id),
+  kind: text('kind').notNull(), sharePct: integer('share_pct').notNull(), eventOn: date('event_on', { mode: 'string' }).notNull(), evidence: text('evidence').notNull(),
+  revenueCents: bigint('revenue_cents', { mode: 'number' }), variableCostCents: bigint('variable_cost_cents', { mode: 'number' }), revenuePeriod: text('revenue_period'),
+  status: text('status').notNull().default('informado'), createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(),
+  reviewedBy: uuid('reviewed_by').references(() => users.id), reviewedAt: ts('reviewed_at'), reviewNote: text('review_note'),
+});

@@ -19,6 +19,7 @@ import { errMsg } from '../contracts/shared';
 import { AccountProfileDrawer } from './accountProfile';
 import { QuarterPlays } from './quarterPlays';
 import { QuarterResults } from './evaluation';
+import { PlanInvestment } from './investment';
 
 type PlanItem = { id: string; year: number; quarter: number; status: AbmPlanStatus; startsOn: string; endsOn: string; accounts: number };
 type Acc = {
@@ -219,6 +220,7 @@ function PlanDetail({ id }: { id: string }) {
 
       <QuarterPlays planId={id} closed={p.status === 'encerrado'} />
       <QuarterResults planId={id} />
+      <PlanInvestment planId={id} />
 
       {d.you.manage && d.events.length > 0 && (
         <details className="card p-4">
