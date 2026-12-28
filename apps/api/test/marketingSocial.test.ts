@@ -23,6 +23,19 @@ describe('Authorized social connector fixtures (no real credentials)',()=>{
   const values=await collectSocial(ctx.db,tenantId,x.channel);
   expect(values.map(v=>[v.metric,v.basis,v.value])).toEqual(x.expected);expect(JSON.stringify(values)).not.toContain(token);
  });
+ it('LinkedIn 400 mostra o motivo que o LinkedIn mandou, sem o token',async()=>{
+  const token='fixture-read-only-token';
+  const reply=(message:string)=>vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({status:400,message}),{status:400})));
+  reply('Invalid value for param: urn:li:organization:12345 Bearer '+token);
+  await expect(collectSocial(ctx.db,tenantId,'linkedin','12345')).rejects.toThrow(/recusou o ID da página .*linkedin\.com\/company\/NÚMERO\/admin/);
+  reply('Requested version 202612 is not active');
+  await expect(collectSocial(ctx.db,tenantId,'linkedin','12345')).rejects.toThrow(/recusou a versão da API/);
+  vi.stubGlobal('fetch',vi.fn(async()=>new Response('not json',{status:400})));
+  await expect(collectSocial(ctx.db,tenantId,'linkedin','12345')).rejects.toThrow(/erro 400\. Confira token, versão e ID/);
+  reply('Something else');
+  const err=await collectSocial(ctx.db,tenantId,'linkedin','12345').catch((e:Error)=>e);
+  expect(String((err as Error & {detail?:string}).detail??(err as Error).message)).not.toContain(token);
+ });
  it('collects Instagram period insights without replacing unavailable metrics with zero',async()=>{
   vi.stubGlobal('fetch',vi.fn(async(url:URL,init:RequestInit)=>{
    expect(init.redirect).toBe('error');
