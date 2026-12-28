@@ -98,3 +98,4 @@ export * from './newsletter';
 export * from './roomScreens';
 export * from './budgetEvidence';
 export * from './budgetReservation';
+export * from './abmPlan';

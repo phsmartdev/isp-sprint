@@ -829,3 +829,16 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 
 **Por quê:** o Paulo escolheu começar pelo playbook interativo; é o que ensina a equipe antes das telas operacionais.
 **Consequência:** sem migração. Novas versões seguem a aprovação normal dos playbooks.
+## ADR-119 — ABM: plano trimestral e pirâmide das contas-alvo (28/12/2026)
+**Decisão:** nova aba **Plano do trimestre** em Marketing › ABM. A gestão cria o plano do ano e trimestre, escolhe as contas-alvo na base do CRM e aprova. A pirâmide mostra só essas contas.
+- **Fonte:** score IPC e classe estratégica vêm do CRM (Sucesso do Cliente e classificação da conta), só leitura. O ABM não recebe nota nem cria conta.
+- **Tier pelo score**, com faixas definidas pelo Paulo: Tier 1 acima de 90, Tier 2 de 80 a 90, Tier 3 abaixo de 80. Ficam versionadas em `abm_settings` e são gravadas no plano na aprovação.
+- Conta sem score completo ou sem classe fica nas **pendências da origem**, com link para corrigir no CRM.
+- **Situações:** rascunho → aprovado → em execução → encerrado. Depois de aprovado, incluir ou retirar conta exige motivo e acesso total a Clientes. A conta com play em andamento no período não pode ser retirada.
+- **Ajuste de Tier** no plano só com motivo, e não muda nada no CRM.
+- **Encerrar congela** score, Tier e classe de cada conta; mudanças posteriores no CRM não alteram o resultado.
+- O próximo trimestre começa vazio. Reaproveitar contas é escolha explícita, revalidada.
+- Quem não tem a conta na carteira não a vê no plano nem nas contagens.
+- O PUT de `/abm/settings` agora preserva as outras partes da configuração.
+
+**Consequência:** migração 0272, só tabelas novas (`abm_quarter_plans`, `abm_quarter_accounts`, `abm_quarter_events`). Para reverter, basta apagar as três.

@@ -9135,3 +9135,76 @@ export const aiCache = pgTable('ai_cache', {
   hits: integer('hits').notNull().default(0),
   createdAt: createdAt(),
 }, (t) => ({ pk: uniqueIndex('ai_cache_pk').on(t.tenantId, t.key) }));
+
+// ---------------------------------------------------------------- ABM — plano trimestral (Playbook ABM, fase 1)
+/** Plano do trimestre: a gestão escolhe as contas-alvo; a pirâmide mostra só essas. Encerrado = congelado. */
+export const abmQuarterPlans = pgTable(
+  'abm_quarter_plans',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    year: integer('year').notNull(),
+    quarter: integer('quarter').notNull(),
+    startsOn: date('starts_on', { mode: 'string' }).notNull(),
+    endsOn: date('ends_on', { mode: 'string' }).notNull(),
+    status: text('status').notNull().default('rascunho'),
+    objective: text('objective'),
+    ownerId: uuid('owner_id').notNull().references(() => users.id),
+    /** capacidade por Tier definida pela gestão ({ "1": 5, "2": 15, "3": 40 }); vazio = sem limite informado */
+    capacity: jsonb('capacity').$type<Partial<Record<'1' | '2' | '3', number>>>().notNull().default(sql`'{}'::jsonb`),
+    /** faixas de Tier usadas, gravadas na aprovação */
+    bands: jsonb('bands').$type<{ tier1Above: number; tier2From: number; version: number } | null>(),
+    approvedBy: uuid('approved_by').references(() => users.id),
+    approvedAt: ts('approved_at'),
+    closedBy: uuid('closed_by').references(() => users.id),
+    closedAt: ts('closed_at'),
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+    rowVersion: rowVersion(),
+  },
+  (t) => ({
+    uq: uniqueIndex('abm_quarter_plans_uq').on(t.tenantId, t.year, t.quarter),
+    qCk: check('abm_quarter_plans_q_ck', sql`${t.quarter} between 1 and 4`),
+    statusCk: check('abm_quarter_plans_status_ck', inList('status', ['rascunho', 'aprovado', 'em_execucao', 'encerrado'])),
+  }),
+);
+/** Conta-alvo do trimestre (ID canônico do CRM). Remoção é lógica, com motivo; o fechamento congela score, Tier e classe. */
+export const abmQuarterAccounts = pgTable(
+  'abm_quarter_accounts',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    planId: uuid('plan_id').notNull().references(() => abmQuarterPlans.id),
+    contactId: uuid('contact_id').notNull().references(() => contacts.id),
+    justification: text('justification'),
+    selectedBy: uuid('selected_by').references(() => users.id),
+    selectedAt: ts('selected_at').notNull().defaultNow(),
+    tierOverride: integer('tier_override'),
+    tierOverrideReason: text('tier_override_reason'),
+    frozen: jsonb('frozen').$type<{ score: number | null; tier: number | null; classKey: string | null; assessedAt: string | null; overridden: boolean } | null>(),
+    removedAt: ts('removed_at'),
+    removedBy: uuid('removed_by').references(() => users.id),
+    removedReason: text('removed_reason'),
+  },
+  (t) => ({
+    uq: uniqueIndex('abm_quarter_accounts_uq').on(t.planId, t.contactId).where(sql`removed_at is null`),
+    idx: index('abm_quarter_accounts_idx').on(t.tenantId, t.contactId),
+    tierCk: check('abm_quarter_accounts_tier_ck', sql`${t.tierOverride} is null or ${t.tierOverride} between 1 and 3`),
+  }),
+);
+/** Trilha do plano (append-only): criação, inclusões, remoções, aprovação, início, fechamento, ajuste de Tier. */
+export const abmQuarterEvents = pgTable(
+  'abm_quarter_events',
+  {
+    id: id(),
+    tenantId: tenantId(),
+    planId: uuid('plan_id').notNull().references(() => abmQuarterPlans.id),
+    contactId: uuid('contact_id').references(() => contacts.id),
+    type: text('type').notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    actorId: uuid('actor_id').references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => ({ idx: index('abm_quarter_events_idx').on(t.tenantId, t.planId, t.createdAt) }),
+);

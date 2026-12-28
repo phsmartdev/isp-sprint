@@ -81,6 +81,7 @@ import { performanceRoutes } from './routes/performance';
 import { indicatorRoutes } from './routes/indicators';
 import { resultsRoutes } from './routes/results';
 import { abmRoutes } from './routes/abm';
+import { abmPlanRoutes } from './routes/abmPlan';
 import { abm360Routes } from './routes/abm360';
 import { abmPlayRoutes } from './routes/abmPlays';
 import { journeyTrailRoutes } from './routes/journeyTrail';
@@ -358,6 +359,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...performanceRoutes,
     ...indicatorRoutes,
     ...resultsRoutes,
+    ...abmPlanRoutes,
     ...abmRoutes,
     ...abm360Routes,
     ...abmPlayRoutes,
