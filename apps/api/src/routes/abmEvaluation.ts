@@ -154,26 +154,29 @@ export const abmEvaluationRoutes: RouteDef<any, any, any>[] = [
   }),
   defineRoute({
     method: 'GET', url: '/abm/plans/:id/results', summary: 'Resultados do trimestre: plays avaliadas, taxa de sucesso, em avaliação e canceladas à parte, contas com evolução comprovada (sem duplicar), por mercado', tag: 'Marketing', module: 'clientes', params: IdParams,
-    handler: async ({ app, auth, params }) => {
-      const [plan] = await app.db.select().from(s.abmQuarterPlans).where(and(eq(s.abmQuarterPlans.id, params.id), eq(s.abmQuarterPlans.tenantId, auth.tenantId)));
+    handler: async ({ app, auth, params }) => planResults(app.db, auth, params.id),
+  }),
+];
+
+/** Resultados do trimestre (também usado pelo Painel ABM). */
+export async function planResults(db: DbOrTx, auth: AuthContext, planId: string) {
+      const [plan] = await db.select().from(s.abmQuarterPlans).where(and(eq(s.abmQuarterPlans.id, planId), eq(s.abmQuarterPlans.tenantId, auth.tenantId)));
       if (!plan) throw notFound('Plano trimestral não encontrado.');
-      const plays = await app.db.select({ id: s.abmQuarterPlays.id, status: s.abmQuarterPlays.status, market: s.abmQuarterPlays.market, unit: sql<string>`${s.abmQuarterPlays.measurement}->>'unit'` }).from(s.abmQuarterPlays).where(and(eq(s.abmQuarterPlays.planId, plan.id), sql`${s.abmQuarterPlays.status} not in ('rascunho','revisao')`));
-      const evs = plays.length ? await app.db.execute<{ quarter_play_id: string; result: QPlayResult }>(sql`select distinct on (quarter_play_id) quarter_play_id, result from abm_qplay_evaluations where quarter_play_id in (${sql.join(plays.map((p) => sql`${p.id}::uuid`), sql`, `)}) and status = 'validada' order by quarter_play_id, version desc`) : { rows: [] };
+      const plays = await db.select({ id: s.abmQuarterPlays.id, status: s.abmQuarterPlays.status, market: s.abmQuarterPlays.market, unit: sql<string>`${s.abmQuarterPlays.measurement}->>'unit'` }).from(s.abmQuarterPlays).where(and(eq(s.abmQuarterPlays.planId, plan.id), sql`${s.abmQuarterPlays.status} not in ('rascunho','revisao')`));
+      const evs = plays.length ? await db.execute<{ quarter_play_id: string; result: QPlayResult }>(sql`select distinct on (quarter_play_id) quarter_play_id, result from abm_qplay_evaluations where quarter_play_id in (${sql.join(plays.map((p) => sql`${p.id}::uuid`), sql`, `)}) and status = 'validada' order by quarter_play_id, version desc`) : { rows: [] };
       const validated = new Map(evs.rows.map((r) => [r.quarter_play_id, r.result]));
       const resultOf = (p: (typeof plays)[number]): QPlayResult | null => validated.get(p.id) ?? (p.status === 'cancelado' ? 'cancelada' : null);
       // contas-alvo do período que a pessoa vê; evolução = conta distinta com resultado validado e evidência de avanço
-      const target = await app.db.select({ id: s.contacts.id }).from(s.abmQuarterAccounts).innerJoin(s.contacts, eq(s.contacts.id, s.abmQuarterAccounts.contactId)).where(and(eq(s.abmQuarterAccounts.planId, plan.id), isNull(s.abmQuarterAccounts.removedAt), contactVisible(auth)));
+      const target = await db.select({ id: s.contacts.id }).from(s.abmQuarterAccounts).innerJoin(s.contacts, eq(s.contacts.id, s.abmQuarterAccounts.contactId)).where(and(eq(s.abmQuarterAccounts.planId, plan.id), isNull(s.abmQuarterAccounts.removedAt), contactVisible(auth)));
       const targetIds = new Set(target.map((t) => t.id));
-      const rs = plays.length ? await app.db.select().from(s.abmQplayResults).where(and(inArray(s.abmQplayResults.quarterPlayId, plays.map((p) => p.id)), eq(s.abmQplayResults.status, 'validado'))) : [];
+      const rs = plays.length ? await db.select().from(s.abmQplayResults).where(and(inArray(s.abmQplayResults.quarterPlayId, plays.map((p) => p.id)), eq(s.abmQplayResults.status, 'validado'))) : [];
       const unitOf = new Map(plays.map((p) => [p.id, p.unit]));
       const evolved = rs.filter((r) => hasEvidence(r) && targetIds.has(r.contactId) && (unitOf.get(r.quarterPlayId) === 'binario' ? r.event === true : Number(r.value ?? 0) > 0)).map((r) => r.contactId);
       const byMarket = Object.fromEntries((['B2G', 'B2B', 'ambos'] as const).map((mk) => [mk, quarterResults(plays.filter((p) => p.market === mk).map((p) => ({ result: resultOf(p) })), [], 0)]));
       return {
         period: { year: plan.year, quarter: plan.quarter, startsOn: plan.startsOn, endsOn: plan.endsOn, status: plan.status },
         totals: quarterResults(plays.map((p) => ({ result: resultOf(p) })), evolved, targetIds.size), byMarket,
-        notAvailable: ['Pipeline influenciado e receita adicional', 'Custo por conta-alvo e por oportunidade'],
+        notAvailable: ['Pipeline, receita e custo por play ficam no card Investimento e retorno (só Diretoria e Gestão do orçamento)'],
         source: 'Avaliações validadas e resultados por conta validados com evidência; plays em rascunho ou revisão ficam de fora.',
       };
-    },
-  }),
-];
+}

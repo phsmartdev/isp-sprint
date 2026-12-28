@@ -55,7 +55,7 @@ const planBands = async (db: DbOrTx, p: typeof s.abmQuarterPlans.$inferSelect) =
 const event = (db: DbOrTx, auth: AuthContext, planId: string, type: string, payload: Record<string, unknown> = {}, contactId: string | null = null) =>
   db.insert(s.abmQuarterEvents).values({ tenantId: auth.tenantId, planId, contactId, type, payload, actorId: auth.userId });
 
-async function loadPlan(db: DbOrTx, auth: AuthContext, id: string, lock = false) {
+export async function loadPlan(db: DbOrTx, auth: AuthContext, id: string, lock = false) {
   const q = db.select().from(s.abmQuarterPlans).where(and(eq(s.abmQuarterPlans.id, id), eq(s.abmQuarterPlans.tenantId, auth.tenantId)));
   const [p] = lock ? await q.for('update') : await q;
   if (!p) throw notFound('Plano trimestral não encontrado.');
@@ -64,7 +64,7 @@ async function loadPlan(db: DbOrTx, auth: AuthContext, id: string, lock = false)
 const activeAccounts = (db: DbOrTx, planId: string) => db.select().from(s.abmQuarterAccounts).where(and(eq(s.abmQuarterAccounts.planId, planId), isNull(s.abmQuarterAccounts.removedAt)));
 
 /** Visão do plano: contas visíveis para quem consulta, com o Tier atual do CRM (ou o congelado, se encerrado). */
-async function planView(db: DbOrTx, auth: AuthContext, p: typeof s.abmQuarterPlans.$inferSelect) {
+export async function planView(db: DbOrTx, auth: AuthContext, p: typeof s.abmQuarterPlans.$inferSelect) {
   const bands = await planBands(db, p);
   const rows = await activeAccounts(db, p.id);
   const facts = await crmFacts(db, auth, rows.map((r) => r.contactId));
