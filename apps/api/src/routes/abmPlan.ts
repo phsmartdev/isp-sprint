@@ -30,13 +30,14 @@ const SCORE = sql<number | null>`coalesce(
   (select x.score from cs_assessments x where x.tenant_id = ${C_TENANT} and x.contact_id = ${C_ID} and x.kind = 'ipc' and x.level = 'completa' order by x.created_at desc limit 1))`;
 const ASSESSED = sql<string | null>`(select to_char(max(x.created_at), 'YYYY-MM-DD') from cs_assessments x where x.tenant_id = ${C_TENANT} and x.contact_id = ${C_ID} and x.kind = 'ipc')`;
 const CLASS = sql<string | null>`(select cc.class_key from contact_classifications cc where cc.tenant_id = ${C_TENANT} and cc.contact_id = ${C_ID} order by cc.created_at desc limit 1)`;
+const CLUSTERS = sql<string[]>`array(select c.name from abm_account_clusters ac join abm_clusters c on c.id = ac.cluster_id where ac.contact_id = ${C_ID} order by c.sort, c.name)`;
 const tierSql = (b: AbmTierBands) => sql<number | null>`(case when ${SCORE} is null then null when ${SCORE} > ${b.tier1Above} then 1 when ${SCORE} >= ${b.tier2From} then 2 else 3 end)`;
 const market = (nature: string | null) => (nature === 'publica' ? 'B2G' : 'B2B');
 
-type Facts = { contactId: string; name: string; segment: string; nature: string | null; city: string | null; ownerName: string | null; score: number | null; assessedAt: string | null; classKey: string | null; inAbm: boolean };
+type Facts = { contactId: string; name: string; segment: string; nature: string | null; city: string | null; ownerName: string | null; score: number | null; assessedAt: string | null; classKey: string | null; inAbm: boolean; clusters: string[] };
 async function crmFacts(db: DbOrTx, auth: AuthContext, ids: string[], onlyVisible = true): Promise<Map<string, Facts>> {
   if (!ids.length) return new Map();
-  const rows = await db.select({ contactId: s.contacts.id, name: s.contacts.name, segment: s.contacts.segment, nature: s.contacts.nature, city: s.contacts.city, ownerName: s.users.name, score: SCORE, assessedAt: ASSESSED, classKey: CLASS,
+  const rows = await db.select({ contactId: s.contacts.id, name: s.contacts.name, segment: s.contacts.segment, nature: s.contacts.nature, city: s.contacts.city, ownerName: s.users.name, score: SCORE, assessedAt: ASSESSED, classKey: CLASS, clusters: CLUSTERS,
     inAbm: sql<boolean>`exists (select 1 from abm_accounts aa where aa.tenant_id = ${C_TENANT} and aa.contact_id = ${C_ID})` })
     .from(s.contacts).leftJoin(s.users, eq(s.users.id, s.contacts.ownerId))
     .where(and(onlyVisible ? contactVisible(auth) : and(eq(s.contacts.tenantId, auth.tenantId), isNull(s.contacts.deletedAt)), inArray(s.contacts.id, ids)));
@@ -76,7 +77,7 @@ async function planView(db: DbOrTx, auth: AuthContext, p: typeof s.abmQuarterPla
     const crmTier = tierFromScore(score, bands);
     const tier = (closed ? r.frozen!.tier : (r.tierOverride ?? crmTier)) as AbmPyramidTier | null;
     return {
-      contactId: r.contactId, name: f.name, segment: f.segment, nature: f.nature, market: market(f.nature), city: f.city, ownerName: f.ownerName, inAbm: f.inAbm,
+      contactId: r.contactId, name: f.name, segment: f.segment, nature: f.nature, market: market(f.nature), city: f.city, ownerName: f.ownerName, inAbm: f.inAbm, clusters: f.clusters ?? [],
       score, assessedAt: closed ? r.frozen!.assessedAt : f.assessedAt, classKey, crmTier, tier, tierOverride: r.tierOverride, tierOverrideReason: r.tierOverrideReason,
       pending: pendingReasons({ score, classKey }), justification: r.justification, selectedAt: r.selectedAt, frozen: !!closed,
     };
@@ -182,7 +183,7 @@ export const abmPlanRoutes = [
   }),
   defineRoute({
     method: 'GET', url: '/abm/plans/:id/base', summary: 'Base elegível do CRM para o plano: busca e filtros por mercado, Tier, classe e pendência (só contas da sua carteira)', tag: 'Marketing', module: 'clientes', params: IdParams,
-    query: z.object({ q: z.string().max(100).optional(), market: z.enum(['B2G', 'B2B']).optional(), tier: z.enum(['1', '2', '3', 'sem']).optional(), classKey: z.enum([...ABM_STRATEGIC_CLASSES, 'sem']).optional(), inAbm: z.coerce.boolean().optional(), page: z.coerce.number().int().min(1).max(500).default(1) }),
+    query: z.object({ q: z.string().max(100).optional(), market: z.enum(['B2G', 'B2B']).optional(), tier: z.enum(['1', '2', '3', 'sem']).optional(), classKey: z.enum([...ABM_STRATEGIC_CLASSES, 'sem']).optional(), inAbm: z.coerce.boolean().optional(), clusterId: z.string().uuid().optional(), page: z.coerce.number().int().min(1).max(500).default(1) }),
     handler: async ({ app, auth, params, query: q }) => {
       const p = await loadPlan(app.db, auth, params.id);
       const bands = await planBands(app.db, p);
@@ -192,9 +193,10 @@ export const abmPlanRoutes = [
       if (q.market) w.push(q.market === 'B2G' ? eq(s.contacts.nature, 'publica') : sql`coalesce(${s.contacts.nature}, '') <> 'publica'`);
       if (q.tier) w.push(q.tier === 'sem' ? sql`${SCORE} is null` : sql`${T} = ${Number(q.tier)}`);
       if (q.classKey) w.push(q.classKey === 'sem' ? sql`${CLASS} is null` : sql`${CLASS} = ${q.classKey}`);
+      if (q.clusterId) w.push(sql`exists (select 1 from abm_account_clusters ac where ac.contact_id = ${C_ID} and ac.cluster_id = ${q.clusterId})`);
       if (q.inAbm) w.push(sql`exists (select 1 from abm_accounts aa where aa.tenant_id = ${C_TENANT} and aa.contact_id = ${C_ID})`);
       const size = 50;
-      const rows = await app.db.select({ contactId: s.contacts.id, name: s.contacts.name, segment: s.contacts.segment, nature: s.contacts.nature, city: s.contacts.city, score: SCORE, classKey: CLASS, assessedAt: ASSESSED,
+      const rows = await app.db.select({ contactId: s.contacts.id, name: s.contacts.name, segment: s.contacts.segment, nature: s.contacts.nature, city: s.contacts.city, score: SCORE, classKey: CLASS, assessedAt: ASSESSED, clusters: CLUSTERS,
         inAbm: sql<boolean>`exists (select 1 from abm_accounts aa where aa.tenant_id = ${C_TENANT} and aa.contact_id = ${C_ID})`, total: sql<number>`count(*) over ()::int` })
         .from(s.contacts).where(and(...w)).orderBy(sql`${SCORE} desc nulls last`, asc(s.contacts.name)).limit(size).offset((q.page - 1) * size);
       return {
