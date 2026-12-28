@@ -1919,6 +1919,13 @@
       "when": 1800136504000,
       "tag": "0274_corpo_proposta",
       "breakpoints": true
+    },
+    {
+      "idx": 274,
+      "version": "7",
+      "when": 1800222904000,
+      "tag": "0275_abm_plays_trimestre",
+      "breakpoints": true
     }
   ]
 }
