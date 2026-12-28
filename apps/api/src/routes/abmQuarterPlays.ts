@@ -9,7 +9,7 @@ import {
   EVIDENCE_SOURCES, KPI_COMPARATORS, KPI_UNITS, QPLAY_STATUSES, atLeast, executionProgress, planSteps, pendingReasons, qplayEditable, qplayTransition, simulatePlay, tierFromScore,
   type MeasurementPlan, type PlayDefinition, type QPlayStatus,
 } from '@isp/domain';
-import { defineRoute, IdParams } from '../http/route';
+import { defineRoute, IdParams, type RouteDef } from '../http/route';
 import { conflict, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
@@ -131,7 +131,7 @@ async function closeRuns(tx: DbOrTx, auth: AuthContext, qpId: string, status: 'c
   }
 }
 
-export const abmQuarterPlayRoutes = [
+export const abmQuarterPlayRoutes: RouteDef<any, any, any>[] = [
   defineRoute({
     method: 'GET', url: '/abm/plans/:id/plays', summary: 'Plays do trimestre (filtros: situação, mercado, cluster, dono) com andamento da execução', tag: 'Marketing', module: 'clientes', params: IdParams,
     query: z.object({ status: z.enum(QPLAY_STATUSES).optional(), market: z.enum(['B2G', 'B2B', 'ambos']).optional(), clusterId: z.string().uuid().optional(), ownerId: z.string().uuid().optional() }),

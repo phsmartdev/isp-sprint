@@ -9,7 +9,7 @@ import {
   ABM_PLAN_STATUSES, ABM_STRATEGIC_CLASSES, DEFAULT_ABM_TIER_BANDS, atLeast, buildPyramid, pendingReasons, planTransition, quarterBounds, selectionRule, tierFromScore, validateTierBands,
   type AbmPlanStatus, type AbmPyramidTier, type AbmTierBands,
 } from '@isp/domain';
-import { defineRoute, IdParams } from '../http/route';
+import { defineRoute, IdParams, type RouteDef } from '../http/route';
 import { conflict, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
@@ -96,7 +96,7 @@ async function planView(db: DbOrTx, auth: AuthContext, p: typeof s.abmQuarterPla
 
 const Capacity = z.object({ '1': z.number().int().min(0).max(1000).optional(), '2': z.number().int().min(0).max(5000).optional(), '3': z.number().int().min(0).max(20000).optional() });
 
-export const abmPlanRoutes = [
+export const abmPlanRoutes: RouteDef<any, any, any>[] = [
   defineRoute({
     method: 'GET', url: '/abm/plans', summary: 'Planos trimestrais do ABM (ano, trimestre, situação e quantidade de contas-alvo)', tag: 'Marketing', module: 'clientes',
     handler: async ({ app, auth }) => {

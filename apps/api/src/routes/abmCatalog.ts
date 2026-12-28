@@ -10,7 +10,7 @@ import {
   atLeast, channelError, pendingReasons, profileAlerts, safeUrl, stakeholderCoverage, tierFromScore, validateChannelMatrix,
   type AbmChannelStatus, type ChannelMatrix,
 } from '@isp/domain';
-import { defineRoute, IdParams } from '../http/route';
+import { defineRoute, IdParams, type RouteDef } from '../http/route';
 import { conflict, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
@@ -66,7 +66,7 @@ async function assertOwner(db: DbOrTx, auth: AuthContext, ownerId: string | null
   if (!u) throw unprocessable('Responsável não encontrado.', [{ path: 'ownerId', message: 'Escolha um usuário' }]);
 }
 
-export const abmCatalogRoutes = [
+export const abmCatalogRoutes: RouteDef<any, any, any>[] = [
   // ------------------------------------------------------------ clusters
   defineRoute({
     method: 'GET', url: '/abm/clusters', summary: 'Clusters por desafio (segurança pública, educação, governo digital, enterprise e utilities) com a quantidade de contas', tag: 'Marketing', module: 'clientes',

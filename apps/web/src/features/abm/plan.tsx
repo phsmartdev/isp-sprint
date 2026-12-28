@@ -18,6 +18,7 @@ import { Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from '../contracts/shared';
 import { AccountProfileDrawer } from './accountProfile';
 import { QuarterPlays } from './quarterPlays';
+import { QuarterResults } from './evaluation';
 
 type PlanItem = { id: string; year: number; quarter: number; status: AbmPlanStatus; startsOn: string; endsOn: string; accounts: number };
 type Acc = {
@@ -217,6 +218,7 @@ function PlanDetail({ id }: { id: string }) {
       </section>
 
       <QuarterPlays planId={id} closed={p.status === 'encerrado'} />
+      <QuarterResults planId={id} />
 
       {d.you.manage && d.events.length > 0 && (
         <details className="card p-4">

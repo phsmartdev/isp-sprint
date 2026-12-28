@@ -7,7 +7,7 @@
  */
 import { sql } from 'drizzle-orm';
 import {
-  pgTable, uuid, text, timestamp, boolean, integer, jsonb, primaryKey, uniqueIndex, index, check, bigint, serial, date, customType, doublePrecision, foreignKey, type AnyPgColumn,
+  pgTable, uuid, text, timestamp, boolean, integer, jsonb, primaryKey, uniqueIndex, index, check, bigint, serial, date, customType, doublePrecision, foreignKey, numeric, type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
@@ -9267,3 +9267,22 @@ export const abmQuarterPlayAccounts = pgTable('abm_quarter_play_accounts', {
   id: id(), tenantId: tenantId(), quarterPlayId: uuid('quarter_play_id').notNull().references(() => abmQuarterPlays.id), contactId: uuid('contact_id').notNull().references(() => contacts.id),
   runId: uuid('run_id').references(() => abmPlayRuns.id), createdAt: createdAt(),
 }, (t) => ({ uq: uniqueIndex('abm_quarter_play_accounts_uq').on(t.quarterPlayId, t.contactId), idx: index('abm_quarter_play_accounts_contact_idx').on(t.tenantId, t.contactId) }));
+
+// ---------------------------------------------------------------- ABM — avaliação da play do trimestre (Playbook ABM, fase 4)
+/** Resultado por conta: valor ou evento, engajamento e evidência. Só o validado entra na consolidação. */
+export const abmQplayResults = pgTable('abm_qplay_results', {
+  id: id(), tenantId: tenantId(), quarterPlayId: uuid('quarter_play_id').notNull().references(() => abmQuarterPlays.id), contactId: uuid('contact_id').notNull().references(() => contacts.id),
+  value: numeric('value', { precision: 18, scale: 2 }), event: boolean('event'), engaged: boolean('engaged').notNull().default(false), engagementKind: text('engagement_kind'),
+  evidenceSource: text('evidence_source'), evidenceRef: text('evidence_ref'), evidenceUrl: text('evidence_url'), observedOn: date('observed_on', { mode: 'string' }), note: text('note'),
+  status: text('status').notNull().default('informado'), informedBy: uuid('informed_by').references(() => users.id), informedAt: ts('informed_at').notNull().defaultNow(),
+  validatedBy: uuid('validated_by').references(() => users.id), validatedAt: ts('validated_at'), returnReason: text('return_reason'), rowVersion: rowVersion(),
+}, (t) => ({ uq: uniqueIndex('abm_qplay_results_uq').on(t.quarterPlayId, t.contactId) }));
+/** Avaliação versionada: o dono envia, a gestão (ou o validador) valida ou devolve; reabrir cria nova versão. */
+export const abmQplayEvaluations = pgTable('abm_qplay_evaluations', {
+  id: id(), tenantId: tenantId(), quarterPlayId: uuid('quarter_play_id').notNull().references(() => abmQuarterPlays.id), version: integer('version').notNull(),
+  status: text('status').notNull().default('rascunho'), result: text('result'), early: boolean('early').notNull().default(false),
+  snapshot: jsonb('snapshot').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  learnings: text('learnings'), reason: text('reason'), recommendation: text('recommendation'), nextAction: text('next_action'),
+  submittedBy: uuid('submitted_by').references(() => users.id), submittedAt: ts('submitted_at'), validatedBy: uuid('validated_by').references(() => users.id), validatedAt: ts('validated_at'),
+  returnReason: text('return_reason'), reopenReason: text('reopen_reason'), createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(), rowVersion: rowVersion(),
+}, (t) => ({ uq: uniqueIndex('abm_qplay_evaluations_uq').on(t.quarterPlayId, t.version) }));
