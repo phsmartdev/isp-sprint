@@ -3,7 +3,7 @@
  * variáveis são escritos por cima nas posições marcadas. Gera PDF e anexa como proposta.
  */
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
-import { investmentTable, layoutPhotos, normalizeSections, type InvestmentItem, type ProposalSectionsConfig } from '@isp/domain';
+import { fillRich, investmentTable, layoutPhotos, layoutRich, normalizeSections, parseRich, type InvestmentItem, type ProposalSectionsConfig, type RichStyle } from '@isp/domain';
 import { and, asc, eq } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
@@ -181,20 +181,31 @@ export async function buildProposalPdf(db: DbOrTx, tenantId: string, templateId:
   doc.setTitle(fill('Proposta {{cliente.nome}}', vars));
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const italic = await doc.embedFont(StandardFonts.HelveticaOblique);
+  const boldItalic = await doc.embedFont(StandardFonts.HelveticaBoldOblique);
+  const fontOf = (st: RichStyle) => (st.bold ? (st.italic ? boldItalic : bold) : st.italic ? italic : regular);
   const cfg = normalizeSections(t.sections);
   const useSections = cfg.enabled && t.purpose === 'proposta' && !!content;
   const drawFields = (page: PDFPage, i: number, W: number, H: number) => {
     for (const f of t.fields.filter((x) => x.page === i)) {
-      const font = f.bold ? bold : regular;
       const size = (f.size / 1000) * W;
       const maxW = (f.w / 100) * W;
-      const lines = wrap(font, safeText(font, fill(f.text, vars)), size, maxW);
+      const color = hex(f.color);
+      // texto formatado: **negrito**, *itálico*, __sublinhado__, listas com "- " e "1. "
+      const lines = layoutRich(parseRich(fillRich(f.text, vars)), { maxW, size, base: { bold: f.bold }, measure: (t, st) => fontOf(st).widthOfTextAtSize(safeText(fontOf(st), t), size) });
       let y = H - (f.y / 100) * H - size;
+      const lw = Math.max(0.6, size / 14);
       for (const line of lines) {
-        const lw = font.widthOfTextAtSize(line, size);
-        const x0 = (f.x / 100) * W + (f.align === 'center' ? (maxW - lw) / 2 : f.align === 'right' ? maxW - lw : 0);
-        page.drawText(line, { x: x0, y, size, font, color: hex(f.color) });
-        if (f.strike && line) page.drawLine({ start: { x: x0, y: y + size * 0.32 }, end: { x: x0 + lw, y: y + size * 0.32 }, thickness: Math.max(0.6, size / 14), color: hex(f.color) });
+        const total = line.indent + line.width;
+        const x0 = (f.x / 100) * W + (f.align === 'center' ? (maxW - total) / 2 : f.align === 'right' ? maxW - total : 0);
+        if (line.marker?.kind === 'bullet') page.drawCircle({ x: x0 + size * 0.35, y: y + size * 0.33, size: size * 0.14, color });
+        else if (line.marker) page.drawText(safeText(regular, line.marker.text), { x: x0, y, size, font: f.bold ? bold : regular, color });
+        for (const r of line.runs) {
+          const font = fontOf(r), x = x0 + line.indent + r.x;
+          page.drawText(safeText(font, r.text), { x, y, size, font, color });
+          if (r.underline) page.drawLine({ start: { x, y: y - size * 0.12 }, end: { x: x + r.w, y: y - size * 0.12 }, thickness: lw, color });
+          if (f.strike) page.drawLine({ start: { x, y: y + size * 0.32 }, end: { x: x + r.w, y: y + size * 0.32 }, thickness: lw, color });
+        }
         y -= size * 1.25;
       }
     }

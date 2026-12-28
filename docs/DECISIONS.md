@@ -842,3 +842,10 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 - O PUT de `/abm/settings` agora preserva as outras partes da configuração.
 
 **Consequência:** migração 0272, só tabelas novas (`abm_quarter_plans`, `abm_quarter_accounts`, `abm_quarter_events`). Para reverter, basta apagar as três.
+
+## ADR-122 — Modelo de proposta: editor com negrito, itálico, sublinhado e listas por trecho (28/12/2026)
+**Decisão:** o campo de texto do modelo virou um editor com barra de botões: negrito, itálico, sublinhado, lista com marcadores, lista numerada e limpar formatação. Ctrl+B, Ctrl+I e Ctrl+U funcionam. A variável entra onde está o cursor, e o que se cola entra como texto simples.
+- **Formato salvo:** o texto continua simples, com marcações leves: `**negrito**`, `*itálico*`, `__sublinhado__`, linhas com `- ` e `1. `. Os modelos existentes continuam iguais, e o formato funciona com `{{variáveis}}`.
+- **Mesmo parser e mesma quebra de linha** na prévia da arte e no PDF. No PDF entram Helvetica Oblique e Bold Oblique, e o marcador da lista é desenhado.
+- O valor de uma variável nunca ativa formatação: um nome com `*` ou `_` sai como está.
+- A caixa "Negrito" do campo passou a se chamar "Tudo em negrito".

@@ -1,5 +1,5 @@
 /** Configurações → Modelos de proposta e de contrato: arte (timbrado/Canva) como fundo, campos variáveis posicionados por clique. */
-import { normalizeSections, type ProposalSectionsConfig } from '@isp/domain';
+import { normalizeSections, richPlain, type ProposalSectionsConfig } from '@isp/domain';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, Lock, Plus, Trash2, Upload } from 'lucide-react';
@@ -9,6 +9,7 @@ import { compressImage, fileToBase64 } from '../../lib/files';
 import { Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, Select, Textarea } from '../../components/ui/primitives';
 import { Modal, useToast } from '../../components/ui/overlay';
 import { ProposalCanvas, type PField, type PPage } from '../../features/ProposalCanvas';
+import { RichTextEditor, type RichEditorHandle } from '../../features/proposals/richText';
 
 type Variable = { key: string; label: string; type: 'texto' | 'texto_longo' | 'moeda'; default: string };
 type Purpose = 'proposta' | 'contrato';
@@ -31,6 +32,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
   const qc = useQueryClient();
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<RichEditorHandle>(null);
   const [t, setT] = useState(template);
   const [pageIdx, setPageIdx] = useState(0);
   const [sel, setSel] = useState<string | null>(null);
@@ -74,7 +76,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
             {page && <Button size="sm" variant="ghost" onClick={() => { if (confirm('Remover esta página e os campos dela?')) delPage.mutate(page); }} icon={<Trash2 className="h-4 w-4 text-danger" />}>Remover página</Button>}
           </div>
           <p className="flex items-center gap-2 text-xs text-muted"><Lock className="h-4 w-4 shrink-0" /> Arte oficial como fundo protegido</p>
-          {page && <div className="space-y-2"><h3 className="font-semibold text-ink">Campos da página</h3>{t.fields.filter((f) => f.page === pageIdx).map((f) => <button key={f.id} type="button" onClick={() => setSel(f.id)} className={`block w-full truncate border p-2 text-left text-xs ${sel === f.id ? "border-primary bg-primary-soft" : "border-line"}`}>{f.text || "Campo sem texto"}</button>)}<Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setPlacing(true)}>Adicionar campo</Button></div>}
+          {page && <div className="space-y-2"><h3 className="font-semibold text-ink">Campos da página</h3>{t.fields.filter((f) => f.page === pageIdx).map((f) => <button key={f.id} type="button" onClick={() => setSel(f.id)} className={`block w-full truncate border p-2 text-left text-xs ${sel === f.id ? "border-primary bg-primary-soft" : "border-line"}`}>{richPlain(f.text) || "Campo sem texto"}</button>)}<Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => setPlacing(true)}>Adicionar campo</Button></div>}
           {t.purpose === "proposta" && <div><h3 className="mb-2 font-semibold text-ink">Componentes automáticos</h3><p className="text-xs text-muted">Serviços, investimento e condições. Configure as seções no painel de propriedades.</p><Button size="sm" className="mt-2" onClick={() => update({ sections: { ...normalizeSections(t.sections), enabled: true } })}>Ativar seções</Button></div>}
         </aside>
         <div className="min-w-0 space-y-3 bg-surface-2 p-4">
@@ -113,8 +115,9 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
           {field ? (
             <fieldset className="space-y-2 rounded-md border border-primary/40 bg-primary-soft/40 p-3">
               <legend className="px-1 text-sm font-semibold text-ink">Campo selecionado</legend>
-              <FormField label="Texto (use variáveis)" htmlFor="pf-text"><Textarea id="pf-text" className="min-h-[80px] font-mono text-xs" value={field.text} onChange={(e) => setField({ text: e.target.value })} /></FormField>
-              <Select aria-label="Inserir variável" value="" onChange={(e) => { if (e.target.value) setField({ text: `${field.text}{{${e.target.value}}}` }); }}>
+              <FormField label="Texto (use variáveis)" htmlFor="pf-text"><RichTextEditor key={field.id} ref={editorRef} id="pf-text" label="Texto do campo" value={field.text} onChange={(v) => setField({ text: v })} /></FormField>
+              <p className="text-xs text-muted">Selecione um trecho e use a barra (ou Ctrl+B, Ctrl+I, Ctrl+U). As variáveis entram onde está o cursor.</p>
+              <Select aria-label="Inserir variável" value="" onChange={(e) => { if (e.target.value) { if (editorRef.current) editorRef.current.insertText(`{{${e.target.value}}}`); else setField({ text: `${field.text}{{${e.target.value}}}` }); } }}>
                 <option value="">+ Inserir variável…</option>
                 {allVars.map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}
               </Select>
@@ -125,7 +128,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
               </div>
               <div className="flex flex-wrap items-center gap-3 text-sm">
                 <Select aria-label="Alinhamento" className="h-9 w-auto" value={field.align} onChange={(e) => setField({ align: e.target.value as PField['align'] })}><option value="left">Esquerda</option><option value="center">Centro</option><option value="right">Direita</option></Select>
-                <label className="flex items-center gap-1"><input type="checkbox" checked={field.bold} onChange={(e) => setField({ bold: e.target.checked })} />Negrito</label>
+                <label className="flex items-center gap-1"><input type="checkbox" checked={field.bold} onChange={(e) => setField({ bold: e.target.checked })} />Tudo em negrito</label>
                 <label className="flex items-center gap-1"><input type="checkbox" checked={!!field.strike} onChange={(e) => setField({ strike: e.target.checked })} />Riscado</label>
               </div>
               <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4 text-danger" />} onClick={() => { update({ fields: t.fields.filter((f) => f.id !== sel) }); setSel(null); }}>Remover campo</Button>

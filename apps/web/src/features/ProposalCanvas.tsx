@@ -1,12 +1,18 @@
 /** Desenha uma página do modelo de proposta: a arte de fundo e os campos variáveis por cima. */
 import { useRef, type PointerEvent as RPointerEvent } from 'react';
 import clsx from 'clsx';
+import { protectValue, richPlain } from '@isp/domain';
+import { RichPreview } from './proposals/richText';
 
 export type PField = { id: string; page: number; x: number; y: number; w: number; size: number; color: string; align: 'left' | 'center' | 'right'; bold: boolean; strike?: boolean; text: string };
 export type PPage = { id: string; position: number; width: number; height: number };
 
 export const fillVars = (text: string, vars: Record<string, string>, showKeys = false) =>
   text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k: string) => vars[k] ?? (showKeys ? `{{${k}}}` : ''));
+
+/** Para a prévia formatada: o valor da variável não ativa negrito/itálico. */
+const fillForRich = (text: string, vars: Record<string, string>, showKeys = false) =>
+  text.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k: string) => protectValue(vars[k] ?? (showKeys ? `{{${k}}}` : '')));
 
 export function ProposalCanvas({ templateId, page, index, fields, values, selectedId, onSelect, onMove, onPlace, showKeys }: {
   templateId: string; page: PPage; index: number; fields: PField[]; values: Record<string, string>;
@@ -35,12 +41,12 @@ export function ProposalCanvas({ templateId, page, index, fields, values, select
           key={f.id}
           role={editable ? 'button' : undefined}
           tabIndex={editable ? 0 : undefined}
-          aria-label={editable ? `Campo: ${f.text.slice(0, 40)}` : undefined}
+          aria-label={editable ? `Campo: ${richPlain(f.text).slice(0, 40)}` : undefined}
           className={clsx('absolute whitespace-pre-wrap break-words leading-[1.25]', editable && 'cursor-move rounded-none outline-dashed outline-1 outline-white/60 hover:outline-lime', selectedId === f.id && 'outline-2 !outline-lime')}
           style={{ left: `${f.x}%`, top: `${f.y}%`, width: `${f.w}%`, fontSize: `${f.size / 10}cqw`, color: f.color, textAlign: f.align, fontWeight: f.bold ? 700 : 400, textDecoration: f.strike ? 'line-through' : undefined, fontFamily: 'Helvetica, Arial, sans-serif' }}
           onPointerDown={(e) => { if (!editable) return; e.stopPropagation(); onSelect?.(f.id); const p = pct(e); drag.current = { id: f.id, dx: p.x - f.x, dy: p.y - f.y }; (e.currentTarget as HTMLElement).setPointerCapture?.((e as RPointerEvent).pointerId); }}
         >
-          {fillVars(f.text, values, showKeys) || (editable ? <span className="opacity-60">(vazio)</span> : null)}
+          <RichPreview text={fillForRich(f.text, values, showKeys)} empty={editable ? <span className="opacity-60">(vazio)</span> : null} />
         </div>
       ))}
     </div>
