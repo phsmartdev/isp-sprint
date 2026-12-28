@@ -69,7 +69,7 @@ export function AbmPanel() {
             {list.data!.items.map((p) => <option key={p.id} value={p.id}>{abmQuarterLabel(p.year, p.quarter)} · {ABM_PLAN_STATUS_LABELS[p.status]}</option>)}
           </Select>
         </FormField>
-        {d && <p className="pb-2 text-sm text-muted">Período {fmtDate(d.period.from)} a {fmtDate(d.period.to)} · {d.accounts} conta(s)-alvo na sua carteira{d.hiddenAccounts ? ` · ${d.hiddenAccounts} fora dela (não entram nos números)` : ''}</p>}
+        {d && <p className="pb-2 text-sm text-muted">Período {fmtDate(d.period.from)} a {fmtDate(d.period.to)} · {d.accounts} conta(s)-alvo{d.hiddenAccounts ? ` · ${d.hiddenAccounts} fora do seu nível de acesso (não entram nos números)` : ''}</p>}
       </div>
       {q.isLoading || !d ? <LoadingRows rows={6} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : <>
         <Layer title="Estratégico" hint="O que as contas-alvo trouxeram em negócio. Pipeline não é receita." source={d.strategic.source}>

@@ -1,8 +1,8 @@
 /**
  * Marketing → ABM, fase 7: Painel ABM do trimestre em três camadas (estratégica, tática e operacional).
  * Reaproveita o plano, os resultados, a cobertura de stakeholders e o investimento que já existem; não guarda nada.
- * Cada número traz fonte, período e denominador. Sem dado é "indisponível", nunca zero. Tudo respeita o escopo de
- * quem consulta: contas e oportunidades da própria carteira; valores de investimento só para Diretoria e Gestão do orçamento.
+ * Cada número traz fonte, período e denominador. Sem dado é "indisponível", nunca zero. Tudo segue o nível de acesso
+ * de quem consulta em Contas e Oportunidades (Configurações › Segurança; com "Total", o time todo vê todas as contas); valores de investimento só para Diretoria e Gestão do orçamento.
  */
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { ABM_STRATEGIC_CLASSES, QPLAY_STATUSES, pctOf, strategicFigures, type QPlayStatus } from '@isp/domain';
@@ -78,7 +78,7 @@ export async function abmPanel(db: DbOrTx, auth: AuthContext, planId: string) {
         'Receita realizada das contas-alvo: indisponível até existir fonte financeira autorizada de faturamento no RevOps (contrato assinado não é receita).',
         'Retenção: indisponível; aquisição e expansão vêm dos negócios ganhos no período (com ou sem contrato anterior da conta).',
       ],
-      source: `Oportunidades das contas-alvo no CRM (sua carteira). Ganhos e perdidos com data entre ${from} e ${to}; pipeline = abertas hoje.`,
+      source: `Oportunidades das contas-alvo no CRM. Ganhos e perdidos com data entre ${from} e ${to}; pipeline = abertas hoje.`,
     },
     tactical: { ...tactical, source: 'Engajamento: resultado validado com engajamento nas plays ou reunião/visita concluída no período. Cobertura: papéis-chave (decide, aprova o gasto, avalia, usa) mapeados ÷ 4 por conta. Visitante de site não é identificado.' },
     operational: {
