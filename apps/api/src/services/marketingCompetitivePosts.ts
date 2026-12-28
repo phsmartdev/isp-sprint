@@ -33,7 +33,7 @@ export function metaError(body:unknown,username?:string){
  const err=z.object({error:z.object({message:z.string().optional(),code:z.number().optional(),error_subcode:z.number().optional()})}).safeParse(body);
  if(!err.success)return 'A Meta recusou a consulta.';
  const {code,error_subcode:sub,message=''}=err.data.error;
- if(code===190)return 'A conexão com a Meta expirou: renove em Conexões.';
+ if(code===190)return 'O token da Meta venceu (tokens do Graph API Explorer duram poucas horas ou dias). Gere um token de Usuário do sistema, com validade "Nunca", e cole em Conexões.';
  if(code===10||code===200||code===803&&!username)return 'A conexão com a Meta não tem permissão para esta consulta.';
  if(sub===2207013||code===110||/business|professional|Invalid user id|Cannot query users/i.test(message))return (username?'@'+username+': ':'')+'o perfil não é profissional (comercial ou criador) ou o usuário não existe; a Meta só libera perfis profissionais.';
  if(code===4||code===17||code===32||code===613)return 'Limite de consultas da Meta atingido: tente de novo em alguns minutos.';
