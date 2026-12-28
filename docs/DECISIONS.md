@@ -905,3 +905,33 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 
 **Por quê:** o Paulo quer a proposta do RevOps igual ao documento comercial da BKT (exemplo: SEPLAN, nº 261221).
 **Consequência:** migração 0274, que só acrescenta colunas.
+
+## ADR-124 — ABM: play do trimestre com plano de medição e ciclo de vida (28/12/2026)
+**Decisão:** fase 3 do Playbook ABM. No plano do trimestre, a seção **Plays do trimestre** pega um modelo da biblioteca, com a versão congelada, e o executa nas contas-alvo do plano.
+
+**Na criação:**
+- Só entram contas-alvo do trimestre. Quem escolhe é a pessoa, e o sistema só filtra por mercado e Tier.
+- Definem-se o dono do resultado, quem valida a evidência, a data inicial e o prazo.
+
+**Plano de medição:**
+- objetivo, KPI, unidade, fonte, regra de cálculo, linha de base datada, meta, comparador (≥, ≤ ou evento comprovado), prazo de avaliação, regra de sucesso parcial, evidência exigida e fontes autorizadas;
+- meta incompatível com a unidade não passa;
+- há sugestões de KPI por classe estratégica.
+
+**Ciclo de vida:**
+- rascunho → revisão → aprovada → agendada ou em execução → pausada ou concluída, e cancelada (com motivo) a partir de qualquer etapa;
+- aprovar, iniciar, pausar, concluir e cancelar ficam com a gestão (acesso total a Clientes);
+- depois de aprovada, a play só muda reabrindo para rascunho, com motivo.
+
+**Ao iniciar:**
+- cada conta recebe uma execução com as etapas como tarefas reais (`abm_play_runs.quarter_play_id`);
+- conta fora do programa ABM entra como "selecionada", sem cadastro novo no CRM;
+- nenhuma oportunidade é criada.
+
+**Andamento e encerramento:**
+- execução = ações concluídas ÷ ações não canceladas, e sem ações aparece "não iniciado". O andamento é lido das tarefas;
+- concluir exige não ter ação em aberto;
+- cancelar cancela as tarefas abertas, com o motivo no histórico de cada uma;
+- a avaliação do resultado fica separada (fase 4).
+
+**Consequência:** migração 0275. A limpeza de base passa a incluir as tabelas novas.

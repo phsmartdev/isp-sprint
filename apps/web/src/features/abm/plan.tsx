@@ -17,6 +17,7 @@ import { Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, No
 import { Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from '../contracts/shared';
 import { AccountProfileDrawer } from './accountProfile';
+import { QuarterPlays } from './quarterPlays';
 
 type PlanItem = { id: string; year: number; quarter: number; status: AbmPlanStatus; startsOn: string; endsOn: string; accounts: number };
 type Acc = {
@@ -215,11 +216,13 @@ function PlanDetail({ id }: { id: string }) {
         )}
       </section>
 
+      <QuarterPlays planId={id} closed={p.status === 'encerrado'} />
+
       {d.you.manage && d.events.length > 0 && (
         <details className="card p-4">
           <summary className="cursor-pointer font-semibold text-ink"><History className="mr-1 inline h-4 w-4" aria-hidden />Histórico do plano</summary>
           <ul className="mt-3 space-y-2 text-sm">
-            {d.events.map((e) => <li key={e.id} className="flex flex-wrap gap-x-2"><span className="text-muted">{fmtDateTime(e.createdAt)}</span><span className="font-semibold text-ink">{EVENT_LABEL[e.type] ?? e.type}</span>{e.contactName && <span>{e.contactName}</span>}{typeof (e.payload.reason ?? e.payload.justification ?? e.payload.note) === 'string' && <span className="text-muted">· {String(e.payload.reason ?? e.payload.justification ?? e.payload.note)}</span>}<span className="text-muted">· {e.actorName ?? 'sistema'}</span></li>)}
+            {d.events.map((e) => <li key={e.id} className="flex flex-wrap gap-x-2"><span className="text-muted">{fmtDateTime(e.createdAt)}</span><span className="font-semibold text-ink">{EVENT_LABEL[e.type] ?? (e.type.startsWith('play:') ? 'Play do trimestre' : e.type)}</span>{e.contactName && <span>{e.contactName}</span>}{typeof (e.payload.reason ?? e.payload.justification ?? e.payload.note) === 'string' && <span className="text-muted">· {String(e.payload.reason ?? e.payload.justification ?? e.payload.note)}</span>}<span className="text-muted">· {e.actorName ?? 'sistema'}</span></li>)}
           </ul>
         </details>
       )}

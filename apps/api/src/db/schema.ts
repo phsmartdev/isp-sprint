@@ -4677,6 +4677,8 @@ export const abmPlayRuns = pgTable(
     stakeholderId: uuid('stakeholder_id').references(() => accountStakeholders.id),
     /** Fase 8: oportunidade da conta a que o play serve (as tarefas aparecem nela) */
     opportunityId: uuid('opportunity_id').references(() => opportunities.id),
+    /** Fase 3 do Playbook ABM: play do trimestre que originou esta execução */
+    quarterPlayId: uuid('quarter_play_id').references((): AnyPgColumn => abmQuarterPlays.id),
     ownerId: uuid('owner_id').notNull().references(() => users.id),
     status: text('status').notNull().default('em_andamento'),
     startOn: date('start_on', { mode: 'string' }).notNull(),
@@ -9249,3 +9251,19 @@ export const abmChangeLog = pgTable('abm_change_log', {
   id: id(), tenantId: tenantId(), entity: text('entity').notNull(), entityId: uuid('entity_id'), contactId: uuid('contact_id').references(() => contacts.id),
   type: text('type').notNull(), payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`), actorId: uuid('actor_id').references(() => users.id), createdAt: createdAt(),
 }, (t) => ({ idx: index('abm_change_log_idx').on(t.tenantId, t.contactId, t.createdAt) }));
+
+// ---------------------------------------------------------------- ABM — play do trimestre (Playbook ABM, fase 3)
+/** Modelo da biblioteca executado nas contas-alvo de um plano: dono, prazo, plano de medição e ciclo de vida. */
+export const abmQuarterPlays = pgTable('abm_quarter_plays', {
+  id: id(), tenantId: tenantId(), planId: uuid('plan_id').notNull().references(() => abmQuarterPlans.id), playId: uuid('play_id').notNull().references(() => abmPlays.id),
+  playVersion: integer('play_version').notNull(), title: text('title').notNull(), market: text('market').notNull().default('ambos'), clusterId: uuid('cluster_id').references(() => abmClusters.id),
+  ownerId: uuid('owner_id').references(() => users.id), validatorId: uuid('validator_id').references(() => users.id),
+  startOn: date('start_on', { mode: 'string' }), deadlineOn: date('deadline_on', { mode: 'string' }), status: text('status').notNull().default('rascunho'), statusReason: text('status_reason'),
+  measurement: jsonb('measurement').$type<import('@isp/domain').MeasurementPlan>().notNull(),
+  approvedBy: uuid('approved_by').references(() => users.id), approvedAt: ts('approved_at'), startedAt: ts('started_at'), closedAt: ts('closed_at'),
+  createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(), updatedAt: updatedAt(), rowVersion: rowVersion(),
+}, (t) => ({ idx: index('abm_quarter_plays_idx').on(t.tenantId, t.planId, t.status) }));
+export const abmQuarterPlayAccounts = pgTable('abm_quarter_play_accounts', {
+  id: id(), tenantId: tenantId(), quarterPlayId: uuid('quarter_play_id').notNull().references(() => abmQuarterPlays.id), contactId: uuid('contact_id').notNull().references(() => contacts.id),
+  runId: uuid('run_id').references(() => abmPlayRuns.id), createdAt: createdAt(),
+}, (t) => ({ uq: uniqueIndex('abm_quarter_play_accounts_uq').on(t.quarterPlayId, t.contactId), idx: index('abm_quarter_play_accounts_contact_idx').on(t.tenantId, t.contactId) }));

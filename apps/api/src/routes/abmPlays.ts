@@ -45,7 +45,7 @@ function checkPlay(b: z.infer<typeof PlayBody>) {
 }
 
 /** Copia os modelos que a empresa ainda não tem (idempotente). */
-async function ensureTemplates(db: DbOrTx, auth: AuthContext) {
+export async function ensureTemplates(db: DbOrTx, auth: AuthContext) {
   const have = await db.select({ k: s.abmPlays.templateKey }).from(s.abmPlays).where(eq(s.abmPlays.tenantId, auth.tenantId));
   const known = new Set(have.map((h) => h.k));
   for (const t of PLAY_TEMPLATES.filter((x) => !known.has(x.key))) {
@@ -54,7 +54,7 @@ async function ensureTemplates(db: DbOrTx, auth: AuthContext) {
   }
 }
 
-async function playsWithDefinition(db: DbOrTx, tenantId: string, ids?: string[]) {
+export async function playsWithDefinition(db: DbOrTx, tenantId: string, ids?: string[]) {
   const rows = await db.select({ p: s.abmPlays, def: s.abmPlayVersions.definition }).from(s.abmPlays)
     .innerJoin(s.abmPlayVersions, and(eq(s.abmPlayVersions.playId, s.abmPlays.id), eq(s.abmPlayVersions.version, s.abmPlays.currentVersion)))
     .where(and(eq(s.abmPlays.tenantId, tenantId), ids ? inArray(s.abmPlays.id, ids.length ? ids : ['00000000-0000-0000-0000-000000000000']) : sql`true`)).orderBy(asc(s.abmPlays.name));
