@@ -966,3 +966,19 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
 - pipeline, receita e custo aparecem como indisponíveis até a fase 5.
 
 **Consequência:** migração 0276. A limpeza de base inclui as tabelas novas.
+
+## ADR-126 — ABM: investimento e retorno da play (Playbook ABM, fase 5)
+
+**Contexto:** a play precisa mostrar quanto custou e o que trouxe sem virar um segundo orçamento e sem contar dinheiro duas vezes.
+
+**Decisão:**
+- A play é uma dimensão analítica do orçamento de Marketing. O ABM estima (previsto), propõe alocação de um lançamento **já aprovado** (teto analítico, não reserva nem aumento de verba) e vincula reservas, despesas e pagamentos existentes por parcela, com critério. Aprovar verba, reservar, lançar e pagar continuam só na Gestão Orçamentária.
+- Limites com trava de linha: a soma das alocações aprovadas não passa do vigente do lançamento; a soma das parcelas ativas de um fato não passa do valor dele; a soma das atribuições de uma oportunidade (todas as plays) não passa de 100%. Quem propõe a alocação ou informa o retorno não aprova nem valida.
+- Os estados financeiros são espelhados ao vivo, sem cópia monetária: despesa cancelada, reserva fechada ou pagamento estornado deixam de contar sozinhos.
+- Indicadores: vigente = alocações aprovadas; comprometido = reservas ativas; realizado e pago separados; disponível = vigente − realizado − comprometido; desvio negativo é economia aparente, não retorno. Pipeline originado e influenciado ficam em visões separadas e não são retorno. ROI = (margem atribuída − realizado) ÷ realizado, só com receita e custo variável validados; sem margem, "Em apuração"; custo zero só "Não aplicável" quando validado explicitamente.
+- Oportunidade anterior à play só entra como influenciada, com evidência. No consolidado do trimestre, cada oportunidade entra uma vez.
+- Só Diretoria e Gestão do orçamento veem a seção, e só os centros de custo que já enxergam. Para os demais, a API devolve `{ restricted: true }`, sem valores nem links.
+
+**Ainda não feito:** abrir a requisição de compra já preenchida a partir da play (por enquanto é um link para Compras) e o filtro "Play ABM" dentro da Gestão Orçamentária.
+
+**Consequência:** migração 0277 (quatro tabelas e o carimbo de custo zero na play). A limpeza de base inclui as tabelas novas.
