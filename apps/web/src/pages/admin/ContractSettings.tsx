@@ -28,7 +28,7 @@ const DAYS: [keyof S, string, string][] = [
   ['implantationSlaDays', 'Prazo da implantação (dias)', 'Até a ativação técnica.'],
   ['signatureSlaDays', 'Prazo das assinaturas (dias)', ''],
 ];
-const VARS = ['cidade', 'data_extenso', 'oficio_numero', 'cliente.nome', 'cliente.documento', 'cliente.endereco', 'contrato.numero', 'contrato.objeto', 'contrato.inicio', 'contrato.termino', 'contrato.valor_mensal', 'contrato.valor_global', 'contrato.orgao', 'contrato.processo', 'renovacao.meses', 'responsavel.nome', 'empresa.nome'];
+const VARS = ['cidade', 'data_hoje', 'data_extenso', 'data_mes_ano', 'data_mes_abrev', 'data_local', 'oficio_numero', 'cliente.nome', 'cliente.documento', 'cliente.endereco', 'contrato.numero', 'contrato.objeto', 'contrato.inicio', 'contrato.termino', 'contrato.valor_mensal', 'contrato.valor_global', 'contrato.orgao', 'contrato.processo', 'renovacao.meses', 'responsavel.nome', 'empresa.nome'];
 
 export function AdminContractSettings() {
   const qc = useQueryClient();
