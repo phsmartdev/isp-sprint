@@ -38,7 +38,7 @@ type CentralData = {
   period: { from: string; to: string }; kpis: Kpis; series: SeriesPoint[]; rows: Row[];
   centers: { id: string; code: string; name: string; authorized: number; consumed: number; reserved: number; available: number; projection: number; kind?: string; result?: { label: string; count: number; valueCents: number | null } | null; alert: 'alerta' | 'bloqueio' | null; canPlan: boolean; canExecute: boolean }[];
   accounts: { id: string; parentId: string | null; code: string; name: string; leaf: boolean; level: number }[];
-  options: { costCenters: { id: string; code: string; name: string }[]; users: Opt[]; suppliers: Opt[]; projects: Opt[]; campaigns: Opt[] };
+  options: { costCenters: { id: string; code: string; name: string }[]; users: Opt[]; suppliers: Opt[]; projects: Opt[]; campaigns: Opt[]; plays?: Opt[] };
   policy: { alertPct: number | null; blockPct: number | null; reserveMode: string };
   can: { decide: boolean; finance: boolean; admin: boolean; director: boolean };
 };
@@ -73,7 +73,7 @@ type PanelTab = 'planejamento' | 'aprovacao' | 'execucao' | 'financeiro' | 'audi
 
 // ------------------------------------------------------------------ tela
 export function BudgetCentral({ st, year, mode = 'consumos', onPlan, onConsume, onAudit }: { st: Structure; year: number; mode?: 'dashboard' | 'consumos' | 'auditoria'; onPlan?: () => void; onConsume?: () => void; onAudit?: () => void }) {
-  const [f, setF] = useState({ from: `${year}-01`, to: `${year}-12`, costCenterId: '', accountId: '', ownerId: '', projectId: '', campaignId: '', supplierId: '', approval: '', execution: '', financial: '', q: '' });
+  const [f, setF] = useState({ from: `${year}-01`, to: `${year}-12`, costCenterId: '', accountId: '', ownerId: '', projectId: '', campaignId: '', quarterPlayId: new URLSearchParams(window.location.search).get('play') ?? '', supplierId: '', approval: '', execution: '', financial: '', q: '' });
   const params = { year, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) };
   const q = useQuery({ queryKey: ['budget', 'central', params], queryFn: () => api<CentralData>(`/budget/central${qs(params)}`) });
   // ?lancamento=<id> (vindo do painel de decisões) já abre o lançamento na aprovação
@@ -85,7 +85,7 @@ export function BudgetCentral({ st, year, mode = 'consumos', onPlan, onConsume, 
   const [cols, setColsState] = useState<ColKey[]>(loadCols);
   const setCols = (c: ColKey[]) => { setColsState(c); try { localStorage.setItem('orc-central-cols', JSON.stringify(c)); } catch { /* sem armazenamento */ } };
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
-  const extraOn = [f.projectId, f.campaignId, f.supplierId, f.approval, f.execution, f.financial].filter(Boolean).length;
+  const extraOn = [f.projectId, f.campaignId, f.quarterPlayId, f.supplierId, f.approval, f.execution, f.financial].filter(Boolean).length;
   const [more, setMore] = useState(extraOn > 0);
   if (q.isLoading) return <div className="card"><LoadingRows /></div>;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
@@ -104,9 +104,10 @@ export function BudgetCentral({ st, year, mode = 'consumos', onPlan, onConsume, 
           <Button variant="ghost" icon={<SlidersHorizontal className="h-4 w-4" />} aria-expanded={more} onClick={() => setMore(!more)}>{more ? 'Menos filtros' : `Mais filtros${extraOn ? ` (${extraOn})` : ''}`}</Button>
         </div>
         {more && (
-          <div className="mt-3 grid gap-3 border-t border-line pt-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="mt-3 grid gap-3 border-t border-line pt-3 sm:grid-cols-3 lg:grid-cols-7">
             <FormField label="Projeto" htmlFor="bc-prj"><Select id="bc-prj" value={f.projectId} onChange={(e) => set({ projectId: e.target.value })}><option value="">Todos</option>{d.options.projects.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>
             <FormField label="Campanha" htmlFor="bc-cmp"><Select id="bc-cmp" value={f.campaignId} onChange={(e) => set({ campaignId: e.target.value })}><option value="">Todas</option>{d.options.campaigns.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>
+            <FormField label="Play ABM" htmlFor="bc-play"><Select id="bc-play" value={f.quarterPlayId} onChange={(e) => set({ quarterPlayId: e.target.value })}><option value="">Todas</option>{(d.options.plays ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>
             <FormField label="Fornecedor" htmlFor="bc-sup"><Select id="bc-sup" value={f.supplierId} onChange={(e) => set({ supplierId: e.target.value })}><option value="">Todos</option>{d.options.suppliers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>
             <FormField label="Aprovação" htmlFor="bc-ap"><Select id="bc-ap" value={f.approval} onChange={(e) => set({ approval: e.target.value })}><option value="">Todas</option>{APPROVAL_STATES.map((s) => <option key={s} value={s}>{APPROVAL_STATE_LABELS[s]}</option>)}</Select></FormField>
             <FormField label="Execução" htmlFor="bc-ex"><Select id="bc-ex" value={f.execution} onChange={(e) => set({ execution: e.target.value })}><option value="">Todas</option>{EXECUTION_STATES.map((s) => <option key={s} value={s}>{EXECUTION_STATE_LABELS[s]}</option>)}</Select></FormField>

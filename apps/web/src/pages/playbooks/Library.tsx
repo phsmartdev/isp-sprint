@@ -124,6 +124,10 @@ export function PlaybooksPage() {
                 <span><span className="block font-semibold text-ink">Apresentação institucional BKT</span><span className="text-sm text-muted">Em tela cheia, para apresentar a empresa a clientes, parceiros e novos colaboradores.</span></span>
                 <span className="text-sm font-semibold text-primary">Abrir</span>
               </Link>
+              <Link to="/playbooks/abm-sem-complicacao" onClick={() => { void document.documentElement.requestFullscreen?.().catch(() => undefined); }} className="flex items-center justify-between gap-3 border border-line bg-surface px-4 py-3 hover:border-line-strong">
+                <span><span className="block font-semibold text-ink">ABM sem complicação</span><span className="text-sm text-muted">Em tela cheia, para ensinar o que é ABM a quem nunca ouviu falar: analogias, jogos rápidos e o vocabulário traduzido.</span></span>
+                <span className="text-sm font-semibold text-primary">Abrir</span>
+              </Link>
               <Link to="/playbooks/api" className="flex items-center justify-between gap-3 border border-line bg-surface px-4 py-3 hover:border-line-strong">
                 <span><span className="block font-semibold text-ink">API de integração</span><span className="text-sm text-muted">Guia para desenvolvedores de outros sistemas inserirem e coletarem dados no BKT RevOps.</span></span>
                 <span className="text-sm font-semibold text-primary">Abrir</span>

@@ -224,7 +224,7 @@ function PlayDetail({ id, onClose }: { id: string; onClose: () => void }) {
           </section>
 
           {['em_execucao', 'pausado', 'concluido', 'cancelado'].includes(d.play.status) && <EvaluationPanel qpId={d.play.id} ownerIsMe={d.play.ownerId === me} closed={['concluido', 'cancelado'].includes(d.play.status)} />}
-          <InvestmentPanel qpId={d.play.id} running={['em_execucao', 'pausado', 'concluido'].includes(d.play.status)} />
+          <InvestmentPanel qpId={d.play.id} title={d.play.title} running={['em_execucao', 'pausado', 'concluido'].includes(d.play.status)} />
 
           <section aria-label="Contas da play">
             <h4 className="mb-2 text-sm font-semibold text-ink">Contas e andamento</h4>

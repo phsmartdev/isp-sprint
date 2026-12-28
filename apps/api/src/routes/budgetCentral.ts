@@ -140,7 +140,7 @@ export async function figuresFor(db: DbOrTx, tenantId: string, lines: Line[], to
 const Filters = z.object({
   year: z.coerce.number().int().min(2020).max(2100),
   from: month.optional(), to: month.optional(),
-  costCenterId: uuid.optional(), accountId: uuid.optional(), ownerId: uuid.optional(), projectId: uuid.optional(), campaignId: uuid.optional(), supplierId: uuid.optional(),
+  costCenterId: uuid.optional(), accountId: uuid.optional(), ownerId: uuid.optional(), projectId: uuid.optional(), campaignId: uuid.optional(), supplierId: uuid.optional(), quarterPlayId: uuid.optional(),
   approval: z.string().max(40).optional(), execution: z.string().max(40).optional(), financial: z.string().max(40).optional(), q: z.string().trim().max(100).optional(),
 });
 
@@ -311,13 +311,15 @@ export const budgetCentralRoutes = atomicWrites([
         accIds ? inArray(s.budgetLines.accountId, accIds) : sql`true`,
         query.ownerId ? eq(s.budgetLines.ownerId, query.ownerId) : sql`true`, query.projectId ? eq(s.budgetLines.projectId, query.projectId) : sql`true`,
         query.campaignId ? eq(s.budgetLines.campaignId, query.campaignId) : sql`true`, query.supplierId ? eq(s.budgetLines.supplierId, query.supplierId) : sql`true`,
+        // Play ABM: só os lançamentos com alocação aprovada para a play (recorte do orçamento, nunca soma adicional)
+        query.quarterPlayId ? sql`${s.budgetLines.id} in (select a.line_id from abm_qplay_allocations a where a.tenant_id = ${auth.tenantId} and a.quarter_play_id = ${query.quarterPlayId} and a.status = 'aprovada')` : sql`true`,
         query.approval ? eq(s.budgetLines.approvalState, query.approval) : sql`true`, query.execution ? eq(s.budgetLines.executionState, query.execution) : sql`true`,
         query.q ? sql`(${s.budgetLines.what} ilike ${`%${query.q}%`} or ${s.budgetLines.code} ilike ${`%${query.q}%`})` : sql`true`,
       )).orderBy(asc(s.budgetLines.month), asc(s.budgetLines.code)) : [];
       let rows = await figuresFor(app.db, auth.tenantId, lines, today);
       if (query.financial) rows = rows.filter((r) => r.financial === query.financial);
       // gastos sem lançamento e Budget Guardião do período
-      const unlinked = ccIds.length && !query.ownerId && !query.projectId && !query.campaignId && !query.supplierId && !query.approval && !query.execution && !query.financial && !query.q
+      const unlinked = ccIds.length && !query.ownerId && !query.projectId && !query.campaignId && !query.quarterPlayId && !query.supplierId && !query.approval && !query.execution && !query.financial && !query.q
         ? await app.db.select({ cc: s.budgetExpenses.costCenterId, month: sql<string>`to_char(${s.budgetExpenses.occurredOn}, 'YYYY-MM')`, amount: s.budgetExpenses.amountCents }).from(s.budgetExpenses)
           .where(and(eq(s.budgetExpenses.tenantId, auth.tenantId), inArray(s.budgetExpenses.costCenterId, ccIds), isNull(s.budgetExpenses.lineId), eq(s.budgetExpenses.status, 'valido'), accIds ? inArray(s.budgetExpenses.accountId, accIds) : sql`true`, sql`to_char(${s.budgetExpenses.occurredOn}, 'YYYY-MM') between ${from} and ${to}`))
         : [];
@@ -370,6 +372,9 @@ export const budgetCentralRoutes = atomicWrites([
       const suppliers = await app.db.select({ id: s.suppliers.id, name: s.suppliers.name }).from(s.suppliers).where(eq(s.suppliers.tenantId, auth.tenantId)).orderBy(s.suppliers.name);
       const projects = await app.db.select({ id: s.projects.id, name: s.projects.name }).from(s.projects).where(eq(s.projects.tenantId, auth.tenantId)).orderBy(s.projects.name);
       const campaigns = await app.db.select({ id: s.campaigns.id, name: s.campaigns.name }).from(s.campaigns).where(eq(s.campaigns.tenantId, auth.tenantId)).orderBy(s.campaigns.name);
+      // plays ABM com alocação aprovada no orçamento (para o filtro "Play ABM")
+      const plays = await app.db.selectDistinct({ id: s.abmQuarterPlays.id, name: s.abmQuarterPlays.title }).from(s.abmQuarterPlays).innerJoin(s.abmQplayAllocations, eq(s.abmQplayAllocations.quarterPlayId, s.abmQuarterPlays.id))
+        .where(and(eq(s.abmQuarterPlays.tenantId, auth.tenantId), eq(s.abmQplayAllocations.status, 'aprovada'))).orderBy(s.abmQuarterPlays.title);
       const nameOf = new Map(users.map((u) => [u.id, u.name]));
       // Metadados somente dos lançamentos já autorizados pelo escopo. Não carregar os arquivos.
       const rowIds = rows.map((r) => r.l.id);
@@ -385,7 +390,7 @@ export const budgetCentralRoutes = atomicWrites([
           ...r.f, documentKinds: (docsByLine.get(r.l.id) ?? []).map((doc) => doc.kind), requiredDocuments: requiredKinds(evidence, r.l.expenseType), canDecide: decidableNow(auth, r.l) && canDecide(auth, r.l), proposal: r.l.approvalState === 'planejado',
         })),
         accounts: accounts.map((a) => ({ id: a.id, parentId: a.parentId, code: a.code, name: a.name, leaf: a.leaf, level: a.level, nature: a.nature, active: a.active })),
-        options: { costCenters: ccs.map((c) => ({ id: c.id, code: c.code, name: c.name })), users, suppliers, projects, campaigns },
+        options: { costCenters: ccs.map((c) => ({ id: c.id, code: c.code, name: c.name })), users, suppliers, projects, campaigns, plays },
         can: { decide: decidesStages(auth).length > 0, finance: isFinance(auth), admin: isBudgetAdmin(auth), director: isBudgetDirector(auth) },
       };
     },

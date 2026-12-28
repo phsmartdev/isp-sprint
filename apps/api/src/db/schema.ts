@@ -6159,6 +6159,8 @@ export const purchaseRequests = pgTable('purchase_requests', {
   directorSigned: boolean('director_signed').notNull().default(false),
   directorRelease: text('director_release'),
   expenseId: uuid('expense_id'),
+  /** Pedido aberto a partir de uma play ABM do trimestre (dimensão analítica; não muda o fluxo da compra). */
+  quarterPlayId: uuid('quarter_play_id'),
   requestedBy: uuid('requested_by').references(() => users.id),
   createdAt: createdAt(),
   updatedAt: updatedAt(),

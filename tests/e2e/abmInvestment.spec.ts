@@ -37,4 +37,14 @@ test('investimento e retorno da play', async ({ page }) => {
   await page.screenshot({ path: `${process.env.E2E_SHOTS ?? '/tmp'}/abm-investimento.png`, animations: 'disabled' });
   await page.keyboard.press('Escape');
   await expect(page.getByRole('region', { name: 'Investimento do trimestre' })).toBeVisible();
+  // requisição de compra aberta a partir da play: chega preenchida e ligada à play
+  await page.getByRole('region', { name: 'Plays do trimestre' }).getByText(`Investimento ${year}`).click();
+  await det.getByRole('region', { name: 'Investimento e retorno' }).getByRole('link', { name: 'Abrir requisição' }).click();
+  const pm = page.getByRole('dialog', { name: 'Novo pedido de compra' });
+  await expect(pm).toContainText(`Pedido ligado à play ABM “Investimento ${year}”`);
+  await expect(pm.getByLabel('O que comprar')).toHaveValue(`Play ABM: Investimento ${year}`);
+  await pm.getByLabel('Valor estimado (R$)').fill('800,00');
+  await page.screenshot({ path: `${process.env.E2E_SHOTS ?? '/tmp'}/abm-requisicao.png`, animations: 'disabled' });
+  await pm.getByRole('button', { name: /Salvar|Enviar|Abrir pedido|Criar/ }).last().click();
+  await expect(page.getByRole('region', { name: 'Pedidos de compra' }).getByText(`Play ABM: Investimento ${year}`)).toBeVisible();
 });

@@ -138,6 +138,8 @@ export const dataAdminRoutes = [
           for (const tbl of [s.abmQplayResults, s.abmQplayEvaluations, s.abmQplayAttributions, s.abmQplayCostLinks, s.abmQplayAllocations, s.abmQplayEstimates]) await tx.delete(tbl).where(sc(tbl));
           await tx.delete(s.abmQuarterPlayAccounts).where(sc(s.abmQuarterPlayAccounts));
           await tx.update(s.abmPlayRuns).set({ quarterPlayId: null }).where(sc(s.abmPlayRuns));
+          // pedidos de compra são do orçamento: ficam, só perdem o vínculo com a play
+          await tx.update(s.purchaseRequests).set({ quarterPlayId: null }).where(sc(s.purchaseRequests));
           for (const tbl of [s.abmChangeLog, s.abmEvidences, s.abmAccountProfiles, s.abmAccountClusters, s.abmQuarterEvents, s.abmQuarterPlays, s.abmQuarterAccounts, s.abmQuarterPlans]) await tx.delete(tbl).where(sc(tbl));
           for (const tbl of [s.accountOccurrences, s.abmSignalEvents, s.abmSignals, s.abmCadenceTasks, s.abmCadences, s.surveyUpdates, s.surveyResponses, s.surveyInvites, s.abmPlayRunSteps, s.abmPlayRuns, s.stakeholderLinks, s.stakeholderRelations, s.accountRelations, s.structureMembers, s.structureContracts, s.influenceChangeRequests, s.stakeholderInfluenceHistory, s.stakeholderInfluence, s.stakeholderEvents, s.accountStakeholders, s.people, s.abmEvents, s.abmObjectives, s.abmAccounts, s.accountOrgUnits]) await tx.delete(tbl).where(sc(tbl));
           // Sucesso do Cliente (depende de contatos, contratos, oportunidades e atividades)

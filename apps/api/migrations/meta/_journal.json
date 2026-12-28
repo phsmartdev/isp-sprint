@@ -1940,6 +1940,13 @@
       "when": 1800395704000,
       "tag": "0277_abm_investimento",
       "breakpoints": true
+    },
+    {
+      "idx": 277,
+      "version": "7",
+      "when": 1800482104000,
+      "tag": "0278_compras_play_abm",
+      "breakpoints": true
     }
   ]
 }

@@ -100,6 +100,7 @@ const PublicJourneyPage = lazy(() => import('./pages/cs/JourneyTrailTab').then((
 const PublicSurveyPage = lazy(() => import('./pages/cs/Surveys').then((m) => ({ default: m.PublicSurveyPage })));
 const SurveyPage = lazy(() => import('./pages/cs/Surveys').then((m) => ({ default: m.SurveyPage })));
 const PublicNoticePage = lazy(() => import('./pages/PublicNotice').then((m) => ({ default: m.PublicNoticePage })));
+const AbmBasics = lazy(() => import('./pages/playbooks/AbmBasics'));
 const InstitutionalPresentation = lazy(() => import('./pages/playbooks/Institutional').then((m) => ({ default: m.InstitutionalPresentation })));
 /** link público da apresentação institucional (/a/:token): sem login, só leitura */
 const PublicPresentation = lazy(() => import('./pages/playbooks/Institutional').then((m) => ({ default: function PublicPresentation() { const { token } = useParams(); return <m.InstitutionalPresentation publicToken={token} />; } })));
@@ -208,6 +209,7 @@ export function App() {
       <Route path="/kickoff/:id/pdf" element={<Gate module="clientes"><KickoffPrintPage /></Gate>} />
       <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
       <Route path="/mcp/autorizar" element={<RequireAuth><McpAuthorizePage /></RequireAuth>} />
+      <Route path="/playbooks/abm-sem-complicacao" element={<RequireAuth><Suspense fallback={null}><AbmBasics /></Suspense></RequireAuth>} />
       <Route path="/playbooks/apresentacao-institucional" element={<RequireAuth><Suspense fallback={null}><InstitutionalPresentation /></Suspense></RequireAuth>} />
       <Route path="/tour" element={<RequireAuth><Suspense fallback={null}><TourPage /></Suspense></RequireAuth>} />
       <Route path="/painel/indicadores" element={<RequireAuth><Gate module="inteligencia"><KpiBoardPage /></Gate></RequireAuth>} />
