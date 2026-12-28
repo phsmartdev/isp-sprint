@@ -1909,6 +1909,13 @@
     {
       "idx": 272,
       "version": "7",
+      "when": 1800050104000,
+      "tag": "0273_abm_clusters_canais",
+      "breakpoints": true
+    },
+    {
+      "idx": 273,
+      "version": "7",
       "when": 1800136504000,
       "tag": "0274_corpo_proposta",
       "breakpoints": true

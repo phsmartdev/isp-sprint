@@ -3,7 +3,6 @@
  * a pirâmide mostra só essas, no Tier que o score IPC indica (faixas aprovadas). Score e classe são do CRM, só leitura.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { CalendarRange, History, Lock, Plus, SlidersHorizontal, Trash2, Triangle } from 'lucide-react';
@@ -17,10 +16,11 @@ import { useDebounced, useLookups } from '../../lib/hooks';
 import { Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, Notice, Pagination, Select, Textarea, type Tone } from '../../components/ui/primitives';
 import { Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from '../contracts/shared';
+import { AccountProfileDrawer } from './accountProfile';
 
 type PlanItem = { id: string; year: number; quarter: number; status: AbmPlanStatus; startsOn: string; endsOn: string; accounts: number };
 type Acc = {
-  contactId: string; name: string; market: 'B2G' | 'B2B'; city: string | null; ownerName: string | null; inAbm: boolean; score: number | null; assessedAt: string | null; classKey: string | null;
+  contactId: string; name: string; market: 'B2G' | 'B2B'; city: string | null; ownerName: string | null; inAbm: boolean; clusters: string[]; score: number | null; assessedAt: string | null; classKey: string | null;
   crmTier: AbmPyramidTier | null; tier: AbmPyramidTier | null; tierOverride: number | null; tierOverrideReason: string | null; pending: PendingReason[]; justification: string | null; frozen: boolean;
 };
 type View = {
@@ -44,6 +44,7 @@ export function QuarterPlan() {
   const [sel, setSel] = useState('');
   const [creating, setCreating] = useState(false);
   const [bandsOpen, setBandsOpen] = useState(false);
+  const [clustersOpen, setClustersOpen] = useState(false);
   useEffect(() => {
     if (sel || !list.data?.items.length) return;
     const now = quarterOf(new Date().toLocaleDateString('en-CA'));
@@ -63,6 +64,7 @@ export function QuarterPlan() {
         </FormField>
         <p className="pb-2 text-sm text-muted"><Triangle className="mr-1 inline h-3.5 w-3.5" aria-hidden />{bandsText(d.bands)}</p>
         <div className="ml-auto flex gap-2">
+          {d.you.manage && <Button variant="secondary" onClick={() => setClustersOpen(true)}>Clusters</Button>}
           {d.you.manage && <Button variant="secondary" icon={<SlidersHorizontal className="h-4 w-4" />} onClick={() => setBandsOpen(true)}>Faixas de Tier</Button>}
           {d.you.manage && <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>Planejar trimestre</Button>}
         </div>
@@ -72,6 +74,7 @@ export function QuarterPlan() {
       ) : sel ? <PlanDetail id={sel} /> : null}
       <NewPlanModal open={creating} taken={d.items} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setSel(id); qc.invalidateQueries({ queryKey: ['abm-plans'] }); }} />
       <BandsModal open={bandsOpen} bands={d.bands} onClose={() => setBandsOpen(false)} />
+      <ClustersModal open={clustersOpen} onClose={() => setClustersOpen(false)} />
     </div>
   );
 }
@@ -120,6 +123,7 @@ function PlanDetail({ id }: { id: string }) {
   const [removing, setRemoving] = useState<Acc | null>(null);
   const [tiering, setTiering] = useState<Acc | null>(null);
   const [editing, setEditing] = useState(false);
+  const [profile, setProfile] = useState<string | null>(null);
   const refresh = () => { qc.invalidateQueries({ queryKey: ['abm-plan', id] }); qc.invalidateQueries({ queryKey: ['abm-plans'] }); };
   if (v.isLoading) return <LoadingRows rows={5} />;
   if (v.isError) return <ErrorState error={v.error} onRetry={() => v.refetch()} />;
@@ -171,7 +175,7 @@ function PlanDetail({ id }: { id: string }) {
             <ul className="divide-y divide-line">
               {d.pyramid.pending.map((cid) => { const a = byId.get(cid)!; return (
                 <li key={cid} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                  <Link to={`/customers/${cid}`} className="link min-w-0 truncate text-sm font-semibold">{a.name}</Link>
+                  <button type="button" className="link min-w-0 truncate text-left text-sm font-semibold" onClick={() => setProfile(cid)}>{a.name}</button>
                   <span className="flex flex-wrap gap-1">{a.pending.map((r) => <Chip key={r} tone="orange">{PENDING_LABELS[r]}</Chip>)}</span>
                 </li>
               ); })}
@@ -193,7 +197,7 @@ function PlanDetail({ id }: { id: string }) {
               <tbody className="divide-y divide-line">
                 {[...d.accounts].sort((a, b) => (a.tier ?? 9) - (b.tier ?? 9) || (b.score ?? -1) - (a.score ?? -1)).map((a) => (
                   <tr key={a.contactId}>
-                    <td className="px-4 py-2"><Link to={`/customers/${a.contactId}`} className="link font-semibold">{a.name}</Link>{a.justification && <p className="text-xs text-muted">{a.justification}</p>}</td>
+                    <td className="px-4 py-2"><button type="button" className="link text-left font-semibold" onClick={() => setProfile(a.contactId)}>{a.name}</button>{a.clusters.length > 0 && <p className="text-xs text-muted">{a.clusters.join(' · ')}</p>}{a.justification && <p className="text-xs text-muted">{a.justification}</p>}</td>
                     <td className="px-4 py-2"><Chip tone={a.market === 'B2G' ? 'purple' : 'sky'}>{a.market}</Chip></td>
                     <td className="num px-4 py-2 text-right font-semibold text-ink">{a.score ?? '—'}</td>
                     <td className="px-4 py-2">{a.tier ? <span className="font-semibold text-ink">Tier {a.tier}</span> : <span className="text-muted">—</span>}{a.tierOverride != null && <p className="text-xs text-muted" title={a.tierOverrideReason ?? ''}>ajustado (CRM: {a.crmTier ? `Tier ${a.crmTier}` : 'sem Tier'})</p>}</td>
@@ -225,6 +229,7 @@ function PlanDetail({ id }: { id: string }) {
       <EditPlanModal open={editing} view={d} onClose={() => setEditing(false)} onDone={() => { setEditing(false); refresh(); }} />
       <ReasonModal open={!!removing} title={`Retirar ${removing?.name ?? ''} do plano`} required={d.you.selection === 'com_motivo'} confirm="Retirar" onClose={() => setRemoving(null)}
         run={(reason) => api(`/abm/plans/${id}/accounts/${removing!.contactId}/remove`, { method: 'POST', body: { reason: reason || undefined } })} onDone={() => { setRemoving(null); refresh(); }} />
+      <AccountProfileDrawer contactId={profile} onClose={() => setProfile(null)} />
       <TierModal acc={tiering} planId={id} onClose={() => setTiering(null)} onDone={() => { setTiering(null); refresh(); }} />
     </>
   );
@@ -296,17 +301,18 @@ function TierModal({ acc, planId, onClose, onDone }: { acc: Acc | null; planId: 
   );
 }
 
-type BaseRow = { contactId: string; name: string; market: 'B2G' | 'B2B'; city: string | null; score: number | null; tier: AbmPyramidTier | null; classKey: string | null; inAbm: boolean; pending: PendingReason[] };
+type BaseRow = { contactId: string; name: string; market: 'B2G' | 'B2B'; city: string | null; clusters?: string[]; score: number | null; tier: AbmPyramidTier | null; classKey: string | null; inAbm: boolean; pending: PendingReason[] };
 function SelectDrawer({ open, planId, needsReason, onClose, onDone }: { open: boolean; planId: string; needsReason: boolean; onClose: () => void; onDone: () => void }) {
   const [mode, setMode] = useState<'base' | 'anterior'>('base');
-  const [f, setF] = useState({ q: '', market: '', tier: '', classKey: '', inAbm: false, page: 1 });
+  const [f, setF] = useState({ q: '', market: '', tier: '', classKey: '', clusterId: '', inAbm: false, page: 1 });
+  const clusters = useQuery({ enabled: open, queryKey: ['abm-clusters'], queryFn: () => api<{ items: { id: string; name: string; active: boolean }[] }>('/abm/clusters') });
   const [picked, setPicked] = useState<Map<string, string>>(new Map());
   const [why, setWhy] = useState('');
   const toast = useToast();
   const q = useDebounced(f.q, 300);
   useEffect(() => { if (open) { setPicked(new Map()); setWhy(''); setMode('base'); } }, [open]);
-  const base = useQuery({ enabled: open && mode === 'base', placeholderData: keepPreviousData, queryKey: ['abm-plan-base', planId, q, f.market, f.tier, f.classKey, f.inAbm, f.page],
-    queryFn: () => api<{ items: BaseRow[]; total: number; page: number; pageSize: number }>(`/abm/plans/${planId}/base${qs({ q: q || undefined, market: f.market || undefined, tier: f.tier || undefined, classKey: f.classKey || undefined, inAbm: f.inAbm ? 'true' : undefined, page: f.page })}`) });
+  const base = useQuery({ enabled: open && mode === 'base', placeholderData: keepPreviousData, queryKey: ['abm-plan-base', planId, q, f.market, f.tier, f.classKey, f.clusterId, f.inAbm, f.page],
+    queryFn: () => api<{ items: BaseRow[]; total: number; page: number; pageSize: number }>(`/abm/plans/${planId}/base${qs({ q: q || undefined, market: f.market || undefined, tier: f.tier || undefined, classKey: f.classKey || undefined, clusterId: f.clusterId || undefined, inAbm: f.inAbm ? 'true' : undefined, page: f.page })}`) });
   const prev = useQuery({ enabled: open && mode === 'anterior', queryKey: ['abm-plan-reuse', planId], queryFn: () => api<{ from: { year: number; quarter: number } | null; items: (BaseRow & { alreadyIn: boolean })[] }>(`/abm/plans/${planId}/reuse`) });
   const m = useMutation({ mutationFn: () => api<{ added: number }>(`/abm/plans/${planId}/accounts`, { method: 'POST', body: { contactIds: [...picked.keys()], justification: why.trim() || undefined } }),
     onSuccess: (r) => { toast({ tone: 'success', message: `${r.added} conta(s) incluída(s) no plano.` }); onDone(); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
@@ -324,6 +330,7 @@ function SelectDrawer({ open, planId, needsReason, onClose, onDone }: { open: bo
           <FormField label="Buscar" htmlFor="sd-q" className="col-span-2"><Input id="sd-q" value={f.q} onChange={(e) => set({ q: e.target.value })} /></FormField>
           <FormField label="Mercado" htmlFor="sd-m"><Select id="sd-m" value={f.market} onChange={(e) => set({ market: e.target.value })}><option value="">Todos</option><option value="B2G">B2G</option><option value="B2B">B2B</option></Select></FormField>
           <FormField label="Tier" htmlFor="sd-t"><Select id="sd-t" value={f.tier} onChange={(e) => set({ tier: e.target.value })}><option value="">Todos</option>{[1, 2, 3].map((t) => <option key={t} value={t}>Tier {t}</option>)}<option value="sem">Sem score</option></Select></FormField>
+          <FormField label="Cluster" htmlFor="sd-k" className="col-span-2"><Select id="sd-k" value={f.clusterId} onChange={(e) => set({ clusterId: e.target.value })}><option value="">Todos</option>{(clusters.data?.items ?? []).filter((c) => c.active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></FormField>
           <FormField label="Classe" htmlFor="sd-c" className="col-span-2"><Select id="sd-c" value={f.classKey} onChange={(e) => set({ classKey: e.target.value })}><option value="">Todas</option>{ABM_STRATEGIC_CLASSES.map((c) => <option key={c} value={c}>{c}</option>)}<option value="sem">Sem classe</option></Select></FormField>
           <label className="col-span-2 flex items-end gap-2 pb-2 text-sm"><input type="checkbox" checked={f.inAbm} onChange={(e) => set({ inAbm: e.target.checked })} />Só contas já acompanhadas no ABM</label>
         </div>
@@ -334,7 +341,7 @@ function SelectDrawer({ open, planId, needsReason, onClose, onDone }: { open: bo
             <li key={r.contactId}>
               <label className="flex cursor-pointer items-center gap-3 px-3 py-2 hover:bg-surface-2">
                 <input type="checkbox" checked={picked.has(r.contactId)} onChange={() => toggle(r)} aria-label={r.name} />
-                <span className="min-w-0 flex-1"><span className="block truncate font-semibold text-ink">{r.name}</span><span className="flex flex-wrap gap-1 pt-0.5"><Chip tone={r.market === 'B2G' ? 'purple' : 'sky'}>{r.market}</Chip>{r.classKey && <Chip tone={CLASS_TONE[r.classKey] ?? 'neutral'}>{r.classKey}</Chip>}{r.inAbm && <Chip tone="blue">No ABM</Chip>}{r.pending.map((x) => <Chip key={x} tone="orange">{PENDING_LABELS[x]}</Chip>)}</span></span>
+                <span className="min-w-0 flex-1"><span className="block truncate font-semibold text-ink">{r.name}</span><span className="flex flex-wrap gap-1 pt-0.5"><Chip tone={r.market === 'B2G' ? 'purple' : 'sky'}>{r.market}</Chip>{r.classKey && <Chip tone={CLASS_TONE[r.classKey] ?? 'neutral'}>{r.classKey}</Chip>}{r.inAbm && <Chip tone="blue">No ABM</Chip>}{(r.clusters ?? []).map((c) => <Chip key={c}>{c}</Chip>)}{r.pending.map((x) => <Chip key={x} tone="orange">{PENDING_LABELS[x]}</Chip>)}</span></span>
                 <span className="w-20 text-right"><span className="num block font-bold text-ink">{r.score ?? '—'}</span><span className="text-xs text-muted">{r.tier ? `Tier ${r.tier}` : 'sem Tier'}</span></span>
               </label>
             </li>
@@ -344,5 +351,35 @@ function SelectDrawer({ open, planId, needsReason, onClose, onDone }: { open: bo
       {mode === 'base' && base.data && base.data.total > base.data.pageSize && <div className="mt-3"><Pagination page={f.page} pageSize={base.data.pageSize} total={base.data.total} onPage={(p) => setF({ ...f, page: p })} noun="contas" /></div>}
       <FormField label={needsReason ? 'Motivo da inclusão' : 'Justificativa (opcional)'} htmlFor="sd-w" className="mt-4" required={needsReason} hint={needsReason ? 'O plano já foi aprovado.' : undefined}><Textarea id="sd-w" rows={2} value={why} onChange={(e) => setWhy(e.target.value)} /></FormField>
     </Drawer>
+  );
+}
+
+function ClustersModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const qc = useQueryClient(); const toast = useToast();
+  const q = useQuery({ enabled: open, queryKey: ['abm-clusters'], queryFn: () => api<{ items: { id: string; name: string; problem: string | null; active: boolean; accounts: number }[] }>('/abm/clusters') });
+  const [f, setF] = useState({ name: '', problem: '' });
+  const done = () => { qc.invalidateQueries({ queryKey: ['abm-clusters'] }); qc.invalidateQueries({ queryKey: ['abm-plan'] }); };
+  const add = useMutation({ mutationFn: () => api('/abm/clusters', { method: 'POST', body: { name: f.name.trim(), problem: f.problem.trim() || null } }), onSuccess: () => { setF({ name: '', problem: '' }); done(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
+  const toggle = useMutation({ mutationFn: (x: { id: string; active: boolean }) => api(`/abm/clusters/${x.id}`, { method: 'PATCH', body: { active: x.active } }), onSuccess: done, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
+  return (
+    <Modal open={open} onClose={onClose} title="Clusters por desafio" size="lg" footer={<Button variant="secondary" onClick={onClose}>Fechar</Button>}>
+      {q.isLoading ? <LoadingRows rows={4} /> : (
+        <ul className="divide-y divide-line rounded-md border border-line">
+          {(q.data?.items ?? []).map((c) => (
+            <li key={c.id} className="flex items-center gap-3 px-3 py-2">
+              <div className="min-w-0 flex-1"><p className={clsx('font-semibold', c.active ? 'text-ink' : 'text-muted line-through')}>{c.name}</p>{c.problem && <p className="text-xs text-muted">{c.problem}</p>}</div>
+              <span className="num text-xs text-muted">{c.accounts} conta(s)</span>
+              <Button size="sm" variant="ghost" onClick={() => toggle.mutate({ id: c.id, active: !c.active })}>{c.active ? 'Desativar' : 'Reativar'}</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-4 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto] sm:items-end">
+        <FormField label="Novo cluster" htmlFor="cl-n"><Input id="cl-n" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></FormField>
+        <FormField label="Portfólio / problema" htmlFor="cl-p"><Input id="cl-p" value={f.problem} onChange={(e) => setF({ ...f, problem: e.target.value })} /></FormField>
+        <Button variant="primary" disabled={f.name.trim().length < 2 || add.isPending} onClick={() => add.mutate()}>Adicionar</Button>
+      </div>
+      <p className="mt-3 text-xs text-muted">Desativar não apaga: as contas mantêm o vínculo e o histórico.</p>
+    </Modal>
   );
 }

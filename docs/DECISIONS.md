@@ -843,6 +843,26 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 
 **Consequência:** migração 0272, só tabelas novas (`abm_quarter_plans`, `abm_quarter_accounts`, `abm_quarter_events`). Para reverter, basta apagar as três.
 
+## ADR-120 — ABM: clusters, ficha ABM da conta e catálogo de canais (28/12/2026)
+**Decisão:** fase 2 do Playbook ABM.
+- **Clusters por desafio.** Os 4 clusters da especificação (Segurança pública, Educação, Governo digital, Enterprise e utilities) são criados uma vez. A gestão cria e desativa clusters, sem apagar. Uma conta pode ter mais de um, e a base do plano filtra por cluster.
+- **Ficha ABM** (aberta pelo nome da conta no plano):
+  - resumo do CRM só leitura (score, Tier, classe, responsável, CSM);
+  - clusters, hipótese, receita potencial, portfólio e próxima ação;
+  - evidências com origem, link http(s), data, observação e grau de validação (hipótese, em validação, validada); arquivar sem apagar;
+  - cobertura de stakeholders e alertas de dados incompletos.
+- **Cobertura de stakeholders** usa os papéis que já existem em Stakeholders (sem classificação nova):
+  - demandante = usuário ou patrocinador;
+  - gestor técnico = gestor ou avaliador técnico;
+  - compras = responsável pela contratação ou fiscal do contrato;
+  - decisor = decisor ou gestor político;
+  - financeiro = aprovador financeiro (só em B2B).
+  - Conta como coberta a função com e-mail ou telefone.
+- **Canais:** nova aba com o catálogo por grupo (os 21 canais da especificação entram "em avaliação"). Canal ativo exige responsável. A matriz de prioridade por Tier é editável e versionada em `abm_settings`, e não obriga canal. Nenhuma plataforma externa é ligada.
+- A trilha fica em `abm_change_log`.
+
+**Consequência:** migração 0273, só tabelas novas. Para reverter, basta apagá-las.
+
 ## ADR-121 — Data de hoje nos modelos: cinco formatos iguais em todo lugar (28/12/2026)
 **Decisão:** propostas, contratos, ofício de renovação e chamados do GLPI usam as mesmas variáveis de data (`packages/domain/src/dateVars.ts`):
 - `data_hoje` = 28/12/2026
