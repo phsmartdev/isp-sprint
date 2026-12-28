@@ -110,7 +110,7 @@ export function abmPlaybookContent(): PlaybookContent {
     F('/abm?tab=contas', 'Abrir Marketing › ABM › Contas'),
     T('No menu lateral, abra **Marketing › ABM**. A tela **ABM — Contas Estratégicas** tem as abas **Plano do trimestre**, **Contas**, **Stakeholders**, **Relações entre contas**, **Canais**, **Plays**, **Sinais** e **Inteligência**. No primeiro dia, comece por **Contas**.'),
     ST([
-      ['Veja a lista', 'Cada linha é uma conta no ABM: nome, mercado (B2G ou B2B), responsável, status ABM, prioridade e próximo passo. Use **Buscar conta** e os filtros para achar a sua carteira.'],
+      ['Veja a lista', 'Cada linha é uma conta no ABM: nome, mercado (B2G ou B2B), responsável, status ABM, prioridade e próximo passo. Use **Buscar conta** e os filtros (Responsável, Status, Prioridade) para achar as contas que você acompanha; o time vê todas as contas e pode apoiar umas às outras.'],
       ['Conta que já existe no CRM', 'Clique em **Adicionar conta existente**, busque pelo nome ou CNPJ e use **Usar esta conta**. Preencha **Objetivo principal**, **Motivo da seleção**, **Responsável** e **Próximo passo** e clique em **Adicionar**.'],
       ['Conta nova (prospecção)', 'Clique em **Nova conta**. Informe **Nome da organização**, **CNPJ**, **Natureza**, **Segmento** e **Cidade**. Se o sistema mostrar **Possíveis duplicidades**, abra cada uma: se for a mesma organização, use a existente; se não for, explique em **Por que não é a mesma organização**. Termine em **Cadastrar e incluir no ABM**.'],
       ['Abra a conta', 'Clique na linha para abrir a **Conta ABM**. Dali você vai para **Abrir Conta 360** ou **Abrir a conta no CRM** quando precisar ver contratos, oportunidades e histórico.'],
@@ -217,7 +217,7 @@ export function abmPlaybookContent(): PlaybookContent {
       'Conferir as pendências do plano (contas sem score ou sem classe) e avisar os responsáveis.',
     ]),
     Q([
-      ['Não acho uma conta no ABM.', 'Ela pode estar fora da sua carteira (o ABM respeita o mesmo escopo do CRM) ou ainda não ter sido incluída. Busque em Adicionar conta existente.'],
+      ['Não acho uma conta no ABM.', 'Ela ainda não foi incluída (busque em Adicionar conta existente) ou o seu perfil não tem nível Total em Contas. O ABM segue o mesmo nível de acesso do CRM, definido em Configurações › Segurança.'],
       ['A conta não aparece na pirâmide.', 'Falta score IPC ou classe estratégica no CRM. Ela fica nas Pendências da origem até a correção.'],
       ['Não consigo enviar a play para revisão.', 'O sistema mostra o primeiro item que falta: contas, dono, validador, datas, ações ou algum campo do plano de medição.'],
       ['Posso validar o resultado que eu mesmo registrei?', 'Não. Quem informa e quem valida são pessoas diferentes.'],

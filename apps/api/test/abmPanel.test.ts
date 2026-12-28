@@ -49,7 +49,7 @@ describe('painel ABM do trimestre', () => {
   });
   it('escopo: quem não vê as contas não recebe números delas; investimento só com permissão financeira', async () => {
     const d = ok(await lucas.get(`/abm/plans/${plan}/panel`)).json();
-    expect(d.accounts + d.hiddenAccounts).toBe(2);
+    expect(d.accounts + d.hiddenAccounts).toBe(2); // o nível de acesso em Contas decide (com Total, o time todo vê)
     if (d.hiddenAccounts === 2) expect(d.strategic.pipeline.count).toBe(0);
     expect(d.operational.investment).toBeNull();
     expect(d.you.finance).toBe(false);
