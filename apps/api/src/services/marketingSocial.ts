@@ -33,6 +33,10 @@ async function graphReason(response:Response,permission:string){
  return c===10||c!==null&&c>=200&&c<300||c===null&&response.status===403?'Falta a permissão '+permission+' na conexão com a Meta. Gere um novo token com ela em Conexões.':metaError(body);
 }
 /** Por que a rede recusou a consulta principal, com o próximo passo. */
+/** Motivo curto que o LinkedIn manda no corpo do erro (sem dados sensíveis; no máximo 160 caracteres). */
+async function linkedinMessage(response:Response):Promise<string|null>{
+ try{const b=z.object({message:z.string()}).partial().safeParse(await response.clone().json());const m=b.success?b.data.message?.replace(/Bearer\s+\S+/gi,'').replace(/\s+/g,' ').trim():'';return m?m.slice(0,160):null;}catch{return null;}
+}
 async function refused(channel:SocialChannel,response:Response){
  if(channel==='instagram'||channel==='facebook')return graphReason(response,channel==='facebook'?'pages_read_engagement':'instagram_basic');
  if(channel==='spotify'&&response.status===401)return 'O token do Spotify vale só uma hora e já venceu. A coleta contínua exige outro tipo de conexão.';
@@ -42,6 +46,13 @@ async function refused(channel:SocialChannel,response:Response){
  if(response.status===404)return 'O '+name+' não encontrou este perfil. Confira o ID em Conexões.';
  if(response.status===426&&channel==='linkedin')return 'A versão da API do LinkedIn não vale mais. Atualize em Conexões, no formato AAAAMM.';
  if(response.status===429)return 'Limite de consultas do '+name+' atingido. Tentamos de novo sozinhos.';
+ if(response.status===400&&channel==='linkedin'){
+  // O LinkedIn explica o 400 no corpo (message); mostramos o motivo dele, curto e sem o token, para saber o que corrigir.
+  const why=await linkedinMessage(response);
+  if(why&&/version/i.test(why))return 'O LinkedIn recusou a versão da API ('+why+'). Use em Conexões uma versão já lançada e ativa, no formato AAAAMM (ex.: o mês anterior ao atual).';
+  if(why&&/urn|organization|entity/i.test(why))return 'O LinkedIn recusou o ID da página ('+why+'). Use o número que aparece em linkedin.com/company/NÚMERO/admin, não o nome da página.';
+  return 'O LinkedIn respondeu com erro 400'+(why?': '+why:'')+'. Confira token, versão e ID em Conexões.';
+ }
  return 'O '+name+' respondeu com erro '+response.status+'. Confira token, versão e ID em Conexões.';
 }
 /** Junta indicadores com o mesmo motivo numa linha só. */
