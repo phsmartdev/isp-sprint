@@ -935,3 +935,34 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 - a avaliação do resultado fica separada (fase 4).
 
 **Consequência:** migração 0275. A limpeza de base passa a incluir as tabelas novas.
+
+## ADR-125 — ABM: avaliação da play e resultados do trimestre (28/12/2026)
+**Decisão:** fase 4 do Playbook ABM.
+
+**Resultado por conta:**
+- cada conta tem um valor (ou evento, nos KPIs de sim/não), o engajamento (resposta, reunião ou participação) e a evidência (fonte, referência ou link, data);
+- o resultado entra como "informado" e só conta depois de validado pelo validador da play ou pela gestão. Validar exige evidência. Mudar um resultado validado faz ele voltar a "informado".
+
+**Consolidação:** uma linha por conta, para nenhuma conta contar duas vezes. Sem resultado validado o realizado fica "sem dado": ausência de dado não é zero.
+
+**Regra de resultado** (especificação 4.2):
+- **bem-sucedida:** meta atingida pelo comparador, com evidência validada;
+- **parcial:** evolução acima da linha de base, abaixo da meta, com a janela encerrada;
+- **sem sucesso:** janela encerrada sem evolução;
+- **em avaliação:** janela aberta, ou sem dado;
+- **cancelada:** sai do denominador.
+
+Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que só a gestão valida.
+
+**Avaliação:**
+- o dono envia, depois da execução concluída (ou antes, só com a meta comprovada), com aprendizados, motivo, recomendação (repetir, aprimorar ou descontinuar) e ação para o próximo trimestre;
+- quem valida aprova ou devolve, com motivo;
+- reabrir cria uma nova versão, e a anterior e as evidências ficam guardadas;
+- nada é criado automaticamente para o próximo trimestre.
+
+**Resultados do trimestre:**
+- taxa de sucesso = bem-sucedidas ÷ (bem-sucedidas + parciais + sem sucesso). As plays em avaliação e as canceladas aparecem à parte;
+- contas com evolução comprovada são contadas como contas distintas, sobre as contas-alvo do período;
+- pipeline, receita e custo aparecem como indisponíveis até a fase 5.
+
+**Consequência:** migração 0276. A limpeza de base inclui as tabelas novas.

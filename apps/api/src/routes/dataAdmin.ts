@@ -135,6 +135,7 @@ export const dataAdminRoutes = [
           await tx.delete(s.giftDeliveries).where(sc(s.giftDeliveries));
           // ABM (depende de contatos)
           // ABM plano trimestral, ficha, evidências e trilha (dependem de contatos); clusters e canais ficam (são configuração)
+          for (const tbl of [s.abmQplayResults, s.abmQplayEvaluations]) await tx.delete(tbl).where(sc(tbl));
           await tx.delete(s.abmQuarterPlayAccounts).where(sc(s.abmQuarterPlayAccounts));
           await tx.update(s.abmPlayRuns).set({ quarterPlayId: null }).where(sc(s.abmPlayRuns));
           for (const tbl of [s.abmChangeLog, s.abmEvidences, s.abmAccountProfiles, s.abmAccountClusters, s.abmQuarterEvents, s.abmQuarterPlays, s.abmQuarterAccounts, s.abmQuarterPlans]) await tx.delete(tbl).where(sc(tbl));

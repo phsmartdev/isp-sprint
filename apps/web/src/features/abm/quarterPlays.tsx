@@ -17,6 +17,8 @@ import { useLookups } from '../../lib/hooks';
 import { Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, Notice, Select, Textarea, type Tone } from '../../components/ui/primitives';
 import { Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { errMsg } from '../contracts/shared';
+import { useAuth } from '../../auth/AuthProvider';
+import { EvaluationPanel } from './evaluation';
 
 type Progress = { done: number; base: number; open: number; pct: number | null; label: string };
 type Item = { id: string; title: string; playName: string; status: QPlayStatus; market: string; clusterName: string | null; ownerName: string | null; accounts: number; deadlineOn: string | null; progress: Progress };
@@ -42,8 +44,8 @@ export function QuarterPlays({ planId, closed }: { planId: string; closed: boole
     <section className="card overflow-hidden" aria-label="Plays do trimestre">
       <div className="flex flex-wrap items-center gap-2 border-b border-line p-4">
         <h3 className="font-semibold text-ink">Plays do trimestre</h3>
-        <Select aria-label="Filtrar situação" className="h-9 w-40" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">Todas as situações</option>{QPLAY_STATUSES.map((x) => <option key={x} value={x}>{QPLAY_STATUS_LABELS[x]}</option>)}</Select>
-        <Select aria-label="Filtrar mercado" className="h-9 w-32" value={f.market} onChange={(e) => setF({ ...f, market: e.target.value })}><option value="">B2G e B2B</option><option value="B2G">B2G</option><option value="B2B">B2B</option></Select>
+        <Select aria-label="Filtrar situação" className="h-9 w-52" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}><option value="">Todas as situações</option>{QPLAY_STATUSES.map((x) => <option key={x} value={x}>{QPLAY_STATUS_LABELS[x]}</option>)}</Select>
+        <Select aria-label="Filtrar mercado" className="h-9 w-36" value={f.market} onChange={(e) => setF({ ...f, market: e.target.value })}><option value="">B2G e B2B</option><option value="B2G">B2G</option><option value="B2B">B2B</option></Select>
         {q.data?.you.edit && !closed && <Button className="ml-auto" variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>Nova play</Button>}
       </div>
       {q.isLoading ? <LoadingRows rows={3} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : !q.data!.items.length ? (
@@ -181,6 +183,7 @@ const EV: Record<string, string> = { 'play:criada': 'Play criada', 'play:alterad
 
 function PlayDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const qc = useQueryClient(); const toast = useToast();
+  const me = useAuth().me?.user.id;
   const q = useQuery({ queryKey: ['abm-qplay', id], queryFn: () => api<Detail>(`/abm/quarter-plays/${id}`) });
   const [step, setStep] = useState<{ to: QPlayStatus; label: string; reason?: boolean } | null>(null);
   const [reason, setReason] = useState('');
@@ -218,6 +221,8 @@ function PlayDetail({ id, onClose }: { id: string; onClose: () => void }) {
             <p className="mt-1 text-xs text-muted">{KPI_UNIT_LABELS[d.play.measurement.unit]} · {KPI_COMPARATOR_LABELS[d.play.measurement.comparator]} · fonte: {d.play.measurement.source || '—'} · regra: {d.play.measurement.rule || '—'}</p>
             <p className="mt-1 text-xs text-muted">Evidência: {d.play.measurement.evidenceRequired || '—'} ({d.play.measurement.evidenceSources.map((x) => EVIDENCE_SOURCE_LABELS[x]).join(', ')}) · parcial: {d.play.measurement.partialRule || '—'}</p>
           </section>
+
+          {['em_execucao', 'pausado', 'concluido', 'cancelado'].includes(d.play.status) && <EvaluationPanel qpId={d.play.id} ownerIsMe={d.play.ownerId === me} closed={['concluido', 'cancelado'].includes(d.play.status)} />}
 
           <section aria-label="Contas da play">
             <h4 className="mb-2 text-sm font-semibold text-ink">Contas e andamento</h4>
