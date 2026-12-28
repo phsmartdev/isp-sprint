@@ -5,6 +5,7 @@
  * O sistema sugere datas e prazos; a decisão jurídica (prorrogar ou não) é sempre de uma pessoa responsável.
  */
 
+import { DATE_TEMPLATE_VARIABLES } from './dateVars';
 export const CONTRACT_STAGES = ['cadastro_validacao', 'implantacao', 'vigente', 'renovacao', 'reajuste', 'encerramento', 'arquivado'] as const;
 export type ContractStage = (typeof CONTRACT_STAGES)[number];
 export const CONTRACT_STAGE_LABELS: Record<ContractStage, string> = {
@@ -507,7 +508,7 @@ export const CONTRACT_TEMPLATE_VARIABLES: { key: string; label: string }[] = [
   { key: 'contrato.orgao', label: 'Órgão contratante (público)' }, { key: 'contrato.processo', label: 'Processo administrativo' },
   { key: 'contrato.itens_texto', label: 'Itens em texto (uma linha por item)' },
   { key: 'responsavel.nome', label: 'Responsável comercial' }, { key: 'empresa.nome', label: 'Nome da empresa' },
-  { key: 'data_hoje', label: 'Data de hoje' }, { key: 'data_extenso', label: 'Data de hoje por extenso' },
+  ...DATE_TEMPLATE_VARIABLES.map((v) => ({ key: v.key, label: `${v.label} (ex.: ${v.example})` })),
 ];
 /** Bloco de repetição para a tabela de itens: {{#itens}} {{descricao}} {{quantidade}} {{valor_unitario}} {{valor_total}} {{/itens}} */
 export const CONTRACT_ITEM_LOOP = ['descricao', 'quantidade', 'valor_unitario', 'valor_total'];

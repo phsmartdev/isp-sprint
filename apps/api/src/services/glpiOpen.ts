@@ -5,6 +5,7 @@
  * - anexos enviados ao GLPI (arquivos da tela e/ou documentos do lançamento do orçamento).
  * Quem pode: a mesma visibilidade da origem (oportunidade, conta, centro de custo do orçamento); interno, qualquer usuário.
  */
+import { todayVars } from './dateVars';
 import { and, desc, eq, inArray, isNull, notInArray } from 'drizzle-orm';
 import { DEFAULT_PAYMENT_TEMPLATE, GLPI_ATTACHMENT_MAX_BYTES, GLPI_ATTACHMENT_MAX_FILES, glpiStatusLabel, glpiTicketErrors } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
@@ -44,7 +45,7 @@ async function contactFor(db: DbOrTx, auth: AuthContext, id: string) {
 /** Contexto da origem: visibilidade conferida, vínculos e as variáveis dos modelos de chamado. */
 export async function glpiContext(db: DbOrTx, auth: AuthContext, origin: GlpiOrigin) {
   const [me] = await db.select({ name: s.users.name, email: s.users.email }).from(s.users).where(eq(s.users.id, auth.userId)).limit(1);
-  const vars: Record<string, string | null> = { solicitante: me?.name ?? null, data_hoje: new Date().toLocaleDateString('pt-BR', { timeZone: auth.timezone ?? 'America/Sao_Paulo' }) };
+  const vars: Record<string, string | null> = { solicitante: me?.name ?? null, ...(await todayVars(db, auth.tenantId, auth.timezone ?? 'America/Sao_Paulo')) };
   let opportunityId: string | null = null, contactId: string | null = null, customerId: string | null = null, budgetLineId: string | null = null, budgetPayableId: string | null = null;
   let footer = '';
   let docs: { id: string; kind: string; name: string; size: number }[] = [];

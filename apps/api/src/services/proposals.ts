@@ -7,6 +7,8 @@ import { fillRich, normalizeBreaks, investmentTable, layoutPhotos, layoutRich, n
 import { and, asc, eq } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
+import { DATE_TEMPLATE_VARIABLES } from '@isp/domain';
+import { todayVars } from './dateVars';
 
 export const SYSTEM_VARIABLES = [
   ['cliente.nome', 'Nome / razão social do cliente'],
@@ -30,6 +32,7 @@ export const SYSTEM_VARIABLES = [
   ['vendedor.email', 'E-mail do vendedor'],
   ['empresa.nome', 'Nome da sua empresa'],
   ['data.hoje', 'Data de hoje (dd/mm/aaaa)'],
+  ...DATE_TEMPLATE_VARIABLES.map((v) => [v.key, `${v.label} (ex.: ${v.example})`] as const),
 ] as const;
 
 const brl = (c: number | null | undefined) => (c == null ? '' : (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }).replace(/ /g, ' '));
@@ -42,7 +45,7 @@ export async function systemValues(db: DbOrTx, tenantId: string, oppId: string, 
       street: s.opportunities.installStreet, number: s.opportunities.installNumber, district: s.opportunities.installDistrict, city: s.opportunities.installCity, block: s.opportunities.installBlock, unit: s.opportunities.installUnit,
       contactName: s.contacts.name, document: s.contacts.document, phone: s.contacts.phone, email: s.contacts.email,
       ownerName: s.users.name, ownerEmail: s.users.email, planName: s.plans.name, invoice: s.plans.invoiceServiceName, speed: s.plans.speedMbps, products: s.plans.products, tenantName: s.tenants.name,
-      condoName: s.condominiums.name,
+      condoName: s.condominiums.name, branchId: s.opportunities.branchId,
     })
     .from(s.opportunities)
     .innerJoin(s.contacts, eq(s.contacts.id, s.opportunities.contactId))
@@ -53,6 +56,7 @@ export async function systemValues(db: DbOrTx, tenantId: string, oppId: string, 
     .where(and(eq(s.opportunities.id, oppId), eq(s.opportunities.tenantId, tenantId)))
     .limit(1);
   if (!o) return {};
+  const dates = await todayVars(db, tenantId, timezone, o.branchId);
   const addr = [o.condoName, [o.street, o.number].filter(Boolean).join(', '), o.block && `Bl. ${o.block}`, o.unit && `Ap. ${o.unit}`, o.district, o.city].filter(Boolean).join(' · ');
   return {
     'cliente.nome': o.contactName, 'cliente.documento': o.document ?? '', 'cliente.telefone': o.phone ?? '', 'cliente.email': o.email ?? '', 'cliente.endereco': addr,
@@ -61,7 +65,7 @@ export async function systemValues(db: DbOrTx, tenantId: string, oppId: string, 
     'plano.produtos': (o.products ?? []).map((p) => `• ${p.qty > 1 ? `${p.qty}× ` : ''}${p.name}`).join('\n'),
     'oportunidade.taxa_ativacao': o.fee == null ? 'R$ 0,00' : brl(o.fee), 'oportunidade.titulo': o.title, 'proposta.numero': o.proposalNumber ?? '', 'proposta.titulo': o.proposalNumber ? `${o.proposalNumber} - ${o.contactName}` : '',
     'vendedor.nome': o.ownerName, 'vendedor.email': o.ownerEmail, 'empresa.nome': o.tenantName,
-    'data.hoje': new Intl.DateTimeFormat('pt-BR', { timeZone: timezone }).format(new Date()),
+    'data.hoje': dates.data_hoje, ...dates,
   } as Record<string, string>;
 }
 

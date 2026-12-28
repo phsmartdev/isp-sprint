@@ -1,5 +1,5 @@
 /** Configurações → Modelos de proposta e de contrato: arte (timbrado/Canva) como fundo, campos variáveis posicionados por clique. */
-import { normalizeSections, richPlain, type ProposalSectionsConfig } from '@isp/domain';
+import { dateValues, normalizeSections, richPlain, type ProposalSectionsConfig } from '@isp/domain';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, Lock, Plus, Trash2, Upload } from 'lucide-react';
@@ -22,7 +22,7 @@ const SAMPLE: Record<string, string> = {
   'contrato.numero': '045/2025', 'contrato.codigo': 'CT-12', 'contrato.objeto': 'Link dedicado 300 Mbps com IP fixo', 'contrato.tipo': 'Recorrente', 'contrato.assinatura': '10/01/2026', 'contrato.inicio': '15/01/2026', 'contrato.termino': '14/01/2027',
   'contrato.prazo_meses': '12', 'contrato.valor_mensal': 'R$ 1.890,00', 'contrato.valor_global': 'R$ 22.680,00', 'contrato.saldo': 'R$ 120.000,00', 'contrato.dia_faturamento': '10', 'contrato.condicoes_faturamento': 'Fatura mensal, vencimento no dia 10',
   'contrato.indice_reajuste': 'IPCA', 'contrato.data_base': '15/01/2026', 'contrato.condicoes_especificas': 'SLA de 99,5%', 'contrato.orgao': 'Secretaria Municipal', 'contrato.processo': 'PROC-2025-0099',
-  'contrato.itens_texto': '1 × Link dedicado 300 Mbps — R$ 1.890,00', 'responsavel.nome': 'Responsável Exemplo', data_hoje: new Date().toLocaleDateString('pt-BR'), data_extenso: new Date().toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' }),
+  'contrato.itens_texto': '1 × Link dedicado 300 Mbps — R$ 1.890,00', 'responsavel.nome': 'Responsável Exemplo', ...dateValues(new Date().toLocaleDateString('en-CA'), 'Aracaju'),
   'oportunidade.taxa_ativacao': 'R$ 0,00', 'oportunidade.titulo': 'Link dedicado escritório', 'proposta.numero': 'PC 261109', 'proposta.titulo': 'PC 261109 - EMPRESA EXEMPLO LTDA', 'proposta.validade_dias': '15', 'proposta.validade_data': '24/11/2026', 'vendedor.nome': 'Vendedor Exemplo', 'vendedor.email': 'vendas@exemplo.com', 'empresa.nome': 'BKT', 'data.hoje': new Date().toLocaleDateString('pt-BR'),
 };
 const newId = () => Math.random().toString(36).slice(2, 10);

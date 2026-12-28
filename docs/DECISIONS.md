@@ -843,6 +843,20 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 
 **Consequência:** migração 0272, só tabelas novas (`abm_quarter_plans`, `abm_quarter_accounts`, `abm_quarter_events`). Para reverter, basta apagar as três.
 
+## ADR-121 — Data de hoje nos modelos: cinco formatos iguais em todo lugar (28/12/2026)
+**Decisão:** propostas, contratos, ofício de renovação e chamados do GLPI usam as mesmas variáveis de data (`packages/domain/src/dateVars.ts`):
+- `data_hoje` = 28/12/2026
+- `data_extenso` = 28 de Dezembro de 2026
+- `data_mes_ano` = Dezembro 2026
+- `data_mes_abrev` = Dez/2026
+- `data_local` = Aracaju, Dezembro 2026
+
+**Regras:**
+- O dia é calculado no fuso da empresa. Antes, o contrato usava UTC e podia mostrar o dia seguinte à noite.
+- A cidade vem da filial: da oportunidade na proposta, do contrato no contrato. Sem filial, vale a primeira filial ativa com cidade. No ofício, vale a cidade digitada. Sem cidade, `data_local` mostra só mês e ano.
+- `data.hoje` das propostas continua valendo.
+- `data_extenso` passou a escrever o mês com inicial maiúscula, a pedido do Paulo.
+
 ## ADR-122 — Modelo de proposta: editor com negrito, itálico, sublinhado e listas por trecho (28/12/2026)
 **Decisão:** o campo de texto do modelo virou um editor com barra de botões: negrito, itálico, sublinhado, lista com marcadores, lista numerada e limpar formatação. Ctrl+B, Ctrl+I e Ctrl+U funcionam. A variável entra onde está o cursor, e o que se cola entra como texto simples.
 - **Formato salvo:** o texto continua simples, com marcações leves: `**negrito**`, `*itálico*`, `__sublinhado__`, linhas com `- ` e `1. `. Os modelos existentes continuam iguais, e o formato funciona com `{{variáveis}}`.

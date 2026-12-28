@@ -5,6 +5,7 @@
  */
 
 /** Situação do chamado no GLPI (Ticket::getAllStatusArray). */
+import { DATE_TEMPLATE_VARIABLES } from './dateVars';
 export const GLPI_STATUS_LABELS: Record<number, string> = {
   1: 'Novo', 2: 'Em atendimento (atribuído)', 3: 'Em atendimento (planejado)', 4: 'Pendente', 5: 'Solucionado', 6: 'Fechado',
 };
@@ -157,7 +158,7 @@ export const glpiTicketUrl = (baseUrl: string, id: number) => `${baseUrl.replace
 /** Variáveis dos modelos de chamado. As de pagamento vêm do lançamento do orçamento e do título (conta a pagar). */
 export const GLPI_TEMPLATE_VARS: { key: string; label: string; purpose: 'pagamento' | 'geral' }[] = [
   { key: 'solicitante', label: 'Quem abre o chamado', purpose: 'geral' },
-  { key: 'data_hoje', label: 'Data de hoje', purpose: 'geral' },
+  ...DATE_TEMPLATE_VARIABLES.map((v) => ({ key: v.key, label: `${v.label} (ex.: ${v.example})`, purpose: 'geral' as const })),
   { key: 'conta', label: 'Conta (cliente)', purpose: 'geral' },
   { key: 'oportunidade', label: 'Oportunidade (código e título)', purpose: 'geral' },
   { key: 'lancamento', label: 'Lançamento do orçamento (código)', purpose: 'pagamento' },

@@ -3,6 +3,7 @@
  * Conferimos o arquivo ao subir (campos mal fechados viram mensagem clara) e preenchemos na geração.
  * Tabela de itens: {{#itens}} {{descricao}} {{quantidade}} {{valor_unitario}} {{valor_total}} {{/itens}}.
  */
+import { todayVars } from './dateVars';
 import PizZip from 'pizzip';
 import Docxtemplater from 'docxtemplater';
 import { eq } from 'drizzle-orm';
@@ -84,7 +85,7 @@ export async function contractTemplateValues(db: DbOrTx, auth: AuthContext, c: C
   const [addr] = await db.select().from(s.addresses).where(eq(s.addresses.contactId, c.contactId)).limit(1);
   const [owner] = await db.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, c.commercialOwnerId)).limit(1);
   const ledger = isMeasured(c.billingType) ? (await ledgerOf(db, c.id)).totals : null;
-  const today = new Date().toISOString().slice(0, 10);
+  const dates = await todayVars(db, auth.tenantId, auth.timezone, c.branchId);
   const base: Record<string, unknown> = {
     'cliente.nome': contact?.name ?? '', 'cliente.documento': contact?.document ?? '', 'cliente.email': contact?.email ?? '', 'cliente.telefone': contact?.phone ?? '',
     'cliente.endereco': addr ? [addr.street, addr.number, addr.complement, addr.district, addr.city, addr.state, addr.postalCode].filter(Boolean).join(', ') : '',
@@ -96,7 +97,7 @@ export async function contractTemplateValues(db: DbOrTx, auth: AuthContext, c: C
     'contrato.orgao': v.publicTerms?.agency ?? '', 'contrato.processo': v.publicTerms?.processNumber ?? '',
     'contrato.itens_texto': v.items.map((i) => `${i.qty} × ${i.description} — ${brl(i.unitCents)} (total ${brl(i.qty * i.unitCents)})`).join('\n'),
     'responsavel.nome': owner?.name ?? '', 'empresa.nome': auth.tenantName,
-    data_hoje: br(today), data_extenso: new Date(`${today}T12:00:00Z`).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }),
+    ...dates,
     itens: v.items.map((i) => ({ descricao: i.description, quantidade: String(i.qty), valor_unitario: brl(i.unitCents), valor_total: brl(i.qty * i.unitCents) })),
   };
   return { ...base, ...custom, _client: contact?.name ?? '', _number: v.number } as Record<string, unknown>;
