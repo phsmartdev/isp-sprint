@@ -86,6 +86,7 @@ import { abmCatalogRoutes } from './routes/abmCatalog';
 import { abmQuarterPlayRoutes } from './routes/abmQuarterPlays';
 import { abmEvaluationRoutes } from './routes/abmEvaluation';
 import { abmInvestmentRoutes } from './routes/abmInvestment';
+import { abmPanelRoutes } from './routes/abmPanel';
 import { abm360Routes } from './routes/abm360';
 import { abmPlayRoutes } from './routes/abmPlays';
 import { journeyTrailRoutes } from './routes/journeyTrail';
@@ -368,6 +369,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...abmQuarterPlayRoutes,
     ...abmEvaluationRoutes,
     ...abmInvestmentRoutes,
+    ...abmPanelRoutes,
     ...abmRoutes,
     ...abm360Routes,
     ...abmPlayRoutes,

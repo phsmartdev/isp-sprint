@@ -24,7 +24,7 @@ const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const cents = z.number().int().min(0).max(1e13);
 /** Quem pode ver valores do investimento: Diretoria e Gestão do orçamento. Liderança e demais perfis, não. */
-const seesFinance = (auth: AuthContext) => isBudgetDirector(auth) || isBudgetManager(auth);
+export const seesFinance = (auth: AuthContext) => isBudgetDirector(auth) || isBudgetManager(auth);
 const isManager = (auth: AuthContext) => atLeast(level(auth, 'clientes'), 'total');
 const P2 = z.object({ id: z.string().uuid(), itemId: z.string().uuid() });
 
@@ -77,7 +77,7 @@ async function factOf(db: DbOrTx, auth: AuthContext, type: CostFactType, factId:
 }
 
 /** Investimento e retorno de uma play (ou de várias, na visão do plano), já filtrado pelos centros que a pessoa vê. */
-async function investmentOf(db: DbOrTx, auth: AuthContext, plays: (typeof s.abmQuarterPlays.$inferSelect)[]) {
+export async function investmentOf(db: DbOrTx, auth: AuthContext, plays: (typeof s.abmQuarterPlays.$inferSelect)[]) {
   const ids = plays.map((p) => p.id);
   const centers = await visibleCenters(db, auth);
   const [estimates, allocations, links, attributions, results] = ids.length ? await Promise.all([

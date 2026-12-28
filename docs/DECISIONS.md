@@ -1000,3 +1000,13 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
 - O botão **Apresentar** desse playbook abre outra coisa: **ABM sem complicação** (`/playbooks/abm-sem-complicacao`), 11 slides em tela cheia feitos para leigos. A ideia é contada com analogias (rede × arpão, panfleto × convite escrito à mão, revezamento × time) e pequenas interações (escolher contas, quem decide, termômetro do cliente, quiz "foi sucesso?"). O vocabulário do RevOps só aparece no fim, traduzido. Tudo é fictício e nada grava.
 - A apresentação também abre pela Central de Playbooks e pelo botão "O que é ABM?" na tela do ABM.
 - **Atualização do conteúdo:** `ABM_PLAYBOOK_CONTENT_REV` marca a versão do texto do sistema. Uma empresa cuja versão vigente ainda é a do sistema, sem autor e sem versão aberta, recebe a nova versão publicada pelo caminho normal (`publishVersion`), e a anterior fica encerrada. Se alguém já editou o playbook, nada muda.
+
+## ADR-129 — Painel ABM e aceite do Playbook ABM (fase 7)
+
+**Decisão:**
+- Aba **Painel** em Marketing › ABM, por trimestre, em três camadas. Ela não guarda nada: lê o plano, as plays, os resultados, a cobertura de stakeholders, as oportunidades do CRM e o investimento que já existem.
+  - Estratégica: pipeline aberto, novos negócios do período por aquisição (conta sem contrato antes) e expansão, taxa de ganho = ganhos ÷ (ganhos + perdidos). Receita realizada e retenção aparecem como indisponíveis, porque não há fonte autorizada.
+  - Tática: contas engajadas (resultado validado com engajamento ou reunião/visita concluída no período ÷ contas-alvo), cobertura (papéis-chave mapeados ÷ 4 por conta), reuniões e oportunidades do período.
+  - Operacional: Tier, classe, pendências, plays por situação, progresso das ações, resultados, investimento (só Diretoria e Gestão do orçamento) e próximos passos.
+- Cada número mostra a fonte e o denominador; sem base é "indisponível", nunca zero. Tudo respeita a carteira de quem consulta.
+- O aceite está em `docs/ACEITE_PLAYBOOK_ABM.md`: cada critério ligado ao teste que o comprova, rollback das migrações 0272–0278 testado num banco descartável, pendências e roteiro de implantação.

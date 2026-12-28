@@ -106,3 +106,4 @@ export * from './proposalBody';
 export * from './abmQuarterPlay';
 export * from './abmEvaluation';
 export * from './abmInvestment';
+export * from './abmPanel';
