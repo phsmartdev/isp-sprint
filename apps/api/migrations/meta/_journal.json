@@ -1898,6 +1898,13 @@
       "when": 1799877304000,
       "tag": "0271_unidade_ocupante",
       "breakpoints": true
+    },
+    {
+      "idx": 271,
+      "version": "7",
+      "when": 1799963704000,
+      "tag": "0272_abm_plano_trimestral",
+      "breakpoints": true
     }
   ]
 }

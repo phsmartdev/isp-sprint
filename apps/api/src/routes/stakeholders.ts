@@ -124,7 +124,9 @@ export const stakeholderRoutes = [
       const errs = validateInfluencePolicy(pol);
       if (errs.length) throw unprocessable(errs[0]!);
       const cur = await abmPolicy(app.db, auth.tenantId);
-      await app.db.insert(s.abmSettings).values({ tenantId: auth.tenantId, version: cur.version + 1, config: { influence: pol }, note: body.note, createdBy: auth.userId });
+      // mantém as outras partes da configuração (ex.: faixas de Tier do plano trimestral)
+      const [last] = await app.db.select({ config: s.abmSettings.config }).from(s.abmSettings).where(eq(s.abmSettings.tenantId, auth.tenantId)).orderBy(desc(s.abmSettings.version)).limit(1);
+      await app.db.insert(s.abmSettings).values({ tenantId: auth.tenantId, version: cur.version + 1, config: { ...(last?.config ?? {}), influence: pol }, note: body.note, createdBy: auth.userId });
       return { version: cur.version + 1 };
     },
   }),

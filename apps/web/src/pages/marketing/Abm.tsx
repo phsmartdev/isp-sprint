@@ -25,6 +25,7 @@ import { AbmRelationsMap } from '../../features/accounts/AccountRelations';
 import { PlaysLibrary } from '../../features/abm/plays';
 import { AbmIntelligence } from '../../features/abm/intel';
 import { SignalsCenter } from '../../features/abm/followup';
+import { QuarterPlan } from '../../features/abm/plan';
 import { AbmFields, CommercialChip, PriorityChip, StatusChip, abmFormBody, blankAbmForm } from '../../features/abm/shared';
 
 type Account = {
@@ -39,8 +40,8 @@ export function AbmPage() {
   return (
     <div>
       <PageHeader icon={<Crosshair />} title="ABM — Contas Estratégicas" subtitle="Prospecção e desenvolvimento de contas escolhidas, novas ou já cadastradas, sobre o mesmo cadastro do CRM." />
-      <Tabs label="ABM" value={(['stakeholders', 'relacoes', 'plays', 'sinais', 'inteligencia'].includes(u.tab) ? u.tab : 'contas') as 'contas' | 'stakeholders' | 'relacoes' | 'plays' | 'sinais' | 'inteligencia'} onChange={(k) => setU({ tab: k })} tabs={[{ key: 'contas', label: 'Contas' }, { key: 'stakeholders', label: 'Stakeholders' }, { key: 'relacoes', label: 'Relações entre contas' }, { key: 'plays', label: 'Plays' }, { key: 'sinais', label: 'Sinais' }, { key: 'inteligencia', label: 'Inteligência' }]} className="mb-4" />
-      {u.tab === 'stakeholders' ? <StakeholdersDirectory /> : u.tab === 'relacoes' ? <AbmRelationsMap /> : u.tab === 'plays' ? <PlaysLibrary /> : u.tab === 'inteligencia' ? <AbmIntelligence /> : u.tab === 'sinais' ? <SignalsCenter /> : <AccountsTab u={u} setU={setU} />}
+      <Tabs label="ABM" value={(['plano', 'stakeholders', 'relacoes', 'plays', 'sinais', 'inteligencia'].includes(u.tab) ? u.tab : 'contas') as 'plano' | 'contas' | 'stakeholders' | 'relacoes' | 'plays' | 'sinais' | 'inteligencia'} onChange={(k) => setU({ tab: k })} tabs={[{ key: 'plano', label: 'Plano do trimestre' }, { key: 'contas', label: 'Contas' }, { key: 'stakeholders', label: 'Stakeholders' }, { key: 'relacoes', label: 'Relações entre contas' }, { key: 'plays', label: 'Plays' }, { key: 'sinais', label: 'Sinais' }, { key: 'inteligencia', label: 'Inteligência' }]} className="mb-4" />
+      {u.tab === 'plano' ? <QuarterPlan /> : u.tab === 'stakeholders' ? <StakeholdersDirectory /> : u.tab === 'relacoes' ? <AbmRelationsMap /> : u.tab === 'plays' ? <PlaysLibrary /> : u.tab === 'inteligencia' ? <AbmIntelligence /> : u.tab === 'sinais' ? <SignalsCenter /> : <AccountsTab u={u} setU={setU} />}
       <AccountDrawer id={u.id || null} onClose={() => setU({ id: '' }, { resetPage: false })} />
     </div>
   );
