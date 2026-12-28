@@ -4,10 +4,10 @@
  * As regras de avaliação e de retorno seguem a especificação de 28/12/2026 (seções 4.1 a 4.5).
  */
 
-// ------------------------------------------------------------------ score IPC (simulação, sete critérios, 20 a 110)
+// ------------------------------------------------------------------ score IPC (simulação, sete critérios, 20 a 100; mesma pontuação padrão do Sucesso do Cliente)
 export const SIM_IPC_CRITERIA = [
   { key: 'tamanho', label: 'Tamanho da conta (ACV anual consolidado)', points: [10, 20, 30], levels: ['Small', 'Middle', 'Large'] },
-  { key: 'potencial', label: 'Potencial de receita adicional', points: [10, 15, 30], levels: ['Baixo', 'Médio', 'Alto'] },
+  { key: 'potencial', label: 'Potencial de receita adicional', points: [10, 15, 20], levels: ['Baixo', 'Médio', 'Alto'] },
   { key: 'segmento', label: 'Segmento / setor de atuação', points: [0, 5, 10], levels: ['Baixa aderência', 'Média aderência', 'Alta aderência'] },
   { key: 'criticidade', label: 'Necessidade / criticidade do serviço', points: [0, 5, 10], levels: ['Baixa', 'Média', 'Alta'] },
   { key: 'tempo', label: 'Tempo de relacionamento', points: [0, 5, 10], levels: ['Menos de 6 meses', '6 a 24 meses', 'Mais de 24 meses'] },
@@ -16,14 +16,15 @@ export const SIM_IPC_CRITERIA = [
 ] as const;
 export type SimIpcKey = (typeof SIM_IPC_CRITERIA)[number]['key'];
 /** Faixas só para o exercício: as oficiais são definidas pela gestão e ficam no RevOps (nunca inventadas na operação). */
-export const SIM_TIER_BANDS = { tier1From: 80, tier2From: 50 } as const;
+/** Faixas definidas pela gestão (28/12/2026): Tier 1 acima de 90, Tier 2 de 80 a 90, Tier 3 abaixo de 80. */
+export const SIM_TIER_BANDS = { tier1From: 91, tier2From: 80 } as const;
 export type SimTier = 1 | 2 | 3;
 export function simIpc(levels: Partial<Record<SimIpcKey, 0 | 1 | 2>>) {
   const parts = SIM_IPC_CRITERIA.map((c) => ({ key: c.key, level: levels[c.key] ?? null, points: levels[c.key] == null ? null : c.points[levels[c.key]!] }));
   const complete = parts.every((p) => p.level !== null);
   const total = parts.reduce((t, p) => t + (p.points ?? 0), 0);
   const tier: SimTier | null = complete ? (total >= SIM_TIER_BANDS.tier1From ? 1 : total >= SIM_TIER_BANDS.tier2From ? 2 : 3) : null;
-  return { parts, complete, total, tier, min: 20, max: 110 };
+  return { parts, complete, total, tier, min: 20, max: 100 };
 }
 export const TIER_INFO: Record<SimTier, { name: string; mode: string; how: string }> = {
   1: { name: 'Tier 1', mode: '1:1', how: 'Plano exclusivo, pesquisa profunda, conteúdo personalizado e relacionamento consultivo.' },

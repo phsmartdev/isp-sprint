@@ -13,10 +13,10 @@ test('Playbook ABM BKT: capítulos, simulações e modo apresentação', async (
   await expect(page.getByRole('heading', { name: 'Playbook ABM BKT', level: 1 })).toBeVisible();
   // score: muda um critério e a classe; o score não muda com a classe
   const score = page.getByRole('region', { name: 'Score IPC e classe estratégica (simulador)' }); await score.scrollIntoViewIfNeeded();
-  await score.getByRole('radiogroup', { name: 'Potencial de receita adicional' }).getByRole('radio', { name: 'Alto · 30' }).click();
-  const total = await score.getByText('/ 110').locator('..').textContent();
+  await score.getByRole('radiogroup', { name: 'Potencial de receita adicional' }).getByRole('radio', { name: 'Alto · 20' }).click();
+  const total = await score.getByText('/ 100').locator('..').textContent();
   await score.getByRole('radio', { name: 'Expansão' }).click(); await expect(score.getByText('Crescimento em cliente da carteira atual.')).toBeVisible();
-  expect(await score.getByText('/ 110').locator('..').textContent()).toBe(total); await score.screenshot({ path: `${shots ?? '/tmp'}/pb-abm-score.png` });
+  expect(await score.getByText('/ 100').locator('..').textContent()).toBe(total); await score.screenshot({ path: `${shots ?? '/tmp'}/pb-abm-score.png` });
   // pirâmide
   const pyr = page.getByRole('region', { name: 'Pirâmide: contas-alvo do trimestre por Tier' }); await pyr.scrollIntoViewIfNeeded();
   for (const n of ['Prefeitura Alfa', 'Hospital Gama', 'Cooperativa Iota']) await pyr.getByLabel(n).check();

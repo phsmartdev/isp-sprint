@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { evaluatePlay, playReturn, simIpc, successRate } from './abmPlaybook';
 
 describe('Playbook ABM: simulações', () => {
-  it('score de 20 a 110, Tier só com a ficha completa', () => {
+  it('score de 20 a 100, Tier só com a ficha completa', () => {
     expect(simIpc({ tamanho: 0, potencial: 0, segmento: 0, criticidade: 0, tempo: 0, relacionamento: 0, maturidade: 0 })).toMatchObject({ total: 20, tier: 3, complete: true });
-    expect(simIpc({ tamanho: 2, potencial: 2, segmento: 2, criticidade: 2, tempo: 2, relacionamento: 2, maturidade: 2 })).toMatchObject({ total: 110, tier: 1 });
+    expect(simIpc({ tamanho: 2, potencial: 2, segmento: 2, criticidade: 2, tempo: 2, relacionamento: 2, maturidade: 2 })).toMatchObject({ total: 100, tier: 1 });
+    // faixas da gestão: 91+ Tier 1, 80–90 Tier 2, abaixo de 80 Tier 3
+    expect(simIpc({ tamanho: 2, potencial: 2, segmento: 2, criticidade: 2, tempo: 2, relacionamento: 1, maturidade: 1 })).toMatchObject({ total: 90, tier: 2 });
+    expect(simIpc({ tamanho: 2, potencial: 2, segmento: 2, criticidade: 1, tempo: 1, relacionamento: 1, maturidade: 1 })).toMatchObject({ total: 80, tier: 2 });
+    expect(simIpc({ tamanho: 2, potencial: 2, segmento: 1, criticidade: 1, tempo: 1, relacionamento: 1, maturidade: 0 })).toMatchObject({ total: 70, tier: 3 });
     expect(simIpc({ tamanho: 2 })).toMatchObject({ complete: false, tier: null, total: 30 });
   });
   it('avaliação: B2G com meta comprovada é bem-sucedida mesmo sem contratação', () => {

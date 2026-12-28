@@ -85,7 +85,7 @@ function Pyramid() {
           </div>
         </div>;
       })}
-      <Note>A pirâmide mostra só as contas escolhidas para o trimestre, já no Tier da categorização do CRM e ordenadas pelo score. As faixas aqui são de exemplo ({SIM_TIER_BANDS.tier1From}+ e {SIM_TIER_BANDS.tier2From}+); as oficiais são definidas pela gestão. Na operação, as contagens são as reais.</Note>
+      <Note>A pirâmide mostra só as contas escolhidas para o trimestre, já no Tier da categorização do CRM e ordenadas pelo score. Faixas da gestão: Tier 1 acima de 90, Tier 2 de 80 a 90 e Tier 3 abaixo de 80. Na operação, as contagens são as reais.</Note>
     </div>
   </div>;
 }
@@ -100,7 +100,7 @@ function Score() {
     <div>
       <div className="border border-line p-4" aria-live="polite">
         <p className="text-xs font-semibold uppercase tracking-wide text-muted">Score IPC</p>
-        <p className="font-display text-4xl font-bold text-ink"><span className="num">{r.total}</span><span className="text-lg text-muted"> / 110</span></p>
+        <p className="font-display text-4xl font-bold text-ink"><span className="num">{r.total}</span><span className="text-lg text-muted"> / 100</span></p>
         <div className="mt-2 h-2 bg-surface-2"><div className={clsx('h-2 bg-primary', MOVE)} style={{ width: `${pct}%` }} /></div>
         {r.tier && <p className="mt-3 text-sm"><b className="text-ink">{TIER_INFO[r.tier].name} · {TIER_INFO[r.tier].mode}</b> <span className="text-muted">(faixa de exemplo)</span><br /><span className="text-text">{TIER_INFO[r.tier].how}</span></p>}
       </div>

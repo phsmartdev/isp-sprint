@@ -825,7 +825,7 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 - Novo bloco `abm_interactive` com oito simulações (funil, pirâmide, score IPC e classe, stakeholders, canais, plays, canvas com avaliação, investimento e ROI). Regras em `packages/domain/src/abmPlaybook.ts`.
 - Todas as simulações usam dados fictícios e dizem isso na tela: não gravam, não enviam e não consultam dados reais.
 - Botão **Apresentar** no leitor: tela cheia, um capítulo por vez, teclado (← → Esc), índice e retomada do capítulo salvo no progresso. Respeita "reduzir movimento".
-- As faixas de Tier da simulação (80+ e 50+) são exemplo; as oficiais ficam para a gestão definir (fase 1).
+- Faixas de Tier pelo score IPC, definidas pelo Paulo: Tier 1 acima de 90, Tier 2 de 80 a 90, Tier 3 abaixo de 80. O potencial de receita adicional continua valendo até 20 pontos (total de 20 a 100), igual ao padrão do Sucesso do Cliente.
 
 **Por quê:** o Paulo escolheu começar pelo playbook interativo; é o que ensina a equipe antes das telas operacionais.
 **Consequência:** sem migração. Novas versões seguem a aprovação normal dos playbooks.
