@@ -3,7 +3,7 @@
  * revisão, blocos (arrastar para reordenar), arquivos, fluxograma, checklist e árvore de decisão; salvamento automático
  * com controle de concorrência; prévia; envio para aprovação.
  */
-import { structurePdf, type PlaybookContent } from '@isp/domain';
+import { ABM_WIDGETS, ABM_WIDGET_LABELS, structurePdf, type AbmWidget, type PlaybookContent } from '@isp/domain';
 import { readPdfLines } from '../../features/playbooks/pdfImport';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -152,6 +152,7 @@ function newBlock(t: BlockType): Block {
     case 'divider': return { id, type: 'divider' };
     case 'gamification_calc': return { id, type: 'gamification_calc', title: 'Calculadora de meta' };
     case 'gamification_rule': return { id, type: 'gamification_rule', title: 'Regra vigente' };
+    case 'abm_interactive': return { id, type: 'abm_interactive', widget: 'score' };
   }
 }
 
@@ -264,6 +265,7 @@ function BlockForm({ b, set, playbookId }: { b: Block; set: (b: Block) => void; 
     case 'flow': return <ReactFlowProvider><FlowEditor b={b} set={set} /></ReactFlowProvider>;
     case 'decision': return <DecisionEditor b={b} set={set} />;
     case 'divider': return <hr className="border-line" />;
+    case 'abm_interactive': return <div className="space-y-1"><Select aria-label="Qual interativo ABM" value={b.widget} onChange={(e) => set({ ...b, widget: e.target.value as AbmWidget })}>{ABM_WIDGETS.map((w) => <option key={w} value={w}>{ABM_WIDGET_LABELS[w]}</option>)}</Select><p className="text-xs text-muted">Simulação didática do Playbook ABM: na leitura é interativa e não grava nem envia nada real.</p></div>;
     case 'gamification_calc': case 'gamification_rule': return <div className="space-y-1"><Input aria-label="Título do bloco" placeholder="Título" value={b.title ?? ''} onChange={(e) => set({ ...b, title: e.target.value })} /><p className="text-xs text-muted">Interativo na leitura: mostra e calcula com a regra de gamificação aprovada no momento em que a pessoa lê (muda sozinho quando a regra muda).</p></div>;
   }
 }

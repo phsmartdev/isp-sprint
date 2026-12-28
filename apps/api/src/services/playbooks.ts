@@ -1,6 +1,7 @@
 /**
  * Central de Playbooks — regras de acesso, papéis, publicação (transacional) e rotinas (publicação programada e alertas de revisão).
  */
+import { ensureAbmPlaybook } from './abmPlaybook';
 import { and, eq, inArray, lte, or, sql } from 'drizzle-orm';
 import {
   DEFAULT_PLAYBOOK_CATEGORIES, PLAYBOOK_TYPE_LABELS, audienceAllows, nextReview, reviewAlertsDue,
@@ -67,6 +68,7 @@ export async function ensurePlaybookSetup(db: DbOrTx, tenantId: string) {
   const [tpl] = await db.select({ id: s.playbookTemplates.id }).from(s.playbookTemplates).where(and(eq(s.playbookTemplates.tenantId, tenantId), eq(s.playbookTemplates.system, true))).limit(1);
   await ensureGamificationGuideline(db, tenantId);
   await ensureDesignGuide(db, tenantId);
+  await ensureAbmPlaybook(db, tenantId);
   if (!tpl) await db.insert(s.playbookTemplates).values(SYSTEM_TEMPLATES.map((t) => ({ tenantId, name: t.name, type: t.type, description: t.description, content: t.content, system: true }))).onConflictDoNothing();
 }
 

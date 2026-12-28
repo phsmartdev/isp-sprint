@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowLeft, ArrowRight, BookOpenCheck, Copy, Download, Code2, Check, ChevronLeft, FilePenLine, Flag, History, Lightbulb, PauseCircle, PlayCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BookOpenCheck, Copy, Download, Code2, Check, ChevronLeft, FilePenLine, Flag, History, Lightbulb, MonitorPlay, PauseCircle, PlayCircle } from 'lucide-react';
 import { REVIEW_PERIOD_LABELS, VERSION_STATUS_LABELS, VISIBILITY_LABELS, type Block, type ReviewPeriod, type ReviewState, type Visibility, type VersionStatus } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtDate, fmtDateTime } from '../../lib/format';
@@ -16,6 +16,7 @@ import { errMsg } from '../../features/contracts/shared';
 import { BlockView } from '../../features/playbooks/blocks';
 import { CatIcon, FavButton, ReviewTag } from '../../features/playbooks/shared';
 import { TrainingExamSection } from '../../features/playbooks/TrainingExam';
+import { PlaybookPresentation } from '../../features/playbooks/Presentation';
 
 export type ReaderData = {
   playbook: { id: string; code: string; title: string; description: string | null; status: string; suspendedReason: string | null; requiresAck: boolean; category: { id: string; name: string; icon: string } | null; team: string | null; costCenter: string | null; maintainer: string | null; lastReviewOn: string | null; nextReviewOn: string | null; publishedAt: string | null; review: ReviewState; visibility: Visibility };
@@ -38,6 +39,7 @@ export function PlaybookReaderPage() {
   const [journey, setJourney] = useState<number | null>(null);
   const [suggest, setSuggest] = useState<'melhoria' | 'desatualizado' | null>(null);
   const [suspend, setSuspend] = useState(false);
+  const [presenting, setPresenting] = useState(false);
   const [checks, setChecks] = useState<string[]>([]);
   const [done, setDone] = useState<string[]>([]);
   const saveTimer = useRef<number>();
@@ -89,6 +91,7 @@ export function PlaybookReaderPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <FavButton id={p.id} on={d.me.favorite} label={p.title} />
+            {d.sections.length > 1 && <Button variant="primary" icon={<MonitorPlay className="h-4 w-4" />} onClick={() => setPresenting(true)}>Apresentar</Button>}
             {d.can.edit && (d.openVersion ? <Button icon={<FilePenLine className="h-4 w-4" />} onClick={() => nav(`/playbooks/${p.id}/editar`)}>Continuar v{d.openVersion.number}</Button> : <Button icon={<FilePenLine className="h-4 w-4" />} loading={newDraft.isPending} onClick={() => newDraft.mutate()}>Nova versão</Button>)}
             <Button variant="ghost" icon={<History className="h-4 w-4" />} onClick={() => nav(`/playbooks/${p.id}/versoes`)}>Versões</Button>
             {d.can.suspend && d.currentVersionId && <Button variant="ghost" icon={<PauseCircle className="h-4 w-4" />} onClick={() => setSuspend(true)}>{p.status === 'suspenso' ? 'Reativar' : 'Suspender'}</Button>}
@@ -104,6 +107,8 @@ export function PlaybookReaderPage() {
         )}
       </header>
 
+      {presenting && <PlaybookPresentation title={p.title} blocks={blocks} sections={d.sections} done={done} start={Math.max(0, d.sections.findIndex((x) => x.id === d.me.progress.section))}
+        onSection={(sid, finished) => { const n = finished && !done.includes(finished) ? [...done, finished] : done; if (n !== done) setDone(n); save({ section: sid, done: n }); }} onClose={() => { setPresenting(false); void qc.invalidateQueries({ queryKey: ['playbooks', 'one', id] }); }} />}
       <div className="grid gap-10 lg:grid-cols-[240px_minmax(0,1fr)]">
         <aside className="lg:sticky lg:top-24 lg:self-start" aria-label="Índice">
           {pct !== null && live && <div className="mb-4"><p className="mb-1 text-xs text-muted">Seu progresso <span className="num font-semibold text-ink">{pct}%</span></p><div className="h-1 bg-surface-2"><div className="h-1 bg-primary" style={{ width: `${pct}%` }} /></div></div>}

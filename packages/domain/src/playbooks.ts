@@ -5,11 +5,11 @@
  */
 
 // ------------------------------------------------------------------ blocos
-export const BLOCK_TYPES = ['heading', 'text', 'callout', 'steps', 'checklist', 'table', 'faq', 'image', 'video', 'pdf', 'file', 'link', 'feature', 'flow', 'decision', 'divider', 'gamification_calc', 'gamification_rule'] as const;
+export const BLOCK_TYPES = ['heading', 'text', 'callout', 'steps', 'checklist', 'table', 'faq', 'image', 'video', 'pdf', 'file', 'link', 'feature', 'flow', 'decision', 'divider', 'gamification_calc', 'gamification_rule', 'abm_interactive'] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
 export const BLOCK_LABELS: Record<BlockType, string> = {
   heading: 'Título de seção', text: 'Texto', callout: 'Bloco de destaque', steps: 'Etapas numeradas', checklist: 'Checklist', table: 'Tabela', faq: 'Perguntas frequentes',
-  image: 'Imagem', video: 'Vídeo', pdf: 'PDF', file: 'Arquivo para download', link: 'Link', feature: 'Link para tela do BKT RevOps', flow: 'Fluxograma', decision: 'Árvore de decisão', divider: 'Separador', gamification_calc: 'Calculadora de meta da gamificação', gamification_rule: 'Regra vigente da gamificação (com simulador de nota)',
+  image: 'Imagem', video: 'Vídeo', pdf: 'PDF', file: 'Arquivo para download', link: 'Link', feature: 'Link para tela do BKT RevOps', flow: 'Fluxograma', decision: 'Árvore de decisão', divider: 'Separador', abm_interactive: 'Interativo ABM (simulação)', gamification_calc: 'Calculadora de meta da gamificação', gamification_rule: 'Regra vigente da gamificação (com simulador de nota)',
 };
 export const CALLOUT_KINDS = ['atencao', 'importante', 'exemplo', 'dica'] as const;
 export type CalloutKind = (typeof CALLOUT_KINDS)[number];
@@ -36,7 +36,16 @@ export type Block =
   | { id: string; type: 'divider' }
   /** interativo: usa as regras aprovadas da gamificação no momento da leitura */
   | { id: string; type: 'gamification_calc'; title?: string }
-  | { id: string; type: 'gamification_rule'; title?: string };
+  | { id: string; type: 'gamification_rule'; title?: string }
+  /** Playbook ABM BKT: simulação didática (não grava, não envia, não consulta dados reais) */
+  | { id: string; type: 'abm_interactive'; widget: AbmWidget; title?: string };
+export const ABM_WIDGETS = ['funil', 'piramide', 'score', 'stakeholders', 'canais', 'plays', 'canvas', 'orcamento'] as const;
+export type AbmWidget = (typeof ABM_WIDGETS)[number];
+export const ABM_WIDGET_LABELS: Record<AbmWidget, string> = {
+  funil: 'ABM na BKT: funil de leads × contas selecionadas', piramide: 'Pirâmide: contas-alvo do trimestre por Tier', score: 'Score IPC e classe estratégica (simulador)',
+  stakeholders: 'Mapa de stakeholders: mensagem, prova e canal', canais: 'Canais: do post à sequência da play', plays: 'Plays B2G e B2B: linha do tempo',
+  canvas: 'Exercício: canvas da play e avaliação simulada', orcamento: 'Exercício: investimento, retorno e ROI',
+};
 export type PlaybookContent = { blocks: Block[] };
 
 /** Telas do BKT RevOps que podem ser apontadas por um bloco (só caminhos internos). */
@@ -75,6 +84,7 @@ export function contentErrors(c: PlaybookContent): string[] {
       case 'video': if (!videoEmbed(b.url ?? '')) e.push(`${at}: use um link do YouTube ou Vimeo.`); break;
       case 'link': if (!httpUrl(b.url ?? '') || !b.label?.trim()) e.push(`${at}: link inválido.`); break;
       case 'feature': if (!FEATURE_PATH.test(b.path ?? '') || !b.label?.trim()) e.push(`${at}: tela do sistema inválida.`); break;
+      case 'abm_interactive': if (!ABM_WIDGETS.includes(b.widget)) e.push(`${at}: escolha qual interativo ABM mostrar.`); break;
       case 'flow': {
         const nids = new Set(b.nodes?.map((n) => n.id));
         if (!b.nodes?.some((n) => n.kind === 'inicio')) e.push(`${at}: o fluxograma precisa de um início.`);
