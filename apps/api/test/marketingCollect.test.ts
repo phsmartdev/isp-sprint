@@ -14,7 +14,7 @@ describe('coleta dos perfis do Instagram', () => {
   });
   it('traduz o erro da Meta para a Saúde da coleta', () => {
     expect(metaError({ error: { code: 110, error_subcode: 2207013, message: 'Invalid user id' } }, 'rival')).toMatch(/@rival.*não é profissional/);
-    expect(metaError({ error: { code: 190, message: 'Session expired' } })).toMatch(/expirou/);
+    expect(metaError({ error: { code: 190, message: 'Session expired' } })).toMatch(/venceu/);
     expect(metaError({ error: { code: 4 } })).toMatch(/Limite/);
     expect(metaError(null)).toBe('A Meta recusou a consulta.');
   });
