@@ -184,3 +184,6 @@ main#conteudo .num:not(td, th, td *, th *), main#conteudo .card :is(h2, h3, dt, 
 @keyframes sala-avanco { from { width: 0; } to { width: 100%; } }
 .sala main :is(select, input, textarea, h1, h1 + p, a[download], a.bg-primary, button.bg-primary, .fora-da-sala, [role='tablist'], [role='toolbar'], [aria-pressed]:not([data-sala]), [role='radiogroup']) { display: none; }
 .sala main :is(label, span, .relative):has(> :is(select, input:not([type='hidden']), textarea)) { display: none; }
+
+/* Playbook ABM: entrada curta dos cartões ao trocar a seleção (desligada com "reduzir movimento") */
+@keyframes abmIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }

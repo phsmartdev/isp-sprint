@@ -3,13 +3,15 @@
  * tabelas, perguntas frequentes, mídias e arquivos (pelo servidor, com permissão), links, telas do sistema,
  * fluxograma percorrível e árvore de decisão.
  */
-import { Fragment, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import clsx from 'clsx';
 import { AlertTriangle, ArrowRight, Check, ChevronDown, Download, ExternalLink, FileText, Info, Lightbulb, RotateCcw, Sparkles } from 'lucide-react';
 import { ReactFlow, Background, MarkerType, type Edge, type Node } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { GamificationCalcBlock, GamificationRuleBlock } from './GamificationCalc';
+// simulações do Playbook ABM: carregadas só quando o capítulo aparece
+const AbmInteractive = lazy(() => import('./abm/AbmInteractive'));
 import { CALLOUT_LABELS, videoEmbed, type Block, type CalloutKind, type FlowNode } from '@isp/domain';
 
 export const fileUrl = (id: string) => `/api/v1/playbook-files/${id}`;
@@ -190,5 +192,6 @@ export function BlockView({ b, checks = [], onCheck }: { b: Block; checks?: stri
     case 'divider': return <hr className="border-line" />;
     case 'gamification_calc': return <GamificationCalcBlock title={b.title} />;
     case 'gamification_rule': return <GamificationRuleBlock title={b.title} />;
+    case 'abm_interactive': return <Suspense fallback={<div className="h-64 animate-pulse border border-line bg-surface-2" aria-label="Carregando simulação" />}><AbmInteractive widget={b.widget} title={b.title} /></Suspense>;
   }
 }
