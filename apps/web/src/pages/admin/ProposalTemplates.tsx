@@ -1,5 +1,6 @@
 /** Configurações → Modelos de proposta e de contrato: arte (timbrado/Canva) como fundo, campos variáveis posicionados por clique. */
-import { dateValues, normalizeSections, richPlain, type ProposalSectionsConfig } from '@isp/domain';
+import { DEFAULT_BODY_LOOK, dateValues, normalizeSections, richPlain, standardBody, type ProposalSectionsConfig } from '@isp/domain';
+import { BodyEditor } from '../../features/proposals/bodyEditor';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, Lock, Plus, Trash2, Upload } from 'lucide-react';
@@ -136,7 +137,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
           ) : <p className="rounded-md bg-surface-2 p-3 text-sm text-muted">Selecione um campo na arte para editar, ou use “Adicionar campo”.</p>}
 
           {t.purpose === 'proposta' && <BranchDefaults templateId={t.id} branches={branches} current={t.defaultBranchIds ?? []} />}
-          {t.purpose === 'proposta' && <SectionsPanel s={normalizeSections(t.sections)} pages={t.pages.length} set={(sections) => update({ sections })} />}
+          {t.purpose === 'proposta' && <SectionsPanel s={normalizeSections(t.sections)} pages={t.pages.length} vars={allVars} set={(sections) => update({ sections })} />}
 
           <fieldset className="space-y-2">
             <legend className="mb-1 text-sm font-semibold text-ink">Suas variáveis</legend>
@@ -204,6 +205,11 @@ function TemplatesAdmin({ purpose }: { purpose: Purpose }) {
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['admin', 'proposal-templates'] }).then(() => setEditing(r.id)); toast({ tone: 'success', message: 'Modelo criado. Envie as páginas da arte.' }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
+  const standard = useMutation({
+    mutationFn: () => api<{ id: string }>('/admin/proposal-templates/standard', { method: 'POST', body: {} }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['admin', 'proposal-templates'] }).then(() => setEditing(r.id)); toast({ tone: 'success', message: 'Modelo pronto criado. Envie a capa (página 1) e o timbrado (página 2).' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
   if (q.isLoading) return <div className="card"><LoadingRows /></div>;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => q.refetch()} />;
   const current = q.data!.items.find((t) => t.id === editing);
@@ -214,7 +220,10 @@ function TemplatesAdmin({ purpose }: { purpose: Purpose }) {
           <h2 className="text-lg font-bold text-ink">{copy.title}</h2>
           <p className="max-w-3xl text-sm text-muted">{copy.intro}</p>
         </div>
-        <Button variant="primary" icon={<Plus className="h-4 w-4" />} loading={create.isPending} onClick={() => create.mutate()}>Novo modelo</Button>
+        <div className="flex flex-wrap gap-2">
+          {purpose === 'proposta' && <Button variant="secondary" loading={standard.isPending} onClick={() => standard.mutate()}>Criar modelo pronto: Proposta Comercial</Button>}
+          <Button variant="primary" icon={<Plus className="h-4 w-4" />} loading={create.isPending} onClick={() => create.mutate()}>Novo modelo</Button>
+        </div>
       </div>
       {!q.data!.items.length ? <EmptyState title="Nenhum modelo" description={copy.empty} /> : (
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -236,7 +245,7 @@ function TemplatesAdmin({ purpose }: { purpose: Purpose }) {
 }
 
 /** Seções automáticas: serviços propostos (texto + fotos), composição do investimento (aba Produto) e condição. */
-function SectionsPanel({ s, pages, set }: { s: ProposalSectionsConfig; pages: number; set: (s: ProposalSectionsConfig) => void }) {
+function SectionsPanel({ s, pages, set, vars }: { s: ProposalSectionsConfig; pages: number; set: (s: ProposalSectionsConfig) => void; vars: { key: string; label: string }[] }) {
   const pg = Array.from({ length: pages }, (_, i) => i);
   return (
     <fieldset className="space-y-3 border border-line p-3">
@@ -255,14 +264,29 @@ function SectionsPanel({ s, pages, set }: { s: ProposalSectionsConfig; pages: nu
             {(['top', 'bottom', 'left', 'right'] as const).map((k) => <FormField key={k} label={{ top: 'Topo %', bottom: 'Base %', left: 'Esq. %', right: 'Dir. %' }[k]} htmlFor={`ps-m-${k}`}><Input id={`ps-m-${k}`} type="number" min={0} max={40} value={s.margins[k]} onChange={(e) => set({ ...s, margins: { ...s.margins, [k]: Math.max(0, Math.min(40, Number(e.target.value) || 0)) } })} /></FormField>)}
           </div>
           <p className="-mt-1 text-xs text-muted">Margens: deixe livre o cabeçalho e o rodapé da arte de fundo.</p>
+          <FormField label="Cor da tabela e dos destaques" htmlFor="ps-color"><input id="ps-color" type="color" className="h-10 w-full cursor-pointer border border-line" value={s.color} onChange={(e) => set({ ...s, color: e.target.value.toUpperCase() })} /></FormField>
+          <FormField label="Prazo da proposta (dias)" htmlFor="ps-days"><Input id="ps-days" type="number" min={1} max={365} value={s.validityDays} onChange={(e) => set({ ...s, validityDays: Math.max(1, Math.min(365, Number(e.target.value) || 15)) })} /></FormField>
+          {s.blocks ? (
+            <div className="space-y-2 border-t border-line pt-3">
+              <div className="flex items-center gap-2"><h4 className="text-sm font-semibold text-ink">Corpo da proposta</h4><Button size="sm" variant="ghost" className="ml-auto" onClick={() => set({ ...s, blocks: standardBody(), look: { ...DEFAULT_BODY_LOOK } })}>Restaurar estrutura padrão</Button></div>
+              <BodyEditor blocks={s.blocks} look={s.look} vars={vars} onChange={(blocks) => set({ ...s, blocks })} onLook={(look) => set({ ...s, look })} />
+            </div>
+          ) : (
+            <>
+              <div className="border border-primary/40 bg-primary-soft p-3 text-sm">
+                <p className="font-semibold text-ink">Montar o corpo em blocos</p>
+                <p className="text-xs text-muted">Títulos numerados, tabela em grade, dados da empresa e do banco, encerramento e assinatura, como a proposta comercial padrão.</p>
+                <Button size="sm" className="mt-2" onClick={() => set({ ...s, blocks: standardBody(), look: { ...DEFAULT_BODY_LOOK } })}>Usar a estrutura padrão</Button>
+              </div>
           <div className="grid grid-cols-[1fr_80px] gap-2">
             <FormField label="Título: serviços" htmlFor="ps-t1"><Input id="ps-t1" value={s.titles.services} onChange={(e) => set({ ...s, titles: { ...s.titles, services: e.target.value } })} /></FormField>
             <FormField label="Cor" htmlFor="ps-color"><input id="ps-color" type="color" className="h-10 w-full cursor-pointer border border-line" value={s.color} onChange={(e) => set({ ...s, color: e.target.value.toUpperCase() })} /></FormField>
           </div>
           <FormField label="Título: investimento" htmlFor="ps-t2"><Input id="ps-t2" value={s.titles.investment} onChange={(e) => set({ ...s, titles: { ...s.titles, investment: e.target.value } })} /></FormField>
           <FormField label="Título: condição" htmlFor="ps-t3"><Input id="ps-t3" value={s.titles.condition} onChange={(e) => set({ ...s, titles: { ...s.titles, condition: e.target.value } })} /></FormField>
-          <FormField label="Prazo da proposta (dias)" htmlFor="ps-days"><Input id="ps-days" type="number" min={1} max={365} value={s.validityDays} onChange={(e) => set({ ...s, validityDays: Math.max(1, Math.min(365, Number(e.target.value) || 15)) })} /></FormField>
-          <FormField label="Texto da condição" hint="{{proposta.validade_dias}} e {{proposta.validade_data}} viram o prazo" htmlFor="ps-cond"><Textarea id="ps-cond" rows={3} value={s.conditionText} onChange={(e) => set({ ...s, conditionText: e.target.value })} /></FormField>
+                    <FormField label="Texto da condição" hint="{{proposta.validade_dias}} e {{proposta.validade_data}} viram o prazo" htmlFor="ps-cond"><Textarea id="ps-cond" rows={3} value={s.conditionText} onChange={(e) => set({ ...s, conditionText: e.target.value })} /></FormField>
+            </>
+          )}
         </div>
       )}
     </fieldset>

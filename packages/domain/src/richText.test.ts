@@ -43,3 +43,13 @@ describe('texto colado de outros programas', () => {
     expect(p.map((x) => x.runs.map((r) => r.text).join(''))).toEqual(['Somos a BKT.', '', 'Tecnologia que sustenta o futuro.', 'Somos um grupo', 'sergipano. tab']);
   });
 });
+
+describe('justificado', () => {
+  it('espalha a sobra entre as palavras e deixa a última linha como está', async () => {
+    const { justifyLine } = await import('./richText');
+    const lines = layoutRich(parseRich('aa bb cc dd ee'), { maxW: 100, size: 10, measure, words: true });
+    expect(lines.map((l) => l.runs.map((r) => r.text).join(' '))).toEqual(['aa bb cc', 'dd ee']);
+    expect(justifyLine(lines[0]!, 100)).toEqual([0, 40, 80]);
+    expect(lines[1]!.last).toBe(true); expect(justifyLine(lines[1]!, 100)).toEqual([0, 30]);
+  });
+});

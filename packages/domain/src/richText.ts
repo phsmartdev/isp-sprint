@@ -10,7 +10,7 @@ export type RichStyle = { bold: boolean; italic: boolean; underline: boolean };
 export type RichRun = RichStyle & { text: string };
 export type RichPara = { kind: 'p' | 'bullet' | 'number'; marker: string | null; runs: RichRun[] };
 
-const BULLET = /^\s*(?:[-•*])\s+(.*)$/;
+const BULLET = /^\s*([-•*])\s+(.*)$/;
 const NUMBER = /^\s*(\d{1,3})[.)]\s+(.*)$/;
 const TOKENS = ['**', '__', '*'] as const;
 
@@ -55,7 +55,7 @@ export const normalizeBreaks = (t: string) => t.replace(/\r\n?|[\u2028\u2029\u00
 export function parseRich(text: string): RichPara[] {
   return normalizeBreaks(text).split('\n').map((line) => {
     const b = BULLET.exec(line);
-    if (b) return { kind: 'bullet', marker: null, runs: parseInline(b[1]!) };
+    if (b) return { kind: 'bullet', marker: b[1] === '-' ? '-' : null, runs: parseInline(b[2]!) };
     const n = NUMBER.exec(line);
     if (n) return { kind: 'number', marker: `${n[1]}.`, runs: parseInline(n[2]!) };
     return { kind: 'p', marker: null, runs: parseInline(line) };
@@ -65,12 +65,12 @@ export function parseRich(text: string): RichPara[] {
 /** Texto sem marcações (para busca, títulos e leitores de tela). */
 export const richPlain = (text: string) => parseRich(text).map((p) => (p.kind === 'bullet' ? '• ' : p.marker ? `${p.marker} ` : '') + p.runs.map((r) => r.text).join('')).join('\n');
 
-export type RichLine = { indent: number; marker: { kind: 'bullet' | 'number'; text: string } | null; width: number; runs: (RichRun & { x: number; w: number })[] };
+export type RichLine = { indent: number; marker: { kind: 'bullet' | 'number'; text: string } | null; width: number; runs: (RichRun & { x: number; w: number; gap?: boolean })[]; last?: boolean };
 /**
  * Quebra de linha com estilos misturados. `measure` mede o texto no estilo (largura em pontos);
  * `base` é o estilo do campo inteiro (o "Negrito" do campo continua valendo).
  */
-export function layoutRich(paras: RichPara[], o: { maxW: number; size: number; base?: Partial<RichStyle>; measure: (text: string, s: RichStyle) => number }): RichLine[] {
+export function layoutRich(paras: RichPara[], o: { maxW: number; size: number; base?: Partial<RichStyle>; measure: (text: string, s: RichStyle) => number; words?: boolean }): RichLine[] {
   const lines: RichLine[] = [];
   const style = (r: RichStyle): RichStyle => ({ bold: r.bold || !!o.base?.bold, italic: r.italic || !!o.base?.italic, underline: r.underline || !!o.base?.underline });
   for (const p of paras) {
@@ -103,16 +103,26 @@ export function layoutRich(paras: RichPara[], o: { maxW: number; size: number; b
         const pw = o.measure(piece.text, piece);
         const last = line.runs[line.runs.length - 1];
         const lead = line.runs.length && piece === w[0] ? ' ' : '';
-        if (last && last.bold === piece.bold && last.italic === piece.italic && last.underline === piece.underline && (lead || piece !== w[0] || !line.runs.length)) {
+        if (!o.words && last && last.bold === piece.bold && last.italic === piece.italic && last.underline === piece.underline && (lead || piece !== w[0] || !line.runs.length)) {
           last.text += lead + piece.text; last.w = x + pw - last.x;
         } else {
-          line.runs.push({ text: piece.text, bold: piece.bold, italic: piece.italic, underline: piece.underline, x, w: pw });
+          line.runs.push({ text: piece.text, bold: piece.bold, italic: piece.italic, underline: piece.underline, x, w: pw, gap: piece === w[0] && line.runs.length > 0 });
         }
         x += pw;
       }
       line.width = x;
     }
+    line.last = true;
     lines.push(line);
   }
   return lines;
+}
+
+/** Justificado: espalha a sobra entre as palavras (a última linha do parágrafo fica alinhada à esquerda). Use com `words: true`. */
+export function justifyLine(line: RichLine, avail: number) {
+  if (line.last) return line.runs.map((r) => r.x);
+  const gaps = line.runs.filter((r) => r.gap).length;
+  const extra = gaps ? Math.max(0, avail - line.width) / gaps : 0;
+  let k = 0;
+  return line.runs.map((r) => { if (r.gap) k++; return r.x + extra * k; });
 }

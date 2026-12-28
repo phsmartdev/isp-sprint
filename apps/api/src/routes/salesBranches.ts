@@ -2,8 +2,8 @@
 import { and, asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { FISCAL_KINDS, TAX_REGIMES, TAX_REGIME_LABELS, isValidCnpj } from '@isp/shared';
-import { defineRoute } from '../http/route';
-import { unprocessable } from '../http/errors';
+import { defineRoute, IdParams } from '../http/route';
+import { notFound, unprocessable } from '../http/errors';
 import * as s from '../db/schema';
 import { audit } from '../services/audit';
 import { ensureSalesBranches } from '../services/opportunities';
@@ -36,5 +36,20 @@ export const salesBranchRoutes = [
       await audit(tx, req, { action: 'sales_branches.update', entityType: 'tenant', entityId: auth.tenantId, metadata: { items: body.items.map((i) => `${i.name}${i.active ? '' : ' (desativada)'}${i.fiscalKinds.length ? ` [${i.fiscalKinds.join(', ')}]` : ''}${i.cnpj ? ` CNPJ ${i.cnpj}` : ''}${i.taxRegime ? ` ${TAX_REGIME_LABELS[i.taxRegime]}` : ''}`) } });
       return { ok: true };
     }),
+  }),
+  defineRoute({
+    method: 'PUT', url: '/admin/sales-branches/:id/proposal-data', summary: 'Dados da filial nas propostas: razão social, IE, endereço, CEP, telefone, e-mail e dados bancários (variáveis empresa.* e banco.*)', tag: 'Configurações', module: 'configuracoes', min: 'total', params: IdParams,
+    body: z.object({
+      legalName: z.string().trim().max(160).default(''), ie: z.string().trim().max(40).default(''), address: z.string().trim().max(300).default(''), postalCode: z.string().trim().max(12).default(''),
+      phone: z.string().trim().max(40).default(''), email: z.string().trim().max(160).default(''), bankName: z.string().trim().max(80).default(''), bankAgency: z.string().trim().max(20).default(''), bankAccount: z.string().trim().max(30).default(''),
+    }),
+    handler: async ({ app, auth, params, body, req }) => {
+      const [b] = await app.db.select({ id: s.salesBranches.id }).from(s.salesBranches).where(and(eq(s.salesBranches.id, params.id), eq(s.salesBranches.tenantId, auth.tenantId)));
+      if (!b) throw notFound('Filial não encontrada.');
+      if (body.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(body.email)) throw unprocessable('E-mail inválido.', [{ path: 'email', message: 'E-mail inválido' }]);
+      await app.db.update(s.salesBranches).set({ proposalData: body }).where(eq(s.salesBranches.id, b.id));
+      await audit(app.db, req, { action: 'sales_branches.proposal_data', entityType: 'tenant', entityId: auth.tenantId, metadata: { branchId: b.id, fields: Object.keys(body).filter((k) => (body as Record<string, string>)[k]) } });
+      return { ok: true };
+    },
   }),
 ];

@@ -101,3 +101,4 @@ export * from './budgetReservation';
 export * from './abmPlan';
 export * from './richText';
 export * from './dateVars';
+export * from './proposalBody';

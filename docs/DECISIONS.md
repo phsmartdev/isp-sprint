@@ -863,3 +863,25 @@ Atualização (23/12/2026): nada rola na TV. Cada relatório fica parado e intei
 - **Mesmo parser e mesma quebra de linha** na prévia da arte e no PDF. No PDF entram Helvetica Oblique e Bold Oblique, e o marcador da lista é desenhado.
 - O valor de uma variável nunca ativa formatação: um nome com `*` ou `_` sai como está.
 - A caixa "Negrito" do campo passou a se chamar "Tudo em negrito".
+
+## ADR-123 — Corpo da proposta em blocos e o modelo pronto de Proposta Comercial (28/12/2026)
+**Decisão:** as páginas geradas da proposta viram uma lista de blocos que a pessoa monta e reordena:
+- serviços propostos;
+- tabela de investimento, com colunas escolhidas, renomeadas e com largura e alinhamento próprios;
+- título e parágrafo;
+- duas colunas;
+- local, data e assinatura;
+- espaço e quebra de página.
+
+**Aparência:** títulos numerados ou com barra; tabela em grade (cabeçalho escuro, bordas, faixa do total) ou listrada; tamanho do texto; texto justificado.
+
+**Item da oportunidade:** ganhou `item_code` (o número do item no contrato ou na ata) e `unit_label` (a unidade original). Os dois vêm do consumo do contrato. As telas que salvam a lista sem esses campos não os apagam, porque o servidor mantém o valor do item com a mesma descrição.
+
+**Filial:** ganhou `proposal_data` (razão social, IE, endereço, CEP, telefone, e-mail e banco), que alimenta as variáveis `empresa.*` e `banco.*`. A assinatura vem do assinante da filial.
+
+**Modelo pronto "Proposta Comercial":** traz a capa com campos editáveis e o corpo em blocos, sem arte. A capa entra como página 1, e o timbrado como página 2, usado só de fundo.
+
+**Compatibilidade:** modelos sem blocos continuam com o layout antigo, idêntico ao de antes.
+
+**Por quê:** o Paulo quer a proposta do RevOps igual ao documento comercial da BKT (exemplo: SEPLAN, nº 261221).
+**Consequência:** migração 0274, que só acrescenta colunas.

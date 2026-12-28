@@ -9,7 +9,7 @@ import { FISCAL_KINDS, FISCAL_KIND_LABELS, TAX_REGIMES, TAX_REGIME_LABELS, type 
 import { parseMoney } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtBRL } from '../../lib/format';
-import { Button, Chip, ErrorState, Input, LoadingRows, Select, Tabs } from '../../components/ui/primitives';
+import { Button, Chip, ErrorState, FormField, Input, LoadingRows, Select, Tabs } from '../../components/ui/primitives';
 import { useToast } from '../../components/ui/overlay';
 import { errMsg } from '../../features/contracts/shared';
 
@@ -229,6 +229,14 @@ export function AdminSalesBranches() {
         )}
       </section>
       {current && (
+        <section className="card p-5" aria-label="Dados na proposta">
+          <h2 className="text-lg font-bold text-ink">Dados na proposta</h2>
+          <p className="mb-3 text-sm text-muted">Saem no bloco "Dados da proposta" e nas variáveis {'{{empresa.*}}'} e {'{{banco.*}}'}. O CNPJ e o município vêm do cadastro da filial acima; a assinatura vem do assinante da filial (Ofícios).</p>
+          {saved.length > 1 && <Tabs label="Filial dos dados da proposta" className="mb-4" value={current.id} onChange={setTab} tabs={saved.map((b) => ({ key: b.id, label: b.name }))} />}
+          <BranchProposalData key={current.id} branchId={current.id} initial={(q.data?.items.find((x) => x.id === current.id) as { proposalData?: ProposalData } | undefined)?.proposalData ?? {}} />
+        </section>
+      )}
+      {current && (
         <section className="card p-5" aria-label="Documentos fiscais">
           <h2 className="text-lg font-bold text-ink">Documentos fiscais</h2>
           <p className="mb-3 text-sm text-muted">Por filial e tipo fiscal. Os tipos aparecem conforme a filial opera (salve as filiais depois de mudar os tipos).</p>
@@ -236,6 +244,30 @@ export function AdminSalesBranches() {
           <BranchDocs key={current.id} branch={current} />
         </section>
       )}
+    </div>
+  );
+}
+
+type ProposalData = Partial<Record<'legalName' | 'ie' | 'address' | 'postalCode' | 'phone' | 'email' | 'bankName' | 'bankAgency' | 'bankAccount', string>>;
+const PD_FIELDS: [keyof ProposalData, string, string][] = [
+  ['legalName', 'Razão social', 'BKT Soluções e Tecnologia LTDA'], ['ie', 'Inscrição estadual', ''], ['address', 'Endereço', 'R. Pedro Paes Mendonça, 89b - Suiça, Aracaju-SE'], ['postalCode', 'CEP', ''],
+  ['phone', 'Telefone', ''], ['email', 'E-mail comercial', ''], ['bankName', 'Banco', 'Banco Santander (033)'], ['bankAgency', 'Agência', ''], ['bankAccount', 'Conta corrente', ''],
+];
+function BranchProposalData({ branchId, initial }: { branchId: string; initial: ProposalData }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [f, setF] = useState<ProposalData>(initial);
+  const save = useMutation({
+    mutationFn: () => api(`/admin/sales-branches/${branchId}/proposal-data`, { method: 'PUT', body: Object.fromEntries(PD_FIELDS.map(([k]) => [k, f[k] ?? ''])) }),
+    onSuccess: () => { toast({ tone: 'success', message: 'Dados da proposta salvos.' }); qc.invalidateQueries({ queryKey: ['admin', 'sales-branches'] }); },
+    onError: (e) => toast({ tone: 'error', message: e instanceof Error ? e.message : 'Não foi possível salvar.' }),
+  });
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {PD_FIELDS.map(([k, label, ph]) => <FormField key={k} label={label} htmlFor={`pd-${k}`}><Input id={`pd-${k}`} placeholder={ph} value={f[k] ?? ''} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></FormField>)}
+      </div>
+      <div className="flex justify-end"><Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar dados da proposta</Button></div>
     </div>
   );
 }
