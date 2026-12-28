@@ -49,8 +49,11 @@ function parseInline(line: string): RichRun[] {
   return runs.map((r) => ({ ...r, text: unprotect(r.text) }));
 }
 
+/** Quebras que vêm coladas do Word/Canva (\u2028, \u2029, \r, tabulação vertical) viram quebra de linha normal. */
+export const normalizeBreaks = (t: string) => t.replace(/\r\n?|[\u2028\u2029\u000b\u000c\u0085]/g, '\n').replace(/\t/g, ' ').replace(/[\u200b\u200c\u200d\ufeff]/g, '');
+
 export function parseRich(text: string): RichPara[] {
-  return text.replace(/\r/g, '').split('\n').map((line) => {
+  return normalizeBreaks(text).split('\n').map((line) => {
     const b = BULLET.exec(line);
     if (b) return { kind: 'bullet', marker: null, runs: parseInline(b[1]!) };
     const n = NUMBER.exec(line);

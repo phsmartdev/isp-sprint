@@ -36,3 +36,10 @@ describe('texto formatado do modelo', () => {
     expect(layoutRich(parseRich(''), { maxW: 80, size: 10, measure })).toHaveLength(1);
   });
 });
+
+describe('texto colado de outros programas', () => {
+  it('quebras do Word/Canva viram parágrafos, não "?"', () => {
+    const p = parseRich('Somos a BKT.\u2028\u2028Tecnologia que sustenta o futuro.\u2029Somos um grupo\r\nsergipano.\ttab');
+    expect(p.map((x) => x.runs.map((r) => r.text).join(''))).toEqual(['Somos a BKT.', '', 'Tecnologia que sustenta o futuro.', 'Somos um grupo', 'sergipano. tab']);
+  });
+});

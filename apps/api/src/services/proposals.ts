@@ -3,7 +3,7 @@
  * variáveis são escritos por cima nas posições marcadas. Gera PDF e anexa como proposta.
  */
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
-import { fillRich, investmentTable, layoutPhotos, layoutRich, normalizeSections, parseRich, type InvestmentItem, type ProposalSectionsConfig, type RichStyle } from '@isp/domain';
+import { fillRich, normalizeBreaks, investmentTable, layoutPhotos, layoutRich, normalizeSections, parseRich, type InvestmentItem, type ProposalSectionsConfig, type RichStyle } from '@isp/domain';
 import { and, asc, eq } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
@@ -72,12 +72,12 @@ const A4_W = 595.28;
 
 export function safeText(font: PDFFont, t: string) {
   // Helvetica só tem WinAnsi: troca o que não dá para escrever
-  const MAP: Record<string, string> = { '•': '-', '→': '->', '←': '<-', '−': '-', '≥': '>=', '≤': '<=', '≈': '~', '×': 'x' };
+  const MAP: Record<string, string> = { '\t': ' ', '\u00a0': ' ', '\u200b': '', '\u200c': '', '\u200d': '', '\ufeff': '', '\u2028': ' ', '\u2029': ' ', '\u2011': '-', '\u2010': '-', '•': '-', '→': '->', '←': '<-', '−': '-', '≥': '>=', '≤': '<=', '≈': '~', '×': 'x' };
   return [...t].map((ch) => { try { font.encodeText(ch); return ch; } catch { return MAP[ch] ?? '?'; } }).join('');
 }
 export function wrap(font: PDFFont, text: string, size: number, maxW: number) {
   const out: string[] = [];
-  for (const para of text.replace(/\r/g, '').split('\n').map((x) => safeText(font, x))) {
+  for (const para of normalizeBreaks(text).split('\n').map((x) => safeText(font, x))) {
     const words = para.split(/\s+/).filter(Boolean);
     if (!words.length) { out.push(''); continue; }
     let line = '';

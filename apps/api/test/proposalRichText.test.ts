@@ -11,7 +11,7 @@ afterAll(async () => { await ctx.close(); });
 
 describe('texto formatado no modelo de proposta', () => {
   it('gera o PDF com trechos em negrito, itálico, sublinhado e listas', async () => {
-    const text = 'Somos a **BK Telecom**, com *excelência* e __compromisso__.\n\nO que entregamos:\n- Link **dedicado**\n- Suporte 24h\n1. Diagnóstico\n2. Proposta\nPara **{{cliente.nome}}**';
+    const text = 'Somos a **BK Telecom**, com *excelência* e __compromisso__.\u2028\u2028Tecnologia que sustenta o futuro.\n\nO que entregamos:\n- Link **dedicado**\n- Suporte 24h\n1. Diagnóstico\n2. Proposta\nPara **{{cliente.nome}}**';
     const t = (await carlos.post('/admin/proposal-templates', { name: `Rico ${Date.now()}`, segments: [], variables: [], fields: [] })).json();
     const bg = `data:image/png;base64,${readFileSync('../../tests/e2e/fixtures/fundo-proposta.png').toString('base64')}`;
     expect((await carlos.post(`/admin/proposal-templates/${t.id}/pages`, { data: bg })).statusCode).toBe(201);
