@@ -1905,6 +1905,13 @@
       "when": 1799963704000,
       "tag": "0272_abm_plano_trimestral",
       "breakpoints": true
+    },
+    {
+      "idx": 272,
+      "version": "7",
+      "when": 1800050104000,
+      "tag": "0273_abm_clusters_canais",
+      "breakpoints": true
     }
   ]
 }

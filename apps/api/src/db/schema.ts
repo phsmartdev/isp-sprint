@@ -9208,3 +9208,38 @@ export const abmQuarterEvents = pgTable(
   },
   (t) => ({ idx: index('abm_quarter_events_idx').on(t.tenantId, t.planId, t.createdAt) }),
 );
+
+// ---------------------------------------------------------------- ABM — clusters, ficha da conta e canais (Playbook ABM, fase 2)
+export const abmClusters = pgTable('abm_clusters', {
+  id: id(), tenantId: tenantId(), name: text('name').notNull(), problem: text('problem'), active: boolean('active').notNull().default(true), sort: integer('sort').notNull().default(0),
+  createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(), updatedAt: updatedAt(),
+}, (t) => ({ uq: uniqueIndex('abm_clusters_uq').on(t.tenantId, sql`lower(${t.name})`) }));
+export const abmAccountClusters = pgTable('abm_account_clusters', {
+  id: id(), tenantId: tenantId(), contactId: uuid('contact_id').notNull().references(() => contacts.id), clusterId: uuid('cluster_id').notNull().references(() => abmClusters.id),
+  createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(),
+}, (t) => ({ uq: uniqueIndex('abm_account_clusters_uq').on(t.contactId, t.clusterId), idx: index('abm_account_clusters_idx').on(t.tenantId, t.clusterId) }));
+/** Atributos ABM da conta (só o que não existe no CRM): hipótese, receita potencial, portfólio e próxima ação. */
+export const abmAccountProfiles = pgTable('abm_account_profiles', {
+  id: id(), tenantId: tenantId(), contactId: uuid('contact_id').notNull().references(() => contacts.id),
+  hypothesis: text('hypothesis'), potentialRevenueCents: bigint('potential_revenue_cents', { mode: 'number' }), portfolio: text('portfolio'),
+  nextAction: text('next_action'), nextActionOn: date('next_action_on', { mode: 'string' }),
+  updatedBy: uuid('updated_by').references(() => users.id), updatedAt: updatedAt(), rowVersion: rowVersion(),
+}, (t) => ({ uq: uniqueIndex('abm_account_profiles_uq').on(t.tenantId, t.contactId) }));
+/** Evidência da conta: origem, link http(s), data, observação e grau de validação. Arquivar, nunca apagar. */
+export const abmEvidences = pgTable('abm_evidences', {
+  id: id(), tenantId: tenantId(), contactId: uuid('contact_id').notNull().references(() => contacts.id),
+  origin: text('origin').notNull(), url: text('url'), observedOn: date('observed_on', { mode: 'string' }).notNull(), note: text('note').notNull(), validation: text('validation').notNull().default('hipotese'),
+  createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(), archivedAt: ts('archived_at'), archivedBy: uuid('archived_by').references(() => users.id),
+}, (t) => ({ idx: index('abm_evidences_idx').on(t.tenantId, t.contactId), valCk: check('abm_evidences_val_ck', inList('validation', ['hipotese', 'em_validacao', 'validada'])) }));
+/** Catálogo de canais (o meio). Ativo exige responsável; nenhuma plataforma é ativada por aqui. */
+export const abmChannels = pgTable('abm_channels', {
+  id: id(), tenantId: tenantId(), group: text('group').notNull(), name: text('name').notNull(), status: text('status').notNull().default('em_avaliacao'),
+  ownerId: uuid('owner_id').references(() => users.id), audience: text('audience'), format: text('format'), frequency: text('frequency'), kpi: text('kpi'),
+  plannedCostCents: bigint('planned_cost_cents', { mode: 'number' }), rules: text('rules'), integration: text('integration'), sort: integer('sort').notNull().default(0),
+  createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(), updatedAt: updatedAt(), rowVersion: rowVersion(),
+}, (t) => ({ uq: uniqueIndex('abm_channels_uq').on(t.tenantId, sql`lower(${t.name})`) }));
+/** Trilha das mudanças de clusters, ficha, evidências e canais (append-only). */
+export const abmChangeLog = pgTable('abm_change_log', {
+  id: id(), tenantId: tenantId(), entity: text('entity').notNull(), entityId: uuid('entity_id'), contactId: uuid('contact_id').references(() => contacts.id),
+  type: text('type').notNull(), payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`), actorId: uuid('actor_id').references(() => users.id), createdAt: createdAt(),
+}, (t) => ({ idx: index('abm_change_log_idx').on(t.tenantId, t.contactId, t.createdAt) }));

@@ -134,6 +134,8 @@ export const dataAdminRoutes = [
           await tx.delete(s.giftRequestAccounts).where(and(inArray(s.giftRequestAccounts.requestId, tx.select({ id: s.giftRequests.id }).from(s.giftRequests).where(eq(s.giftRequests.tenantId, t))), out(s.giftRequestAccounts.contactId, keepContacts)));
           await tx.delete(s.giftDeliveries).where(sc(s.giftDeliveries));
           // ABM (depende de contatos)
+          // ABM plano trimestral, ficha, evidências e trilha (dependem de contatos); clusters e canais ficam (são configuração)
+          for (const tbl of [s.abmChangeLog, s.abmEvidences, s.abmAccountProfiles, s.abmAccountClusters, s.abmQuarterEvents, s.abmQuarterAccounts, s.abmQuarterPlans]) await tx.delete(tbl).where(sc(tbl));
           for (const tbl of [s.accountOccurrences, s.abmSignalEvents, s.abmSignals, s.abmCadenceTasks, s.abmCadences, s.surveyUpdates, s.surveyResponses, s.surveyInvites, s.abmPlayRunSteps, s.abmPlayRuns, s.stakeholderLinks, s.stakeholderRelations, s.accountRelations, s.structureMembers, s.structureContracts, s.influenceChangeRequests, s.stakeholderInfluenceHistory, s.stakeholderInfluence, s.stakeholderEvents, s.accountStakeholders, s.people, s.abmEvents, s.abmObjectives, s.abmAccounts, s.accountOrgUnits]) await tx.delete(tbl).where(sc(tbl));
           // Sucesso do Cliente (depende de contatos, contratos, oportunidades e atividades)
           for (const tbl of [s.csJourneyLinkEvents, s.csJourneyLinks, s.csMilestoneEvents, s.csFiles, s.csVisits, s.csMilestones, s.csPresentations, s.csJourneys, s.csAlerts, s.csActionPlans, s.csSurveys, s.csAssessments, s.csAccounts]) await tx.delete(tbl).where(sc(tbl));
