@@ -82,7 +82,7 @@ async function investmentOf(db: DbOrTx, auth: AuthContext, plays: (typeof s.abmQ
   const centers = await visibleCenters(db, auth);
   const [estimates, allocations, links, attributions, results] = ids.length ? await Promise.all([
     db.select().from(s.abmQplayEstimates).where(and(eq(s.abmQplayEstimates.tenantId, auth.tenantId), inArray(s.abmQplayEstimates.quarterPlayId, ids), isNull(s.abmQplayEstimates.deletedAt))).orderBy(s.abmQplayEstimates.competence),
-    db.select({ a: s.abmQplayAllocations, code: s.budgetLines.code, what: s.budgetLines.what, month: s.budgetLines.month, costCenterId: s.budgetLines.costCenterId })
+    db.select({ a: s.abmQplayAllocations, code: s.budgetLines.code, what: s.budgetLines.what, month: s.budgetLines.month, costCenterId: s.budgetLines.costCenterId, accountId: s.budgetLines.accountId })
       .from(s.abmQplayAllocations).innerJoin(s.budgetLines, eq(s.budgetLines.id, s.abmQplayAllocations.lineId))
       .where(and(eq(s.abmQplayAllocations.tenantId, auth.tenantId), inArray(s.abmQplayAllocations.quarterPlayId, ids))).orderBy(desc(s.abmQplayAllocations.requestedAt)),
     db.select().from(s.abmQplayCostLinks).where(and(eq(s.abmQplayCostLinks.tenantId, auth.tenantId), inArray(s.abmQplayCostLinks.quarterPlayId, ids))).orderBy(desc(s.abmQplayCostLinks.createdAt)),
@@ -93,6 +93,7 @@ async function investmentOf(db: DbOrTx, auth: AuthContext, plays: (typeof s.abmQ
     db.select({ engaged: s.abmQplayResults.engaged, event: s.abmQplayResults.event, value: s.abmQplayResults.value, contactId: s.abmQplayResults.contactId }).from(s.abmQplayResults)
       .where(and(eq(s.abmQplayResults.tenantId, auth.tenantId), inArray(s.abmQplayResults.quarterPlayId, ids), eq(s.abmQplayResults.status, 'validado'))),
   ]) : [[], [], [], [], []];
+  const purchases = ids.length ? await db.select().from(s.purchaseRequests).where(and(eq(s.purchaseRequests.tenantId, auth.tenantId), inArray(s.purchaseRequests.quarterPlayId, ids))).orderBy(desc(s.purchaseRequests.createdAt)) : [];
   // só o que está em centro de custo visível entra nos valores (estimativa, alocação, fato)
   const est = estimates.filter((e) => centers.has(e.costCenterId));
   const alloc = allocations.filter((r) => centers.has(r.costCenterId));
@@ -118,7 +119,8 @@ async function investmentOf(db: DbOrTx, auth: AuthContext, plays: (typeof s.abmQ
   return {
     figures: playInvestment(input),
     estimates: est.map((e) => ({ ...e, unitCents: Number(e.unitCents), totalCents: e.qty * Number(e.unitCents), costCenter: centers.get(e.costCenterId)?.name ?? null })),
-    allocations: alloc.map((r) => ({ ...r.a, capCents: Number(r.a.capCents), line: { id: r.a.lineId, code: r.code, what: r.what, month: r.month, costCenter: centers.get(r.costCenterId)?.name ?? null } })),
+    allocations: alloc.map((r) => ({ ...r.a, capCents: Number(r.a.capCents), line: { id: r.a.lineId, code: r.code, what: r.what, month: r.month, costCenterId: r.costCenterId, accountId: r.accountId, costCenter: centers.get(r.costCenterId)?.name ?? null } })),
+    purchases: purchases.filter((p) => centers.has(p.costCenterId)).map((p) => ({ id: p.id, title: p.title, status: p.status, estimatedCents: Number(p.estimatedCents), createdAt: p.createdAt })),
     links: linkRows.map(({ l, f }) => ({ ...l, shareCents: Number(l.shareCents), fact: { label: f!.label, when: f!.when, amountCents: f!.amountCents, active: f!.active, lineId: f!.lineId } })),
     attributions: attributions.map((r) => ({ ...r.a, revenueCents: r.a.revenueCents == null ? null : Number(r.a.revenueCents), variableCostCents: r.a.variableCostCents == null ? null : Number(r.a.variableCostCents),
       opportunity: { id: r.a.opportunityId, code: r.code, title: r.title, valueCents: r.valueCents == null ? null : Number(r.valueCents) } })),

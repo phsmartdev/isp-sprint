@@ -40,6 +40,7 @@ const QuoteBody = z.object({ supplier: z.string().trim().min(2).max(160), amount
 const PurchaseBody = z.object({
   costCenterId: uuid, accountId: uuid.nullable().optional(), lineId: uuid.nullable().optional(), title: z.string().trim().min(3).max(160), specification: z.string().trim().min(10, 'Envie as especificações completas para Compras').max(4000),
   kind: z.enum(PURCHASE_KINDS).default('consumo'), estimatedCents: z.number().int().positive().max(10_000_000_000), neededBy: day.nullable().optional(),
+  quarterPlayId: uuid.nullable().optional(),
 });
 
 /** Bloqueia texto que pareça senha/credencial nos campos livres das licenças (a credencial fica só no cofre). */
@@ -191,11 +192,11 @@ export const budgetResourceRoutes = atomicWrites([
   // ------------------------------------------------------------------ compras
   defineRoute({
     method: 'GET', url: '/budget/purchases', summary: 'Pedidos de compra com o que falta pela política (Financeiro, cotação, Jurídico, Diretoria)', tag: 'Orçamento', ...M,
-    query: z.object({ costCenterId: uuid.optional(), mine: z.enum(['1']).optional() }),
+    query: z.object({ costCenterId: uuid.optional(), mine: z.enum(['1']).optional(), quarterPlayId: uuid.optional() }),
     handler: async ({ app, auth, query }) => {
       const ccs = (await costCentersOf(app.db, auth, true)).filter((c) => !query.costCenterId || c.id === query.costCenterId);
       if (!ccs.length) return { items: [] };
-      const rows = await app.db.select({ p: s.purchaseRequests, requester: s.users.name }).from(s.purchaseRequests).leftJoin(s.users, eq(s.users.id, s.purchaseRequests.requestedBy)).where(and(inArray(s.purchaseRequests.costCenterId, ccs.map((c) => c.id)), query.mine ? eq(s.purchaseRequests.requestedBy, auth.userId) : undefined)).orderBy(desc(s.purchaseRequests.createdAt));
+      const rows = await app.db.select({ p: s.purchaseRequests, requester: s.users.name }).from(s.purchaseRequests).leftJoin(s.users, eq(s.users.id, s.purchaseRequests.requestedBy)).where(and(inArray(s.purchaseRequests.costCenterId, ccs.map((c) => c.id)), query.mine ? eq(s.purchaseRequests.requestedBy, auth.userId) : undefined, query.quarterPlayId ? eq(s.purchaseRequests.quarterPlayId, query.quarterPlayId) : undefined)).orderBy(desc(s.purchaseRequests.createdAt));
       const checks = await checksOf(app.db, rows.map((r) => r.p.id)), ids = rows.map((r) => r.p.id);
       const spent = ids.length ? await app.db.select({ purchaseId: s.budgetExpenses.purchaseId, id: s.budgetExpenses.id, description: s.budgetExpenses.description, amountCents: s.budgetExpenses.amountCents, occurredOn: s.budgetExpenses.occurredOn, invoiceNumber: s.budgetExpenses.invoiceNumber }).from(s.budgetExpenses).where(and(inArray(s.budgetExpenses.purchaseId, ids), eq(s.budgetExpenses.status, 'valido'))).orderBy(asc(s.budgetExpenses.occurredOn)) : [];
       const res = new Map(await Promise.all(ids.map(async (x) => [x, await reservationOf(app.db, x)] as const)));
@@ -206,7 +207,11 @@ export const budgetResourceRoutes = atomicWrites([
     method: 'POST', url: '/budget/purchases', summary: 'Abre pedido de compra (especificação completa)', tag: 'Orçamento', ...M, body: PurchaseBody,
     handler: async ({ app, auth, body, reply }) => {
       const cc = await loadCostCenter(app.db, auth, body.costCenterId, 'executar');
+      const [qp] = body.quarterPlayId ? await app.db.select({ id: s.abmQuarterPlays.id, planId: s.abmQuarterPlays.planId }).from(s.abmQuarterPlays).where(and(eq(s.abmQuarterPlays.id, body.quarterPlayId), eq(s.abmQuarterPlays.tenantId, auth.tenantId))) : [];
+      if (body.quarterPlayId && !qp) throw notFound('Play ABM não encontrada.');
       const [p] = await app.db.insert(s.purchaseRequests).values({ tenantId: auth.tenantId, ...body, requestedBy: auth.userId }).returning();
+      // a play ganha o registro da requisição; o fluxo da compra (aprovação, reserva, despesa) segue o da Gestão Orçamentária
+      if (qp) await app.db.insert(s.abmQuarterEvents).values({ tenantId: auth.tenantId, planId: qp.planId, type: 'inv:requisicao_aberta', payload: { quarterPlayId: qp.id, purchaseId: p!.id, estimatedCents: p!.estimatedCents }, actorId: auth.userId });
       await logBudget(app.db, auth, cc.id, 'compra', p!.id, 'solicitada', `${cc.code}: pedido de compra “${p!.title}” (estimado ${brl(p!.estimatedCents)}).`);
       reply.code(201);
       return p;

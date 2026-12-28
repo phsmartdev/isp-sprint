@@ -55,6 +55,8 @@ export function PlaybookReaderPage() {
   const newDraft = useMutation({ mutationFn: () => api<{ versionId: string }>(`/playbooks/${id}/drafts`, { method: 'POST', body: {} }), onSuccess: () => nav(`/playbooks/${id}/editar`), onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const contexts = Array.isArray(d?.version?.meta?.contexts) ? d!.version!.meta.contexts as string[] : [];
   const guide = contexts.includes('sistema:guia_design');
+  // Playbook ABM: o manual é denso; "Apresentar" abre a apresentação didática própria (ABM sem complicação)
+  const abm = contexts.includes('sistema:playbook_abm');
   const design = guide || contexts.includes('sistema:manual:design');
   const copyDesign = useMutation({mutationFn:()=>api<{version:string;text:string}>(`/playbooks/${id}/design-kit?format=instructions`),onSuccess:async r=>{try{await navigator.clipboard.writeText(r.text);toast({tone:'success',message:'Instruções BKT copiadas (v'+r.version+').'});}catch{toast({tone:'error',message:'Não foi possível copiar. Baixe o kit para acessar as instruções.'});}},onError:e=>toast({tone:'error',message:errMsg(e)})});
   const reviseDesign = useMutation({mutationFn:()=>api<{versionId:string}>(`/playbooks/${id}/drafts`,{method:'POST',body:{relevant:true,useDesignGuide:true}}),onSuccess:()=>nav(`/playbooks/${id}/editar`),onError:e=>toast({tone:'error',message:errMsg(e)})});
@@ -91,7 +93,8 @@ export function PlaybookReaderPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <FavButton id={p.id} on={d.me.favorite} label={p.title} />
-            {d.sections.length > 1 && <Button variant="primary" icon={<MonitorPlay className="h-4 w-4" />} onClick={() => setPresenting(true)}>Apresentar</Button>}
+            {abm ? <Button variant="primary" icon={<MonitorPlay className="h-4 w-4" />} onClick={() => { void document.documentElement.requestFullscreen?.().catch(() => undefined); nav('/playbooks/abm-sem-complicacao'); }}>Apresentar</Button>
+              : d.sections.length > 1 && <Button variant="primary" icon={<MonitorPlay className="h-4 w-4" />} onClick={() => setPresenting(true)}>Apresentar</Button>}
             {d.can.edit && (d.openVersion ? <Button icon={<FilePenLine className="h-4 w-4" />} onClick={() => nav(`/playbooks/${p.id}/editar`)}>Continuar v{d.openVersion.number}</Button> : <Button icon={<FilePenLine className="h-4 w-4" />} loading={newDraft.isPending} onClick={() => newDraft.mutate()}>Nova versão</Button>)}
             <Button variant="ghost" icon={<History className="h-4 w-4" />} onClick={() => nav(`/playbooks/${p.id}/versoes`)}>Versões</Button>
             {d.can.suspend && d.currentVersionId && <Button variant="ghost" icon={<PauseCircle className="h-4 w-4" />} onClick={() => setSuspend(true)}>{p.status === 'suspenso' ? 'Reativar' : 'Suspender'}</Button>}

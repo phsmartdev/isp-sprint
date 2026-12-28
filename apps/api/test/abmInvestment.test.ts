@@ -102,4 +102,15 @@ describe('investimento e retorno da play', () => {
     const ev = await ctx.db.select({ type: s.abmQuarterEvents.type }).from(s.abmQuarterEvents).where(and(eq(s.abmQuarterEvents.planId, plan)));
     expect(ev.map((e) => e.type)).toEqual(expect.arrayContaining(['inv:alocacao_aprovada', 'inv:custo_vinculado', 'inv:custo_revertido', 'inv:retorno_validado', 'inv:custo_zero_validado']));
   });
+  it('requisição aberta a partir da play leva o vínculo; filtro "Play ABM" na Gestão Orçamentária é só um recorte', async () => {
+    expect((await carlos.post('/budget/purchases', { costCenterId: cc, accountId: acc, lineId, title: 'Buffet do evento', specification: 'Buffet para 40 pessoas no evento de expansão', estimatedCents: 1_500_00, quarterPlayId: '00000000-0000-4000-8000-000000000000' })).statusCode).toBe(404);
+    const pr = ok(await carlos.post('/budget/purchases', { costCenterId: cc, accountId: acc, lineId, title: 'Buffet do evento', specification: 'Buffet para 40 pessoas no evento de expansão', estimatedCents: 1_500_00, quarterPlayId: qp }), 201).json();
+    expect(pr.quarterPlayId).toBe(qp);
+    expect((await inv()).purchases).toEqual([expect.objectContaining({ id: pr.id, status: 'solicitado', estimatedCents: 1_500_00 })]);
+    expect(ok(await carlos.get(`/budget/purchases?quarterPlayId=${qp}`)).json().items.map((x: { id: string }) => x.id)).toEqual([pr.id]);
+    const c = ok(await dir.get(`/budget/central?year=2026&quarterPlayId=${qp}`)).json();
+    expect(c.rows.map((r: { id: string }) => r.id)).toEqual([lineId]);
+    expect(c.options.plays).toEqual(expect.arrayContaining([expect.objectContaining({ id: qp })]));
+    expect(ok(await dir.get(`/budget/central?year=2026&quarterPlayId=${qp2}`)).json().rows).toHaveLength(0);
+  });
 });

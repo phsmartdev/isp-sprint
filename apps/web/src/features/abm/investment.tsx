@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ABM_ATTRIBUTION_KINDS, ABM_ATTRIBUTION_LABELS, ABM_ROI_LABELS, ALLOCATION_STATUS_LABELS, COST_FACT_LABELS, COST_FACT_TYPES,
+  ABM_ATTRIBUTION_KINDS, ABM_ATTRIBUTION_LABELS, ABM_ROI_LABELS, ALLOCATION_STATUS_LABELS, COST_FACT_LABELS, COST_FACT_TYPES, PURCHASE_STATUS_LABELS,
   type AbmAttributionKind, type AllocationStatus, type CostFactType,
 } from '@isp/domain';
 import { api } from '../../lib/api';
@@ -27,7 +27,8 @@ type Figures = {
 type Inv = { restricted: true } | {
   restricted: false; figures: Figures; userId: string; zeroCost: { validatedAt: string | null };
   estimates: { id: string; description: string; competence: string; qty: number; unitCents: number; totalCents: number; costCenter: string | null }[];
-  allocations: { id: string; status: AllocationStatus; capCents: number; version: number; requestedBy: string | null; decisionNote: string | null; line: { id: string; code: string | null; what: string; month: string; costCenter: string | null } }[];
+  allocations: { id: string; status: AllocationStatus; capCents: number; version: number; requestedBy: string | null; decisionNote: string | null; line: { id: string; code: string | null; what: string; month: string; costCenterId: string; accountId: string; costCenter: string | null } }[];
+  purchases: { id: string; title: string; status: string; estimatedCents: number; createdAt: string }[];
   links: { id: string; factType: CostFactType; shareCents: number; criterion: string; status: 'ativo' | 'revertido'; revertReason: string | null; fact: { label: string; when: string; amountCents: number; active: boolean } }[];
   attributions: { id: string; kind: AbmAttributionKind; sharePct: number; eventOn: string; evidence: string; revenueCents: number | null; variableCostCents: number | null; revenuePeriod: string | null; status: 'informado' | 'validado' | 'devolvido'; createdBy: string | null; reviewNote: string | null; opportunity: { code: number; title: string; valueCents: number | null } }[];
 };
@@ -61,7 +62,7 @@ function FiguresGrid({ f }: { f: Figures }) {
   );
 }
 
-export function InvestmentPanel({ qpId, running }: { qpId: string; running: boolean }) {
+export function InvestmentPanel({ qpId, title, running }: { qpId: string; title: string; running: boolean }) {
   const qc = useQueryClient(); const toast = useToast();
   const q = useQuery({ queryKey: ['abm-inv', qpId], queryFn: () => api<Inv>(`/abm/quarter-plays/${qpId}/investment`) });
   const [modal, setModal] = useState<'estimate' | 'allocation' | 'link' | 'attribution' | null>(null);
@@ -78,12 +79,14 @@ export function InvestmentPanel({ qpId, running }: { qpId: string; running: bool
   const d = q.data!;
   if (d.restricted) return null; // sem permissão financeira: nem a seção aparece
   const base = `/abm/quarter-plays/${qpId}`;
+  // requisição já preenchida: centro, conta e lançamento da alocação aprovada (ou da primeira proposta), mais o vínculo com a play
+  const al = d.allocations.find((a) => a.status === 'aprovada') ?? d.allocations.find((a) => a.status === 'proposta');
+  const reqUrl = `/orcamento/compras?${new URLSearchParams({ nova: '1', play: qpId, playTitulo: title, titulo: `Play ABM: ${title}`, especificacao: `Ativação da play ABM "${title}". Detalhe quantidade, modelo e prazo para Compras cotar.`, ...(al ? { centro: al.line.costCenterId, conta: al.line.accountId, linha: al.line.id } : {}) }).toString()}`;
   return (
     <section aria-label="Investimento e retorno" className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <h4 className="flex-1 text-sm font-semibold text-ink">Investimento e retorno</h4>
-        <Link className="text-xs font-semibold text-brand underline" to="/orcamento">Abrir na Gestão Orçamentária</Link>
-        <Link className="text-xs font-semibold text-brand underline" to="/orcamento/compras">Abrir requisição de compra</Link>
+        <Link className="text-xs font-semibold text-brand underline" to={`/orcamento?play=${qpId}`}>Ver na Gestão Orçamentária</Link>
       </div>
       <FiguresGrid f={d.figures} />
       <Notice tone="info">A play é um recorte do orçamento de Marketing, nunca uma soma a mais. Aprovar verba, reservar, lançar despesa e pagar continuam na Gestão Orçamentária.</Notice>
@@ -107,6 +110,10 @@ export function InvestmentPanel({ qpId, running }: { qpId: string; running: bool
         {d.zeroCost.validatedAt && <p className="px-3 py-2 text-xs text-muted">Custo direto zero validado em {fmtDate(d.zeroCost.validatedAt)}: ROI não aplicável.</p>}
         {d.links.map((l) => <Row key={l.id} left={`${COST_FACT_LABELS[l.factType]} · ${l.fact.label} · ${l.fact.when} · ${l.criterion}`} right={`${fmtBRL(l.shareCents)} de ${fmtBRL(l.fact.amountCents)}`}
           extra={<>{!l.fact.active && <Chip tone="red">Inativo no orçamento</Chip>}{l.status === 'revertido' ? <Chip>Revertido</Chip> : <Button size="sm" variant="ghost" onClick={() => setRevert(l.id)}>Reverter</Button>}</>} />)}
+      </Block>
+
+      <Block title="Requisições de compra" action={<Link className="inline-flex h-8 items-center justify-center whitespace-nowrap rounded-sm border border-line bg-surface px-3 text-sm font-semibold text-ink transition-colors hover:border-line-strong hover:bg-surface-2" to={reqUrl}>Abrir requisição</Link>}>
+        {d.purchases.map((p) => <Row key={p.id} left={`${p.title} · ${fmtDate(p.createdAt)}`} right={fmtBRL(p.estimatedCents)} extra={<><Chip>{PURCHASE_STATUS_LABELS[p.status as keyof typeof PURCHASE_STATUS_LABELS] ?? p.status}</Chip><Link className="text-xs font-semibold text-brand underline" to={`/orcamento/compras?abrir=${p.id}`}>Abrir</Link></>} />)}
       </Block>
 
       <Block title="Retorno atribuído" action={running && <Button size="sm" variant="secondary" onClick={() => setModal('attribution')}>Atribuir oportunidade</Button>}>

@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Crosshair, Plus, Search } from 'lucide-react';
+import { Crosshair, MonitorPlay, Plus, Search } from 'lucide-react';
 import {
   ABM_ORIGIN_LABELS, ABM_PRIORITY_LABELS, ABM_STATUS_LABELS, ABM_TIER_LABELS, COMMERCIAL_STATUS_LABELS, abmTransition,
   type AbmOrigin, type AbmPriority, type AbmStatus, type AbmTier, type CommercialStatus,
@@ -40,7 +40,8 @@ export function AbmPage() {
   const [u, setU] = useUrlState({ tab: 'contas', status: '', priority: '', commercial: '', owner: '', q: '', id: '' });
   return (
     <div>
-      <PageHeader icon={<Crosshair />} title="ABM — Contas Estratégicas" subtitle="Prospecção e desenvolvimento de contas escolhidas, novas ou já cadastradas, sobre o mesmo cadastro do CRM." />
+      <PageHeader icon={<Crosshair />} title="ABM — Contas Estratégicas" subtitle="Prospecção e desenvolvimento de contas escolhidas, novas ou já cadastradas, sobre o mesmo cadastro do CRM."
+        actions={<Link to="/playbooks/abm-sem-complicacao" onClick={() => { void document.documentElement.requestFullscreen?.().catch(() => undefined); }} className="inline-flex h-10 items-center gap-2 rounded-sm border border-line bg-surface px-4 text-base font-semibold text-ink transition-colors hover:border-line-strong hover:bg-surface-2"><MonitorPlay className="h-4 w-4" aria-hidden />O que é ABM?</Link>} />
       <Tabs label="ABM" value={(['plano', 'canais', 'stakeholders', 'relacoes', 'plays', 'sinais', 'inteligencia'].includes(u.tab) ? u.tab : 'contas') as 'plano' | 'canais' | 'contas' | 'stakeholders' | 'relacoes' | 'plays' | 'sinais' | 'inteligencia'} onChange={(k) => setU({ tab: k })} tabs={[{ key: 'plano', label: 'Plano do trimestre' }, { key: 'contas', label: 'Contas' }, { key: 'stakeholders', label: 'Stakeholders' }, { key: 'relacoes', label: 'Relações entre contas' }, { key: 'plays', label: 'Plays' }, { key: 'canais', label: 'Canais' }, { key: 'sinais', label: 'Sinais' }, { key: 'inteligencia', label: 'Inteligência' }]} className="mb-4" />
       {u.tab === 'plano' ? <QuarterPlan /> : u.tab === 'canais' ? <ChannelsCatalog /> : u.tab === 'stakeholders' ? <StakeholdersDirectory /> : u.tab === 'relacoes' ? <AbmRelationsMap /> : u.tab === 'plays' ? <PlaysLibrary /> : u.tab === 'inteligencia' ? <AbmIntelligence /> : u.tab === 'sinais' ? <SignalsCenter /> : <AccountsTab u={u} setU={setU} />}
       <AccountDrawer id={u.id || null} onClose={() => setU({ id: '' }, { resetPage: false })} />

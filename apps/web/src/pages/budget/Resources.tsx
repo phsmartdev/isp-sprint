@@ -216,7 +216,7 @@ function ResourceModal({ st, r, onClose }: { st: Structure; r: Partial<Resource>
 
 // ================================================================== compras e fornecedores
 type Quote = { supplier: string; amountCents: number; deliveryDays: number | null; note: string | null; chosen: boolean };
-type Purchase = { id: string; costCenterId: string; accountId: string | null; title: string; specification: string; kind: 'consumo' | 'especifica'; estimatedCents: number; neededBy: string | null; quotes: Quote[]; status: PurchaseStatus; financeCheck: boolean; legalReview: boolean; directorSigned: boolean; checks?: { kind: PurchaseCheck; amountCents: number; note: string | null; at: string; actor: string | null }[]; reservation?: Reservation | null; expenses?: PurchaseExpense[]; supplierId?: string | null; directorRelease: string | null; requesterName: string | null; createdAt: string; pending: string[] };
+type Purchase = { id: string; costCenterId: string; accountId: string | null; lineId?: string | null; quarterPlayId?: string | null; playTitle?: string | null; title: string; specification: string; kind: 'consumo' | 'especifica'; estimatedCents: number; neededBy: string | null; quotes: Quote[]; status: PurchaseStatus; financeCheck: boolean; legalReview: boolean; directorSigned: boolean; checks?: { kind: PurchaseCheck; amountCents: number; note: string | null; at: string; actor: string | null }[]; reservation?: Reservation | null; expenses?: PurchaseExpense[]; supplierId?: string | null; directorRelease: string | null; requesterName: string | null; createdAt: string; pending: string[] };
 const PUR_TONE: Record<PurchaseStatus, string> = { solicitado: 'bg-surface-2 text-muted', em_cotacao: 'bg-primary-soft text-primary', aprovado: 'bg-sky-soft text-[#1F7DB8]', comprado: 'bg-success-soft text-[#15803D]', recebido: 'bg-success-soft text-[#15803D]', cancelado: 'bg-surface-2 text-muted' };
 
 export function BudgetPurchasesPage() {
@@ -226,6 +226,14 @@ export function BudgetPurchasesPage() {
   const [edit, setEdit] = useState<Partial<Purchase> | null>(null);
   // ?abrir=<id> (vindo do painel de decisões) abre a compra assim que a lista chega
   const [sp, setSp] = useSearchParams(), want = sp.get('abrir');
+  // ?nova=1&play=…&centro=…&conta=…&linha=…&titulo=… (vindo da play ABM): abre o pedido novo já preenchido; o fluxo da compra é o de sempre
+  useEffect(() => {
+    if (sp.get('nova') !== '1' || !st.data) return;
+    const centro = sp.get('centro'), mine = launchCenters(st.data);
+    if (!mine.length) setNoCenter(true);
+    else setEdit({ kind: 'consumo', costCenterId: mine.find((c) => c.id === centro)?.id ?? mine[0]!.id, accountId: sp.get('conta') ?? null, title: sp.get('titulo') ?? '', specification: sp.get('especificacao') ?? '', lineId: sp.get('linha') ?? null, quarterPlayId: sp.get('play') ?? null, playTitle: sp.get('playTitulo') ?? null });
+    setSp((x) => { const n = new URLSearchParams(x); for (const k of ['nova', 'play', 'centro', 'conta', 'linha', 'titulo', 'especificacao', 'playTitulo']) n.delete(k); return n; }, { replace: true });
+  }, [sp, st.data, setSp]);
   useEffect(() => { const hit = want ? q.data?.items.find((x) => x.id === want) : undefined; if (hit) { setEdit(hit); setSp((x) => { const n = new URLSearchParams(x); n.delete('abrir'); return n; }, { replace: true }); } }, [want, q.data, setSp]);
   const [sup, setSup] = useState<Partial<Structure['suppliers'][number]> | null>(null);
   const [card, setCard] = useState<string | null>(null);
@@ -249,7 +257,7 @@ export function BudgetPurchasesPage() {
                 <li key={p.id} className="flex cursor-pointer flex-wrap items-start gap-3 px-4 py-3 hover:bg-surface-2" onClick={() => setEdit(p)}>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-semibold text-ink">{p.title}</p>
-                    <p className="text-xs text-muted">{ccName(st.data!, p.costCenterId)} · {p.kind === 'consumo' ? 'bem de consumo' : 'compra específica'} · {p.requesterName ?? ''} · {fmtDate(p.createdAt)}{p.quotes.length ? ` · ${p.quotes.length} cotação(ões)` : ''}</p>
+                    <p className="text-xs text-muted">{ccName(st.data!, p.costCenterId)} · {p.kind === 'consumo' ? 'bem de consumo' : 'compra específica'} · {p.requesterName ?? ''} · {fmtDate(p.createdAt)}{p.quotes.length ? ` · ${p.quotes.length} cotação(ões)` : ''}{p.quarterPlayId ? ' · Play ABM' : ''}</p>
                     {p.pending.length > 0 && <p className="mt-0.5 text-xs text-[#C2610C]">Falta: {p.pending.join(' · ')}</p>}
                     {p.reservation && <p className="mt-0.5 text-xs text-muted">{p.reservation.status === 'ativa' ? `Reservado ${fmtBRL(p.reservation.reserved)} · realizado ${fmtBRL(p.reservation.realized)}` : `Encerrada · realizado ${fmtBRL(p.reservation.realized)} · ${fmtBRL(p.reservation.released)} liberados`}</p>}
                   </div>
@@ -295,12 +303,13 @@ function PurchaseModal({ st, p, live, onClose }: { st: Structure; p: Partial<Pur
   const save = useSave(onClose);
   const isNew = !p.id, locked = p.reservation?.status === 'ativa';
   const body = isNew
-    ? { costCenterId: v.costCenterId, accountId: v.accountId || null, title: v.title, specification: v.specification, kind: v.kind, estimatedCents: toCents(v.estimated), neededBy: v.neededBy || null }
+    ? { costCenterId: v.costCenterId, accountId: v.accountId || null, title: v.title, specification: v.specification, kind: v.kind, estimatedCents: toCents(v.estimated), neededBy: v.neededBy || null, lineId: p.lineId ?? null, quarterPlayId: p.quarterPlayId ?? null }
     : { status: v.status, quotes, financeCheck: v.financeCheck, legalReview: v.legalReview, directorSigned: v.directorSigned, directorRelease: v.directorRelease || null, specification: v.specification, estimatedCents: toCents(v.estimated) || undefined, ...(locked ? {} : { accountId: v.accountId || null }), supplierId: v.supplierId || null };
   if (dossier) return <DossierDrawer entity="compra" id={p.id!} onClose={() => setDossier(false)} />;
   if (asset) return <AssetModal st={st} a={asset} onClose={() => setAsset(null)} />;
   return (
     <Modal open onClose={onClose} size="lg" title={isNew ? 'Novo pedido de compra' : p.title!} footer={<>{!isNew && <Button className="mr-auto" onClick={() => setDossier(true)}>Dossiê</Button>}<Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={isNew ? !v.costCenterId || v.title.trim().length < 3 || v.specification.trim().length < 10 || toCents(v.estimated) <= 0 : false} loading={save.isPending} onClick={() => save.mutate(isNew ? { url: '/budget/purchases', method: 'POST', body } : { url: `/budget/purchases/${p.id}`, method: 'PATCH', body })}>Salvar</Button></>}>
+      {p.quarterPlayId && <p className="mb-3 rounded-md bg-surface-2 px-3 py-2 text-sm text-ink">Pedido ligado à play ABM{p.playTitle ? ` “${p.playTitle}”` : null}. Aprovação, reserva e despesa seguem a política de compras.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {isNew && <FormField label="O que comprar" htmlFor="pc-t" required className="sm:col-span-2"><Input id="pc-t" value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></FormField>}
         {isNew && <FormField label="Tipo de compra" htmlFor="pc-k" className="sm:col-span-2"><Select id="pc-k" value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value as 'consumo' })}>{PURCHASE_KINDS.map((k) => <option key={k} value={k}>{PURCHASE_KIND_LABELS[k]}</option>)}</Select></FormField>}

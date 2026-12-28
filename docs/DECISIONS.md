@@ -982,3 +982,21 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
 **Ainda não feito:** abrir a requisição de compra já preenchida a partir da play (por enquanto é um link para Compras) e o filtro "Play ABM" dentro da Gestão Orçamentária.
 
 **Consequência:** migração 0277 (quatro tabelas e o carimbo de custo zero na play). A limpeza de base inclui as tabelas novas.
+
+## ADR-127 — ABM: requisição de compra a partir da play e filtro "Play ABM" no orçamento
+
+**Decisão:**
+- Na ficha da play, "Abrir requisição" abre o pedido de compra novo já preenchido: título, especificação inicial, centro, conta e lançamento da alocação aprovada (ou proposta) e o vínculo com a play (`purchase_requests.quarter_play_id`). Aprovação, reserva, despesa e liquidação seguem a política de compras; o ABM não aprova nada. A abertura entra na trilha da play (`inv:requisicao_aberta`) e as requisições aparecem na ficha, com o status espelhado.
+- A Central do orçamento ganha o filtro "Play ABM": mostra só os lançamentos com alocação **aprovada** para a play. É um recorte do orçamento, nunca soma adicional. O link "Ver na Gestão Orçamentária" da ficha já abre com o filtro.
+
+**Consequência:** migração 0278 (coluna nova e índice em `purchase_requests`).
+
+## ADR-128 — Playbook ABM: manual denso e apresentação didática separada
+
+**Contexto:** o Playbook ABM servia ao mesmo tempo de manual e de apresentação, e não funcionava para nenhum dos dois públicos: era técnico demais para ensinar quem nunca ouviu falar de ABM e raso demais para quem vai operar.
+
+**Decisão:**
+- O **manual** (Playbook ABM BKT) ganhou a Parte 2, "Passo a passo no RevOps": um capítulo por tela (P1 a P10), com o nome real de cada campo e botão, o que escrever, exemplos, quem age em cada situação, erros comuns, rotina da semana e perguntas frequentes. Ele é escrito para quem está no primeiro dia.
+- O botão **Apresentar** desse playbook abre outra coisa: **ABM sem complicação** (`/playbooks/abm-sem-complicacao`), 11 slides em tela cheia feitos para leigos. A ideia é contada com analogias (rede × arpão, panfleto × convite escrito à mão, revezamento × time) e pequenas interações (escolher contas, quem decide, termômetro do cliente, quiz "foi sucesso?"). O vocabulário do RevOps só aparece no fim, traduzido. Tudo é fictício e nada grava.
+- A apresentação também abre pela Central de Playbooks e pelo botão "O que é ABM?" na tela do ABM.
+- **Atualização do conteúdo:** `ABM_PLAYBOOK_CONTENT_REV` marca a versão do texto do sistema. Uma empresa cuja versão vigente ainda é a do sistema, sem autor e sem versão aberta, recebe a nova versão publicada pelo caminho normal (`publishVersion`), e a anterior fica encerrada. Se alguém já editou o playbook, nada muda.
