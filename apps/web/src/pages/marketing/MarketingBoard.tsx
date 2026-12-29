@@ -2,12 +2,14 @@
  * Marketing → Quadro de tarefas: Sprint quinzenal em kanban, resumo em cima, alertas de prazo, etiquetas que ligam
  * outras atividades da ferramenta, orçamento e brindes no cartão, um responsável e observadores, fura-fila.
  */
+import { CardWork, MarkedLane } from '../../features/cards/CardWork';
+import { RichTextEditor } from '../../components/ui/RichText';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DndContext, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import clsx from 'clsx';
-import { AlarmClock, CalendarRange, Eye, Gift, Link2, Plus, Search, Tag, Trash2, Wallet, Zap } from 'lucide-react';
+import { AlarmClock, CalendarRange, Eye, Gift, Link2, ListChecks, Plus, Search, Tag, Trash2, Wallet, Zap } from 'lucide-react';
 import {
   FURA_FILA_CRITERIA, FURA_FILA_LABELS, MKT_ALLOCATIONS, MKT_ALLOCATION_LABELS, MKT_COLUMNS, MKT_COLUMN_LABELS, MKT_LINK_LABELS, MKT_PRIORITIES, MKT_PRIORITY_LABELS,
   MKT_VERTICALS, MKT_VERTICAL_LABELS, type MktColumn, type MktVertical,
@@ -25,7 +27,7 @@ type Due = 'atrasada' | 'vence_hoje' | 'vence_em_breve' | 'no_prazo' | 'sem_praz
 type Card = {
   id: string; code: number; title: string; column: MktColumn; position: number; ownerId: string; ownerName: string; observerIds: string[]; dueOn: string | null; due: Due;
   priority: string; verticals: MktVertical[]; allocation: string | null; sprintId: string | null; requester: string | null; furaFila: boolean; furaFilaStatus: string | null;
-  tagIds: string[]; links: number; budgetCents: number | null; giftCents: number; giftQty: number; rowVersion: number; canEdit: boolean;
+  tagIds: string[]; links: number; budgetCents: number | null; giftCents: number; giftQty: number; rowVersion: number; canEdit: boolean; checklist?: { done: number; total: number };
 };
 type Sprint = { id: string; name: string; startOn: string; endOn: string; status: 'planejamento' | 'aberta' | 'encerrada'; objective: string | null; highlights: string | null };
 type TagT = { id: string; name: string; color: string };
@@ -136,6 +138,8 @@ export function MarketingBoardPage() {
         <Select aria-label="Vertical" className="w-40" value={filter.vertical} onChange={(e) => setFilter({ ...filter, vertical: e.target.value })}><option value="">Todas as verticais</option>{MKT_VERTICALS.map((v) => <option key={v} value={v}>{MKT_VERTICAL_LABELS[v]}</option>)}</Select>
       </div>
 
+      <MarkedLane board="marketing" />
+
       <DndContext sensors={sensors} onDragEnd={onDragEnd}>
         <div className="scroll-thin flex gap-3 overflow-x-auto pb-2">
           {MKT_COLUMNS.map((col) => {
@@ -200,6 +204,7 @@ function CardView({ c, tagOf, onOpen }: { c: Card; tagOf: (id: string) => TagT |
         <span className="ml-auto flex items-center gap-1.5">
           {c.budgetCents ? <Wallet className="h-3.5 w-3.5" aria-label={`Orçamento ${fmtBRL(c.budgetCents)}`} /> : null}
           {c.giftQty ? <Gift className="h-3.5 w-3.5" aria-label={`${c.giftQty} brinde(s)`} /> : null}
+          {c.checklist?.total ? <span className={clsx('flex items-center gap-0.5', c.checklist.done === c.checklist.total && 'text-success-text')} title="Checklist"><ListChecks className="h-3.5 w-3.5" aria-hidden />{c.checklist.done}/{c.checklist.total}</span> : null}
           {c.links ? <span className="flex items-center gap-0.5"><Link2 className="h-3.5 w-3.5" aria-hidden />{c.links}</span> : null}
           {c.observerIds.length ? <span className="flex items-center gap-0.5" title="Observadores"><Eye className="h-3.5 w-3.5" aria-hidden />{c.observerIds.length}</span> : null}
           <Avatar name={c.ownerName} userId={c.ownerId} size={22} />
@@ -226,7 +231,7 @@ function CardDrawer({ id, board, initialColumn, onClose }: { id: string | null; 
     const c = det.data;
     if (c) setF({ title: c.title, briefing: c.briefing ?? '', ownerId: c.ownerId, observerIds: c.observerIds, dueOn: c.dueOn ?? '', priority: c.priority, verticals: c.verticals, allocation: c.allocation ?? '', requester: c.requester ?? '', column: c.column, sprintId: c.sprintId ?? '', tagIds: c.tagIds, costCenterId: c.costCenterId ?? '', budgetLineId: c.budgetLineId ?? '', budget: c.budgetCents ? (c.budgetCents / 100).toFixed(2).replace('.', ',') : '', gifts: c.gifts.map((g) => ({ itemId: g.itemId, qty: g.qty })), furaCriterion: '', furaReason: '' });
   }, [det.data]);
-  const [tab, setTab] = useState<'detalhes' | 'relacionados' | 'recursos' | 'historico'>('detalhes');
+  const [tab, setTab] = useState<'detalhes' | 'execucao' | 'relacionados' | 'recursos' | 'historico'>('detalhes');
   const c = det.data;
   const editable = !id || !!c?.canEdit;
   const targetSprint = board.sprints.find((s) => s.id === f.sprintId);
@@ -258,16 +263,16 @@ function CardDrawer({ id, board, initialColumn, onClose }: { id: string | null; 
         <div className="space-y-4">
           {c?.furaFila && <FuraFilaBox c={c} board={board} onDone={() => done('Decisão registrada', false)} />}
           {id && <div role="tablist" aria-label="Seções da tarefa" className="flex gap-1 border-b border-line">
-            {(['detalhes', 'relacionados', 'recursos', 'historico'] as const).map((k) => (
+            {(['detalhes', 'execucao', 'relacionados', 'recursos', 'historico'] as const).map((k) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} className={clsx('px-3 py-2 text-sm font-semibold', tab === k ? 'border-b-2 border-primary text-primary' : 'text-muted hover:text-ink')} onClick={() => setTab(k)}>
-                {{ detalhes: 'Detalhes', relacionados: 'Relacionados', recursos: 'Orçamento e brindes', historico: 'Histórico' }[k]}
+                {{ detalhes: 'Detalhes', execucao: 'Checklist e evidências', relacionados: 'Relacionados', recursos: 'Orçamento e brindes', historico: 'Histórico' }[k]}
               </button>
             ))}
           </div>}
           {(!id || tab === 'detalhes') && (
             <fieldset disabled={!editable} className="grid gap-3 sm:grid-cols-2">
               <FormField label="Título" htmlFor="mk-t" required className="sm:col-span-2"><Input id="mk-t" value={f.title} maxLength={200} onChange={(e) => setF({ ...f, title: e.target.value })} /></FormField>
-              <FormField label="Briefing" htmlFor="mk-b" className="sm:col-span-2" hint="O que, para quem, por quê, formato e referências."><Textarea id="mk-b" rows={4} value={f.briefing} onChange={(e) => setF({ ...f, briefing: e.target.value })} /></FormField>
+              <FormField label="Briefing" htmlFor="mk-b" className="sm:col-span-2" hint="O que, para quem, por quê, formato e referências."><RichTextEditor id="mk-b" rows={6} readOnly={!!c && !c.canEdit} value={f.briefing} onChange={(v) => setF({ ...f, briefing: v })} placeholder="O que, para quem, por quê, formato e referências" /></FormField>
               <FormField label="Responsável" htmlFor="mk-o" required><Select id="mk-o" value={f.ownerId} onChange={(e) => setF({ ...f, ownerId: e.target.value, observerIds: f.observerIds.filter((x) => x !== e.target.value) })}>{users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>
               <FormField label="Prazo" htmlFor="mk-d"><Input id="mk-d" type="date" value={f.dueOn} onChange={(e) => setF({ ...f, dueOn: e.target.value })} /></FormField>
               <fieldset className="sm:col-span-2"><legend className="mb-1 text-sm font-semibold text-ink">Observadores</legend>
@@ -305,6 +310,7 @@ function CardDrawer({ id, board, initialColumn, onClose }: { id: string | null; 
               )}
             </fieldset>
           )}
+          {id && tab === 'execucao' && c && <CardWork type="mkt" id={c.id} />}
           {id && tab === 'relacionados' && c && <Related c={c} />}
           {id && tab === 'recursos' && (
             <fieldset disabled={!editable} className="space-y-4">

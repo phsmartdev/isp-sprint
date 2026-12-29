@@ -101,6 +101,25 @@ async function candidates(db: DbOrTx, t: string): Promise<Candidate[]> {
              'selfCreated', a.created_by = a.owner_id, 'minutesToComplete', round(extract(epoch from (a.completed_at - a.created_at)) / 60.0),
              'approved', a.approved_at is not null, 'checklist', jsonb_array_length(a.checklist)) as context
       from activities a where a.tenant_id = ${t} and a.type = 'tarefa' and a.deleted_at is null and a.completed_at is not null and a.cs_kind is null and ${notExists(taskKey)}`);
+  // tarefa de qualquer quadro concluída até o dia do prazo (fuso da empresa); as da Sprint já pontuam pelo evento da Sprint
+  const onTimeKey = sql`'tarefa_no_prazo:' || a.id || ':' || (extract(epoch from a.completed_at) * 1000)::bigint`;
+  await add('tarefa_no_prazo', 'activity', sql`
+    select ${onTimeKey} as key, a.id as source_id, a.owner_id, a.participants, a.completed_at as occurred_at, null::bigint as value_cents, null::int as quantity, null as outcome,
+           jsonb_build_object('board', a.board_key, 'due', a.due_at, 'selfCreated', a.created_by = a.owner_id, 'minutesToComplete', round(extract(epoch from (a.completed_at - a.created_at)) / 60.0),
+             'checklist', jsonb_array_length(a.checklist), 'onTime', true) as context
+      from activities a join tenants tn on tn.id = a.tenant_id
+     where a.tenant_id = ${t} and a.type = 'tarefa' and a.deleted_at is null and a.completed_at is not null and a.cs_kind is null and a.status = 'concluida' and a.due_at is not null
+       and (a.completed_at at time zone tn.timezone)::date <= (a.due_at at time zone tn.timezone)::date
+       and not exists (select 1 from work_sprint_items i where i.activity_id = a.id and i.removed_at is null)
+       and ${notExists(onTimeKey)}`);
+  const mktKey = sql`'tarefa_no_prazo:mkt:' || c.id || ':' || (extract(epoch from c.completed_at) * 1000)::bigint`;
+  await add('tarefa_no_prazo', 'mkt_card', sql`
+    select ${mktKey} as key, c.id as source_id, c.owner_id, null::uuid[] as participants, c.completed_at as occurred_at, null::bigint as value_cents, null::int as quantity, null as outcome,
+           jsonb_build_object('board', 'marketing', 'code', c.code, 'due', c.due_on, 'selfCreated', c.created_by = c.owner_id, 'checklist', jsonb_array_length(c.checklist), 'onTime', true) as context
+      from mkt_cards c join tenants tn on tn.id = c.tenant_id
+     where c.tenant_id = ${t} and c.archived_at is null and c.column = 'concluido' and c.completed_at is not null and c.due_on is not null
+       and (c.completed_at at time zone tn.timezone)::date <= c.due_on
+       and ${notExists(mktKey)}`);
   const appKey = sql`'entrega_validada:' || a.id || ':' || (extract(epoch from a.approved_at) * 1000)::bigint`;
   await add('entrega_validada', 'activity', sql`
     select ${appKey} as key, a.id as source_id, a.owner_id, a.participants, a.approved_at as occurred_at, null::bigint as value_cents, null::int as quantity, null as outcome,
@@ -238,6 +257,7 @@ async function staleEvents(db: DbOrTx, t: string) {
         when 'marco_concluido' then 'Marco reaberto ou removido'
         when 'projeto_concluido' then 'Projeto reaberto ou removido'
         when 'sprint_tarefa_no_prazo' then 'Tarefa reaberta, removida ou retirada da Sprint'
+        when 'tarefa_no_prazo' then 'Tarefa reaberta, removida, arquivada ou com prazo alterado'
         else 'Origem desfeita' end as reason
       from business_events be
      where be.tenant_id = ${t} and be.validation <> 'invalidado' and (
@@ -246,6 +266,8 @@ async function staleEvents(db: DbOrTx, t: string) {
     or (be.type = 'abm_interacao' and not exists (select 1 from activities a where a.id = be.source_id and a.deleted_at is null and a.completed_at is not null and be.idem_key like '%:' || (extract(epoch from a.completed_at) * 1000)::bigint))
     or (be.type = 'abm_oportunidade_gerada' and not exists (select 1 from opportunities o where o.id = be.source_id and o.deleted_at is null))
     or (be.type in ('tarefa_concluida', 'acompanhamento_registrado') and not exists (select 1 from activities a where a.id = be.source_id and a.deleted_at is null and a.completed_at is not null and be.idem_key like '%:' || (extract(epoch from a.completed_at) * 1000)::bigint))
+    or (be.type = 'tarefa_no_prazo' and be.source_type = 'activity' and not exists (select 1 from activities a join tenants tn on tn.id = a.tenant_id where a.id = be.source_id and a.deleted_at is null and a.status = 'concluida' and a.completed_at is not null and a.due_at is not null and (a.completed_at at time zone tn.timezone)::date <= (a.due_at at time zone tn.timezone)::date and be.idem_key like '%:' || (extract(epoch from a.completed_at) * 1000)::bigint))
+    or (be.type = 'tarefa_no_prazo' and be.source_type = 'mkt_card' and not exists (select 1 from mkt_cards c join tenants tn on tn.id = c.tenant_id where c.id = be.source_id and c.archived_at is null and c.column = 'concluido' and c.completed_at is not null and c.due_on is not null and (c.completed_at at time zone tn.timezone)::date <= c.due_on and be.idem_key like '%:' || (extract(epoch from c.completed_at) * 1000)::bigint))
     or (be.type = 'entrega_validada' and not exists (select 1 from activities a where a.id = be.source_id and a.deleted_at is null and a.completed_at is not null and a.approved_at is not null and be.idem_key like '%:' || (extract(epoch from a.approved_at) * 1000)::bigint))
     or (be.type = 'marco_concluido' and not exists (select 1 from project_milestones m where m.id = be.source_id and m.deleted_at is null and m.completed_at is not null and be.idem_key like '%:' || (extract(epoch from m.completed_at) * 1000)::bigint))
     or (be.type = 'sprint_tarefa_no_prazo' and not exists (select 1 from work_sprint_items i join activities a on a.id = i.activity_id where i.activity_id = be.source_id and i.removed_at is null and be.idem_key = 'sprint_tarefa_no_prazo:' || i.sprint_id || ':' || i.activity_id and a.deleted_at is null and a.status = 'concluida'))

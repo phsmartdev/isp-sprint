@@ -18,6 +18,7 @@ import { assertProjectLinks, dueAtOf, loadProject, todayLocal } from '../service
 import { notifyTask, noticesOf } from '../services/contractNotify';
 import { assertBoardManagement, assertBoardOpen } from './workBoards';
 import { crossBoardTask, dependencyLinks, loadTaskOrDependencyPeer, warnDependents } from '../services/dependencies';
+import { assertSectorWatchers, sectorPeople, taskSector } from '../services/cardWork';
 import { activityScope, applyStatus, assertAssignee, assertUsersActive, blockersOf, decideApproval, loadTask, taskEvent } from '../services/tasks';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida');
@@ -263,6 +264,7 @@ export const taskRoutes = [
         await assertAssignee(tx, auth, ownerId, projectId);
         await assertLinks(tx, auth, b);
         await assertUsersActive(tx, auth, b.participants ?? [], 'participants');
+        await assertSectorWatchers(tx, auth.tenantId, { boardKey: null, ownerId }, b.participants ?? []);
         await checkApprover(tx, auth, !!b.requiresApproval, b.approverId, ownerId);
         if (b.recurrence) { const e = validateRecurrence(b.recurrence); if (e.length) throw unprocessable(e[0]!); if (!b.dueOn) throw unprocessable('Tarefa recorrente precisa de prazo (a série conta a partir dele).', [{ path: 'dueOn', message: 'Obrigatório na recorrência' }]); }
         if (b.startOn && b.dueOn && b.dueOn < b.startOn) throw unprocessable('O prazo não pode ser antes do início.', [{ path: 'dueOn', message: 'Antes do início' }]);
@@ -321,7 +323,10 @@ export const taskRoutes = [
           : body.requireAccept === true && t.acceptStatus === null && ownerId !== auth.userId ? { acceptStatus: 'pendente', handoffFrom: auth.userId }
           : body.requireAccept === false ? { acceptStatus: null, handoffFrom: null } : {};
         await assertLinks(tx, auth, body);
-        if (body.participants) await assertUsersActive(tx, auth, body.participants, 'participants');
+        if (body.participants) {
+          await assertUsersActive(tx, auth, body.participants, 'participants');
+          await assertSectorWatchers(tx, auth.tenantId, { boardKey: t.boardKey, ownerId: body.ownerId ?? t.ownerId }, body.participants.filter((u) => !t.participants.includes(u)));
+        }
         const requires = body.requiresApproval ?? t.requiresApproval;
         const approver = body.approverId === undefined ? t.approverId : body.approverId;
         if (body.requiresApproval !== undefined || body.approverId !== undefined || body.ownerId) await checkApprover(tx, auth, requires, approver, ownerId);
@@ -484,7 +489,9 @@ export const taskRoutes = [
         await assertUsersActive(tx, auth, mentions, 'mentions');
         const [c] = await tx.insert(s.activityComments).values({ tenantId: auth.tenantId, activityId: t.id, authorId: auth.userId, body: body.body, mentions }).returning({ id: s.activityComments.id, createdAt: s.activityComments.createdAt });
         // quem é mencionado passa a acompanhar a tarefa (vê e é avisado), sem virar responsável
-        const add = mentions.filter((m) => m !== t.ownerId && !t.participants.includes(m));
+        // só quem tem acesso ao módulo do setor passa a acompanhar (os demais só recebem o aviso da menção)
+        const people = await sectorPeople(tx, auth.tenantId, await taskSector(tx, auth.tenantId, t));
+        const add = mentions.filter((m) => m !== t.ownerId && !t.participants.includes(m) && (!people || people.has(m)));
         if (add.length) await tx.update(s.activities).set({ participants: [...t.participants, ...add] }).where(eq(s.activities.id, t.id));
         await tx.insert(s.activityReads).values({ userId: auth.userId, activityId: t.id }).onConflictDoUpdate({ target: [s.activityReads.userId, s.activityReads.activityId], set: { lastReadAt: new Date() } });
         return c!;

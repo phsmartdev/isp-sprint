@@ -3,6 +3,7 @@
  * Mostra as tarefas que já existem nos módulos (sem cópia): abrir abre a mesma tarefa; mover muda a situação dela.
  * Backlog = ainda não planejada para a semana (não muda a situação). Tarefas enviadas a outro time: visão "Enviadas".
  */
+import { MarkedLane } from '../../features/cards/CardWork';
 import { useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -94,6 +95,7 @@ export function WorkBoardPage() {
         <>
           {d.board.teamIds.length === 0 && <p className="border-l-4 border-l-[#B45309] bg-[#FFF7E6] px-3 py-2 text-sm text-ink">Este quadro ainda não tem equipes. A gestão do departamento ou o administrador define as equipes em Configurações → Quadros de Tarefas; até lá aparecem só as tarefas enviadas para cá.</p>}
           <Summary d={d} p={p} onFuraFilas={p?.sprint?.status === 'andamento' ? () => setModal('furafilas') : undefined} />
+          <MarkedLane board={key} />
           <div className="flex flex-wrap items-end gap-2">
             <div className="relative w-56"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted" aria-hidden /><Input aria-label="Buscar tarefas" className="pl-8" value={u.q} onChange={(e) => setU({ q: e.target.value })} placeholder="Buscar tarefa" /></div>
             <Select aria-label="Responsável" className="w-48" value={u.view === 'minhas' ? 'eu' : u.owner} onChange={(e) => (e.target.value === 'eu' ? setU({ view: 'minhas', owner: '' }) : setU({ owner: e.target.value, view: u.view === 'minhas' ? 'todas' : u.view }))}><option value="">Todas as pessoas</option><option value="eu">Minhas e que acompanho</option>{d.owners.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select>

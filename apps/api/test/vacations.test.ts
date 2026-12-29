@@ -7,6 +7,7 @@ import { login, makeApp, type Client } from './helpers';
 let ctx: Awaited<ReturnType<typeof makeApp>>;
 let ana: Client, lucas: Client, rafael: Client, carlos: Client;
 const ok = <T extends { statusCode: number; body: string }>(r: T, code = 200) => { expect(r.statusCode, r.body).toBe(code); return r; };
+// datas de admissão relativas a hoje: o período concessivo sempre cobre as férias do teste
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 const monday = (from: string) => { let d = from; while (new Date(`${d}T00:00:00Z`).getUTCDay() !== 1) d = isoAddDays(d, 1); return d; };
 
@@ -31,11 +32,11 @@ describe('Férias', () => {
     const rafaelId = await idOf(ana, 'rafael@yepnet.test');
     const anaId = await idOf(ana, 'ana@yepnet.test');
     expect((await lucas.put(`/times/ferias/people/${rafaelId}/admission`, { admissionDate: '2024-01-15' })).statusCode).toBe(403);
-    ok(await ana.put(`/times/ferias/people/${lucasId}/admission`, { admissionDate: '2024-03-15' }));
-    ok(await ana.put(`/times/ferias/people/${rafaelId}/admission`, { admissionDate: '2024-03-15' }));
+    ok(await ana.put(`/times/ferias/people/${lucasId}/admission`, { admissionDate: isoAddDays(today, -430) }));
+    ok(await ana.put(`/times/ferias/people/${rafaelId}/admission`, { admissionDate: isoAddDays(today, -430) }));
     // ninguém gerencia as próprias: a da líder é com a gestão (nível Total)
     expect((await ana.put(`/times/ferias/people/${anaId}/admission`, { admissionDate: '2023-06-01' })).statusCode).toBe(403);
-    ok(await carlos.put(`/times/ferias/people/${anaId}/admission`, { admissionDate: '2024-01-15' }));
+    ok(await carlos.put(`/times/ferias/people/${anaId}/admission`, { admissionDate: isoAddDays(today, -500) }));
   });
   it('sugestão automática: sem choque com quem divide time; times diferentes podem coincidir', async () => {
     const r = ok(await ana.post('/times/ferias/suggest', {}), 201).json();

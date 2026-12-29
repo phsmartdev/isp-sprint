@@ -88,6 +88,7 @@ import { abmEvaluationRoutes } from './routes/abmEvaluation';
 import { abmInvestmentRoutes } from './routes/abmInvestment';
 import { abmPanelRoutes } from './routes/abmPanel';
 import { glpiEntityRoutes } from './routes/glpiEntity';
+import { cardWorkRoutes } from './routes/cardWork';
 import { abm360Routes } from './routes/abm360';
 import { abmPlayRoutes } from './routes/abmPlays';
 import { journeyTrailRoutes } from './routes/journeyTrail';
@@ -372,6 +373,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...abmInvestmentRoutes,
     ...abmPanelRoutes,
     ...glpiEntityRoutes,
+    ...cardWorkRoutes,
     ...abmRoutes,
     ...abm360Routes,
     ...abmPlayRoutes,

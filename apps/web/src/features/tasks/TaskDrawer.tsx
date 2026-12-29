@@ -13,6 +13,8 @@ import { api, qs } from '../../lib/api';
 import { fmtDate, fmtDateTime } from '../../lib/format';
 import { fileToBase64, fmtBytes, MAX_UPLOAD_BYTES } from '../../lib/files';
 import { useLookups } from '../../lib/hooks';
+import { RichTextEditor } from '../../components/ui/RichText';
+import { CardWork, useCardWork } from '../cards/CardWork';
 import { useAuth } from '../../auth/AuthProvider';
 import { Avatar, Button, Chip, FormField, Input, LoadingRows, Notice, Select, Textarea } from '../../components/ui/primitives';
 import { Drawer, useToast } from '../../components/ui/overlay';
@@ -40,7 +42,6 @@ const EVENT_LABELS: Record<string, string> = {
   updated: 'editou', checklist: 'atualizou o checklist', submitted: 'enviou para aprovação', approved: 'aprovou a entrega', rejected: 'devolveu a entrega',
   dependency: 'mudou dependências', file: 'anexou arquivo', file_removed: 'retirou arquivo', moved: 'moveu no quadro', removed: 'removeu',
 };
-type ChecklistRow = { id?: string; text: string; done: boolean };
 const WD = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
 const todayLocal = () => new Date().toLocaleDateString('en-CA');
 
@@ -61,6 +62,8 @@ function Body({ t, onOpen, onRemoved }: { t: Detail; onOpen: (id: string) => voi
   const invalidate = useInvalidateTasks();
   const { me } = useAuth();
   const users = useLookups().data?.users ?? [];
+  const work = useCardWork('tarefa', t.id);
+  const sectorPeople = work.data?.people ?? null;
   const ro = !t.can.edit;
   const patch = useMutation({
     mutationFn: (body: Record<string, unknown>) => api<{ status: TaskStatus; next: { id: string; dueOn: string } | null }>(`/tasks/${t.id}`, { method: 'PATCH', body: { rowVersion: t.rowVersion, ...body } }),
@@ -159,10 +162,10 @@ function Body({ t, onOpen, onRemoved }: { t: Detail; onOpen: (id: string) => voi
         <FormField label="Estimativa" htmlFor="td-est" hint={estimateInvalid ? 'Use 1h30, 90 ou 45min' : 'Ex.: 1h30'} error={estimateInvalid ? 'Formato inválido' : undefined}><Input id="td-est" value={f.estimate} onChange={(e) => setF({ ...f, estimate: e.target.value })} /></FormField>
         <FormField label="Categoria" htmlFor="td-cat"><Input id="td-cat" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} /></FormField>
         <FormField label="Etiquetas" htmlFor="td-tags" hint="Separe por vírgula" className="sm:col-span-2"><Input id="td-tags" value={f.tags} onChange={(e) => setF({ ...f, tags: e.target.value })} /></FormField>
-        <FormField label="Participantes" htmlFor="td-part" hint="Acompanham, comentam e marcam o checklist" className="sm:col-span-2">
+        <FormField label="Participantes" htmlFor="td-part" hint={work.data?.people ? `Acompanham, comentam e registram a execução. Só quem tem acesso a ${work.data.card.boardLabel}.` : 'Acompanham, comentam e registram a execução do checklist'} className="sm:col-span-2">
           <div className="flex flex-wrap items-center gap-1.5">
             {f.participants.map((p) => <span key={p} className="inline-flex items-center gap-1 rounded-sm bg-surface-2 px-2 py-1 text-sm">{users.find((u) => u.id === p)?.name ?? t.people.find((u) => u.id === p)?.name}{!ro && <button type="button" aria-label="Retirar participante" onClick={() => setF({ ...f, participants: f.participants.filter((x) => x !== p) })}><X className="h-3.5 w-3.5" /></button>}</span>)}
-            {!ro && <Select id="td-part" className="w-auto" value="" onChange={(e) => e.target.value && setF({ ...f, participants: [...f.participants, e.target.value] })}><option value="">Adicionar</option>{users.filter((u) => u.id !== f.ownerId && !f.participants.includes(u.id)).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select>}
+            {!ro && <Select id="td-part" className="w-auto" value="" onChange={(e) => e.target.value && setF({ ...f, participants: [...f.participants, e.target.value] })}><option value="">Adicionar</option>{users.filter((u) => u.id !== f.ownerId && !f.participants.includes(u.id) && (!sectorPeople || sectorPeople.includes(u.id))).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select>}
           </div>
         </FormField>
         <div className="sm:col-span-2 space-y-2 rounded-md border border-line p-3">
@@ -188,7 +191,7 @@ function Body({ t, onOpen, onRemoved }: { t: Detail; onOpen: (id: string) => voi
           )}
           {f.recurring && !f.dueOn && <p className="text-xs text-danger">Defina um prazo: a série conta a partir dele.</p>}
         </div>
-        <FormField label="Descrição" htmlFor="td-notes" className="sm:col-span-2"><Textarea id="td-notes" rows={4} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></FormField>
+        <FormField label="Descrição" htmlFor="td-notes" className="sm:col-span-2"><RichTextEditor id="td-notes" rows={6} readOnly={ro} value={f.notes} onChange={(v) => setF({ ...f, notes: v })} placeholder="Contexto, objetivo, referências e critérios de entrega" /></FormField>
       </fieldset>
       {!ro && Object.keys(dirty).length > 0 && (
         <div className="sticky bottom-0 -mx-5 flex items-center justify-end gap-2 border-t border-line bg-surface px-5 py-3">
@@ -198,11 +201,11 @@ function Body({ t, onOpen, onRemoved }: { t: Detail; onOpen: (id: string) => voi
       )}
 
       <Links t={t} ro={ro} patch={(b) => patch.mutate(b)} />
-      <Checklist t={t} canTick={t.can.edit || t.participants.includes(me?.user.id ?? '')} canEdit={t.can.edit} />
+      <CardWork type="tarefa" id={t.id} sections={['checklist']} />
       {!t.parentId && <Subtasks t={t} onOpen={onOpen} />}
       <Dependencies t={t} onOpen={onOpen} />
       <Time t={t} />
-      <Files t={t} />
+      <CardWork type="tarefa" id={t.id} sections={['evidencias', 'setores']} />
       {t.contractId && <Notices t={t} />}
       <Comments t={t} />
       <section>
@@ -269,42 +272,6 @@ function Links({ t, ro, patch }: { t: Detail; ro: boolean; patch: (b: Record<str
       {!items.length ? <p className="text-sm text-muted">Tarefa avulsa. Para vincular, use "Vincular existente" na ficha do cliente, da oportunidade, do contrato ou da ata.</p> : (
         <ul className="flex flex-wrap gap-2">{items.map((i) => <li key={i.k} className="inline-flex items-center gap-1.5 rounded-sm bg-surface-2 px-2 py-1 text-sm"><span className="text-muted">{i.label}:</span><Link to={i.to} className="font-semibold text-primary hover:underline">{i.name}</Link>{!ro && <button type="button" aria-label={`Desvincular ${i.label}`} onClick={() => patch({ [i.k]: null })} className="text-muted hover:text-danger"><X className="h-3.5 w-3.5" /></button>}</li>)}</ul>
       )}
-    </section>
-  );
-}
-
-function Checklist({ t, canTick, canEdit }: { t: Detail; canTick: boolean; canEdit: boolean }) {
-  const toast = useToast();
-  const invalidate = useInvalidateTasks();
-  const [text, setText] = useState('');
-  type Op = { op: 'add'; text: string } | { op: 'toggle'; itemId: string; done: boolean } | { op: 'remove'; itemId: string };
-  // resposta imediata na tela; cada item é gravado sozinho no servidor (sem conflito entre pessoas)
-  const [local, setLocal] = useState<ChecklistRow[] | null>(null);
-  useEffect(() => setLocal(null), [t.rowVersion]);
-  const list: ChecklistRow[] = local ?? t.checklist ?? [];
-  const m = useMutation({
-    mutationFn: (op: Op) => api<{ checklist: ChecklistRow[] }>(`/tasks/${t.id}/checklist`, { method: 'POST', body: op }),
-    onSuccess: (r) => { setLocal(r.checklist); invalidate(); },
-    onError: (e) => { setLocal(null); invalidate(); toast({ tone: 'error', message: errMsg(e) }); },
-  });
-  const run = (op: Op) => {
-    setLocal(op.op === 'add' ? [...list, { text: op.text, done: false }] : op.op === 'toggle' ? list.map((c) => (c.id === op.itemId ? { ...c, done: op.done } : c)) : list.filter((c) => c.id !== op.itemId));
-    m.mutate(op);
-  };
-  const done = list.filter((c) => c.done).length;
-  return (
-    <section>
-      <h3 className="mb-2 flex items-center justify-between text-base font-bold text-ink">Checklist {list.length > 0 && <span className="num text-sm font-normal text-muted">{done} de {list.length}</span>}</h3>
-      <ul className="space-y-1">
-        {list.map((c, i) => (
-          <li key={c.id ?? `novo-${i}`} className="flex items-center gap-2">
-            <input type="checkbox" className="h-4 w-4 accent-primary" aria-label={c.text} checked={c.done} disabled={!canTick || !c.id || m.isPending} onChange={(e) => c.id && run({ op: 'toggle', itemId: c.id, done: e.target.checked })} />
-            <span className={clsx('flex-1 text-sm', c.done && 'text-muted line-through')}>{c.text}</span>
-            {canEdit && c.id && <button type="button" aria-label={`Retirar ${c.text}`} className="text-muted hover:text-danger" disabled={m.isPending} onClick={() => run({ op: 'remove', itemId: c.id! })}><Trash2 className="h-4 w-4" /></button>}
-          </li>
-        ))}
-      </ul>
-      {canEdit && <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) { run({ op: 'add', text: text.trim() }); setText(''); } }}><Input aria-label="Novo item do checklist" placeholder="Novo item" value={text} onChange={(e) => setText(e.target.value)} /><Button type="submit" variant="secondary" disabled={!text.trim() || m.isPending}>Adicionar</Button></form>}
     </section>
   );
 }
@@ -427,24 +394,6 @@ function Notices({ t }: { t: Detail }) {
           </li>
         ))}</ul>
       )}
-    </section>
-  );
-}
-
-function Files({ t }: { t: Detail }) {
-  const toast = useToast();
-  const invalidate = useInvalidateTasks();
-  const input = useRef<HTMLInputElement>(null);
-  const up = useMutation({
-    mutationFn: async (file: File) => { if (file.size > MAX_UPLOAD_BYTES) throw new Error('Arquivo maior que 3 MB.'); return api(`/tasks/${t.id}/files`, { method: 'POST', body: { name: file.name, mime: file.type, data: await fileToBase64(file) } }); },
-    onSuccess: invalidate, onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
-  });
-  const del = useMutation({ mutationFn: (fid: string) => api(`/tasks/${t.id}/files/${fid}`, { method: 'DELETE' }), onSuccess: invalidate, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
-  return (
-    <section>
-      <h3 className="mb-2 flex items-center justify-between text-base font-bold text-ink">Arquivos <Button size="sm" variant="secondary" icon={<Paperclip className="h-4 w-4" />} loading={up.isPending} onClick={() => input.current?.click()}>Anexar</Button></h3>
-      <input ref={input} type="file" className="sr-only" aria-label="Arquivo da tarefa" onChange={(e) => { const f = e.target.files?.[0]; if (f) up.mutate(f); e.target.value = ''; }} />
-      {!t.files.length ? <p className="text-sm text-muted">Nenhum arquivo.</p> : <ul className="space-y-1 text-sm">{t.files.map((f) => <li key={f.id} className="flex items-center gap-2"><a className="flex-1 truncate font-semibold text-primary hover:underline" href={`/api/v1/tasks/${t.id}/files/${f.id}`} download><Download className="mr-1 inline h-4 w-4" aria-hidden />{f.name}</a><span className="text-xs text-muted">{fmtBytes(f.sizeBytes)} · {f.uploadedBy}</span>{t.can.edit && <button type="button" aria-label={`Retirar ${f.name}`} className="text-muted hover:text-danger" onClick={() => del.mutate(f.id)}><Ban className="h-4 w-4" /></button>}</li>)}</ul>}
     </section>
   );
 }

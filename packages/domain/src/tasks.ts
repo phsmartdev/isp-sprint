@@ -18,7 +18,12 @@ export const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
 export const TASK_MANUAL_STATUSES: readonly TaskStatus[] = ['a_fazer', 'em_andamento', 'aguardando', 'concluida', 'cancelada'];
 export const isClosedStatus = (s: TaskStatus) => s === 'concluida' || s === 'cancelada';
 
-export type ChecklistItem = { id: string; text: string; done: boolean; doneAt?: string | null; doneBy?: string | null };
+/** Item do checklist: o que fazer, quem, até quando, custo previsto e realizado (centavos) e a situação; feito ⇔ done. */
+export type ChecklistItem = {
+  id: string; text: string; done: boolean; doneAt?: string | null; doneBy?: string | null;
+  ownerId?: string | null; dueOn?: string | null; plannedCents?: number | null; actualCents?: number | null;
+  status?: 'a_fazer' | 'em_andamento' | 'feito';
+};
 export function checklistProgress(items: ChecklistItem[] | null | undefined) {
   const list = items ?? [];
   const done = list.filter((i) => i.done).length;

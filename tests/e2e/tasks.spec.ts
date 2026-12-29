@@ -45,10 +45,12 @@ test('Tarefas: rápida, delegada, detalhe com checklist, comentário, tempo e co
   // detalhe: checklist, comentário com menção, tempo, concluir
   await hoje.getByRole('button', { name: /Ligar para o síndico/ }).click();
   const dr = page.getByRole('dialog', { name: 'Tarefa' });
-  await dr.getByLabel('Novo item do checklist').fill('Confirmar horário da vistoria');
-  await dr.getByRole('button', { name: 'Adicionar', exact: true }).first().click();
-  await expect(dr.getByRole('checkbox', { name: 'Confirmar horário da vistoria' })).toBeVisible();
-  await dr.getByRole('checkbox', { name: 'Confirmar horário da vistoria' }).check();
+  await dr.getByLabel('Novo item').fill('Confirmar horário da vistoria');
+  await dr.getByRole('button', { name: 'Incluir', exact: true }).click();
+  const sit = dr.getByLabel('Situação: Confirmar horário da vistoria');
+  await expect(sit).toBeVisible();
+  await sit.selectOption('feito');
+  await expect(dr.getByText('1 de 1 feitos')).toBeVisible();
   await dr.getByLabel('Tempo', { exact: true }).fill('20min');
   await dr.getByRole('button', { name: 'Registrar' }).click();
   await expect(dr.getByText('20min', { exact: true }).first()).toBeVisible();
