@@ -114,10 +114,12 @@ describe('aviso de abertura', () => {
     expect(await sends(old!.id)).toEqual([]);
     await runWaEscalations(ctx.db, ctx.app.config, tenantId, now);
     expect((await sends(a!.id)).length).toBe(1);
+    // o histórico mostra os 150 envios mais recentes: confere antes da rodada simulada no futuro,
+    // que gera um envio para cada pendência da base e empurraria este para fora da lista
+    const hist = (await carlos.get('/admin/wa-sends')).json();
+    expect(hist.items.some((x: { level: string; subject: string }) => x.level === 'abertura' && x.subject?.startsWith(title))).toBe(true);
     // perto do prazo, a Operação também recebe o nível normal
     await runWaEscalations(ctx.db, ctx.app.config, tenantId, new Date(now.getTime() + 45 * H));
     expect((await sends(a!.id)).map((r) => r.level).sort()).toEqual(['abertura', 'operador']);
-    const hist = (await carlos.get('/admin/wa-sends')).json();
-    expect(hist.items.some((x: { level: string; subject: string }) => x.level === 'abertura' && x.subject?.startsWith(title))).toBe(true);
   });
 });
