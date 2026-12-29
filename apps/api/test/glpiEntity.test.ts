@@ -88,7 +88,7 @@ describe('trabalho do CSM no período', () => {
     expect(w.followUps.done).toBeGreaterThanOrEqual(3);
     expect(w.followUps.previous).toBeGreaterThanOrEqual(1);
     expect(w.accountsServed).toBeGreaterThanOrEqual(1);
-    const sum = w.weeks.reduce((a: number, x: Record<string, number>) => a + x.visita + x.reuniao + x.ligacao + x.mensagem + x.outro, 0);
+    const sum = w.weeks.reduce((a: number, x: { visita: number; reuniao: number; ligacao: number; mensagem: number; outro: number }) => a + x.visita + x.reuniao + x.ligacao + x.mensagem + x.outro, 0);
     expect(sum).toBe(w.followUps.done);
     expect(w.recent.some((r: { kind: string; text: string }) => r.kind === 'reuniao' && r.text === 'Reunião de revisão')).toBe(true);
     expect(w.alertsResolved.avgDays === null || typeof w.alertsResolved.avgDays === 'number').toBe(true);
