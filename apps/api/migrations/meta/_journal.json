@@ -1961,6 +1961,13 @@
       "when": 1800654904000,
       "tag": "0280_cartao_checklist_evidencias",
       "breakpoints": true
+    },
+    {
+      "idx": 280,
+      "version": "7",
+      "when": 1800741304000,
+      "tag": "0281_sprint_pacto_modelo",
+      "breakpoints": true
     }
   ]
 }

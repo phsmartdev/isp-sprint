@@ -1035,3 +1035,13 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
 - Migração 0280. Reverter: `DROP TABLE card_sector_marks, card_links; ALTER TABLE work_files DROP COLUMN mkt_card_id; ALTER TABLE mkt_cards DROP COLUMN checklist;`
 
 **Testes:** `apps/api/test/cardWork.test.ts`, `packages/domain/src/cardWork.test.ts`, `apps/api/test/performance.test.ts` (ajustado), `tests/e2e/cardWork.spec.ts`, `tests/e2e/tasks.spec.ts` (checklist novo).
+
+## ADR-132 — Pacto de compromisso da Sprint por e-mail, com modelo editável
+
+**Decisão:**
+- Ao abrir a Sprint de um quadro de departamento, a liderança vê na hora a janela **"Enviar o pacto de compromisso da Sprint"**: destinatários já marcados (diretoria e liderança das equipes do quadro, responsáveis e participantes das entregas, quem abriu), opção de incluir outra pessoa, recado opcional e prévia do e-mail. Nada é enviado sem clicar em Enviar; depois também dá para enviar ou reenviar pelo botão "Enviar o pacto" do quadro. Cada envio fica no histórico da Sprint (`planejamento_enviado`) e na auditoria.
+- O e-mail sai pelo SMTP do sistema, com a identidade visual interna, e leva o **plano comprometido** (a fotografia gravada ao abrir): abertura, objetivo, recado, "Nosso compromisso" em destaque, números da semana (entregas, horas, % da capacidade, valor das negociações abertas ligadas), compromissos individuais (frase de cada pessoa e as entregas dela com frente, prazo e esforço), distribuição 70/20/10 contra a diretriz, pontos de atenção (sobrecarga, desvio, justificativa, entregas sem prazo, compromissos protegidos), capacidade por pessoa, encerramento/assinatura e o botão para o RevOps.
+- **Modelo do pacto** por quadro (`sprint_pact_templates`, migração 0281): a liderança escreve assunto, abertura, compromisso do time, compromisso de cada pessoa e encerramento com `{{variáveis}}` e escolhe as seções opcionais; a prévia é ao vivo (com a Sprint aberta ou dados de exemplo). Variável inexistente ou de pessoa fora do lugar barra o salvamento. Cada salvamento é uma versão nova; vale a mais recente; sem versão, vale o texto padrão.
+- Reverter: `DROP TABLE sprint_pact_templates;`
+
+**Testes:** `apps/api/test/workSprints.test.ts` (prévia, permissão, modelo, envio com SMTP simulado e histórico), `packages/domain/src/cardWork.test.ts` (variáveis do modelo), `tests/e2e/sprint-semanal.spec.ts` (abrir → pacto → editar o modelo → prévia).

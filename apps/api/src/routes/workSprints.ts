@@ -6,12 +6,15 @@
  * imutável do plano original; durante a semana, retirar pede motivo e fica no histórico; tarefa nova não entra sozinha.
  * Encerrar compara original × revisado e devolve as pendentes ao backlog (sem empurrar em silêncio para a próxima).
  */
+import { SAMPLE_PACT_SNAPSHOT, activePact, sprintPlanEmail, sprintRecipients } from '../services/sprintPlanMail';
+import { sendEmail } from '../services/email';
+import type { Config } from '../config';
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
   ABSENCE_KINDS, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, boardOfTask, categoryTargets, commitIssues, taskCategory, taskOrigin, weekCapacity, weekStart,
-  type BoardKey, type CapacityCategory, type WeekSchedule,
+  type BoardKey, type CapacityCategory, type WeekSchedule, type SprintPactTemplate, SPRINT_PACT_LIMITS, SPRINT_PACT_VARIABLES, DEFAULT_SPRINT_PACT, unknownPactVariables,
 } from '@isp/domain';
 import { defineRoute } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
@@ -106,6 +109,32 @@ async function notifyTeam(db: DbOrTx, auth: AuthContext, members: string[], ev: 
   const ids = members.filter((u) => u !== auth.userId);
   if (!ids.length) return;
   await db.insert(s.userNotifications).values(ids.map((userId) => ({ tenantId: auth.tenantId, userId, module: 'quadro', event: ev.event, title: ev.title.slice(0, 200), body: ev.body ?? null, link: ev.link, actorId: auth.userId, dedupeKey: `sprint:${ev.key}` }))).onConflictDoNothing();
+}
+
+const PactBody = z.object({
+  assunto: z.string().trim().min(3).max(SPRINT_PACT_LIMITS.assunto),
+  abertura: z.string().trim().max(SPRINT_PACT_LIMITS.abertura),
+  compromissoTime: z.string().trim().max(SPRINT_PACT_LIMITS.compromissoTime),
+  compromissoPessoa: z.string().trim().max(SPRINT_PACT_LIMITS.compromissoPessoa),
+  encerramento: z.string().trim().max(SPRINT_PACT_LIMITS.encerramento),
+  secoes: z.object({ distribuicao: z.boolean(), capacidade: z.boolean(), atencao: z.boolean(), entregas: z.boolean() }),
+});
+
+/** Dados e e-mail do planejamento: só depois de aberta (o plano comprometido fica na fotografia). */
+async function planMail(db: DbOrTx, config: Config, auth: AuthContext, board: BoardKey, id: string, teamIds: string[], note: string | null, inline: boolean, template?: SprintPactTemplate) {
+  const sp = await loadSprint(db, auth, board, id);
+  if (sp.status === 'planejamento' || sp.status === 'cancelada' || !sp.snapshot) throw unprocessable('Abra a Sprint antes de comunicar o planejamento: o e-mail leva o plano comprometido.');
+  const snap = sp.snapshot as unknown as Parameters<typeof sprintRecipients>[3];
+  const [opener] = sp.openedBy ? await db.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, sp.openedBy)).limit(1) : [];
+  const policy = (sp.policy ?? {}) as Record<CapacityCategory, number>;
+  const oppIds = [...new Set(snap.items.map((i) => i.opportunityId).filter((x): x is string => !!x))];
+  const opps = oppIds.length ? await db.select({ v: s.opportunities.valueCents }).from(s.opportunities)
+    .where(and(eq(s.opportunities.tenantId, auth.tenantId), inArray(s.opportunities.id, oppIds), isNull(s.opportunities.deletedAt), sql`${s.opportunities.stage} not in ('ganha','perdida')`)) : [];
+  const recipients = await sprintRecipients(db, auth.tenantId, teamIds, snap, sp.openedBy);
+  const tpl = template ?? (await activePact(db, auth.tenantId, board)).template;
+  const mail = sprintPlanEmail({ config, board, weekStart: sp.weekStart, objective: sp.objective, openedByName: opener?.name ?? '—', snapshot: snap, policy, note, senderName: auth.name, inline,
+    pipeline: { count: opps.length, valueCents: opps.reduce((t, o) => t + (o.v ?? 0), 0) }, template: tpl });
+  return { sp, recipients, mail };
 }
 
 export const workSprintRoutes = [
@@ -358,6 +387,83 @@ export const workSprintRoutes = [
         app.db.select({ type: s.workSprintEvents.type, payload: s.workSprintEvents.payload, reason: s.workSprintEvents.reason, at: s.workSprintEvents.createdAt, by: s.users.name }).from(s.workSprintEvents).leftJoin(s.users, eq(s.users.id, s.workSprintEvents.actorId)).where(eq(s.workSprintEvents.sprintId, sp.id)).orderBy(asc(s.workSprintEvents.createdAt)),
       ]);
       return { ...sp, items, events };
+    },
+  }),
+
+  // ------------------------------------------------------------------ comunicação do planejamento (e-mail aos envolvidos)
+  defineRoute({
+    method: 'GET', url: '/quadros/:board/pacto', summary: 'Modelo do pacto de compromisso da Sprint (o e-mail do planejamento): textos com variáveis e seções', tag: 'Quadro de Tarefas', anyAuthenticated: true,
+    params: Board,
+    handler: async ({ app, auth, params }) => {
+      const board = params.board as BoardKey;
+      const ctx = await context(app.db, auth, board);
+      assertLeads(ctx.role);
+      return { ...(await activePact(app.db, auth.tenantId, board)), defaults: DEFAULT_SPRINT_PACT, variables: SPRINT_PACT_VARIABLES, limits: SPRINT_PACT_LIMITS };
+    },
+  }),
+  defineRoute({
+    method: 'PUT', url: '/quadros/:board/pacto', summary: 'Salva uma versão nova do modelo do pacto (a anterior fica no histórico)', tag: 'Quadro de Tarefas', anyAuthenticated: true,
+    params: Board, body: PactBody,
+    handler: async ({ app, auth, params, body, req }) => {
+      const board = params.board as BoardKey;
+      const ctx = await context(app.db, auth, board);
+      assertLeads(ctx.role);
+      const bad = unknownPactVariables(body);
+      if (bad.length) throw unprocessable(`Variável que não existe neste modelo: ${bad.map((b) => `{{${b}}}`).join(', ')}.`, [{ path: 'template', message: bad.join(', ') }]);
+      await app.db.insert(s.sprintPactTemplates).values({ tenantId: auth.tenantId, boardKey: board, template: body, createdBy: auth.userId });
+      await audit(app.db, req, { action: 'work_sprint.pact_template', entityType: 'sprint_pact_template', entityId: undefined, metadata: { board } });
+      return activePact(app.db, auth.tenantId, board);
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/quadros/:board/pacto/previa', summary: 'Prévia do pacto com o modelo em edição: usa a Sprint aberta (se houver) ou dados de exemplo', tag: 'Quadro de Tarefas', anyAuthenticated: true,
+    params: Board, body: z.object({ template: PactBody, sprintId: z.string().uuid().optional() }),
+    handler: async ({ app, auth, params, body }) => {
+      const board = params.board as BoardKey;
+      const ctx = await context(app.db, auth, board);
+      assertLeads(ctx.role);
+      const unknown = unknownPactVariables(body.template);
+      if (body.sprintId) {
+        const m = await planMail(app.db, app.config, auth, board, body.sprintId, ctx.cfg.teamIds, null, true, body.template);
+        return { subject: m.mail.subject, html: m.mail.html, sample: false, unknown };
+      }
+      const policy = await capacityPolicy(app.db, auth.tenantId, board);
+      const week = weekStart(new Date().toISOString().slice(0, 10));
+      const mail = sprintPlanEmail({ config: app.config, board, weekStart: week, objective: 'Objetivo de exemplo da semana', openedByName: auth.name, snapshot: SAMPLE_PACT_SNAPSHOT, policy, note: null, senderName: auth.name, inline: true, template: body.template });
+      return { subject: mail.subject, html: mail.html, sample: true, unknown };
+    },
+  }),
+  defineRoute({
+    method: 'GET', url: '/quadros/:board/sprints/:id/comunicacao', summary: 'Prévia do e-mail do planejamento da Sprint e quem recebe por padrão (responsáveis, participantes, liderança e diretoria)', tag: 'Quadro de Tarefas', anyAuthenticated: true,
+    params: Board.extend({ id: z.string().uuid() }),
+    handler: async ({ app, auth, params }) => {
+      const board = params.board as BoardKey;
+      const ctx = await context(app.db, auth, board);
+      assertLeads(ctx.role);
+      const m = await planMail(app.db, app.config, auth, board, params.id, ctx.cfg.teamIds, null, true);
+      const [last] = await app.db.select({ at: s.workSprintEvents.createdAt, payload: s.workSprintEvents.payload, by: s.users.name }).from(s.workSprintEvents).leftJoin(s.users, eq(s.users.id, s.workSprintEvents.actorId))
+        .where(and(eq(s.workSprintEvents.sprintId, params.id), eq(s.workSprintEvents.type, 'planejamento_enviado'))).orderBy(desc(s.workSprintEvents.createdAt)).limit(1);
+      return { subject: m.mail.subject, html: m.mail.html, recipients: m.recipients, lastSent: last ? { at: last.at, by: last.by, count: (last.payload as { count?: number }).count ?? 0 } : null };
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/quadros/:board/sprints/:id/comunicacao', summary: 'Envia o planejamento da Sprint por e-mail (SMTP da empresa) às pessoas escolhidas; fica no histórico da Sprint', tag: 'Quadro de Tarefas', anyAuthenticated: true,
+    params: Board.extend({ id: z.string().uuid() }),
+    body: z.object({ userIds: z.array(z.string().uuid()).min(1).max(80), note: z.string().trim().max(1000).optional() }),
+    handler: async ({ app, auth, params, body, req }) => {
+      const board = params.board as BoardKey;
+      const ctx = await context(app.db, auth, board);
+      assertLeads(ctx.role);
+      const ids = [...new Set(body.userIds)];
+      const people = await app.db.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(and(eq(s.users.tenantId, auth.tenantId), inArray(s.users.id, ids), eq(s.users.active, true)));
+      const valid = people.filter((p) => p.email);
+      if (valid.length !== ids.length) throw unprocessable('Há pessoa inativa ou sem e-mail entre os destinatários.', [{ path: 'userIds', message: 'Destinatário inválido' }]);
+      const m = await planMail(app.db, app.config, auth, board, params.id, ctx.cfg.teamIds, body.note ?? null, false);
+      const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'sprint_planejamento', channel: 'sistema', to: valid.map((p) => p.email).join(', '), subject: m.mail.subject, text: m.mail.text, html: m.mail.html, createdBy: auth.userId, replyTo: auth.email ?? null });
+      await audit(app.db, req, { action: 'work_sprint.plan_email', entityType: 'work_sprint', entityId: params.id, metadata: { to: valid.length, ok: r.ok } });
+      if (!r.ok) throw unprocessable('notConfigured' in r && r.notConfigured ? 'O e-mail da empresa (SMTP do sistema) não está configurado. Quem administra configura em Configurações → E-mail e alertas.' : `O envio falhou: ${'error' in r ? r.error : ''}`);
+      await sprintEvent(app.db, auth, params.id, 'planejamento_enviado', { count: valid.length, names: valid.map((p) => p.name).slice(0, 80) }, body.note ?? null);
+      return { ok: true, sent: valid.length };
     },
   }),
 

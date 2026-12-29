@@ -57,6 +57,28 @@ test('liderança planeja a semana, abre a Sprint e encerra com o comparativo', a
   await page.screenshot({ path: 'test-results/planejar-semana.png' });
   await dlg.getByRole('button', { name: 'Abrir Sprint' }).click();
   await expect(page.getByText('Sprint aberta: o plano original ficou registrado')).toBeVisible();
+  // logo após abrir: o pacto de compromisso para os envolvidos, com prévia e o modelo editável
+  const pacto = page.getByRole('dialog', { name: 'Enviar o pacto de compromisso da Sprint' });
+  await expect(pacto.getByText('Sprint aberta. Envie o pacto aos envolvidos')).toBeVisible();
+  await expect(pacto.getByRole('checkbox').first()).toBeChecked();
+  await expect(pacto.frameLocator('iframe[title="Prévia do e-mail"]').getByText('Nosso compromisso')).toBeVisible();
+  await pacto.getByRole('button', { name: 'Editar o modelo do pacto' }).click();
+  const ed = page.getByRole('dialog', { name: /Modelo do pacto de compromisso/ });
+  const pledge = ed.getByLabel('Compromisso do time');
+  await pledge.fill('Nós, do time, assinamos este pacto: ');
+  await ed.getByRole('button', { name: '{{objetivo}}' }).click();
+  await expect(pledge).toHaveValue('Nós, do time, assinamos este pacto: {{objetivo}}');
+  await expect(ed.frameLocator('iframe[title="Prévia do pacto"]').getByText('assinamos este pacto: Fechar propostas fictícias')).toBeVisible();
+  await ed.getByLabel('Abertura').fill('Oi {{objtivo}}');
+  await expect(ed.getByText('Variável que não existe aqui: {{objtivo}}')).toBeVisible();
+  await expect(ed.getByRole('button', { name: 'Salvar modelo' })).toBeDisabled();
+  await ed.getByLabel('Abertura').fill('Time, abrimos a Sprint de {{quadro}}.');
+  await page.screenshot({ path: 'test-results/pacto-modelo.png', fullPage: true });
+  await ed.getByRole('button', { name: 'Salvar modelo' }).click();
+  await expect(page.getByText('Modelo do pacto salvo')).toBeVisible();
+  await expect(pacto.frameLocator('iframe[title="Prévia do e-mail"]').getByText('assinamos este pacto')).toBeVisible();
+  await page.screenshot({ path: 'test-results/pacto-envio.png', fullPage: true });
+  await pacto.getByRole('button', { name: 'Agora não' }).click();
   await expect(resumo).toContainText('em andamento');
   await expect(resumo).toContainText('Objetivo: Fechar propostas fictícias');
   await expect(page.getByRole('region', { name: 'A fazer' }).locator('article', { hasText: `Proposta fictícia da semana ${st}` })).toBeVisible();

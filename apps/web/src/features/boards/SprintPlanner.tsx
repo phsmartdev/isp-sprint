@@ -40,7 +40,7 @@ type Row = { id: string; ownerId: string; estimate: string; dueOn: string };
 export const usePlan = (board: BoardKey, week: string | undefined) =>
   useQuery({ queryKey: ['planejamento', board, week], queryFn: () => api<Plan>(`/quadros/${board}/planejamento${qs({ week })}`), enabled: !!week });
 
-export function PlannerModal({ board, plan, onClose }: { board: BoardKey; plan: Plan; onClose: () => void }) {
+export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: { board: BoardKey; plan: Plan; onClose: () => void; onOpened?: (sprintId: string) => void; onCommunicate?: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const locked = plan.sprint?.status === 'andamento';
@@ -69,8 +69,8 @@ export function PlannerModal({ board, plan, onClose }: { board: BoardKey; plan: 
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['planejamento', board] }); void qc.invalidateQueries({ queryKey: ['quadro', board] }); };
   const save = useMutation({ mutationFn: () => api<{ sprintId: string }>(`/quadros/${board}/planejamento`, { method: 'PUT', body: body() }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Planejamento salvo como rascunho' }); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   const open = useMutation({
-    mutationFn: async () => { const r = await api<{ sprintId: string }>(`/quadros/${board}/planejamento`, { method: 'PUT', body: body() }); return api(`/quadros/${board}/sprints/${r.sprintId}/abrir`, { method: 'POST', body: { justification: justification.trim() || undefined } }); },
-    onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Sprint aberta: o plano original ficou registrado' }); onClose(); },
+    mutationFn: async () => { const r = await api<{ sprintId: string }>(`/quadros/${board}/planejamento`, { method: 'PUT', body: body() }); await api(`/quadros/${board}/sprints/${r.sprintId}/abrir`, { method: 'POST', body: { justification: justification.trim() || undefined } }); return r.sprintId; },
+    onSuccess: (sprintId) => { refresh(); toast({ tone: 'success', message: 'Sprint aberta: o plano original ficou registrado' }); if (onOpened) onOpened(sprintId); else onClose(); },
     onError: (e) => { refresh(); toast({ tone: 'error', message: errMsg(e) }); },
   });
   const cancel = useMutation({ mutationFn: () => api(`/quadros/${board}/sprints/${plan.sprint!.id}/cancelar`, { method: 'POST', body: {} }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Planejamento descartado' }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
@@ -82,7 +82,7 @@ export function PlannerModal({ board, plan, onClose }: { board: BoardKey; plan: 
 
   return (
     <Modal open onClose={onClose} size="xl" title={`${locked ? 'Compromisso' : 'Planejar semana'} · ${fmtDate(plan.week)} a ${fmtDate(addDays(plan.week, 4))}`}
-      footer={locked ? <Button variant="ghost" onClick={onClose}>Fechar</Button> : <>
+      footer={locked ? <>{onCommunicate && plan.role !== 'colaborador' && <Button variant="secondary" onClick={onCommunicate}>Enviar o pacto</Button>}<Button variant="ghost" onClick={onClose}>Fechar</Button></> : <>
         {plan.sprint && <Button variant="ghost" loading={cancel.isPending} onClick={() => cancel.mutate()}>Descartar planejamento</Button>}
         <Button variant="secondary" loading={save.isPending} onClick={() => save.mutate()}>Salvar rascunho</Button>
         <Button variant="primary" disabled={!rows.length || blocking.length > 0 || (needsJustification && justification.trim().length < 10)} loading={open.isPending} onClick={() => open.mutate()}>Abrir Sprint</Button>
