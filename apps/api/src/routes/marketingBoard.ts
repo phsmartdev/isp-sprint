@@ -8,6 +8,7 @@ import { z } from 'zod';
 import {
   FURA_FILA_CRITERIA, MKT_ALLOCATIONS, MKT_COLUMNS, MKT_LINK_TYPES, MKT_PRIORITIES, MKT_SPRINT_DAYS, MKT_VERTICALS, MKT_WIP_LIMIT, MKT_COLUMN_LABELS,
   addDaysIso, atLeast, boardStats, dueState, sprintEmail, type MktLinkType,
+  DEFAULT_MKT_SPRINT_PACT, SPRINT_PACT_LIMITS, SPRINT_PACT_VARIABLES, unknownPactVariables, type SprintPactTemplate,
 } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import { forbidden, notFound, unprocessable, conflict } from '../http/errors';
@@ -21,6 +22,10 @@ import { todayIn } from '../services/vacations';
 import { sendEmail } from '../services/email';
 import { marketingDigital } from '../services/digitalMarketing';
 import { costCentersOf } from '../services/budget';
+import { SAMPLE_MKT_CARDS, activePact, mktPactEmail, pactRecipients, type MktPactCard } from '../services/sprintPlanMail';
+import { boardsConfig } from './workBoards';
+import type { Config } from '../config';
+import { alias } from 'drizzle-orm/pg-core';
 
 const M = { tag: 'Marketing', module: 'campanhas' as const };
 const uuid = z.string().uuid();
@@ -186,6 +191,32 @@ async function linkLabel(db: DbOrTx, tenantId: string, type: MktLinkType, id: st
   }
 }
 const linkUrl = (t: string, id: string) => ({ oportunidade: `/opportunities/${id}`, conta: `/customers/${id}`, lead: `/leads?lead=${id}`, campanha: `/campaigns?c=${id}`, contrato: `/contracts/${id}`, tarefa: `/tarefas?tarefa=${id}` } as Record<string, string>)[t] ?? '#';
+
+const PactBody = z.object({
+  assunto: z.string().trim().min(3).max(SPRINT_PACT_LIMITS.assunto),
+  abertura: z.string().trim().max(SPRINT_PACT_LIMITS.abertura),
+  compromissoTime: z.string().trim().max(SPRINT_PACT_LIMITS.compromissoTime),
+  compromissoPessoa: z.string().trim().max(SPRINT_PACT_LIMITS.compromissoPessoa),
+  encerramento: z.string().trim().max(SPRINT_PACT_LIMITS.encerramento),
+  secoes: z.object({ distribuicao: z.boolean(), capacidade: z.boolean(), atencao: z.boolean(), entregas: z.boolean() }),
+});
+
+/** Pacto da Sprint de Marketing: só depois de aberta (escopo fechado), com as entregas da Sprint. */
+async function mktPact(db: DbOrTx, config: Config, auth: AuthContext, id: string, note: string | null, inline: boolean, template?: SprintPactTemplate) {
+  const [sp] = await db.select().from(s.mktSprints).where(and(eq(s.mktSprints.id, id), eq(s.mktSprints.tenantId, auth.tenantId)));
+  if (!sp) throw notFound('Sprint não encontrada.');
+  if (sp.status === 'planejamento') throw unprocessable('Abra a Sprint antes de enviar o pacto: ele leva o escopo fechado.');
+  const owner = alias(s.users, 'mkt_pact_owner');
+  const rows = await db.select({ c: s.mktCards, ownerName: owner.name }).from(s.mktCards).innerJoin(owner, eq(owner.id, s.mktCards.ownerId))
+    .where(and(eq(s.mktCards.sprintId, sp.id), isNull(s.mktCards.archivedAt))).orderBy(asc(s.mktCards.dueOn), asc(s.mktCards.code));
+  const cards: MktPactCard[] = rows.map(({ c, ownerName }) => ({ id: c.id, code: c.code, title: c.title, ownerId: c.ownerId, ownerName, dueOn: c.dueOn, priority: c.priority, allocation: c.allocation, budgetCents: c.budgetCents, giftCents: c.gifts.reduce((t, g) => t + g.qty * g.unitCostCents, 0), furaFila: c.furaFila }));
+  const [opener] = sp.openedBy ? await db.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, sp.openedBy)).limit(1) : [];
+  const teamIds = (await boardsConfig(db, auth.tenantId)).find((b) => b.key === 'marketing')?.teamIds ?? [];
+  const recipients = await pactRecipients(db, auth.tenantId, { owners: rows.map((r) => r.c.ownerId), watchers: rows.flatMap((r) => r.c.observerIds), teamIds, openedBy: sp.openedBy });
+  const tpl = template ?? (await activePact(db, auth.tenantId, 'marketing')).template;
+  const mail = mktPactEmail({ config, startOn: sp.startOn, endOn: sp.endOn, name: sp.name, objective: sp.objective, openedByName: opener?.name ?? '—', cards, note, senderName: auth.name, inline, template: tpl });
+  return { sp, recipients, mail };
+}
 
 export const marketingBoardRoutes = [
   defineRoute({ method:'GET', url:'/marketing/digital', summary:'Inteligência Digital: canais e conteúdos do site', ...M,
@@ -489,6 +520,63 @@ export const marketingBoardRoutes = [
         }
       });
       return { ok: true, email };
+    },
+  }),
+  // ------------------------------------------------------------------ pacto de compromisso da Sprint (e-mail aos envolvidos) e o modelo
+  defineRoute({
+    method: 'GET', url: '/marketing/quadro/pacto', summary: 'Modelo do pacto de compromisso da Sprint de Marketing: textos com variáveis e seções', ...M,
+    handler: async ({ app, auth }) => {
+      if (!isLead(auth)) throw forbidden('O modelo do pacto é da liderança de Marketing.');
+      return { ...(await activePact(app.db, auth.tenantId, 'marketing')), defaults: DEFAULT_MKT_SPRINT_PACT, variables: SPRINT_PACT_VARIABLES.filter((v) => v.kinds.includes('marketing')), limits: SPRINT_PACT_LIMITS, kind: 'marketing' };
+    },
+  }),
+  defineRoute({
+    method: 'PUT', url: '/marketing/quadro/pacto', summary: 'Salva uma versão nova do modelo do pacto do Marketing (a anterior fica no histórico)', ...M, body: PactBody,
+    handler: async ({ app, auth, body, req }) => {
+      if (!isLead(auth)) throw forbidden('O modelo do pacto é da liderança de Marketing.');
+      const bad = unknownPactVariables(body, 'marketing');
+      if (bad.length) throw unprocessable(`Variável que não existe neste modelo: ${bad.map((b) => `{{${b}}}`).join(', ')}.`, [{ path: 'template', message: bad.join(', ') }]);
+      await app.db.insert(s.sprintPactTemplates).values({ tenantId: auth.tenantId, boardKey: 'marketing', template: body, createdBy: auth.userId });
+      await audit(app.db, req, { action: 'mkt.sprint.pact_template', entityType: 'sprint_pact_template', metadata: { board: 'marketing' } });
+      return activePact(app.db, auth.tenantId, 'marketing');
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/marketing/quadro/pacto/previa', summary: 'Prévia do pacto do Marketing com o modelo em edição (Sprint aberta, se informada, ou dados de exemplo)', ...M,
+    body: z.object({ template: PactBody, sprintId: uuid.optional() }),
+    handler: async ({ app, auth, body }) => {
+      if (!isLead(auth)) throw forbidden('O modelo do pacto é da liderança de Marketing.');
+      const unknown = unknownPactVariables(body.template, 'marketing');
+      if (body.sprintId) { const m = await mktPact(app.db, app.config, auth, body.sprintId, null, true, body.template); return { subject: m.mail.subject, html: m.mail.html, sample: false, unknown }; }
+      const today = todayIn('America/Sao_Paulo');
+      const mail = mktPactEmail({ config: app.config, startOn: today, endOn: addDaysIso(today, MKT_SPRINT_DAYS - 1), name: 'Sprint de exemplo', objective: 'Objetivo de exemplo da quinzena', openedByName: auth.name, cards: SAMPLE_MKT_CARDS, note: null, senderName: auth.name, inline: true, template: body.template });
+      return { subject: mail.subject, html: mail.html, sample: true, unknown };
+    },
+  }),
+  defineRoute({
+    method: 'GET', url: '/marketing/quadro/sprints/:id/pacto', summary: 'Prévia do pacto de compromisso da Sprint aberta e quem recebe por padrão', ...M, params: IdParams,
+    handler: async ({ app, auth, params }) => {
+      if (!isLead(auth)) throw forbidden('O pacto é enviado pela liderança de Marketing.');
+      const m = await mktPact(app.db, app.config, auth, params.id, null, true);
+      const [last] = await app.db.select({ at: s.auditLogs.createdAt, metadata: s.auditLogs.metadata, by: s.users.name }).from(s.auditLogs).leftJoin(s.users, eq(s.users.id, s.auditLogs.actorId))
+        .where(and(eq(s.auditLogs.tenantId, auth.tenantId), eq(s.auditLogs.action, 'mkt.sprint.pact_email'), eq(s.auditLogs.entityId, params.id))).orderBy(desc(s.auditLogs.createdAt)).limit(1);
+      return { subject: m.mail.subject, html: m.mail.html, recipients: m.recipients, lastSent: last ? { at: last.at, by: last.by, count: Number((last.metadata as { to?: number })?.to ?? 0) } : null };
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/marketing/quadro/sprints/:id/pacto', summary: 'Envia o pacto de compromisso da Sprint de Marketing por e-mail (SMTP da empresa) às pessoas escolhidas', ...M, params: IdParams,
+    body: z.object({ userIds: z.array(uuid).min(1).max(80), note: z.string().trim().max(1000).optional() }),
+    handler: async ({ app, auth, params, body, req }) => {
+      if (!isLead(auth)) throw forbidden('O pacto é enviado pela liderança de Marketing.');
+      const ids = [...new Set(body.userIds)];
+      const people = await app.db.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users).where(and(eq(s.users.tenantId, auth.tenantId), inArray(s.users.id, ids), eq(s.users.active, true)));
+      const valid = people.filter((p) => p.email);
+      if (valid.length !== ids.length) throw unprocessable('Há pessoa inativa ou sem e-mail entre os destinatários.', [{ path: 'userIds', message: 'Destinatário inválido' }]);
+      const m = await mktPact(app.db, app.config, auth, params.id, body.note ?? null, false);
+      const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'mkt_sprint', to: valid.map((p) => p.email).join(', '), subject: m.mail.subject, text: m.mail.text, html: m.mail.html, createdBy: auth.userId, replyTo: auth.email ?? null });
+      if (!r.ok) throw unprocessable('notConfigured' in r && r.notConfigured ? 'O e-mail da empresa (SMTP de Marketing) não está configurado. Quem administra configura em Configurações → E-mail e alertas.' : `O envio falhou: ${'error' in r ? r.error : ''}`);
+      await audit(app.db, req, { action: 'mkt.sprint.pact_email', entityType: 'mkt_sprint', entityId: params.id, metadata: { to: valid.length, names: valid.map((p) => p.name).slice(0, 80) } });
+      return { ok: true, sent: valid.length };
     },
   }),
   defineRoute({

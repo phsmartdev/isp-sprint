@@ -3,13 +3,15 @@
  * outras atividades da ferramenta, orçamento e brindes no cartão, um responsável e observadores, fura-fila.
  */
 import { CardWork, MarkedLane } from '../../features/cards/CardWork';
+import { SprintMailModal } from '../../features/boards/SprintMail';
+import { SprintPactEditor } from '../../features/boards/SprintPactEditor';
 import { RichTextEditor } from '../../components/ui/RichText';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DndContext, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import clsx from 'clsx';
-import { AlarmClock, CalendarRange, Eye, Gift, Link2, ListChecks, Plus, Search, Tag, Trash2, Wallet, Zap } from 'lucide-react';
+import { AlarmClock, CalendarRange, Eye, Gift, Link2, ListChecks, Mail, Plus, Search, Tag, Trash2, Wallet, Zap } from 'lucide-react';
 import {
   FURA_FILA_CRITERIA, FURA_FILA_LABELS, MKT_ALLOCATIONS, MKT_ALLOCATION_LABELS, MKT_COLUMNS, MKT_COLUMN_LABELS, MKT_LINK_LABELS, MKT_PRIORITIES, MKT_PRIORITY_LABELS,
   MKT_VERTICALS, MKT_VERTICAL_LABELS, type MktColumn, type MktVertical,
@@ -69,6 +71,8 @@ export function MarketingBoardPage() {
   const [filter, setFilter] = useState<{ owner: string; tag: string; vertical: string; q: string }>({ owner: '', tag: '', vertical: '', q: '' });
   const [creating, setCreating] = useState<MktColumn | null>(null);
   const [sprintModal, setSprintModal] = useState<'nova' | 'abrir' | 'encerrar' | null>(null);
+  const [pactSprint, setPactSprint] = useState<{ id: string; justOpened: boolean } | null>(null);
+  const [pactModel, setPactModel] = useState(false);
   const [tagsOpen, setTagsOpen] = useState(false);
   const open = search.get('tarefa');
   const setOpen = (id: string | null) => setSearch(id ? { tarefa: id } : {}, { replace: true });
@@ -100,7 +104,9 @@ export function MarketingBoardPage() {
           <Button icon={<Tag className="h-4 w-4" />} onClick={() => setTagsOpen(true)}>Etiquetas</Button>
           {d.canLead && <Button icon={<CalendarRange className="h-4 w-4" />} onClick={() => setSprintModal('nova')}>Planejar Sprint</Button>}
           {d.canLead && d.sprint?.status === 'planejamento' && <Button variant="primary" onClick={() => setSprintModal('abrir')}>Abrir Sprint</Button>}
+          {d.canLead && d.sprint?.status === 'aberta' && <Button icon={<Mail className="h-4 w-4" />} onClick={() => setPactSprint({ id: d.sprint!.id, justOpened: false })}>Enviar o pacto</Button>}
           {d.canLead && d.sprint?.status === 'aberta' && <Button onClick={() => setSprintModal('encerrar')}>Encerrar Sprint</Button>}
+          {d.canLead && <Button variant="ghost" onClick={() => setPactModel(true)}>Modelo do pacto</Button>}
           <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreating('backlog')}>Nova tarefa</Button>
       </>} />
       {feature('marketing.studio') && <Tabs className="border-b border-line" items={BOARD_TABS('quadro')} />}
@@ -155,7 +161,9 @@ export function MarketingBoardPage() {
       </DndContext>
 
       {(creating || open) && <CardDrawer key={open ?? 'novo'} id={open} board={d} initialColumn={creating ?? 'backlog'} onClose={() => { setCreating(null); setOpen(null); }} />}
-      {sprintModal && <SprintModal kind={sprintModal} board={d} onClose={() => setSprintModal(null)} />}
+      {sprintModal && <SprintModal kind={sprintModal} board={d} onClose={() => setSprintModal(null)} onOpened={(id) => { setSprintModal(null); setPactSprint({ id, justOpened: true }); }} />}
+      {pactSprint && <SprintMailModal board="marketing" sprintId={pactSprint.id} justOpened={pactSprint.justOpened} path={`/marketing/quadro/sprints/${pactSprint.id}/pacto`} pactBase="/marketing/quadro/pacto" onClose={() => setPactSprint(null)} />}
+      {pactModel && <SprintPactEditor board="marketing" base="/marketing/quadro/pacto" sprintId={d.sprint?.status === 'aberta' ? d.sprint.id : undefined} onClose={() => setPactModel(false)} />}
       {tagsOpen && <TagsModal onClose={() => setTagsOpen(false)} />}
     </div>
   );
@@ -434,7 +442,7 @@ function History({ c }: { c: Detail }) {
   );
 }
 
-function SprintModal({ kind, board, onClose }: { kind: 'nova' | 'abrir' | 'encerrar'; board: Board; onClose: () => void }) {
+function SprintModal({ kind, board, onClose, onOpened }: { kind: 'nova' | 'abrir' | 'encerrar'; board: Board; onClose: () => void; onOpened?: (sprintId: string) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const sp = kind === 'abrir' ? board.sprints.find((s) => s.id === board.sprint?.id && s.status === 'planejamento') : board.sprint;
@@ -451,7 +459,7 @@ function SprintModal({ kind, board, onClose }: { kind: 'nova' | 'abrir' | 'encer
       if (kind === 'abrir') { await api(`/marketing/quadro/sprints/${sp!.id}`, { method: 'PATCH', body: { objective: objective || null } }); return api<{ email: { subject: string; text: string } }>(`/marketing/quadro/sprints/${sp!.id}/abrir`, { method: 'POST' }); }
       return api<{ email: { subject: string; text: string } }>(`/marketing/quadro/sprints/${sp!.id}/encerrar`, { method: 'POST', body: { highlights: highlights || null } });
     },
-    onSuccess: (r) => { refresh(); setEmail(r.email); toast({ tone: 'success', message: kind === 'abrir' ? 'Sprint aberta: escopo fechado' : 'Sprint encerrada' }); },
+    onSuccess: (r) => { refresh(); toast({ tone: 'success', message: kind === 'abrir' ? 'Sprint aberta: escopo fechado' : 'Sprint encerrada' }); if (kind === 'abrir' && onOpened) onOpened(sp!.id); else setEmail(r.email); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   const send = useMutation({ mutationFn: () => api(`/marketing/quadro/sprints/${sp!.id}/comunicar`, { method: 'POST', body: { to: to.split(/[,;\s]+/).filter(Boolean), subject: email!.subject, text: email!.text } }), onSuccess: () => { toast({ tone: 'success', message: 'Comunicação enviada' }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });

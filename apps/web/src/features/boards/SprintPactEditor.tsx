@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BOARD_LABELS, unknownPactVariables, type BoardKey, type SprintPactTemplate } from '@isp/domain';
+import { BOARD_LABELS, unknownPactVariables, type BoardKey, type SprintPactKind, type SprintPactTemplate } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtDateTime } from '../../lib/format';
 import { useDebounced } from '../../lib/hooks';
@@ -14,7 +14,7 @@ import { errMsg } from '../contracts/shared';
 
 type PactData = {
   template: SprintPactTemplate; isDefault: boolean; updatedAt: string | null; updatedBy: string | null; defaults: SprintPactTemplate;
-  variables: { key: string; label: string; where: 'todos' | 'pessoa' }[]; limits: Record<string, number>;
+  variables: { key: string; label: string; where: 'todos' | 'pessoa' }[]; limits: Record<string, number>; kind: SprintPactKind;
 };
 type TextField = 'assunto' | 'abertura' | 'compromissoTime' | 'compromissoPessoa' | 'encerramento';
 const FIELDS: { key: TextField; label: string; hint: string; rows: number }[] = [
@@ -25,16 +25,17 @@ const FIELDS: { key: TextField; label: string; hint: string; rows: number }[] = 
   { key: 'encerramento', label: 'Encerramento e assinatura', hint: 'Fecho do e-mail.', rows: 4 },
 ];
 const SECTIONS: { key: keyof SprintPactTemplate['secoes']; label: string }[] = [
-  { key: 'entregas', label: 'Entregas de cada pessoa (prazo e esforço)' },
+  { key: 'entregas', label: 'Entregas de cada pessoa (com prazo)' },
   { key: 'distribuicao', label: 'Distribuição 70/20/10 contra a diretriz' },
   { key: 'atencao', label: 'Pontos de atenção (sobrecarga, desvio, justificativa)' },
   { key: 'capacidade', label: 'Capacidade por pessoa' },
 ];
 
-export function SprintPactEditor({ board, sprintId, onClose }: { board: BoardKey; sprintId?: string; onClose: () => void }) {
+export function SprintPactEditor({ board, sprintId, onClose, base }: { board: BoardKey; sprintId?: string; onClose: () => void; base?: string }) {
+  const root = base ?? `/quadros/${board}/pacto`;
   const qc = useQueryClient();
   const toast = useToast();
-  const q = useQuery({ queryKey: ['sprint-pact', board], queryFn: () => api<PactData>(`/quadros/${board}/pacto`) });
+  const q = useQuery({ queryKey: ['sprint-pact', board], queryFn: () => api<PactData>(root) });
   const [tpl, setTpl] = useState<SprintPactTemplate | null>(null);
   const [focus, setFocus] = useState<TextField>('compromissoTime');
   const refs = useRef<Partial<Record<TextField, HTMLTextAreaElement | HTMLInputElement | null>>>({});
@@ -42,14 +43,14 @@ export function SprintPactEditor({ board, sprintId, onClose }: { board: BoardKey
   const draft = useDebounced(tpl, 500);
   const preview = useQuery({
     queryKey: ['sprint-pact-preview', board, sprintId ?? null, draft], enabled: !!draft, placeholderData: (p) => p,
-    queryFn: () => api<{ subject: string; html: string; sample: boolean }>(`/quadros/${board}/pacto/previa`, { method: 'POST', body: { template: draft, sprintId } }),
+    queryFn: () => api<{ subject: string; html: string; sample: boolean }>(`${root}/previa`, { method: 'POST', body: { template: draft, sprintId } }),
   });
   const save = useMutation({
-    mutationFn: () => api(`/quadros/${board}/pacto`, { method: 'PUT', body: tpl }),
+    mutationFn: () => api(root, { method: 'PUT', body: tpl }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ['sprint-pact', board] }); void qc.invalidateQueries({ queryKey: ['sprint-mail', board] }); toast({ tone: 'success', message: 'Modelo do pacto salvo. Vale para os próximos envios.' }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
-  const unknown = tpl ? unknownPactVariables(tpl) : [];
+  const unknown = tpl && q.data ? unknownPactVariables(tpl, q.data.kind) : [];
 
   const insert = (key: string) => {
     if (!tpl) return;
@@ -96,7 +97,7 @@ export function SprintPactEditor({ board, sprintId, onClose }: { board: BoardKey
             <fieldset>
               <legend className="mb-1 text-sm font-semibold text-ink">O que mais entra no e-mail</legend>
               <div className="space-y-1.5">
-                {SECTIONS.map((s) => (
+                {SECTIONS.filter((s) => q.data!.kind !== 'marketing' || s.key !== 'capacidade').map((s) => (
                   <label key={s.key} className="flex items-center gap-2 text-sm text-ink">
                     <input type="checkbox" checked={tpl.secoes[s.key]} onChange={(e) => setTpl({ ...tpl, secoes: { ...tpl.secoes, [s.key]: e.target.checked } })} />{s.label}
                   </label>
