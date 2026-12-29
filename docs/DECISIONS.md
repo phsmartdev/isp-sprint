@@ -1045,3 +1045,12 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
 - Reverter: `DROP TABLE sprint_pact_templates;`
 
 **Testes:** `apps/api/test/workSprints.test.ts` (prévia, permissão, modelo, envio com SMTP simulado e histórico), `packages/domain/src/cardWork.test.ts` (variáveis do modelo), `tests/e2e/sprint-semanal.spec.ts` (abrir → pacto → editar o modelo → prévia).
+
+## ADR-133 — Pacto de compromisso também na Sprint do Marketing
+
+**Decisão:**
+- Abrir a Sprint do Marketing leva direto à janela "Enviar o pacto de compromisso da Sprint" (a mesma dos departamentos), com prévia, destinatários marcados (responsáveis e observadores dos cartões da Sprint, liderança e diretoria das equipes do quadro do Marketing, quem abriu), recado e envio pelo SMTP de Marketing. No quadro: "Enviar o pacto" (Sprint aberta) e "Modelo do pacto".
+- O pacto do Marketing fala a língua da Sprint quinzenal: entregas, prazos, prioridade alta, investimento previsto (orçamento + brindes dos cartões) e distribuição 70/20/10 por quantidade de entregas; sem horas nem capacidade. Pontos de atenção: entregas sem frente, desvio da diretriz, concentração numa pessoa e excesso de prioridade alta.
+- Modelo próprio (`sprint_pact_templates` com `board_key = 'marketing'`), com texto padrão e variáveis do Marketing (`{{investimento}}`, `{{prioridade_alta}}`); `{{horas}}` e afins são barradas. Os envios ficam na auditoria (`mkt.sprint.pact_email`). A comunicação de encerramento continua como antes.
+
+**Testes:** `apps/api/test/marketingBoard.test.ts`, `packages/domain/src/cardWork.test.ts`, `tests/e2e/mktPacto.spec.ts`.

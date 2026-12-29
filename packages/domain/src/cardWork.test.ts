@@ -21,10 +21,14 @@ describe('checklist do cartão', () => {
   });
 });
 
-import { DEFAULT_SPRINT_PACT, unknownPactVariables } from './sprintPact';
+import { DEFAULT_MKT_SPRINT_PACT, DEFAULT_SPRINT_PACT, unknownPactVariables } from './sprintPact';
 describe('modelo do pacto da Sprint', () => {
   it('o padrão só usa variáveis válidas; erro de digitação e variável de pessoa fora do lugar são apontados', () => {
     expect(unknownPactVariables(DEFAULT_SPRINT_PACT)).toEqual([]);
     expect(unknownPactVariables({ ...DEFAULT_SPRINT_PACT, abertura: 'Oi {{objtivo}} e {{pessoa}}' }).sort()).toEqual(['objtivo', 'pessoa']);
+    // Marketing: sem horas; com investimento
+    expect(unknownPactVariables(DEFAULT_MKT_SPRINT_PACT, 'marketing')).toEqual([]);
+    expect(unknownPactVariables({ ...DEFAULT_MKT_SPRINT_PACT, abertura: '{{horas}}' }, 'marketing')).toEqual(['horas']);
+    expect(unknownPactVariables({ ...DEFAULT_SPRINT_PACT, abertura: '{{investimento}}' })).toEqual(['investimento']);
   });
 });

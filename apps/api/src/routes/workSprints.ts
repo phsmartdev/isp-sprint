@@ -396,9 +396,10 @@ export const workSprintRoutes = [
     params: Board,
     handler: async ({ app, auth, params }) => {
       const board = params.board as BoardKey;
+      if (board === 'marketing') throw unprocessable('O pacto do Marketing fica no quadro do Marketing.');
       const ctx = await context(app.db, auth, board);
       assertLeads(ctx.role);
-      return { ...(await activePact(app.db, auth.tenantId, board)), defaults: DEFAULT_SPRINT_PACT, variables: SPRINT_PACT_VARIABLES, limits: SPRINT_PACT_LIMITS };
+      return { ...(await activePact(app.db, auth.tenantId, board)), defaults: DEFAULT_SPRINT_PACT, variables: SPRINT_PACT_VARIABLES.filter((v) => v.kinds.includes('departamento')), limits: SPRINT_PACT_LIMITS, kind: 'departamento' };
     },
   }),
   defineRoute({
@@ -406,6 +407,7 @@ export const workSprintRoutes = [
     params: Board, body: PactBody,
     handler: async ({ app, auth, params, body, req }) => {
       const board = params.board as BoardKey;
+      if (board === 'marketing') throw unprocessable('O pacto do Marketing fica no quadro do Marketing.');
       const ctx = await context(app.db, auth, board);
       assertLeads(ctx.role);
       const bad = unknownPactVariables(body);
@@ -420,6 +422,7 @@ export const workSprintRoutes = [
     params: Board, body: z.object({ template: PactBody, sprintId: z.string().uuid().optional() }),
     handler: async ({ app, auth, params, body }) => {
       const board = params.board as BoardKey;
+      if (board === 'marketing') throw unprocessable('O pacto do Marketing fica no quadro do Marketing.');
       const ctx = await context(app.db, auth, board);
       assertLeads(ctx.role);
       const unknown = unknownPactVariables(body.template);

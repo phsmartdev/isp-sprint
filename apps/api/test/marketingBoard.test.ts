@@ -48,6 +48,21 @@ it('fluxo completo do quadro', async () => {
   expect(opened.email.subject).toBe('Abertura da Sprint de Marketing | Planejamento Quinzenal');
   expect(opened.email.text).toContain('• Peças da campanha');
   expect((await carlos.post('/marketing/quadro/cards', { title: 'Urgente', ownerId: other, sprintId: sp.id })).statusCode).toBe(422);
+  // pacto de compromisso: prévia com entregas e investimento, modelo próprio do Marketing (sem horas)
+  const pact = ok(await carlos.get(`/marketing/quadro/sprints/${sp.id}/pacto`)).json();
+  expect(pact.subject).toMatch(/^Pacto de compromisso · Sprint de Marketing/);
+  expect(pact.html).toContain('Nosso compromisso');
+  expect(pact.html).toContain('Peças da campanha');
+  expect(pact.html).toContain('Distribuição das entregas');
+  expect(pact.recipients.length).toBeGreaterThan(0);
+  const mt = ok(await carlos.get('/marketing/quadro/pacto')).json();
+  expect(mt).toMatchObject({ isDefault: true, kind: 'marketing' });
+  expect(mt.variables.some((v: { key: string }) => v.key === 'horas')).toBe(false);
+  expect((await carlos.put('/marketing/quadro/pacto', { ...mt.template, abertura: '{{horas}} de trabalho' })).statusCode).toBe(422);
+  ok(await carlos.put('/marketing/quadro/pacto', { ...mt.template, compromissoTime: 'Pacto da quinzena: {{entregas}} entregas e {{investimento}}.' }));
+  expect(ok(await carlos.get(`/marketing/quadro/sprints/${sp.id}/pacto`)).json().html).toMatch(/Pacto da quinzena: \d+ entregas e /);
+  expect((await carlos.put('/quadros/marketing/pacto', mt.template)).statusCode).toBe(422);
+  await ctx.app.db.execute(sql`delete from sprint_pact_templates where board_key = 'marketing'`);
   const f = ok(await carlos.post('/marketing/quadro/cards', { title: 'Material para licitação urgente', ownerId: other, sprintId: sp.id, furaFila: { criterion: 'receita', reason: 'Pedido do comercial com prazo do edital' } }), 201).json().id;
   board = ok(await carlos.get('/marketing/quadro')).json();
   const fc = board.cards.find((x: { id: string }) => x.id === f);

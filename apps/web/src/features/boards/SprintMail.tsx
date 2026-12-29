@@ -17,11 +17,13 @@ import { SprintPactEditor } from './SprintPactEditor';
 type Recipient = { userId: string; name: string; email: string; roles: string[] };
 type Preview = { subject: string; html: string; recipients: Recipient[]; lastSent: { at: string; by: string | null; count: number } | null };
 
-export function SprintMailModal({ board, sprintId, justOpened, onClose }: { board: BoardKey; sprintId: string; justOpened?: boolean; onClose: () => void }) {
+/** path: endpoint do pacto da Sprint (GET prévia, POST envio); pactBase: endpoint do modelo. */
+export function SprintMailModal({ board, sprintId, justOpened, onClose, path, pactBase }: { board: BoardKey; sprintId: string; justOpened?: boolean; onClose: () => void; path?: string; pactBase?: string }) {
+  const url = path ?? `/quadros/${board}/sprints/${sprintId}/comunicacao`;
   const qc = useQueryClient();
   const toast = useToast();
   const users = useLookups().data?.users ?? [];
-  const q = useQuery({ queryKey: ['sprint-mail', board, sprintId], queryFn: () => api<Preview>(`/quadros/${board}/sprints/${sprintId}/comunicacao`) });
+  const q = useQuery({ queryKey: ['sprint-mail', board, sprintId], queryFn: () => api<Preview>(url) });
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [extra, setExtra] = useState<Recipient[]>([]);
   const [note, setNote] = useState('');
@@ -32,7 +34,7 @@ export function SprintMailModal({ board, sprintId, justOpened, onClose }: { boar
   const others = users.filter((u) => !all.some((r) => r.userId === u.id));
   const toggle = (id: string) => { const n = new Set(chosen); if (n.has(id)) n.delete(id); else n.add(id); setChosen(n); };
   const send = useMutation({
-    mutationFn: () => api<{ sent: number }>(`/quadros/${board}/sprints/${sprintId}/comunicacao`, { method: 'POST', body: { userIds: [...chosen], note: note.trim() || undefined } }),
+    mutationFn: () => api<{ sent: number }>(url, { method: 'POST', body: { userIds: [...chosen], note: note.trim() || undefined } }),
     onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['sprint-mail', board, sprintId] }); toast({ tone: 'success', message: `Planejamento enviado para ${r.sent} pessoa(s).` }); onClose(); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
@@ -49,17 +51,17 @@ export function SprintMailModal({ board, sprintId, justOpened, onClose }: { boar
       {q.isError ? <Notice tone="warning">{errMsg(q.error)}</Notice> : !q.data ? <p className="text-sm text-muted">Montando o e-mail…</p> : (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-4">
-            {justOpened && <Notice tone="info">Sprint aberta. Envie o pacto aos envolvidos: o compromisso do time, o de cada pessoa com as entregas dela, a capacidade e a distribuição 70/20/10. A diretoria acompanha o que foi combinado.</Notice>}
+            {justOpened && <Notice tone="info">Sprint aberta. Envie o pacto aos envolvidos: o compromisso do time, o de cada pessoa com as entregas dela, {board === 'marketing' ? 'os prazos, o investimento previsto' : 'a capacidade'} e a distribuição 70/20/10. A diretoria acompanha o que foi combinado.</Notice>}
             {q.data.lastSent && <Notice tone="warning">Já enviado em {fmtDateTime(q.data.lastSent.at)}{q.data.lastSent.by ? ` por ${q.data.lastSent.by}` : ''} para {q.data.lastSent.count} pessoa(s).</Notice>}
             <fieldset>
               <legend className="mb-1 text-sm font-semibold text-ink">Quem recebe</legend>
               <p className="mb-2 text-xs text-muted">Os envolvidos já vêm marcados. Desmarque ou inclua outras pessoas.</p>
-              <ul className="max-h-80 divide-y divide-line overflow-y-auto border border-line">
+              <ul className="max-h-80 divide-y divide-line overflow-y-auto overflow-x-hidden border border-line">
                 {all.map((r) => (
                   <li key={r.userId}>
-                    <label className="flex cursor-pointer items-start gap-2 px-3 py-2 text-sm hover:bg-surface-2">
+                    <label className="flex w-full min-w-0 cursor-pointer items-start gap-2 px-3 py-2 text-sm hover:bg-surface-2">
                       <input type="checkbox" className="mt-1" checked={chosen.has(r.userId)} onChange={() => toggle(r.userId)} />
-                      <span className="min-w-0"><span className="block font-semibold text-ink">{r.name}</span><span className="block truncate text-xs text-muted">{r.roles.join(' · ')} · {r.email}</span></span>
+                      <span className="min-w-0 flex-1"><span className="block font-semibold text-ink">{r.name}</span><span className="block truncate text-xs text-muted">{r.roles.join(' · ')} · {r.email}</span></span>
                     </label>
                   </li>
                 ))}
@@ -88,7 +90,7 @@ export function SprintMailModal({ board, sprintId, justOpened, onClose }: { boar
           </div>
         </div>
       )}
-      {editing && <SprintPactEditor board={board} sprintId={sprintId} onClose={() => setEditing(false)} />}
+      {editing && <SprintPactEditor board={board} sprintId={sprintId} base={pactBase} onClose={() => setEditing(false)} />}
     </Modal>
   );
 }
