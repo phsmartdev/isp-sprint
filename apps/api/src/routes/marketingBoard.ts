@@ -147,6 +147,7 @@ async function boardOf(db: DbOrTx, auth: AuthContext, sprintId: string | null) {
       furaFila: c.furaFila, furaFilaStatus: c.furaFilaStatus, tagIds: cardTags.filter((t) => t.cardId === c.id).map((t) => t.tagId), links: links.find((l) => l.cardId === c.id)?.n ?? 0,
       budgetCents: c.budgetCents, giftCents: c.gifts.reduce((t, g) => t + g.qty * g.unitCostCents, 0), giftQty: c.gifts.reduce((t, g) => t + g.qty, 0),
       rowVersion: c.rowVersion, canEdit: canEditCard(auth, c),
+      checklist: { done: c.checklist.filter((i) => i.done).length, total: c.checklist.length },
     })),
   };
 }

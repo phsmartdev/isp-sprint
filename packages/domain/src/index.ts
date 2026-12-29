@@ -108,3 +108,4 @@ export * from './abmEvaluation';
 export * from './abmInvestment';
 export * from './abmPanel';
 export * from './glpiEntity';
+export * from './cardWork';

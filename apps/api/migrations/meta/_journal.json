@@ -1954,6 +1954,13 @@
       "when": 1800568504000,
       "tag": "0279_glpi_entidade_conta",
       "breakpoints": true
+    },
+    {
+      "idx": 279,
+      "version": "7",
+      "when": 1800654904000,
+      "tag": "0280_cartao_checklist_evidencias",
+      "breakpoints": true
     }
   ]
 }

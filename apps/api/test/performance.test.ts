@@ -38,7 +38,10 @@ describe('motor de eventos de negócio', () => {
     let t = ok(await lucas.get(`/tasks/${id}`)).json();
     ok(await lucas.patch(`/tasks/${id}`, { rowVersion: t.rowVersion, status: 'concluida' }));
     ok(await carlos.post('/performance/sync'));
-    const ev = ok(await lucas.get(`/performance/events?sourceId=${id}`)).json().items;
+    const evAll = ok(await lucas.get(`/performance/events?sourceId=${id}`)).json().items;
+    // com prazo e concluída no prazo, também gera "Tarefa concluída no prazo"
+    expect(evAll.map((e: { type: string }) => e.type).sort()).toEqual(['tarefa_concluida', 'tarefa_no_prazo']);
+    const ev = evAll.filter((e: { type: string }) => e.type === 'tarefa_concluida');
     expect(ev).toHaveLength(1);
     expect(ev[0]).toMatchObject({ type: 'tarefa_concluida', validation: 'valido', ownerId: uid('lucas'), context: expect.objectContaining({ onTime: true, selfCreated: true }) });
     // resultado: 100% do responsável; participante recebe participação (sem dupla contagem)
@@ -55,7 +58,7 @@ describe('motor de eventos de negócio', () => {
     t = ok(await lucas.get(`/tasks/${id}`)).json();
     ok(await lucas.patch(`/tasks/${id}`, { rowVersion: t.rowVersion, status: 'concluida' }));
     ok(await carlos.post('/performance/sync'));
-    const all = ok(await lucas.get(`/performance/events?sourceId=${id}`)).json().items;
+    const all = ok(await lucas.get(`/performance/events?sourceId=${id}`)).json().items.filter((e: { type: string }) => e.type === 'tarefa_concluida');
     expect(all.map((e: { validation: string }) => e.validation).sort()).toEqual(['invalidado', 'valido']);
   });
 

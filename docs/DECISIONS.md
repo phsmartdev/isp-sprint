@@ -1022,3 +1022,16 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
 - Prazo de solução = `resolution_date` (ou `internal_resolution_date`), resolução = `date_solve` (ou `date_close` quando solucionado), como na fila de SLA.
 
 **Testes:** `apps/api/test/glpiEntity.test.ts`, `packages/domain/src/glpiEntity.test.ts`, `tests/e2e/csPainelGlpi.spec.ts` (conta, contrato, painel, altura igual das caixas do topo e sem rolagem lateral a 400 px).
+
+## ADR-131 — Checklist completo, evidências, setores marcados e pontos por tarefa no prazo
+
+**Decisão:**
+- **Checklist** igual em todos os quadros (tarefas dos departamentos e cartões do Marketing): cada item tem responsável, prazo, custo previsto, custo realizado e situação (a fazer, em andamento, feito). Os totais mostram feitos, atrasados, previsto, realizado e a diferença, que só aparece quando há custo realizado. Quem edita o cartão monta a lista; quem acompanha e o responsável do item registram a execução (situação e realizado). O dono do item é avisado. Na tarefa continua o mesmo campo `checklist` (itens antigos seguem válidos); no Marketing, coluna nova `mkt_cards.checklist`.
+- **Evidências**: arquivos (até 3 MB, `work_files`, agora também para cartões do Marketing) e vínculos (`card_links`): link externo (só http/https), negociação que a pessoa vê, tarefa ou cartão do Marketing. Cartão de outro setor pode ser vinculado por quem o abre **ou** por quem é de um setor marcado nele, mesmo sem acesso ao quadro de origem; aí aparece só o resumo (código, título, setor, responsável, prazo, situação), com cadeado.
+- **Setores marcados** (`card_sector_marks`): quem edita o cartão marca outro setor com "do que depende". O cartão aparece na faixa "Marcados por outros setores" do quadro desse setor (Comercial, Sucesso do Cliente, Produto, Marketing) e a liderança do setor recebe aviso. O setor da pessoa é o das equipes configuradas no quadro; sem equipes, o setor cujo módulo está liberado para ela.
+- **Observadores e responsáveis** só entre quem tem acesso ao módulo do setor (`BOARD_ACCESS`): Comercial → CRM/Atividades, Sucesso do Cliente → CRM/Clientes, Produto → Produto/Atividades, Marketing → Marketing/Campanhas. Vale para participantes da tarefa, menção que adiciona participante e responsável de item; quem já estava continua.
+- **Editor da descrição** (tarefa e briefing do Marketing): barra de formatação, Ctrl+B/I/K, listas que continuam com Enter, colar link sobre texto selecionado, aba Visualizar. Grava texto com marcação leve (Markdown); a pré-visualização não interpreta HTML.
+- **Pontos**: novo evento `tarefa_no_prazo` — tarefa de qualquer quadro ou cartão do Marketing concluído até o dia do prazo (fuso da empresa). Sem prazo ou atrasada não gera evento; reabrir, arquivar ou mudar o prazo invalida. Tarefas da Sprint continuam pontuando só pelo `sprint_tarefa_no_prazo` (sem dupla contagem). A proposta inicial sugere 3 pontos; vale o que estiver na regra de pontuação aprovada.
+- Migração 0280. Reverter: `DROP TABLE card_sector_marks, card_links; ALTER TABLE work_files DROP COLUMN mkt_card_id; ALTER TABLE mkt_cards DROP COLUMN checklist;`
+
+**Testes:** `apps/api/test/cardWork.test.ts`, `packages/domain/src/cardWork.test.ts`, `apps/api/test/performance.test.ts` (ajustado), `tests/e2e/cardWork.spec.ts`, `tests/e2e/tasks.spec.ts` (checklist novo).

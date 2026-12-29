@@ -3282,6 +3282,8 @@ export const workFiles = pgTable(
     tenantId: tenantId(),
     activityId: uuid('activity_id').references(() => activities.id),
     projectId: uuid('project_id'),
+    /** evidência de um cartão do Marketing */
+    mktCardId: uuid('mkt_card_id'),
     name: text('name').notNull(),
     mime: text('mime').notNull(),
     sizeBytes: integer('size_bytes').notNull(),
@@ -7940,6 +7942,8 @@ export const mktCards = pgTable('mkt_cards', {
   budgetCents: integer('budget_cents'),
   /** brindes previstos para a ação */
   gifts: jsonb('gifts').$type<{ itemId: string; name: string; qty: number; unitCostCents: number }[]>().notNull().default(sql`'[]'::jsonb`),
+  /** o que fazer, com responsável, prazo, custo previsto e realizado e situação de cada item */
+  checklist: jsonb('checklist').$type<import('@isp/domain').ChecklistItem[]>().notNull().default(sql`'[]'::jsonb`),
   completedAt: ts('completed_at'),
   archivedAt: ts('archived_at'),
   createdBy: uuid('created_by').references(() => users.id),
@@ -9330,3 +9334,35 @@ export const glpiEntityTickets = pgTable('glpi_entity_tickets', {
 export const glpiEntitySync = pgTable('glpi_entity_sync', {
   tenantId: uuid('tenant_id').notNull().references(() => tenants.id), entityId: integer('entity_id').notNull(), lastSyncAt: ts('last_sync_at'), lastError: text('last_error'),
 }, (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.entityId] }) }));
+
+// ---------------------------------------------------------------- Evidências e setores marcados nos cartões (tarefas e Marketing)
+/** Evidência em vínculo de um cartão: endereço externo, negociação, tarefa ou cartão do Marketing. */
+export const cardLinks = pgTable('card_links', {
+  id: id(),
+  tenantId: tenantId(),
+  cardType: text('card_type').notNull(),
+  cardId: uuid('card_id').notNull(),
+  kind: text('kind').notNull(),
+  url: text('url'),
+  targetId: uuid('target_id'),
+  label: text('label').notNull(),
+  note: text('note'),
+  createdBy: uuid('created_by').references(() => users.id),
+  createdAt: createdAt(),
+  removedBy: uuid('removed_by').references(() => users.id),
+  removedAt: ts('removed_at'),
+}, (t) => ({ card: index('card_links_card_idx').on(t.tenantId, t.cardType, t.cardId) }));
+
+/** Setor marcado num cartão: há dependência dele; o cartão aparece no quadro desse setor. */
+export const cardSectorMarks = pgTable('card_sector_marks', {
+  id: id(),
+  tenantId: tenantId(),
+  cardType: text('card_type').notNull(),
+  cardId: uuid('card_id').notNull(),
+  board: text('board').notNull(),
+  reason: text('reason'),
+  createdBy: uuid('created_by').references(() => users.id),
+  createdAt: createdAt(),
+  removedBy: uuid('removed_by').references(() => users.id),
+  removedAt: ts('removed_at'),
+}, (t) => ({ board: index('card_sector_marks_board_idx').on(t.tenantId, t.board) }));

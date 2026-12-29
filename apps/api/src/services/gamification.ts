@@ -11,7 +11,7 @@ import * as s from '../db/schema';
 export const GAMIFICATION_START: GamificationSettings = {
   journeys: [],
   teamIds: [],
-  points: { lead_qualificado: 5, oportunidade_criada: 2, proposta_enviada: 5, negociacao_ganha: 30, venda_validada: 20, contrato_assinado: 10, contrato_renovado: 15, acompanhamento_registrado: 3, abm_interacao: 2, abm_oportunidade_gerada: 10 },
+  points: { lead_qualificado: 5, oportunidade_criada: 2, proposta_enviada: 5, negociacao_ganha: 30, venda_validada: 20, contrato_assinado: 10, contrato_renovado: 15, acompanhamento_registrado: 3, tarefa_no_prazo: 3, abm_interacao: 2, abm_oportunidade_gerada: 10 },
   participationMultiplierBp: 15_000,
   competencyLevels: [
     { key: 'n1', name: 'N1 · Apoio (assistente)', rank: 1, expectedMonthlyPoints: 60, scoresTasks: true, weights: { ownBp: 6_000, teamBp: 4_000, dispersionBp: 0, areaBp: 0 } },
