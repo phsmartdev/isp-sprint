@@ -173,7 +173,7 @@ export function timelineFacts(t: { content?: string | null; openedAt: Date; requ
   };
 }
 
-const glpiTs = (d: Date, tz: string) => {
+export const glpiTs = (d: Date, tz: string) => {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(d).map((x) => [x.type, x.value]));
   return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
 };

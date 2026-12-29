@@ -1947,6 +1947,13 @@
       "when": 1800482104000,
       "tag": "0278_compras_play_abm",
       "breakpoints": true
+    },
+    {
+      "idx": 278,
+      "version": "7",
+      "when": 1800568504000,
+      "tag": "0279_glpi_entidade_conta",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
 /** Ficha individual do contrato. */
+import { GlpiEntityPanel } from '../../features/GlpiEntityPanel';
 import { useAuth } from '../../auth/AuthProvider';
 import { DeliveryList } from '../../features/contracts/DeliveryAddresses';
 import { WorkLinks } from '../../features/tasks/WorkLinks';
@@ -33,7 +34,7 @@ import { IssueOfficeModal, OfficesList } from '../../features/offices/ContractOf
 import { AlertsPanel, DocumentsPanel, TimelinePanel, UploadModal, VersionsPanel } from '../../features/contracts/ContractPanels';
 import { DaysLeft, KIND_LABEL, PendBadge, StageChip, TypeChip, errMsg, type ContractDetail } from '../../features/contracts/shared';
 
-type Tab = 'resumo' | 'zenith' | 'empenhos' | 'execucao' | 'aditivos' | 'processos' | 'erp' | 'documentos' | 'versoes' | 'notificacoes' | 'projetos' | 'pessoas' | 'apoio' | 'historico';
+type Tab = 'resumo' | 'zenith' | 'empenhos' | 'execucao' | 'aditivos' | 'processos' | 'erp' | 'documentos' | 'versoes' | 'notificacoes' | 'projetos' | 'pessoas' | 'apoio' | 'historico' | 'chamados';
 
 function Info({ label, children }: { label: string; children: React.ReactNode }) {
   return <div><dt className="text-sm text-muted">{label}</dt><dd className="text-ink">{children}</dd></div>;
@@ -270,6 +271,7 @@ export function ContractDetailPage() {
             { key: 'notificacoes', label: 'Notificações', count: openAlerts.length },
             ...(can('projetos') ? [{ key: 'projetos' as Tab, label: 'Tarefas e projetos' }] : []),
             ...(feature('marketing.abm') ? [{ key: 'pessoas' as Tab, label: 'Pessoas e ABM' }] : []),
+            ...(can('clientes') ? [{ key: 'chamados' as Tab, label: 'Chamados (GLPI)' }] : []),
             { key: 'apoio', label: 'Comentários e apoio' },
             { key: 'historico', label: 'Linha do tempo' },
           ]} />
@@ -324,6 +326,7 @@ export function ContractDetailPage() {
           {tab === 'documentos' && <DocumentsPanel c={c} onUpload={(o) => setUpload({ newVersionOf: o.newVersionOf })} onGenerate={() => setGenerate(true)} onSign={setSign} />}
           {tab === 'versoes' && <VersionsPanel c={c} />}
           {tab === 'notificacoes' && <div className="space-y-6"><ContractCommRuns contractId={c.id} /><ReportNotices contractId={c.id} /><AlertsPanel c={c} /></div>}
+          {tab === 'chamados' && <GlpiEntityPanel contactId={c.contactId} contractId={c.id} contractCode={`CT-${c.code}`} canEdit={can('clientes', 'equipe') || can('contratos', 'equipe')} />}
           {tab === 'apoio' && <EntitySupport entityType="contrato" entityId={c.id} />}
           {tab === 'historico' && <TimelinePanel c={c} />}
           {tab === 'pessoas' && <EntityPeoplePanel entity="contrato" entityId={c.id} compact />}

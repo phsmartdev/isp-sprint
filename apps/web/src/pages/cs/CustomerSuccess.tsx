@@ -17,15 +17,17 @@ import { SurveysTab } from './Surveys';
 import { FollowUpDialog, PlanDialog, VisitDialog } from '../../features/cs/Account360';
 import { HealthBadge, LevelChip, TierChip, covText, useCsms, type Coverage } from '../../features/cs/shared';
 import { FitText } from '../../components/ui/FitText';
+import { Columns, Donut, HBars, StackedColumns } from '../../features/cs/charts';
 
 type Acc = {
   contactId: string; name: string; csmId: string | null; csmName: string | null; tier: Tier | null; acvCents: number; ipc: number | null; ipcPending: number; classKey: string | null;
   health: number | null; healthLabel: string; criticality: CsLevel; effective: { level: CsLevel; source: 'calculada' | 'manual' }; lastContactAt: string | null; nextContactAt: string | null;
   daysToEnd: number | null; overdueDays: number; satisfaction: number | null; reason: string; alerts: { key: string; level: string; text: string }[]; coverage: Coverage; expansion: { openCount: number; openValueCents: number };
+  tickets?: { open: number; overdue: number; linked: boolean };
 };
 type Portfolio = {
   period: { from: string; to: string }; accounts: Acc[]; coverage: Coverage;
-  totals: { accounts: number; acvCents: number; byTier: Record<string, number>; byLevel: Record<string, number>; byClass: Record<string, number>; byIpc: Record<string, number>; withoutContact: number; alerts: number; atRisk: number; renewals90: number; openExpansion: number };
+  totals: { accounts: number; acvCents: number; byTier: Record<string, number>; byLevel: Record<string, number>; byClass: Record<string, number>; byIpc: Record<string, number>; withoutContact: number; alerts: number; atRisk: number; renewals90: number; openExpansion: number; glpi?: { linkedAccounts: number; open: number; overdue: number } };
   criticalLate: { count: number; ofCritical: number; share: number | null; accounts: { contactId: string; name: string; csmName: string | null; overdueDays: number; lastContactAt: string | null; nextContactAt: string | null; reason: string }[] };
   priorities: { id: string; title: string; dueAt: string | null; contactId: string | null; kind: string | null; plannedAt: string | null; account: string; level: CsLevel; why: string; late: boolean }[];
   canManage: boolean;
@@ -36,42 +38,262 @@ const Dist = ({ title, data, label }: { title: string; data: Record<string, numb
   <div className="card p-4"><p className="mb-2 text-sm font-semibold text-ink">{title}</p><ul className="space-y-1 text-sm">{Object.entries(data).sort().map(([k, v]) => <li key={k} className="flex justify-between gap-3"><span>{label ? label(k) : k === 'sem' ? 'Não definido' : k}</span><span className="num font-semibold">{v}</span></li>)}</ul></div>
 );
 
-function Carteira({ p, onAct }: { p: Portfolio; onAct: (a: { kind: 'followup' | 'visit' | 'plan'; contactId: string; activity?: Portfolio['priorities'][number] }) => void }) {
-  const t = p.totals;
+const LEVEL_RANK: Record<string, number> = { critica: 4, alta: 3, media: 2, baixa: 1 };
+const daysSince = (iso: string | null) => (iso ? Math.floor((Date.now() - Date.parse(iso)) / 86_400_000) : null);
+type Work = {
+  period: { from: string; to: string }; scope: 'csm' | 'time'; accounts: number;
+  followUps: { done: number; previous: number; planned: number }; accountsServed: number;
+  alertsResolved: { count: number; avgDays: number | null }; surveys: { answered: number; accounts: number }; opportunities: { count: number; valueCents: number };
+  weeks: { from: string; to: string; visita: number; reuniao: number; ligacao: number; mensagem: number; outro: number; planned: number }[];
+  recent: { at: string; kind: string; text: string; account: string | null; contactId: string | null }[]; source: string;
+};
+type Todo = { key: string; contactId: string; account: string; kind: 'acompanhamento' | 'alerta' | 'chamado' | 'sem_contato'; detail: string; level: string; acv: number; activity?: Portfolio['priorities'][number] };
+const TODO_LABEL: Record<Todo['kind'], string> = { acompanhamento: 'Acompanhamento', alerta: 'Alerta', chamado: 'Chamado atrasado', sem_contato: 'Sem contato' };
+const TODO_TONE: Record<Todo['kind'], string> = { acompanhamento: 'bg-primary-soft text-primary-text', alerta: 'bg-warning-soft text-warning-text', chamado: 'bg-danger-soft text-danger-text', sem_contato: 'bg-danger-soft text-danger-text' };
+const KIND_LABEL: Record<string, string> = { visita: 'Visita', reuniao: 'Reunião', ligacao: 'Ligação', mensagem: 'Mensagem', outro: 'Tarefa', alerta: 'Alerta resolvido', pesquisa: 'Pesquisa', oportunidade: 'Oportunidade' };
+
+function Signal({ label, value, sub, tone, action }: { label: string; value: string; sub: string; tone: 'danger' | 'warning' | 'ok' | 'neutral'; action?: { label: string; onClick: () => void } }) {
   return (
-    <div className="space-y-4">
-      <ul className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
-        <Kpi label="Contas" value={t.accounts} />
-        <Kpi label="ACV administrado" value={fmtBRLCompact(t.acvCents)} title={fmtBRL(t.acvCents)} />
-        <Kpi label="Cobertura simples" value={covText(p.coverage)} hint={`${p.coverage.onTime}/${p.coverage.planned} no prazo${p.coverage.extra ? ` · +${p.coverage.extra} extras` : ''}`} />
-        <Kpi label="Cobertura ponderada" value={covText(p.coverage, 'weighted')} hint="peso pela criticidade" />
-        <Kpi label="Críticas sem acompanhamento" value={`${p.criticalLate.count}/${p.criticalLate.ofCritical}`} tone={p.criticalLate.count ? 'danger' : undefined} />
-        <Kpi label="Contas sem contato" value={t.withoutContact} tone={t.withoutContact ? 'danger' : undefined} />
-        <Kpi label="Em risco (saúde < 50)" value={t.atRisk} />
-        <Kpi label="Alertas abertos" value={t.alerts} />
-        <Kpi label="Renovações em 90 dias" value={t.renewals90} />
-        <Kpi label="Expansão em aberto" value={fmtBRLCompact(t.openExpansion)} title={fmtBRL(t.openExpansion)} hint="por mês" />
-      </ul>
-      <section className="card p-5" aria-labelledby="pr-title">
-        <h2 id="pr-title" className="mb-1 text-lg font-bold text-ink">Minhas prioridades de hoje</h2>
-        <p className="mb-3 text-sm text-muted">Acompanhamentos de hoje e atrasados, ordenados por criticidade da conta e atraso.</p>
-        {!p.priorities.length ? <p className="text-sm text-muted">Nada pendente para hoje.</p> : (
-          <ul className="divide-y divide-line">{p.priorities.map((x) => (
-            <li key={x.id} className="flex flex-wrap items-center gap-3 py-2.5">
-              <LevelChip level={x.level} />
-              <div className="min-w-0 flex-1"><p className="truncate font-semibold text-ink">{x.title}</p><p className="truncate text-xs text-muted">{x.late ? <span className="font-semibold text-danger">Atrasado desde {fmtDate(x.plannedAt)} · </span> : ''}{x.why}</p></div>
-              <button className="text-sm font-semibold text-primary hover:underline" onClick={() => onAct({ kind: 'followup', contactId: x.contactId!, activity: x })}>Registrar</button>
-              {x.contactId && <Link className="text-sm text-muted hover:underline" to={`/sucesso/contas/${x.contactId}`}>Conta</Link>}
-            </li>
-          ))}</ul>
+    <div className={clsx('flex flex-col gap-1 border-t-[3px] bg-white/10 px-4 py-3', tone === 'danger' ? 'border-[#F97066]' : tone === 'warning' ? 'border-[#FDB022]' : tone === 'ok' ? 'border-[#47CD89]' : 'border-white/30')}>
+      <span className="text-sm text-white/75">{label}</span>
+      <span className="num font-display text-2xl font-bold text-white">{value}</span>
+      {action ? <button type="button" className="self-start text-sm font-semibold text-lime hover:underline" onClick={action.onClick}>{action.label} →</button> : <span className="text-sm text-white/75">{sub}</span>}
+    </div>
+  );
+}
+
+function Carteira({ p, onAct, setTab, params }: { p: Portfolio; onAct: (a: { kind: 'followup' | 'visit' | 'plan'; contactId: string; activity?: Portfolio['priorities'][number] }) => void; setTab: (t: Tab) => void; params: { csmId?: string; from?: string; to?: string } }) {
+  const t = p.totals, accts = p.accounts;
+  const [filter, setFilter] = useState<'tudo' | Todo['kind']>('tudo');
+  const [tableFilter, setTableFilter] = useState<'todas' | 'sem_ipc' | 'sem_tier' | 'sem_contato' | 'chamados'>('todas');
+  const [qText, setQText] = useState('');
+  const [all, setAll] = useState(false);
+  const work = useQuery({ queryKey: ['cs-work', params], placeholderData: keepPreviousData, queryFn: () => api<Work>(`/cs/work${qs(params)}`) });
+  const toTable = (f: typeof tableFilter) => { setTableFilter(f); setAll(true); document.getElementById('cs-contas')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+
+  // dados da carteira: sem Tier, score e cadência o painel não sabe o que é urgente
+  const ipcDone = accts.filter((a) => a.ipc !== null).length, tierDone = accts.filter((a) => a.tier).length, cadence = p.coverage.planned > 0;
+  const dataGaps = accts.length > 0 && (ipcDone < accts.length || tierDone < accts.length || !cadence);
+
+  // o que fazer agora: acompanhamentos vencidos, alertas, chamados atrasados e contas sem contato (uma linha por conta)
+  const todos: Todo[] = [];
+  const used = new Set<string>();
+  const byId = new Map(accts.map((a) => [a.contactId, a]));
+  for (const x of p.priorities) if (x.contactId && !used.has(x.contactId)) { used.add(x.contactId); todos.push({ key: `f-${x.id}`, contactId: x.contactId, account: x.account, kind: 'acompanhamento', detail: x.late ? `Atrasado desde ${fmtDate(x.plannedAt)} · ${x.title}` : x.title, level: x.level, acv: byId.get(x.contactId)?.acvCents ?? 0, activity: x }); }
+  for (const a of accts) if (a.alerts.length && !used.has(a.contactId)) { used.add(a.contactId); todos.push({ key: `a-${a.contactId}`, contactId: a.contactId, account: a.name, kind: 'alerta', detail: a.alerts.length > 1 ? `${a.alerts[0]!.text} · +${a.alerts.length - 1}` : a.alerts[0]!.text, level: a.effective.level, acv: a.acvCents }); }
+  for (const a of accts) if (a.tickets?.overdue && !used.has(a.contactId)) { used.add(a.contactId); todos.push({ key: `c-${a.contactId}`, contactId: a.contactId, account: a.name, kind: 'chamado', detail: `${a.tickets.overdue} chamado(s) do GLPI com prazo vencido · ${a.tickets.open} aberto(s)`, level: a.effective.level, acv: a.acvCents }); }
+  for (const a of accts) if (!a.lastContactAt && !used.has(a.contactId)) { used.add(a.contactId); todos.push({ key: `s-${a.contactId}`, contactId: a.contactId, account: a.name, kind: 'sem_contato', detail: `Nenhum contato registrado${a.classKey ? ` · ${a.classKey}` : ''}`, level: a.effective.level, acv: a.acvCents }); }
+  const order: Record<Todo['kind'], number> = { acompanhamento: 4, alerta: 3, chamado: 2, sem_contato: 1 };
+  todos.sort((x, y) => order[y.kind] - order[x.kind] || (LEVEL_RANK[y.level] ?? 0) - (LEVEL_RANK[x.level] ?? 0) || y.acv - x.acv);
+  const count = (k: Todo['kind']) => todos.filter((x) => x.kind === k).length;
+  const shown = todos.filter((x) => filter === 'tudo' || x.kind === filter);
+
+  // situação da carteira
+  const classOrder = ['Expansão', 'Potencial', 'Reputação', 'Aposta Estratégica'];
+  const classBars = [...classOrder.filter((k) => t.byClass[k]).map((k) => ({ label: k, value: t.byClass[k]! })), ...Object.keys(t.byClass).filter((k) => k !== 'sem' && !classOrder.includes(k)).map((k) => ({ label: k, value: t.byClass[k]! })), ...(t.byClass.sem ? [{ label: 'Não classificada', value: t.byClass.sem, tone: 'muted' as const }] : [])];
+  const lastBuckets = [
+    { label: 'até 30', value: accts.filter((a) => { const d = daysSince(a.lastContactAt); return d !== null && d <= 30; }).length, tone: 'success' as const },
+    { label: '31–60', value: accts.filter((a) => { const d = daysSince(a.lastContactAt); return d !== null && d > 30 && d <= 60; }).length, tone: 'warning' as const },
+    { label: '60+', value: accts.filter((a) => { const d = daysSince(a.lastContactAt); return d !== null && d > 60; }).length, tone: 'danger' as const },
+    { label: 'nunca', value: accts.filter((a) => !a.lastContactAt).length, tone: 'danger' as const },
+  ];
+  const renew = [[0, 90, '0–3 m'], [91, 180, '3–6 m'], [181, 270, '6–9 m'], [271, 365, '9–12 m']].map(([a, b, l]) => {
+    const xs = accts.filter((x) => x.daysToEnd !== null && x.daysToEnd >= (a as number) && x.daysToEnd <= (b as number));
+    const cents = xs.reduce((s2, x) => s2 + x.acvCents, 0);
+    return { label: l as string, value: cents, text: cents ? fmtBRLCompact(cents) : '0' };
+  });
+  const renewCount = accts.filter((x) => x.daysToEnd !== null && x.daysToEnd >= 0 && x.daysToEnd <= 365).length;
+
+  // tabela
+  const q2 = qText.trim().toLowerCase();
+  const rows = accts.filter((a) => (!q2 || a.name.toLowerCase().includes(q2)) && (tableFilter === 'todas' || (tableFilter === 'sem_ipc' && a.ipc === null) || (tableFilter === 'sem_tier' && !a.tier) || (tableFilter === 'sem_contato' && !a.lastContactAt) || (tableFilter === 'chamados' && (a.tickets?.open ?? 0) > 0)))
+    .sort((x, y) => y.acvCents - x.acvCents);
+  const w = work.data;
+
+  return (
+    <div className="space-y-5">
+      {/* resumo da carteira */}
+      <section aria-label="Resumo da carteira" className="grid gap-6 bg-navy px-6 py-5 text-white lg:grid-cols-[minmax(240px,1fr)_3fr]">
+        <div className="flex min-w-0 flex-col justify-center gap-1">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-lime">Carteira · {fmtDate(p.period.from)} a {fmtDate(p.period.to)}</p>
+          <p className="num font-display text-3xl font-bold">{t.accounts} conta{t.accounts === 1 ? '' : 's'}</p>
+          <p className="text-sm text-white/80">{fmtBRL(t.acvCents)} de ACV administrado{t.openExpansion ? ` · expansão em aberto de ${fmtBRL(t.openExpansion)}/mês` : ''}</p>
+        </div>
+        <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+          <Signal label="Sem contato registrado" value={`${t.withoutContact}`} sub={`de ${t.accounts}`} tone={t.withoutContact ? 'danger' : 'ok'} action={t.withoutContact ? { label: 'Ver contas', onClick: () => toTable('sem_contato') } : undefined} />
+          <Signal label="Alertas abertos" value={`${t.alerts}`} sub="nenhum" tone={t.alerts ? 'warning' : 'ok'} action={t.alerts ? { label: 'Ver alertas', onClick: () => setFilter('alerta') } : undefined} />
+          <Signal label="Chamados abertos (GLPI)" value={t.glpi?.linkedAccounts ? `${t.glpi.open}` : '—'} sub={t.glpi?.linkedAccounts ? `${t.glpi.overdue} com prazo vencido` : 'nenhuma conta com entidade vinculada'} tone={!t.glpi?.linkedAccounts ? 'neutral' : t.glpi.overdue ? 'danger' : t.glpi.open ? 'warning' : 'ok'} action={t.glpi?.linkedAccounts && t.glpi.open ? { label: 'Ver contas', onClick: () => toTable('chamados') } : undefined} />
+          <Signal label="Em risco (saúde < 50)" value={`${t.atRisk}`} sub={t.atRisk ? 'contas em risco' : 'nenhuma conta'} tone={t.atRisk ? 'danger' : 'ok'} />
+          <Signal label="Renovações em 90 dias" value={`${t.renewals90}`} sub={t.renewals90 ? 'contratos vencendo' : 'nada vencendo'} tone={t.renewals90 ? 'warning' : 'ok'} />
+        </div>
+      </section>
+
+      {dataGaps && (
+        <section aria-label="Dados da carteira" className="grid items-center gap-5 border border-warning bg-warning-soft px-5 py-4 lg:grid-cols-[1fr_2fr]">
+          <div className="min-w-0">
+            <p className="font-bold text-warning-text">A carteira ainda não dá para priorizar por completo</p>
+            <p className="mt-1 text-sm text-warning-text">Sem Tier, score IPC e cadência, o painel não sabe o que é urgente. Complete os três para a cobertura e as prioridades funcionarem.</p>
+          </div>
+          <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3">
+            {[
+              { label: 'Score IPC completo', done: ipcDone, act: <button type="button" className="text-sm font-semibold text-primary hover:underline" onClick={() => toTable('sem_ipc')}>Ver contas sem IPC</button> },
+              { label: 'Com Tier', done: tierDone, act: <button type="button" className="text-sm font-semibold text-primary hover:underline" onClick={() => toTable('sem_tier')}>Ver contas sem Tier</button> },
+            ].map((x) => (
+              <div key={x.label} className="flex flex-col gap-1.5">
+                <span className="text-sm text-warning-text">{x.label} · <b>{x.done} de {accts.length}</b></span>
+                <div className="h-1.5 bg-white/70" aria-hidden><div className="h-1.5 bg-warning" style={{ width: `${accts.length ? Math.max(2, (x.done / accts.length) * 100) : 0}%` }} /></div>
+                {x.act}
+              </div>
+            ))}
+            <div className="flex flex-col gap-1.5">
+              <span className="text-sm text-warning-text">Cadência de acompanhamento · <b>{cadence ? 'definida' : 'não definida'}</b></span>
+              <div className="h-1.5 bg-white/70" aria-hidden><div className="h-1.5 bg-warning" style={{ width: cadence ? '100%' : '0%' }} /></div>
+              {!cadence && <Link to="/settings/customer-success" className="text-sm font-semibold text-primary hover:underline">Definir cadência por criticidade</Link>}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* o que fazer agora + cobertura, mesma altura */}
+      <div className="flex flex-wrap items-stretch gap-5">
+        <section aria-labelledby="todo-title" className="card min-w-0 flex-[999_1_560px] p-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
+            <div><h2 id="todo-title" className="text-lg font-bold text-ink">O que fazer agora</h2><p className="text-sm text-muted">Acompanhamentos vencidos, alertas, chamados atrasados e contas sem contato, por gravidade e valor.</p></div>
+            <div role="group" aria-label="Filtrar" className="flex flex-wrap border border-line">
+              {(['tudo', 'acompanhamento', 'alerta', 'chamado', 'sem_contato'] as const).filter((k) => k === 'tudo' || count(k)).map((k) => (
+                <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)} className={clsx('h-9 px-3 text-sm', filter === k ? 'bg-navy font-semibold text-white' : 'bg-surface text-ink hover:bg-surface-2')}>{k === 'tudo' ? `Tudo · ${todos.length}` : `${TODO_LABEL[k]} · ${count(k)}`}</button>
+              ))}
+            </div>
+          </div>
+          {!shown.length ? <p className="px-5 py-6 text-sm text-muted">Nada pendente: nenhum acompanhamento vencido, alerta, chamado atrasado ou conta sem contato.</p> : (
+            <ul className="divide-y divide-line">{shown.slice(0, 6).map((x) => (
+              <li key={x.key} className="flex flex-wrap items-center gap-3 px-5 py-3">
+                <span className={clsx('px-2 py-0.5 text-xs font-bold uppercase', TODO_TONE[x.kind])}>{TODO_LABEL[x.kind]}</span>
+                <div className="min-w-0 flex-1"><Link to={`/sucesso/contas/${x.contactId}`} className="font-semibold text-ink hover:underline">{x.account}</Link><p className="truncate text-xs text-muted">{x.detail}</p></div>
+                <LevelChip level={x.level as CsLevel} />
+                <span className="num w-28 text-right text-sm text-muted">{x.acv ? fmtBRLCompact(x.acv) : '—'}</span>
+                {x.kind === 'chamado' ? <Link to={`/sucesso/contas/${x.contactId}?t=atendimentos`} className="inline-flex h-9 items-center border border-primary px-3 text-sm font-semibold text-primary hover:bg-primary-soft">Ver chamados</Link>
+                  : x.kind === 'alerta' ? <Link to={`/sucesso/contas/${x.contactId}`} className="inline-flex h-9 items-center border border-primary px-3 text-sm font-semibold text-primary hover:bg-primary-soft">Tratar alerta</Link>
+                    : <Button size="sm" variant="secondary" onClick={() => onAct({ kind: 'followup', contactId: x.contactId, activity: x.activity })}>{x.kind === 'acompanhamento' ? 'Registrar' : 'Registrar contato'}</Button>}
+              </li>
+            ))}</ul>
+          )}
+          {shown.length > 6 && <div className="border-t border-line px-5 py-3"><button type="button" className="text-sm font-semibold text-primary hover:underline" onClick={() => setTab('atencao')}>Ver todas as contas que precisam de atenção →</button></div>}
+        </section>
+
+        <section aria-labelledby="cov-title" className="card flex min-w-0 flex-[1_1_320px] flex-col p-5">
+          <h2 id="cov-title" className="text-lg font-bold text-ink">Cobertura do período</h2>
+          <p className="mb-3 text-sm text-muted">Acompanhamentos feitos no prazo sobre os previstos pela cadência.</p>
+          {p.coverage.planned === 0 ? (
+            <div className="flex flex-col gap-3 border border-dashed border-line-strong bg-surface-2 p-4">
+              <p className="text-sm text-ink"><b>Sem cadência prevista no período.</b> Sem ela não há o que medir: defina de quanto em quanto tempo cada criticidade recebe contato.</p>
+              <Link to="/settings/customer-success" className="inline-flex h-10 items-center self-start bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover">Definir cadência</Link>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              {([['Simples', 'simple'], ['Ponderada pela criticidade', 'weighted']] as const).map(([l, k]) => (
+                <div key={k} className="bg-surface-2 p-3"><p className="text-xs text-muted">{l}</p><p className="num font-display text-2xl font-bold text-ink">{covText(p.coverage, k)}</p>
+                  <div className="mt-2 h-1.5 bg-line" aria-hidden><div className="h-1.5 bg-primary" style={{ width: `${Math.round((p.coverage[k] ?? 0) * 100)}%` }} /></div></div>
+              ))}
+            </div>
+          )}
+          <p className="mt-auto pt-3 text-xs text-muted">{p.coverage.planned ? `${p.coverage.onTime} de ${p.coverage.planned} no prazo${p.coverage.extra ? ` · ${p.coverage.extra} extras` : ''}. Detalhe por CSM, Tier e classe na aba Cobertura.` : 'Depois de definida, a cobertura simples e a ponderada aparecem aqui, lado a lado.'}</p>
+        </section>
+      </div>
+
+      {/* situação da carteira */}
+      <section aria-labelledby="sit-title" className="space-y-3">
+        <div><h2 id="sit-title" className="text-lg font-bold text-ink">Situação da carteira</h2><p className="text-sm text-muted">Como as {t.accounts} contas estão hoje.</p></div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <div className="card p-4"><h3 className="text-sm font-semibold text-ink">Classe estratégica</h3><p className="mb-2 text-xs text-muted">contas por classe</p>
+            {classBars.length ? <HBars items={classBars} ariaLabel="Contas por classe estratégica" /> : <p className="text-sm text-muted">Sem contas.</p>}</div>
+          <div className="card p-4"><h3 className="text-sm font-semibold text-ink">Tier</h3><p className="mb-2 text-xs text-muted">contas por nível de atenção</p>
+            <div className="flex items-center gap-4">
+              <Donut part={tierDone} total={accts.length} center={`${tierDone}/${accts.length}`} sub="com Tier" ariaLabel={`Tier: ${tierDone} de ${accts.length} contas com Tier`} />
+              <ul className="space-y-1 text-sm text-text">{(['large', 'middle', 'small'] as Tier[]).filter((k) => t.byTier[k]).map((k) => <li key={k} className="flex items-center gap-2"><span className="h-2.5 w-2.5 bg-primary" />{TIER_LABELS[k]} · {t.byTier[k]}</li>)}
+                {t.byTier.sem ? <li className="flex items-center gap-2"><span className="h-2.5 w-2.5 bg-surface-2 ring-1 ring-line" />Sem Tier · {t.byTier.sem}</li> : null}</ul>
+            </div></div>
+          <div className="card p-4"><h3 className="text-sm font-semibold text-ink">Tempo desde o último contato</h3><p className="mb-2 text-xs text-muted">contas por faixa de dias</p>
+            <Columns items={lastBuckets} ariaLabel="Contas por tempo desde o último contato" /></div>
+          <div className="card p-4"><h3 className="text-sm font-semibold text-ink">Renovações nos próximos 12 meses</h3><p className="mb-2 text-xs text-muted">ACV que vence, por trimestre · {renewCount} conta(s)</p>
+            <Columns items={renew} ariaLabel="ACV com contrato vencendo por trimestre" /></div>
+        </div>
+      </section>
+
+      {/* trabalho do CSM no período */}
+      <section aria-labelledby="work-title" className="card p-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
+          <div><h2 id="work-title" className="text-lg font-bold text-ink">{w?.scope === 'time' ? 'Trabalho do time no período' : 'Meu trabalho no período'}</h2>
+            <p className="text-sm text-muted">{w ? `De ${fmtDate(w.period.from)} a ${fmtDate(w.period.to)}, comparado ao período anterior de mesmo tamanho.` : 'Carregando…'}</p></div>
+        </div>
+        {work.isError ? <div className="p-5"><ErrorState error={work.error} onRetry={() => work.refetch()} /></div> : !w ? <div className="p-5"><LoadingRows rows={3} /></div> : (
+          <div className="space-y-5 p-5">
+            <ul className="grid grid-cols-2 gap-3 md:grid-cols-5">
+              {[
+                ['Acompanhamentos feitos', `${w.followUps.done}`, w.followUps.done === w.followUps.previous ? 'igual ao período anterior' : `${w.followUps.done > w.followUps.previous ? '▲ +' : '▼ '}${w.followUps.done - w.followUps.previous} sobre o anterior`],
+                ['Contas atendidas', `${w.accountsServed} de ${w.accounts}`, `${Math.max(0, w.accounts - w.accountsServed)} sem atividade no período`],
+                ['Alertas resolvidos', `${w.alertsResolved.count}`, w.alertsResolved.avgDays === null ? 'tempo médio indisponível' : `média de ${w.alertsResolved.avgDays.toLocaleString('pt-BR')} dia(s)`],
+                ['Pesquisas respondidas', `${w.surveys.answered}`, `${w.surveys.accounts} conta(s)`],
+                ['Oportunidades geradas', `${w.opportunities.count}`, w.opportunities.count ? fmtBRL(w.opportunities.valueCents) : 'nenhuma no período'],
+              ].map(([l, v, h]) => <li key={l} className="bg-surface-2 p-3"><p className="text-xs text-muted">{l}</p><p className="num font-display text-2xl font-bold text-ink">{v}</p><p className="text-xs text-muted">{h}</p></li>)}
+            </ul>
+            <div className="flex flex-wrap gap-6">
+              <div className="min-w-0 flex-[3_1_480px]">
+                <h3 className="mb-1 text-sm font-semibold text-ink">Acompanhamentos por semana, por tipo</h3>
+                <p className="mb-2 text-xs text-muted">feitos{w.followUps.planned ? ' de previstos pela cadência' : ''}</p>
+                {w.followUps.done || w.followUps.planned ? (
+                  <StackedColumns ariaLabel="Acompanhamentos por semana" cols={w.weeks.map((x, i) => ({ label: `Sem. ${i + 1}`, parts: { visita: x.visita, reuniao: x.reuniao, ligacao: x.ligacao, mensagem: x.mensagem, outro: x.outro }, planned: x.planned }))}
+                    keys={[{ key: 'visita', label: 'Visita', className: 'fill-navy' }, { key: 'reuniao', label: 'Reunião', className: 'fill-primary' }, { key: 'ligacao', label: 'Ligação', className: 'fill-sky' }, { key: 'mensagem', label: 'E-mail e WhatsApp', className: 'fill-purple' }, { key: 'outro', label: 'Tarefa', className: 'fill-line-strong' }]} />
+                ) : <p className="border border-dashed border-line p-4 text-sm text-muted">Nenhuma atividade concluída nas contas da carteira neste período.</p>}
+              </div>
+              <div className="min-w-0 flex-[2_1_300px]">
+                <h3 className="mb-2 text-sm font-semibold text-ink">Últimas atividades</h3>
+                {!w.recent.length ? <p className="text-sm text-muted">Nada registrado no período.</p> : (
+                  <ol className="divide-y divide-line">{w.recent.map((r, i) => (
+                    <li key={i} className="flex gap-3 py-2 text-sm"><span className="w-12 shrink-0 text-xs text-muted">{fmtDate(r.at).slice(0, 5)}</span>
+                      <span className="min-w-0"><b className="text-ink">{KIND_LABEL[r.kind] ?? r.kind}</b>{r.account ? <> · {r.contactId ? <Link to={`/sucesso/contas/${r.contactId}`} className="hover:underline">{r.account}</Link> : r.account}</> : null} · <span className="text-text">{r.text}</span></span></li>
+                  ))}</ol>
+                )}
+              </div>
+            </div>
+            <p className="text-xs text-muted">Fonte: {w.source}</p>
+          </div>
         )}
       </section>
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <Dist title="Por Tier" data={t.byTier} label={(k) => (k === 'sem' ? 'Sem Tier' : TIER_LABELS[k as Tier] ?? k)} />
-        <Dist title="Por criticidade (efetiva)" data={t.byLevel} label={(k) => CS_LEVEL_LABELS[k as CsLevel] ?? k} />
-        <Dist title="Por Score IPC" data={t.byIpc} label={(k) => (k === 'sem' ? 'Incompleto' : k)} />
-        <Dist title="Por classe estratégica" data={t.byClass} label={(k) => (k === 'sem' ? 'Não classificada' : k)} />
-      </div>
+
+      {/* contas da carteira */}
+      <section id="cs-contas" aria-labelledby="ct-title" className="card scroll-mt-4 p-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+          <div><h2 id="ct-title" className="text-lg font-bold text-ink">Contas da carteira</h2><p className="text-sm text-muted">Uma linha por conta, pelo ACV. Clique para abrir a conta.</p></div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select aria-label="Filtrar contas" value={tableFilter} onChange={(e) => setTableFilter(e.target.value as typeof tableFilter)} className="w-60">
+              <option value="todas">Todas</option><option value="sem_ipc">Sem score IPC</option><option value="sem_tier">Sem Tier</option><option value="sem_contato">Sem contato</option><option value="chamados">Com chamados abertos</option>
+            </Select>
+            <Input aria-label="Buscar conta" placeholder="Buscar conta" value={qText} onChange={(e) => setQText(e.target.value)} className="w-56" />
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[960px] text-sm">
+            <thead className="bg-surface-2 text-left text-xs uppercase tracking-wide text-muted"><tr>
+              <th scope="col" className="px-4 py-2.5">Conta</th><th scope="col" className="px-4 py-2.5">Classe</th><th scope="col" className="px-4 py-2.5">Tier</th><th scope="col" className="px-4 py-2.5">Saúde</th>
+              <th scope="col" className="px-4 py-2.5">Último contato</th><th scope="col" className="px-4 py-2.5">Chamados</th><th scope="col" className="px-4 py-2.5 text-right">ACV</th><th scope="col" className="px-4 py-2.5">Renovação</th>
+            </tr></thead>
+            <tbody className="divide-y divide-line">{(all ? rows : rows.slice(0, 10)).map((a) => (
+              <tr key={a.contactId}>
+                <th scope="row" className="px-4 py-2.5 text-left font-semibold"><Link to={`/sucesso/contas/${a.contactId}`} className="text-ink hover:underline">{a.name}</Link></th>
+                <td className={clsx('px-4 py-2.5', !a.classKey && 'text-muted')}>{a.classKey ?? 'Não classificada'}</td>
+                <td className="px-4 py-2.5">{a.tier ? <TierChip tier={a.tier} /> : <span className="text-muted">Sem Tier</span>}</td>
+                <td className="px-4 py-2.5"><HealthBadge score={a.health} label={a.healthLabel} /></td>
+                <td className={clsx('px-4 py-2.5', !a.lastContactAt && 'font-semibold text-danger')}>{a.lastContactAt ? fmtDate(a.lastContactAt) : 'Sem contato'}</td>
+                <td className="px-4 py-2.5">{!a.tickets?.linked ? <span className="text-muted" title="Sem entidade do GLPI vinculada">—</span> : <Link to={`/sucesso/contas/${a.contactId}?t=atendimentos`} className={clsx('hover:underline', a.tickets.overdue ? 'font-semibold text-danger' : 'text-ink')}>{a.tickets.open} aberto(s){a.tickets.overdue ? ` · ${a.tickets.overdue} vencido(s)` : ''}</Link>}</td>
+                <td className="num px-4 py-2.5 text-right">{fmtBRL(a.acvCents)}</td>
+                <td className="px-4 py-2.5">{a.daysToEnd === null ? <span className="text-muted">—</span> : a.daysToEnd < 0 ? <span className="text-danger">vencido</span> : `em ${a.daysToEnd} dia(s)`}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        <div className="border-t border-line px-5 py-3 text-sm text-muted">{!rows.length ? 'Nenhuma conta neste filtro.' : <>Mostrando {all ? rows.length : Math.min(10, rows.length)} de {rows.length}{rows.length > 10 && <> · <button type="button" className="font-semibold text-primary hover:underline" onClick={() => setAll(!all)}>{all ? 'mostrar menos' : 'ver todas'}</button></>}</>}</div>
+      </section>
     </div>
   );
 }
@@ -278,7 +500,7 @@ export function CustomerSuccessPage() {
         {tab === 'carteira' && <><FormField label="Cobertura de" htmlFor="cs-f-from"><Input id="cs-f-from" type="date" value={f.from || monthStart()} onChange={(e) => setF({ from: e.target.value })} /></FormField><FormField label="até" htmlFor="cs-f-to"><Input id="cs-f-to" type="date" value={f.to || new Date().toISOString().slice(0, 10)} onChange={(e) => setF({ to: e.target.value })} /></FormField></>}
       </div>
       <Tabs<Tab> label="Sucesso do Cliente" className="mb-5" value={tab} onChange={(t) => setF({ t })} tabs={tabs} />
-      {tab === 'cobertura' ? <Cobertura csmId={f.csm} /> : tab === 'gestao' ? <Gestao /> : tab === 'jornadas' ? <Jornadas /> : tab === 'pesquisas' ? <SurveysTab /> : q.isLoading ? <div className="card"><LoadingRows /></div> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : tab === 'carteira' ? <Carteira p={q.data!} onAct={setAct} /> : <Atencao p={q.data!} onAct={setAct} />}
+      {tab === 'cobertura' ? <Cobertura csmId={f.csm} /> : tab === 'gestao' ? <Gestao /> : tab === 'jornadas' ? <Jornadas /> : tab === 'pesquisas' ? <SurveysTab /> : q.isLoading ? <div className="card"><LoadingRows /></div> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : tab === 'carteira' ? <Carteira p={q.data!} onAct={setAct} setTab={(t) => setF({ t })} params={params} /> : <Atencao p={q.data!} onAct={setAct} />}
       {act?.kind === 'followup' && <FollowUpDialog contactId={act.contactId} activity={act.activity ? { id: act.activity.id, title: act.activity.title, kind: act.activity.kind, dueAt: act.activity.dueAt, plannedAt: act.activity.plannedAt, completedAt: null, result: null, cadence: null, ownerName: null } : null} open onClose={() => setAct(null)} />}
       {act?.kind === 'visit' && <VisitDialog contactId={act.contactId} types={cfg.data?.config.visitTypes ?? ['Relacionamento']} open onClose={() => setAct(null)} />}
       {act?.kind === 'plan' && <PlanDialog contactId={act.contactId} open onClose={() => setAct(null)} />}
