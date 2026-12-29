@@ -9314,3 +9314,19 @@ export const abmQplayAttributions = pgTable('abm_qplay_attributions', {
   status: text('status').notNull().default('informado'), createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(),
   reviewedBy: uuid('reviewed_by').references(() => users.id), reviewedAt: ts('reviewed_at'), reviewNote: text('review_note'),
 });
+
+/** Entidade do GLPI ligada à conta (contractId nulo) ou a um contrato dela: de onde vêm os chamados lidos por entidade. */
+export const glpiEntityLinks = pgTable('glpi_entity_links', {
+  id: id(), tenantId: tenantId(), contactId: uuid('contact_id').notNull().references(() => contacts.id), contractId: uuid('contract_id').references(() => contracts.id),
+  entityId: integer('entity_id').notNull(), entityName: text('entity_name'), createdBy: uuid('created_by').references(() => users.id), createdAt: createdAt(),
+  removedBy: uuid('removed_by').references(() => users.id), removedAt: ts('removed_at'),
+});
+/** Chamados do GLPI lidos por entidade vinculada (todos os chamados da entidade, não só os da fila da equipe). */
+export const glpiEntityTickets = pgTable('glpi_entity_tickets', {
+  id: id(), tenantId: tenantId(), glpiId: integer('glpi_id').notNull(), entityId: integer('entity_id').notNull(), entityName: text('entity_name'), title: text('title').notNull(),
+  categoryName: text('category_name'), status: integer('status'), priority: integer('priority'), openedAt: ts('opened_at').notNull(), dueSolveAt: ts('due_solve_at'),
+  solvedAt: ts('solved_at'), closedAt: ts('closed_at'), glpiUpdatedAt: text('glpi_updated_at'), lastSyncAt: ts('last_sync_at').notNull().defaultNow(),
+}, (t) => ({ uq: uniqueIndex('glpi_entity_tickets_uq').on(t.tenantId, t.glpiId) }));
+export const glpiEntitySync = pgTable('glpi_entity_sync', {
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id), entityId: integer('entity_id').notNull(), lastSyncAt: ts('last_sync_at'), lastError: text('last_error'),
+}, (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.entityId] }) }));

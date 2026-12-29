@@ -124,6 +124,8 @@ export const dataAdminRoutes = [
         const del = async (name: string, q: Promise<unknown[]>) => { counts[name] = (await q).length; };
         if (body.scopes.includes('comercial') || body.scopes.includes('clientes')) {
           // contratos dependem de oportunidades e clientes: saem junto, com todo o histórico deles
+          // vínculos de entidade do GLPI dependem de contas e contratos (os chamados lidos ficam: são do GLPI)
+          await tx.delete(s.glpiEntityLinks).where(sc(s.glpiEntityLinks));
           const ctrs = tx.select({ id: s.contracts.id }).from(s.contracts).where(sc(s.contracts));
           // e-mails ficam (são correspondência real); só perdem o vínculo com contas e oportunidades apagadas
           await tx.update(s.mailThreads).set({ contactId: null, opportunityId: null, contractId: null, linkSource: null }).where(sc(s.mailThreads));

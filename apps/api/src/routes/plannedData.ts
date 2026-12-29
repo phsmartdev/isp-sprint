@@ -12,6 +12,7 @@ import { audit } from '../services/audit';
 import { level } from '../services/scope';
 import { GlpiError, glpiConfig, glpiGroups, glpiUsers } from '../services/glpi';
 import { glpiPeople, isMonitored, isWatched, runGlpiSla, runGlpiSlaAll, settingsOf, slaSettingsRow } from '../services/glpiSla';
+import { syncLinkedEntitiesAll } from '../services/glpiEntity';
 import { runApprovalEscalations } from './approvals';
 
 const ADMIN = { module: 'configuracoes' as const, min: 'total' as const };
@@ -265,7 +266,9 @@ export const plannedDataRoutes = [
       const objectJourneys = await runObjectJourneyRoutine(app.db, app.config).catch((e) => ({ error: (e as Error).message }));
       // modelos de WhatsApp por nível: escalonamento dos avisos com prazo
       const waEscalations = await runWaEscalationsAll(app.db, app.config).catch((e) => ({ error: (e as Error).message }));
-      return { ...glpi, approvalEscalations, objectJourneys, waEscalations };
+      // chamados das entidades do GLPI vinculadas às contas e contratos (Sucesso do Cliente)
+      const glpiEntities = await syncLinkedEntitiesAll(app.db).catch((e) => ({ error: (e as Error).message }));
+      return { ...glpi, approvalEscalations, objectJourneys, waEscalations, glpiEntities };
     },
   }),
 ];

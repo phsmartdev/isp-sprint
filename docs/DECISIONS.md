@@ -1010,3 +1010,15 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
   - Operacional: Tier, classe, pendências, plays por situação, progresso das ações, resultados, investimento (só Diretoria e Gestão do orçamento) e próximos passos.
 - Cada número mostra a fonte e o denominador; sem base é "indisponível", nunca zero. Tudo respeita a carteira de quem consulta.
 - O aceite está em `docs/ACEITE_PLAYBOOK_ABM.md`: cada critério ligado ao teste que o comprova, rollback das migrações 0272–0278 testado num banco descartável, pendências e roteiro de implantação.
+
+## ADR-130 — Novo painel do Sucesso do Cliente e entidade do GLPI na conta e no contrato
+
+**Decisão:**
+- A aba **Minha carteira** segue o mockup aprovado em 28/12/2026: faixa de resumo (contas, ACV e cinco sinais, entre eles os chamados abertos do GLPI); aviso de dados só quando falta IPC, Tier ou cadência; "O que fazer agora" e "Cobertura do período" lado a lado com a mesma altura; "Situação da carteira" com quatro gráficos (classe, Tier, tempo desde o último contato, ACV que renova por trimestre); "Meu trabalho no período" (`GET /cs/work`: acompanhamentos feitos contra o período anterior, contas atendidas, alertas resolvidos, pesquisas, oportunidades, colunas por semana e tipo, últimas atividades); tabela das contas com busca, filtros e a coluna de chamados.
+- Sem filtro de CSM, a gestão vê o trabalho do time e o CSM vê o próprio. Sem base, o número aparece como "indisponível", nunca como zero.
+- **Entidade do GLPI**: a conta pode ter várias entidades; o contrato tem no máximo uma (vincular outra substitui). No contrato vale a entidade dele; sem ela, as da conta. Tabelas `glpi_entity_links`, `glpi_entity_tickets` e `glpi_entity_sync` (migração 0279, com carga inicial a partir da entidade já guardada no cliente; reverter: `DROP TABLE glpi_entity_sync, glpi_entity_tickets, glpi_entity_links;`).
+- A coleta é separada da fila de SLA: lê `/Assistance/Ticket` da entidade com as subentidades, só o que mudou desde a última leitura (180 dias na primeira), a cada 30 minutos e também no cron do SLA. "Atualizar agora" lê na hora. Falha do GLPI fica registrada por entidade e aparece na tela; o vínculo não é desfeito.
+- Na conta, o painel fica em Atendimento/OS acima dos chamados abertos pelo RevOps; no contrato, numa aba nova "Chamados (GLPI)". O vínculo da conta continua sendo a entidade sugerida ao abrir chamado.
+- Prazo de solução = `resolution_date` (ou `internal_resolution_date`), resolução = `date_solve` (ou `date_close` quando solucionado), como na fila de SLA.
+
+**Testes:** `apps/api/test/glpiEntity.test.ts`, `packages/domain/src/glpiEntity.test.ts`, `tests/e2e/csPainelGlpi.spec.ts` (conta, contrato, painel, altura igual das caixas do topo e sem rolagem lateral a 400 px).

@@ -26,6 +26,7 @@ import { ClassificationSection } from '../features/Classification';
 import { AccountContracts } from '../features/contracts/AccountContracts';
 import { IxcFinance, IxcOrders, IxcTickets } from '../features/ixc/IxcPanels';
 import { GlpiTicketsPanel } from '../features/GlpiTickets';
+import { GlpiEntityPanel } from '../features/GlpiEntityPanel';
 import { EntitySupport } from '../features/support/EntitySupport';
 import { AccountEditButtons } from '../features/accounts/AccountEdit';
 import { AccountAddresses, InlineAccountField } from '../features/accounts/SummaryFields';
@@ -297,6 +298,7 @@ function CustomerDetail({ id, area }: { id: string; area: 'comercial' | 'cs' }) 
             <div className="space-y-6">
               <section aria-label="Atendimentos do IXC"><h3 className="mb-2 font-bold text-ink">Atendimentos do IXC</h3><IxcTickets contactId={c.id} /></section>
               <section aria-label="Ordens de serviço do IXC"><h3 className="mb-2 font-bold text-ink">Ordens de serviço do IXC</h3><IxcOrders contactId={c.id} /></section>
+              <GlpiEntityPanel contactId={c.id} canEdit={mayEdit(c)} />
               <GlpiTicketsPanel origin={{ kind: 'conta', id: c.id }} listQuery={`contactId=${c.id}`} contactName={c.name}
                 intro="Chamados do GLPI desta conta: os abertos aqui e os das oportunidades dela. Situação e retornos voltam sozinhos."
                 empty="Abra um chamado para o suporte ou para a equipe técnica, já na entidade do cliente (ou interno)." />

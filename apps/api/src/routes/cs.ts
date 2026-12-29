@@ -2,6 +2,7 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { completeIpcReview, csmUsers } from '../services/cs';
+import { openTicketsByContact } from '../services/glpiEntity';
 import { createSatisfactionFollowup,isNegativeRating } from '../services/satisfaction';
 import { ensureCustomerSuccessPipeline } from '../services/customerSuccess';
 import {
@@ -205,6 +206,9 @@ export const csRoutes = [
           expansion: sn.expansion, policy: sn.policy, computedAt: sn.computedAt,
         };
       }).sort((a, b) => b.priorityScore - a.priorityScore);
+      // chamados abertos nas entidades do GLPI vinculadas a cada conta (sem vínculo: linked=false, não zero)
+      const tickets = await openTicketsByContact(app.db, auth.tenantId, accounts.map((a) => a.contactId)).catch(() => new Map<string, { open: number; overdue: number; linked: boolean }>());
+      for (const a of accounts) (a as typeof a & { tickets: unknown }).tickets = tickets.get(a.contactId) ?? { open: 0, overdue: 0, linked: false };
       const overall = cov(fu, cfg.onTimeToleranceDays);
       const by = <K extends string>(f: (a: (typeof accounts)[number]) => K | null) => { const m: Record<string, number> = {}; for (const a of accounts) { const k = f(a) ?? 'sem'; m[k] = (m[k] ?? 0) + 1; } return m; };
       const critical = accounts.filter((a) => a.effective.level === 'critica');
@@ -221,9 +225,63 @@ export const csRoutes = [
           byIpc: by((a) => (a.ipc === null ? null : a.ipc >= 80 ? '80-100' : a.ipc >= 60 ? '60-79' : a.ipc >= 40 ? '40-59' : '20-39')),
           withoutContact: accounts.filter((a) => !a.lastContactAt).length, alerts: alerts.length, atRisk: accounts.filter((a) => a.health !== null && a.health < 50).length,
           renewals90: accounts.filter((a) => a.daysToEnd !== null && a.daysToEnd >= 0 && a.daysToEnd <= 90).length, openExpansion: accounts.reduce((t, a) => t + a.expansion.openValueCents, 0),
+          glpi: { linkedAccounts: [...tickets.values()].filter((x) => x.linked).length, open: [...tickets.values()].reduce((s2, x) => s2 + x.open, 0), overdue: [...tickets.values()].reduce((s2, x) => s2 + x.overdue, 0) },
         },
         criticalLate: { count: criticalLate.length, ofCritical: critical.length, share: critical.length ? criticalLate.length / critical.length : null, accounts: criticalLate.map((a) => ({ contactId: a.contactId, name: a.name, csmName: a.csmName, overdueDays: a.overdueDays, lastContactAt: a.lastContactAt, nextContactAt: a.nextContactAt, reason: a.reason })) },
         priorities, canManage: manager(auth),
+      };
+    },
+  }),
+
+  defineRoute({
+    method: 'GET', url: '/cs/work', summary: 'Trabalho do CSM no período: acompanhamentos por semana e tipo (feitos × previstos), contas atendidas, alertas resolvidos, pesquisas, oportunidades e as últimas atividades', tag: 'Sucesso do Cliente', module: 'clientes',
+    query: Period.extend({ csmId: z.string().uuid().optional() }),
+    handler: async ({ app, auth, query }) => {
+      const from = query.from ?? monthStart(), to = query.to ?? todayIso();
+      // de quem é o trabalho: o CSM filtrado; sem filtro, a gestão vê o time e o CSM vê o próprio
+      const who = query.csmId ?? (manager(auth) ? null : auth.userId);
+      const rows = await portfolio(app.db, auth, { csmId: query.csmId });
+      const ids = rows.map((r) => r.contactId), name = new Map(rows.map((r) => [r.contactId, r.name]));
+      const days = Math.max(1, Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1);
+      const prevFrom = addDays(from, -days), prevTo = addDays(from, -1);
+      const startTs = (d: string) => new Date(`${d}T00:00:00Z`), endTs = (d: string) => new Date(`${d}T23:59:59Z`);
+      const done = ids.length ? await app.db.select({ id: s.activities.id, type: s.activities.type, title: s.activities.title, contactId: s.activities.contactId, completedAt: s.activities.completedAt, csKind: s.activities.csKind })
+        .from(s.activities).where(and(eq(s.activities.tenantId, auth.tenantId), inArray(s.activities.contactId, ids), isNull(s.activities.deletedAt), isNotNull(s.activities.completedAt),
+          gte(s.activities.completedAt, startTs(prevFrom)), lte(s.activities.completedAt, endTs(to)), who ? eq(s.activities.ownerId, who) : sql`true`)) : [];
+      const cur = done.filter((a) => a.completedAt! >= startTs(from));
+      const prev = done.filter((a) => a.completedAt! < startTs(from));
+      const group = (type: string) => (type === 'visita' ? 'visita' : type === 'reuniao' ? 'reuniao' : type === 'ligacao' ? 'ligacao' : type === 'email' || type === 'whatsapp' ? 'mensagem' : 'outro');
+      const planned = (await followUps(app.db, auth.tenantId, ids, from, to)).filter((f) => f.plannedAt && (!who || f.ownerId === who));
+      const weeks: { from: string; to: string; visita: number; reuniao: number; ligacao: number; mensagem: number; outro: number; planned: number }[] = [];
+      for (let d = from; d <= to && weeks.length < 6; d = addDays(d, 7)) {
+        const end = addDays(d, 6) < to ? addDays(d, 6) : to;
+        const w = { from: d, to: end, visita: 0, reuniao: 0, ligacao: 0, mensagem: 0, outro: 0, planned: planned.filter((f) => f.plannedAt! >= d && f.plannedAt! <= end).length };
+        for (const a of cur) { const day = a.completedAt!.toISOString().slice(0, 10); if (day >= d && day <= end) w[group(a.type)]++; }
+        weeks.push(w);
+      }
+      const alerts = ids.length ? await app.db.select({ contactId: s.csAlerts.contactId, text: s.csAlerts.text, firstSeenAt: s.csAlerts.firstSeenAt, resolvedAt: s.csAlerts.resolvedAt }).from(s.csAlerts)
+        .where(and(eq(s.csAlerts.tenantId, auth.tenantId), inArray(s.csAlerts.contactId, ids), gte(s.csAlerts.resolvedAt, startTs(from)), lte(s.csAlerts.resolvedAt, endTs(to)))) : [];
+      const resolveDays = alerts.map((a) => (a.resolvedAt!.getTime() - a.firstSeenAt.getTime()) / 86_400_000).filter((x) => x >= 0);
+      const surveys = ids.length ? await app.db.select({ contactId: s.csSurveys.contactId, kind: s.csSurveys.kind, score: s.csSurveys.score, scale: s.csSurveys.scale, respondedAt: s.csSurveys.respondedAt }).from(s.csSurveys)
+        .where(and(eq(s.csSurveys.tenantId, auth.tenantId), inArray(s.csSurveys.contactId, ids), gte(s.csSurveys.respondedAt, from), lte(s.csSurveys.respondedAt, to))) : [];
+      const opps = ids.length ? await app.db.select({ contactId: s.opportunities.contactId, title: s.opportunities.title, valueCents: s.opportunities.valueCents, createdAt: s.opportunities.createdAt }).from(s.opportunities)
+        .where(and(inArray(s.opportunities.contactId, ids), gte(s.opportunities.createdAt, startTs(from)), lte(s.opportunities.createdAt, endTs(to)),
+          ownerScope(auth, 'oportunidades', { tenantId: s.opportunities.tenantId, ownerId: s.opportunities.ownerId, deletedAt: s.opportunities.deletedAt }))) : [];
+      const recent = [
+        ...cur.map((a) => ({ at: a.completedAt!.toISOString(), kind: group(a.type), text: a.title, account: name.get(a.contactId!) ?? null, contactId: a.contactId })),
+        ...alerts.map((a) => ({ at: a.resolvedAt!.toISOString(), kind: 'alerta', text: a.text, account: name.get(a.contactId) ?? null, contactId: a.contactId })),
+        ...surveys.map((x) => ({ at: `${x.respondedAt}T12:00:00.000Z`, kind: 'pesquisa', text: `Pesquisa respondida · nota ${x.score} de ${x.scale}`, account: name.get(x.contactId) ?? null, contactId: x.contactId })),
+        ...opps.map((o) => ({ at: o.createdAt.toISOString(), kind: 'oportunidade', text: `Oportunidade criada · ${o.title}`, account: name.get(o.contactId) ?? null, contactId: o.contactId })),
+      ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 8);
+      return {
+        period: { from, to, prevFrom, prevTo }, scope: who ? 'csm' : 'time', accounts: ids.length,
+        followUps: { done: cur.length, previous: prev.length, planned: planned.length },
+        accountsServed: new Set(cur.map((a) => a.contactId)).size,
+        alertsResolved: { count: alerts.length, avgDays: resolveDays.length ? Math.round((resolveDays.reduce((a, b) => a + b, 0) / resolveDays.length) * 10) / 10 : null },
+        surveys: { answered: surveys.length, accounts: new Set(surveys.map((x) => x.contactId)).size },
+        opportunities: { count: opps.length, valueCents: opps.reduce((a, o) => a + Number(o.valueCents ?? 0), 0) },
+        weeks, recent,
+        source: 'Atividades concluídas nas contas da carteira (tarefas, ligações, reuniões, visitas, e-mails e WhatsApp), alertas do Sucesso do Cliente, pesquisas registradas e oportunidades criadas.',
       };
     },
   }),
