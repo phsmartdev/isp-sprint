@@ -9366,3 +9366,13 @@ export const cardSectorMarks = pgTable('card_sector_marks', {
   removedBy: uuid('removed_by').references(() => users.id),
   removedAt: ts('removed_at'),
 }, (t) => ({ board: index('card_sector_marks_board_idx').on(t.tenantId, t.board) }));
+
+/** Modelo do pacto de compromisso da Sprint (e-mail do planejamento) por quadro; cada versão é uma linha, vale a mais recente. */
+export const sprintPactTemplates = pgTable('sprint_pact_templates', {
+  id: id(),
+  tenantId: tenantId(),
+  boardKey: text('board_key').notNull(),
+  template: jsonb('template').$type<import('@isp/domain').SprintPactTemplate>().notNull(),
+  createdBy: uuid('created_by').references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => ({ idx: index('sprint_pact_templates_idx').on(t.tenantId, t.boardKey, t.createdAt) }));

@@ -4,12 +4,14 @@
  * Backlog = ainda não planejada para a semana (não muda a situação). Tarefas enviadas a outro time: visão "Enviadas".
  */
 import { MarkedLane } from '../../features/cards/CardWork';
+import { SprintMailModal } from '../../features/boards/SprintMail';
+import { SprintPactEditor } from '../../features/boards/SprintPactEditor';
 import { useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DndContext, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import clsx from 'clsx';
-import { AlarmClock, BarChart3, Briefcase, Building2, CalendarRange, Eye, KanbanSquare, Link2, Lock, Plus, Search, ShieldCheck, Users, Zap } from 'lucide-react';
+import { AlarmClock, BarChart3, Briefcase, Building2, CalendarRange, Eye, KanbanSquare, Link2, Lock, Mail, Plus, Search, ShieldCheck, Users, Zap } from 'lucide-react';
 import {
   BOARD_COLUMNS, BOARD_COLUMN_LABELS, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, CAPACITY_CATEGORY_LABELS, CAPACITY_CATEGORY_SHORT, COLUMN_STATUS, TASK_ORIGINS, TASK_ORIGIN_LABELS,
   SPRINT_STATUS_LABELS, fmtMinutes, type BoardColumn, type BoardKey, type CapacityCategory, type TaskOrigin,
@@ -55,6 +57,8 @@ export function WorkBoardPage() {
   const { me } = useAuth();
   const [open, setOpen] = useState<string | null>(null);
   const [modal, setModal] = useState<'planejar' | 'encerrar' | 'capacidade' | 'furafilas' | 'indicadores' | null>(null);
+  const [mail, setMail] = useState<{ sprintId: string; justOpened: boolean } | null>(null);
+  const [pact, setPact] = useState(false);
   const [creating, setCreating] = useState(false);
   const nav = useNavigate();
   const q = useQuery({
@@ -85,6 +89,8 @@ export function WorkBoardPage() {
             {leads && p && st !== 'andamento' && st !== 'encerrada' && <Button icon={<CalendarRange className="h-4 w-4" />} onClick={() => setModal('planejar')}>Planejar Sprint</Button>}
             {leads && p && st === 'planejamento' && <Button variant="primary" onClick={() => setModal('planejar')}>Abrir Sprint</Button>}
             {leads && p && st === 'andamento' && <Button onClick={() => setModal('planejar')}>Ver o compromisso</Button>}
+            {leads && p?.sprint && st === 'andamento' && <Button icon={<Mail className="h-4 w-4" />} onClick={() => setMail({ sprintId: p.sprint!.id, justOpened: false })}>Enviar o pacto</Button>}
+            {leads && p && <Button variant="ghost" onClick={() => setPact(true)}>Modelo do pacto</Button>}
             {p && st === 'andamento' && <Button icon={<Zap className="h-4 w-4" />} onClick={() => setModal('furafilas')}>Fura-fila{p.furaFilaPending ? ` (${p.furaFilaPending})` : ''}</Button>}
             {leads && p && st === 'andamento' && <Button onClick={() => setModal('encerrar')}>Encerrar Sprint</Button>}
             <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setCreating(true)}>Nova tarefa</Button>
@@ -113,7 +119,9 @@ export function WorkBoardPage() {
       )}
       <TaskDrawer id={open} onClose={() => { setOpen(null); void q.refetch(); void plan.refetch(); }} onOpen={setOpen} />
       <NewTaskDialog open={creating} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); void q.refetch(); void plan.refetch(); setOpen(id); }} />
-      {modal === 'planejar' && p && <PlannerModal board={key} plan={p} onClose={() => setModal(null)} />}
+      {modal === 'planejar' && p && <PlannerModal board={key} plan={p} onClose={() => setModal(null)} onOpened={(id) => { setModal(null); setMail({ sprintId: id, justOpened: true }); }} onCommunicate={p.sprint ? () => { setModal(null); setMail({ sprintId: p.sprint!.id, justOpened: false }); } : undefined} />}
+      {pact && <SprintPactEditor board={key} sprintId={p?.sprint?.status === 'andamento' ? p.sprint.id : undefined} onClose={() => setPact(false)} />}
+      {mail && <SprintMailModal board={key} sprintId={mail.sprintId} justOpened={mail.justOpened} onClose={() => setMail(null)} />}
       {modal === 'encerrar' && p?.sprint && <CloseModal board={key} sprintId={p.sprint.id} onClose={() => setModal(null)} />}
       {modal === 'indicadores' && d && <IndicatorsModal board={key} week={d.week} people={d.owners} onClose={() => setModal(null)} />}
       {modal === 'capacidade' && d && <CapacityModal board={key} week={d.week} leads={leads} onClose={() => setModal(null)} />}

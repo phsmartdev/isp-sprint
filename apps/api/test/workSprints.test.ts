@@ -6,6 +6,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import { sql } from 'drizzle-orm';
 import { weekStart } from '@isp/domain';
 import { login, makeApp, type Client } from './helpers';
+import { setTransportFactory } from '../src/services/email';
 
 let ctx: Awaited<ReturnType<typeof makeApp>>;
 let carlos: Client, lucas: Client, ana: Client;
@@ -28,6 +29,7 @@ beforeAll(async () => {
   expect((await carlos.put('/quadros/comercial/config', { teamIds: [team], wipLimit: 3, wipCountsWaiting: false })).statusCode).toBe(200);
 });
 afterAll(async () => {
+  await ctx.app.db.execute(sql`delete from sprint_pact_templates`);
   const t = carlos.me.tenant.id;
   if (hadRow) await ctx.app.db.execute(sql`update tenant_modules set disabled_features = array(select distinct unnest(disabled_features || '{crm.quadro_tarefas}'::text[])) where module = 'crm' and tenant_id = ${t}`);
   else await ctx.app.db.execute(sql`delete from tenant_modules where module = 'crm' and tenant_id = ${t}`);
@@ -100,6 +102,51 @@ it('Planejar Semana → abrir a Sprint (fotografia) → retirar com motivo → e
   expect(open.statusCode, open.body).toBe(200);
   expect(open.json()).toMatchObject({ tasks: 3, minutes: 600 });
 
+  // comunicação do planejamento: prévia com os detalhes estratégicos e os envolvidos; só a liderança envia
+  expect((await lucas.get(`/quadros/comercial/sprints/${sprintId}/comunicacao`)).statusCode).toBe(403);
+  const prev = await ana.get(`/quadros/comercial/sprints/${sprintId}/comunicacao`);
+  expect(prev.statusCode, prev.body).toBe(200);
+  const pv = prev.json();
+  expect(pv.subject).toMatch(/^Pacto de compromisso · Sprint Comercial/);
+  expect(pv.html).toContain('Semana fictícia');
+  expect(pv.html).toContain('Distribuição do esforço');
+  expect(pv.html).toContain('Semana de fechamento interno combinada');
+  expect(pv.html).not.toContain('cid:');
+  expect(pv.lastSent).toBeNull();
+  const lucasR = pv.recipients.find((r: { userId: string }) => r.userId === lucas.me.user.id);
+  expect(lucasR.roles).toContain('Responsável por entrega');
+  expect(pv.recipients.some((r: { userId: string; roles: string[] }) => r.userId === ana.me.user.id)).toBe(true);
+  // modelo do pacto: padrão, variável errada barrada, versão nova vale no e-mail
+  const pact = (await ana.get('/quadros/comercial/pacto')).json();
+  expect(pact.isDefault).toBe(true);
+  expect(pv.html).toContain('Nosso compromisso');
+  expect((await lucas.get('/quadros/comercial/pacto')).statusCode).toBe(403);
+  const custom = { ...pact.template, compromissoTime: 'Nós, do {{quadro}}, assinamos este pacto: {{objetivo}}.', compromissoPessoa: 'Eu, {{pessoa}}, assumo {{pessoa.entregas}} entrega(s).' };
+  const badTpl = await ana.put('/quadros/comercial/pacto', { ...custom, abertura: 'Olá {{objtivo}}' });
+  expect(badTpl.statusCode).toBe(422);
+  expect(badTpl.json().detail).toContain('{{objtivo}}');
+  const sample = (await ana.post('/quadros/comercial/pacto/previa', { template: custom })).json();
+  expect(sample.sample).toBe(true);
+  expect(sample.html).toContain('assinamos este pacto: Objetivo de exemplo da semana');
+  expect((await ana.put('/quadros/comercial/pacto', custom)).json().isDefault).toBe(false);
+  const pv2 = (await ana.get(`/quadros/comercial/sprints/${sprintId}/comunicacao`)).json();
+  expect(pv2.html).toContain('assinamos este pacto: Semana fictícia');
+  expect(pv2.html).toMatch(/Eu, [^<]+, assumo \d entrega/);
+
+  // sem SMTP do sistema configurado, avisa e não registra envio
+  const sent: { to: string; subject: string; html?: string }[] = [];
+  setTransportFactory(() => ({ sendMail: async (m: { to: string; subject: string; html?: string }) => { sent.push(m); return { messageId: `m${sent.length}` }; } }) as never);
+  await carlos.put('/admin/smtp', { channel: 'sistema', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', password: 'x', fromName: 'RevOps', fromEmail: 'revops@yepnet.test', replyTo: null, enabled: true });
+  const ids = pv.recipients.map((r: { userId: string }) => r.userId);
+  const send = await ana.post(`/quadros/comercial/sprints/${sprintId}/comunicacao`, { userIds: ids, note: 'Semana decisiva para o fechamento (fictício).' });
+  expect(send.statusCode, send.body).toBe(200);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.to).toContain('lucas@yepnet.test');
+  expect(sent[0]!.html).toContain('Semana decisiva para o fechamento');
+  expect((await ana.get(`/quadros/comercial/sprints/${sprintId}/comunicacao`)).json().lastSent).toMatchObject({ count: ids.length });
+  await carlos.put('/admin/smtp', { channel: 'sistema', host: 'smtp.exemplo.test', port: 587, secure: false, username: 'u', fromName: 'RevOps', fromEmail: 'revops@yepnet.test', replyTo: null, enabled: false });
+  setTransportFactory(null);
+
   // aberta: o plano não muda mais pelo rascunho
   expect((await ana.put('/quadros/comercial/planejamento', { week, items })).statusCode).toBe(422);
   // fotografia imutável e eventos append-only
@@ -126,6 +173,6 @@ it('Planejar Semana → abrir a Sprint (fotografia) → retirar com motivo → e
   const pend = (await ctx.app.db.execute<{ planned_week: string | null }>(sql`select planned_week from activities where id = ${b.id}`)).rows[0]!;
   expect(pend.planned_week).toBeNull();
   const hist = (await ana.get(`/quadros/comercial/sprints/${sprintId}`)).json();
-  expect(hist.events.map((e: { type: string }) => e.type)).toEqual(['aberta', 'retirada', 'encerrada']);
+  expect(hist.events.map((e: { type: string }) => e.type)).toEqual(['aberta', 'planejamento_enviado', 'retirada', 'encerrada']);
   expect((await ana.get('/quadros/comercial/sprints')).json().items[0]).toMatchObject({ id: sprintId, status: 'encerrada', planned: 3 });
 });
