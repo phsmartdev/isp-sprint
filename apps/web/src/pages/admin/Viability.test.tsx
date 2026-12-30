@@ -27,6 +27,8 @@ it('edita a inferência de serviço e publica despesas fixas em zero, sem exibir
   try {
     render(<MemoryRouter><QueryClientProvider client={client}><AdminViability /></QueryClientProvider></MemoryRouter>);
     const field = await screen.findByLabelText('Inferência custo de serviço');
+    // espera todas as consultas da tela terminarem: uma resposta tardia recarrega o formulário e apagaria a edição
+    await waitFor(() => expect(client.isFetching()).toBe(0));
     expect((field as HTMLInputElement).value).toBe('35');
     const companyOverhead = screen.getByLabelText('Custo mensal da estrutura compartilhada da empresa') as HTMLInputElement;
     expect(companyOverhead.value).toBe('800');
