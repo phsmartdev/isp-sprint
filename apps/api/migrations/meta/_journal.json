@@ -1996,6 +1996,13 @@
       "when": 1801086904000,
       "tag": "0285_acesso_item_pessoa",
       "breakpoints": true
+    },
+    {
+      "idx": 285,
+      "version": "7",
+      "when": 1801173304000,
+      "tag": "0286_excluir_contrato",
+      "breakpoints": true
     }
   ]
 }

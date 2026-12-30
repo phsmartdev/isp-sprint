@@ -938,7 +938,7 @@ export const contractRoutes = [
         current: cur, versions, contact, address: address ?? null, opportunity: opp ?? null, processes,
         alerts: alerts.map((a) => ({ ...a, label: ALERT_LABELS[a.kind as AlertKind] ?? a.kind })),
         daysLeft: cur.endAt ? daysBetween(today, cur.endAt) : null, pendencies: pend,
-        permissions: { edit: canEdit(auth, c), manage: canManage(auth), validate: c.stage === 'cadastro_validacao' && canManage(auth) },
+        permissions: { edit: canEdit(auth, c), manage: canManage(auth), validate: c.stage === 'cadastro_validacao' && canManage(auth), delete: auth.actions.arquivar },
       };
     },
   }),
@@ -952,6 +952,45 @@ export const contractRoutes = [
     handler: async ({ app, auth }) => ({ userIds: [...(await usersWithModule(app.db, auth.tenantId, 'contratos', 'contratos'))] }),
   }),
 
+  defineRoute({
+    method: 'POST',
+    url: '/contracts/:id/excluir',
+    summary: 'Exclui o contrato de forma definitiva, com tudo o que pertence a ele (itens, medições, faturamento, documentos, versões e livros). Não dá para desfazer: exige digitar o código e o motivo; fica na auditoria um retrato do que foi apagado.',
+    tag: 'Contratos',
+    module: 'contratos',
+    params: IdParams,
+    rateLimit: () => ({ max: 10, timeWindow: '10 minutes' }),
+    body: z.object({ confirm: z.string().trim().max(40), reason: z.string().trim().min(10, 'Explique o motivo (pelo menos 10 caracteres).').max(500) }),
+    handler: async ({ app, auth, req, params, body }) => {
+      if (!auth.actions.arquivar) throw forbidden('Seu perfil não pode arquivar nem excluir registros.');
+      const [c] = await app.db.select().from(s.contracts).where(and(eq(s.contracts.id, params.id), contractScope(auth))).limit(1);
+      if (!c) throw notFound();
+      const code = `CT-${c.code}`;
+      if (body.confirm.toUpperCase() !== code) throw unprocessable(`Digite exatamente ${code} para confirmar.`, [{ path: 'confirm', message: 'Código diferente do contrato' }]);
+      const counted = await app.db.execute<{ lines: number; measurements: number; documents: number; tasks: number }>(sql`select
+        (select count(*)::int from contract_lines where contract_id = ${c.id}) as lines,
+        (select count(*)::int from contract_measurements where contract_id = ${c.id}) as measurements,
+        (select count(*)::int from contract_documents where contract_id = ${c.id}) as documents,
+        (select count(*)::int from activities where contract_id = ${c.id} and deleted_at is null) as tasks`);
+      const [version] = await app.db.select({ number: s.contractVersions.number, object: s.contractVersions.object, monthlyCents: s.contractVersions.monthlyCents, totalCents: s.contractVersions.totalCents, startAt: s.contractVersions.startAt, endAt: s.contractVersions.endAt })
+        .from(s.contractVersions).where(eq(s.contractVersions.contractId, c.id)).orderBy(desc(s.contractVersions.version)).limit(1);
+      await app.db.transaction(async (tx) => {
+        // só dentro desta exclusão os livros imutáveis do contrato podem ser apagados
+        await tx.execute(sql`select set_config('isp.allow_purge', 'on', true)`);
+        // ligações sem chave estrangeira: tarefas só do contrato vão para a lixeira; as que têm outra ligação, e-mails, projetos e oportunidades ficam sem o vínculo
+        await tx.execute(sql`update activities set deleted_at = now(), contract_id = null where contract_id = ${c.id} and opportunity_id is null and contact_id is null and project_id is null and deleted_at is null`);
+        await tx.execute(sql`update activities set contract_id = null where contract_id = ${c.id}`);
+        await tx.execute(sql`update cs_visits set contract_ids = array_remove(contract_ids, ${c.id}::uuid) where ${c.id}::uuid = any(contract_ids)`);
+        await tx.execute(sql`update email_messages set contract_id = null where contract_id = ${c.id}`);
+        await tx.execute(sql`update mail_threads set contract_id = null where contract_id = ${c.id}`);
+        await tx.execute(sql`update opportunities set measurement_contract_id = null where measurement_contract_id = ${c.id}`);
+        await tx.execute(sql`update projects set contract_id = null where contract_id = ${c.id}`);
+        await tx.execute(sql`select isp_purge_where('contracts'::regclass, ${`id = '${c.id}'`})`);
+        await audit(tx, req, { action: 'contract.deleted', entityType: 'contract', entityId: c.id, metadata: { code, reason: body.reason, stage: c.stage, contactId: c.contactId, opportunityId: c.opportunityId, validatedAt: c.validatedAt, version: version ?? null, removed: counted.rows[0] } });
+      });
+      return { ok: true, code };
+    },
+  }),
   defineRoute({
     method: 'PUT',
     url: '/contracts/:id',

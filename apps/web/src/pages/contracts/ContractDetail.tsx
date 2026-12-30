@@ -6,9 +6,9 @@ import { WorkLinks } from '../../features/tasks/WorkLinks';
 import { EntityPeoplePanel } from '../../features/abm/EntityPeoplePanel';
 import { useState } from 'react';
 import { ContractJourney } from '../../features/cs/ContractJourney';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, FileSignature, FileText, Pencil } from 'lucide-react';
+import { CheckCircle2, FileSignature, FileText, Pencil, Trash2 } from 'lucide-react';
 import { cents, CONTRACT_STAGES, CONTRACT_STAGE_LABELS, LEGAL_REGIME_LABELS, type ContractStage, CONTRACT_ITEM_KIND_LABELS, itemKindOf, isMeasured } from '@isp/domain';
 import { api, ApiError, qs } from '../../lib/api';
 import { useDebounced } from '../../lib/hooks';
@@ -167,6 +167,28 @@ function ValidateModal({ c, open, onClose }: { c: ContractDetail; open: boolean;
   );
 }
 
+/** Exclusão definitiva: digitar o código e o motivo. Apaga o contrato e o que pertence a ele; não dá para desfazer. */
+function DeleteContract({ c, onClose }: { c: ContractDetail; onClose: () => void }) {
+  const qc = useQueryClient(), toast = useToast(), nav = useNavigate();
+  const code = `CT-${c.code}`;
+  const [confirm, setConfirm] = useState(''), [reason, setReason] = useState('');
+  const m = useMutation({
+    mutationFn: () => api(`/contracts/${c.id}/excluir`, { method: 'POST', body: { confirm, reason } }),
+    onSuccess: () => { qc.removeQueries({ queryKey: ['contract', c.id] }); qc.invalidateQueries({ queryKey: ['contracts'] }); toast({ tone: 'success', message: `${code} excluído` }); nav('/contracts'); },
+    onError: (e) => toast({ tone: 'error', message: e instanceof ApiError ? e.message : 'Não foi possível excluir' }),
+  });
+  const ready = confirm.trim().toUpperCase() === code && reason.trim().length >= 10;
+  return (
+    <Modal open onClose={onClose} title={`Excluir ${code} de forma definitiva`} size="md" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="danger" disabled={!ready} loading={m.isPending} onClick={() => m.mutate()}>Excluir definitivamente</Button></>}>
+      <div className="space-y-4">
+        <Notice tone="warning"><b>Não dá para desfazer.</b> Apaga o contrato {c.current.number} de {c.contact.name} com tudo o que pertence a ele: itens, medições, faturamento, documentos, versões, histórico e processos. O faturamento dele some dos relatórios. Ficam o cliente, as oportunidades, os projetos e os e-mails (só sem o vínculo); as tarefas só deste contrato vão para a lixeira. Fica na auditoria um registro da exclusão, com o motivo.</Notice>
+        <FormField label={`Digite ${code} para confirmar`} htmlFor="del-code" required><Input id="del-code" autoComplete="off" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></FormField>
+        <FormField label="Motivo" htmlFor="del-reason" required hint="Fica na auditoria. Pelo menos 10 caracteres."><Textarea id="del-reason" rows={2} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></FormField>
+      </div>
+    </Modal>
+  );
+}
+
 function MoveModal({ c, open, onClose }: { c: ContractDetail; open: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -194,6 +216,7 @@ export function ContractDetailPage() {
   // links antigos (?aba=consumo / ?aba=extrato) abrem a Execução na parte de consumo
   const [tab, setTab] = useState<Tab>(() => { const a = new URLSearchParams(window.location.search).get('aba'); return (a === 'consumo' || a === 'extrato' ? 'execucao' : a as Tab | null) ?? 'resumo'; });
   const [edit, setEdit] = useState(false);
+  const [remove, setRemove] = useState(false);
   const [linkSource, setLinkSource] = useState(false);
   const [validate, setValidate] = useState(false);
   const [move, setMove] = useState(false);
@@ -235,9 +258,11 @@ export function ContractDetailPage() {
           {c.permissions.edit && c.stage !== 'arquivado' && <Button icon={<Pencil className="h-4 w-4" />} onClick={() => setEdit(true)}>Editar</Button>}
           {c.permissions.edit && c.validatedAt && c.stage !== 'arquivado' && <Button onClick={() => setMove(true)}>Mover no funil</Button>}
           {c.stage !== 'arquivado' && <Button icon={<FileText className="h-4 w-4" />} onClick={() => setOffice(true)}>Emitir ofício</Button>}
+          {c.permissions.delete && <Button variant="danger" icon={<Trash2 className="h-4 w-4" />} onClick={() => setRemove(true)}>Excluir contrato</Button>}
         </div>
       </header>
       {linkSource && <LinkSourceOpportunity key={c.id} c={c} onClose={() => setLinkSource(false)} />}
+      {remove && <DeleteContract c={c} onClose={() => setRemove(false)} />}
 
       <ContractJourneySteps stage={c.stage} nextAction={c.nextAction} />
       <div className="mb-4"><OfficesList contractId={c.id} /></div>
