@@ -1140,3 +1140,15 @@ Regras:
 - Integral ou parcial continua vindo do nível do perfil (Perfis e permissões) e das funcionalidades ligadas no módulo; a célula explica isso quando está parcial.
 
 **Testes:** `tests/e2e/modules.spec.ts` (da célula ao diálogo, já com a pessoa e a regra).
+
+## ADR-142 — Acesso por pessoa, item por item
+
+**Decisão (Paulo, 30/12/2026):** "Quero liberar no detalhe, item por item."
+- No detalhe da célula da Matriz de acesso (por pessoa), cada funcionalidade ganha **Liberar** (com nível: próprio, equipe ou total), **Fechar** e **Desfazer**, só para aquela pessoa. Motivo obrigatório, validade opcional e auditoria (`user.feature_access`, `user.feature_access_revoked`). Só quem administra (Configurações total).
+- **Liberar um item não abre os vizinhos.** O nível do módulo técnico que abre o item sobe só para a pessoa; os outros itens que só abririam por causa dessa elevação ficam fechados para ela, a menos que também sejam liberados. Exemplo: liberar o Quadro de tarefas do Marketing para quem não tem Campanhas no perfil não abre Campanhas, Tráfego, Estúdio nem Inteligência Digital.
+- **Fechar** tira o item só da pessoa, mesmo com nível no perfil. A API recusa com "fechada para você" (cada rota já confere a funcionalidade).
+- Item **desligado na empresa** continua dependendo da chave da empresa; o módulo continua precisando estar liberado para a pessoa.
+- Uma decisão só: sessão (`resolveAuth`), matriz e prévia (`authOf`) e quem pode entrar nos quadros (`usersWithModuleLevel`) aplicam o mesmo ajuste (`applyFeatureOverrides`).
+- Migração 0285 (`user_feature_access`). Reverter: `DROP TABLE user_feature_access;`
+
+**Testes:** `packages/domain/src/featureOverrides.test.ts`, `apps/api/test/modules.test.ts` (liberar só o Quadro, vizinho fechado, fechar com motivo certo, desfazer, sem permissão), `tests/e2e/modules.spec.ts`.

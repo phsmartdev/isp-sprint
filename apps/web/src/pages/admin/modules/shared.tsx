@@ -13,7 +13,7 @@ export type Grant = { id: string; subjectType: 'equipe' | 'usuario'; subjectId: 
 export type Feature = { key: string; module: BusinessModule; label: string; requires: BusinessModule[]; within: string | null; levels: Module[]; enforced: boolean; state: 'ligada' | 'desligada' | 'dependencia' | 'modulo_desligado'; blockedBy: string | null };
 export type Config = { enabled: boolean; mode: ReleaseMode; disabledFeatures: string[] };
 export type ModuleRow = Config & { key: BusinessModule; label: string; hint: string; saved: boolean; updatedAt: string | null; updatedByName: string | null; technical: Module[]; features: Feature[]; dependents: Feature[]; grants: Grant[] };
-export type FeatureResult = { key: string; module: BusinessModule; label: string; on: boolean; level: AccessLevel; cause: FeatureCause | null; blockedBy: string | null };
+export type FeatureResult = { key: string; module: BusinessModule; label: string; on: boolean; level: AccessLevel; cause: FeatureCause | null; blockedBy: string | null; override?: { id: string | null; effect: 'liberar' | 'fechar'; level: AccessLevel | null; validUntil: string | null } | null };
 
 export const MIN_NOTE = 10;
 export const useModules = () => useQuery({ queryKey: ['admin', 'modules'], queryFn: () => api<{ items: ModuleRow[] }>('/admin/modules') });
@@ -34,7 +34,7 @@ export const REASON_TEXT: Record<string, string> = {
   todos: 'Liberado para todos os perfis com acesso', nao_liberado: 'Só para liberados, e não há liberação', empresa_desligou: 'Desligado na empresa',
   pessoa_bloqueada: 'Bloqueado para a pessoa', pessoa_liberada: 'Liberado para a pessoa', perfil_liberado: 'Sempre liberado para o perfil (Diretoria e Administrador)', equipe_bloqueada: 'Bloqueado para a equipe', equipe_liberada: 'Liberado para a equipe',
 };
-export const causeText = (f: Pick<FeatureResult, 'cause' | 'blockedBy'>) => ({ modulo: 'módulo sem acesso', desligada: 'desligada na empresa', dependencia: `depende de ${nameOf(f.blockedBy)}, sem acesso`, funcionalidade_maior: `depende de ${nameOf(f.blockedBy)}, desligada`, perfil: 'perfil sem nível para abrir' })[f.cause as FeatureCause] ?? '';
+export const causeText = (f: Pick<FeatureResult, 'cause' | 'blockedBy'>) => ({ modulo: 'módulo sem acesso', desligada: 'desligada na empresa', dependencia: `depende de ${nameOf(f.blockedBy)}, sem acesso`, funcionalidade_maior: `depende de ${nameOf(f.blockedBy)}, desligada`, perfil: 'perfil sem nível para abrir', pessoa: 'fechada para a pessoa' })[f.cause as FeatureCause] ?? '';
 
 // ------------------------------------------------------------------ alterações pendentes
 const LeaveCtx = createContext<{ setDirty: (v: boolean) => void; leave: (go: () => void) => void }>({ setDirty: () => {}, leave: (go) => go() });
