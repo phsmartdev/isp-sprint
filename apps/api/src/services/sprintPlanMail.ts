@@ -5,7 +5,7 @@
  * atenção (sobrecarga, desvio, justificativa) e as entregas por pessoa. Nada sai sem a liderança clicar em Enviar.
  */
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
-import { BOARD_LABELS, CAPACITY_CATEGORIES, CAPACITY_CATEGORY_LABELS, DEFAULT_MKT_SPRINT_PACT, DEFAULT_SPRINT_PACT, periodLastWorkday, MKT_ALLOCATION_LABELS, MKT_ALLOCATION_TARGET, MKT_ALLOCATIONS, MKT_PRIORITY_LABELS, type BoardKey, type MktAllocation, type MktPriority, type CapacityCategory, type SprintPactTemplate } from '@isp/domain';
+import { BOARD_LABELS, CAPACITY_CATEGORIES, CAPACITY_CATEGORY_LABELS, DEFAULT_MKT_SPRINT_PACT, DEFAULT_SPRINT_PACT, periodLastWorkday, FRONT_LABELS, boardCategoryLabel, frontClusters, MKT_ALLOCATION_LABELS, MKT_ALLOCATION_TARGET, MKT_ALLOCATIONS, MKT_PRIORITY_LABELS, type BoardKey, type MktAllocation, type MktPriority, type CapacityCategory, type SprintPactTemplate, type Front, type FrontKind } from '@isp/domain';
 import { renderTemplate } from '@isp/shared';
 import type { DbOrTx } from '../db/client';
 import type { Config } from '../config';
@@ -13,7 +13,7 @@ import * as s from '../db/schema';
 import { EMAIL_COLORS as C, brandMailHtml, brandedTextHtml, emailEsc, emailMetrics } from './emailBrand';
 import { publicLink } from './alerts';
 
-type SnapItem = { id: string; title: string; ownerId: string; ownerName: string; minutes: number; category: CapacityCategory; dueAt: string | null; opportunityId: string | null; protected?: boolean };
+type SnapItem = { id: string; title: string; ownerId: string; ownerName: string; minutes: number; category: CapacityCategory; dueAt: string | null; opportunityId: string | null; protected?: boolean; front?: Front | null };
 export type Snapshot = {
   items: SnapItem[]; people: { userId: string; name: string; netMinutes: number | null }[]; totalNetMinutes: number;
   distribution: Record<CapacityCategory, number>; deviationPp: number; overload: { name: string; net: number | null; committed: number }[]; justification: string | null;
@@ -88,9 +88,95 @@ export const SAMPLE_PACT_SNAPSHOT: Snapshot = {
   totalNetMinutes: 960, distribution: { comercial: 540, interno: 120, hipotese: 60 }, deviationPp: 5, overload: [], justification: null,
 };
 
+/** Prévia do modelo: a frente principal de exemplo fala a língua do quadro. */
+export function samplePactSnapshot(board: BoardKey): Snapshot {
+  const kind: FrontKind = board === 'comercial' ? 'oportunidade' : board === 'sucesso_cliente' ? 'conta' : 'quadro';
+  const f = (key: string, label: string): Front => ({ key, kind, label });
+  const items = SAMPLE_PACT_SNAPSHOT.items.map((i) => (i.id === 's1' ? { ...i, front: f('x1', kind === 'quadro' ? 'Pessoa A' : 'Cliente de exemplo 1') } : i.id === 's2' ? { ...i, front: f('x2', kind === 'quadro' ? 'Pessoa B' : 'Cliente de exemplo 2') } : i));
+  return { ...SAMPLE_PACT_SNAPSHOT, items };
+}
+
 const textBlock = (raw: string) => brandedTextHtml(raw);
 
 /** Monta o pacto (assunto, HTML e texto) a partir do modelo e da fotografia do plano comprometido ao abrir. */
+
+// ------------------------------------------------------------------ visual do mockup aprovado (29/12/2026): capacidade, 70% agrupado, saldo, 20/10 e pessoas
+const KIND_TITLE: Record<FrontKind, string> = { oportunidade: 'Oportunidades do CRM', contrato: 'Contratos', conta: 'Contas gerenciadas', quadro: 'Lançadas no quadro' };
+const KIND_TAG: Record<FrontKind, string> = { oportunidade: 'ORIGEM · CRM · FUNIL DE VENDAS', contrato: 'ORIGEM · GESTÃO DE CONTRATOS', conta: 'ORIGEM · CARTEIRA DO SUCESSO DO CLIENTE', quadro: 'ORIGEM · LANÇADAS NO QUADRO' };
+const KIND_COLOR: Record<FrontKind, string> = { oportunidade: '#4FBBFF', contrato: '#8FD3FF', conta: '#4FBBFF', quadro: '#4FBBFF' };
+const KIND_BAR_LABEL: Record<FrontKind, string> = { oportunidade: 'CRM', contrato: 'Contratos', conta: 'Contas', quadro: 'Quadro' };
+const CAT_COLOR: Record<CapacityCategory, string> = { comercial: '#4FBBFF', interno: '#A7B4C2', hipotese: '#F5B045' };
+const KINDS: FrontKind[] = ['oportunidade', 'contrato', 'conta', 'quadro'];
+
+/** Seções no visual do mockup do Planejar Sprint (tabelas e estilos em linha: abre igual no Gmail e no Outlook). */
+export function planVisualHtml(board: BoardKey, sn: Snapshot, policy: Record<CapacityCategory, number>) {
+  const target = (c: CapacityCategory) => Math.round((sn.totalNetMinutes * (policy[c] ?? 0)) / 10_000);
+  const t70 = target('comercial');
+  const fr = frontClusters(sn.items.map((i) => ({ front: i.front ?? null, category: i.category, minutes: i.minutes, ownerId: i.ownerId })), t70);
+  const kinds = KINDS.filter((k) => fr.clusters.some((c) => c.kind === k));
+  const kindMin = (k: FrontKind) => fr.clusters.filter((c) => c.kind === k).reduce((s, c) => s + c.minutes, 0);
+  const saldoItems = sn.items.filter((i) => !i.front && i.category === 'comercial');
+  const free = Math.max(0, fr.balanceFreeMinutes);
+  const cell = (w: number, bg: string, color: string, label: string, pattern = false) => w > 0 ? `<td width="${w}%" style="background:${bg};${pattern ? 'background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.18) 0 6px,rgba(255,255,255,.06) 6px 12px);' : ''}color:${color};font-size:12px;font-weight:700;padding:9px 8px;white-space:nowrap;overflow:hidden">${emailEsc(label)}</td>` : '';
+  const base = Math.max(t70, fr.frontMinutes + fr.balanceUsedMinutes, 1);
+  const bar = `<table role="presentation" width="100%" cellpadding="0" cellspacing="2" style="border-collapse:separate"><tr>${kinds.map((k) => cell(Math.round((kindMin(k) / base) * 100), KIND_COLOR[k], '#0B2338', `${KIND_BAR_LABEL[k]} ${hours(kindMin(k))}`)).join('')}${cell(Math.round((fr.balanceUsedMinutes / base) * 100), '#7BD99A', '#0B2E18', `Ações planejadas ${hours(fr.balanceUsedMinutes)}`)}${cell(Math.round((free / base) * 100), '#4A5259', '#FFFFFF', `Livre ${hours(free)}`, true)}</tr></table>`;
+  const tile = (c: CapacityCategory) => `<td width="33%" valign="top" style="padding:0 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><td style="background:#3A4148;border-top:3px solid ${CAT_COLOR[c]};padding:10px 12px"><p style="margin:0;font-size:12px;color:#C9D1D9">${Math.round((policy[c] ?? 0) / 100)}% · ${emailEsc(boardCategoryLabel(board, c))}</p><p style="margin:2px 0 0;font-size:20px;font-weight:700;color:#FFFFFF">${hours(target(c))}</p></td></tr></table></td>`;
+  const capBlock = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 18px"><tr><td style="background:#2D3339;padding:20px 22px">
+<p style="margin:0;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#4FBBFF;font-weight:700">Capacidade líquida do time</p>
+<p style="margin:4px 0 2px;font-size:30px;font-weight:700;color:#FFFFFF">${sn.totalNetMinutes ? hours(sn.totalNetMinutes) : 'não cadastrada'}</p>
+<p style="margin:0 0 14px;font-size:13px;color:#C9D1D9">jornadas, férias, ausências e feriados já descontados</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 14px"><tr>${CAPACITY_CATEGORIES.map(tile).join('')}</tr></table>
+<p style="margin:0 0 6px;font-size:13px;color:#C9D1D9">Como os ${hours(t70)} dos 70% estão ocupados: ${hours(fr.frontMinutes)} de ${emailEsc(FRONT_LABELS[board])}${fr.balanceMinutes >= 0 ? ` · ${hours(fr.balanceMinutes)} liberados` : ` · <b style="color:#FF8A80">passou ${hours(-fr.balanceMinutes)}</b>`}</p>
+${bar}</td></tr></table>`;
+
+  const card = (border: string, tagBg: string, tagColor: string, tag: string, title: string, summary: string, rows: string, foot: string) => `<td valign="top" width="50%" style="padding:0 6px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid ${C.line};border-top:4px solid ${border}"><tr><td style="padding:14px 16px 10px"><span style="display:inline-block;background:${tagBg};color:${tagColor};font-size:11px;font-weight:700;padding:3px 8px">${emailEsc(tag)}</span><p style="margin:8px 0 2px;font-size:17px;font-weight:700;color:${C.ink}">${emailEsc(title)}</p><p style="margin:0;font-size:13px;color:${C.muted}">${summary}</p></td></tr>${rows}<tr><td style="padding:9px 16px;background:#F7F8FA;font-size:12px;color:${C.muted}">${foot}</td></tr></table></td>`;
+  const row = (title: string, sub: string, h: string, warn = false) => `<tr><td style="padding:9px 16px;border-top:1px solid #EEF0F3"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-size:14px;color:${C.ink}"><b>${emailEsc(title)}</b><br><span style="font-size:12px;color:${warn ? C.danger : C.muted}">${sub}</span></td><td align="right" valign="top" style="font-size:14px;font-weight:700;color:${C.ink};white-space:nowrap">${h}</td></tr></table></td></tr>`;
+  const cards = kinds.map((k) => {
+    const cl = fr.clusters.filter((c) => c.kind === k);
+    const items = sn.items.filter((i) => i.front?.kind === k);
+    const top = cl.slice(0, 3).map((c) => {
+      const mine = items.filter((i) => i.front!.key === c.key);
+      const dues = mine.map((i) => i.dueAt?.slice(0, 10)).filter((d): d is string => !!d).sort();
+      return row(c.label, `${c.count} tarefa(s)${dues.length ? ` · prazo ${br(dues[dues.length - 1]!)}` : ' · sem prazo'}`, hours(c.minutes), !dues.length);
+    }).join('');
+    const rest = cl.slice(3);
+    const more = rest.length ? `<tr><td style="padding:9px 16px;border-top:1px solid #EEF0F3;font-size:13px;font-weight:700;color:${C.primary}">+ ${rest.length} · ${hours(rest.reduce((s, c) => s + c.minutes, 0))}</td></tr>` : '';
+    return card(KIND_COLOR[k], '#E5F4FF', '#0B4A7A', KIND_TAG[k], KIND_TITLE[k], `${items.length} tarefa(s) · <b style="color:${C.ink}">${hours(kindMin(k))}</b> · ${cl.length} ${k === 'quadro' ? 'responsável(is)' : 'grupo(s)'}`, top + more, 'Contam dentro dos 70%. Tarefa nova desta origem durante a Sprint entra como fura-fila.');
+  });
+  const saldoRows = saldoItems.slice(0, 4).map((i) => row(i.title, emailEsc(i.ownerName), hours(i.minutes))).join('') + (saldoItems.length > 4 ? `<tr><td style="padding:9px 16px;border-top:1px solid #EEF0F3;font-size:13px;font-weight:700;color:#14532D">+ ${saldoItems.length - 4} ação(ões)</td></tr>` : '');
+  cards.push(card('#2F9E57', '#E6F6EC', '#14532D', 'SALDO DOS 70%', fr.balanceMinutes >= 0 ? `${hours(fr.balanceMinutes)} liberados para outras ações` : `Sem saldo: passou ${hours(-fr.balanceMinutes)}`,
+    `${hours(t70)} dos 70% − ${hours(fr.frontMinutes)} = ${hours(fr.balanceMinutes)} · <b style="color:${C.ink}">${hours(fr.balanceUsedMinutes)} planejados</b> · ${hours(free)} livres`,
+    saldoRows || `<tr><td style="padding:9px 16px;border-top:1px solid #EEF0F3;font-size:13px;color:${C.muted}">Nenhuma ação planejada no saldo.</td></tr>`,
+    'Se a frente principal passar dos 70%, o saldo fica negativo e a abertura pede justificativa.'));
+  const grid = cards.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 -6px 8px">${cards.reduce((rows, c, n) => (n % 2 === 0 ? [...rows, [c]] : (rows[rows.length - 1]!.push(c), rows)), [] as string[][]).map((r) => `<tr>${r.join('')}${r.length === 1 ? '<td width="50%"></td>' : ''}</tr>`).join('')}</table>` : '';
+
+  const block = (c: 'interno' | 'hipotese') => {
+    const list = sn.items.filter((i) => i.category === c);
+    const m = list.reduce((s, i) => s + i.minutes, 0);
+    const tg = target(c);
+    const pct = tg ? Math.min(100, Math.round((m / tg) * 100)) : 0;
+    const names = list.slice(0, 3).map((i) => emailEsc(i.title)).join(' · ') + (list.length > 3 ? ` · +${list.length - 3} tarefa(s)` : '');
+    return `<td valign="top" width="50%" style="padding:0 6px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid ${C.line}"><tr><td style="padding:14px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td style="font-size:16px;font-weight:700;color:${C.ink}">${emailEsc(CAPACITY_CATEGORY_LABELS[c])} · ${Math.round((policy[c] ?? 0) / 100)}%</td><td align="right" style="font-size:13px;color:${C.muted}"><b style="color:${C.ink}">${hours(m)}</b> de ${hours(tg)}</td></tr></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:8px 0"><tr>${pct > 0 ? `<td width="${pct}%" style="height:8px;background:${CAT_COLOR[c]};font-size:0;line-height:0">&nbsp;</td>` : ''}${pct < 100 ? `<td style="height:8px;background:#E3E6EA;font-size:0;line-height:0">&nbsp;</td>` : ''}</tr></table>
+<p style="margin:0;font-size:13px;color:${C.text}">${names || 'Nada planejado.'}</p></td></tr></table></td>`;
+  };
+  const blocks = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 -6px 8px"><tr>${block('interno')}${block('hipotese')}</tr></table>`;
+
+  const cols = kinds;
+  const peopleRows = sn.people.map((p) => {
+    const mine = sn.items.filter((i) => i.ownerId === p.userId);
+    const sum = (f: (i: SnapItem) => boolean) => mine.filter(f).reduce((s, i) => s + i.minutes, 0);
+    const m = sum(() => true);
+    if (!m && !p.netMinutes) return '';
+    const over = p.netMinutes === null ? m > 0 : m > p.netMinutes;
+    const v = (x: number) => (x ? hours(x) : '—');
+    const status = p.netMinutes === null ? (m ? `<b style="color:${C.danger}">Sem jornada</b>` : 'Sem jornada') : over ? `<b style="color:${C.danger}">Acima · ${hours(m - p.netMinutes)}</b>` : m === p.netMinutes ? `<b style="color:#14532D">No limite</b>` : `Dentro · ${hours(p.netMinutes - m)} livres`;
+    return `<tr>${td(`<b>${emailEsc(p.name)}</b>`)}${td(p.netMinutes === null ? '—' : hours(p.netMinutes), 'right')}${cols.map((k) => td(v(sum((i) => i.front?.kind === k)), 'right')).join('')}${td(v(sum((i) => !i.front && i.category === 'comercial')), 'right')}${td(v(sum((i) => i.category === 'interno')), 'right')}${td(v(sum((i) => i.category === 'hipotese')), 'right')}${td(`<b style="color:${over ? C.danger : C.ink}">${hours(m)}</b>`, 'right')}${td(status)}</tr>`;
+  }).join('');
+  const peopleTable = peopleRows ? table(th('Pessoa') + th('Disponível', 'right') + cols.map((k) => th(KIND_BAR_LABEL[k], 'right')).join('') + th('Ações do saldo', 'right') + th('Interno', 'right') + th('Hipóteses', 'right') + th('Comprometido', 'right') + th('Situação'), peopleRows) : '';
+  return { capBlock, grid, blocks, peopleTable, front: fr };
+}
+
 export function sprintPlanEmail(o: {
   config: Config; board: BoardKey; weekStart: string; periodDays?: number; objective: string | null; openedByName: string; snapshot: Snapshot;
   policy: Record<CapacityCategory, number>; note: string | null; senderName: string; inline?: boolean;
@@ -129,21 +215,6 @@ export function sprintPlanEmail(o: {
     { label: occupancy === null ? 'capacidade não cadastrada' : `da capacidade (${hours(sn.totalNetMinutes)})`, value: occupancy === null ? '—' : `${occupancy}%`, tone: occupancy !== null && occupancy > 100 ? 'danger' : occupancy !== null && occupancy > 90 ? 'warning' : 'neutral' },
   ]) + (o.pipeline && o.pipeline.count ? `<p style="margin:-8px 0 20px;font-size:14px;color:${C.text}"><b style="color:${C.ink}">${money(o.pipeline.valueCents)}</b> em ${o.pipeline.count} negociação(ões) em aberto ligada(s) às entregas desta semana.</p>` : '');
 
-  const distRows = CAPACITY_CATEGORIES.map((c) => {
-    const m = sn.distribution[c] ?? 0;
-    const pct = total ? Math.round((m / total) * 100) : 0;
-    const target = Math.round((o.policy[c] ?? 0) / 100);
-    const off = Math.abs(pct - target) > 10;
-    return `<tr>${td(emailEsc(CAPACITY_CATEGORY_LABELS[c]))}${td(hours(m), 'right')}${td(`<b style="color:${off ? C.warning : C.ink}">${pct}%</b>`, 'right')}${td(`${target}%`, 'right')}</tr>`;
-  }).join('');
-
-  const people = sn.people.map((p) => {
-    const mine = sn.items.filter((i) => i.ownerId === p.userId);
-    const m = mine.reduce((t, i) => t + i.minutes, 0);
-    const over = p.netMinutes === null ? m > 0 : m > p.netMinutes;
-    return mine.length || p.netMinutes ? `<tr>${td(emailEsc(p.name))}${td(String(mine.length), 'right')}${td(hours(m), 'right')}${td(p.netMinutes === null ? 'sem jornada' : hours(p.netMinutes), 'right')}${td(over ? `<b style="color:${C.danger}">Acima</b>` : 'Dentro', 'left')}</tr>` : '';
-  }).join('');
-
   // compromissos individuais: a frase do modelo e as entregas de cada pessoa
   const owners = [...new Map(sn.items.map((i) => [i.ownerId, i.ownerName])).entries()];
   const pledges = owners.map(([id, name]) => {
@@ -151,13 +222,13 @@ export function sprintPlanEmail(o: {
     const dues = mine.map((i) => i.dueAt?.slice(0, 10)).filter((d): d is string => !!d).sort();
     const pv = { ...vars, pessoa: name, 'pessoa.entregas': String(mine.length), 'pessoa.horas': hours(mine.reduce((t, i) => t + i.minutes, 0)), 'pessoa.prazo_final': dues.length ? br(dues[dues.length - 1]!) : end };
     const sentence = renderTemplate(tpl.compromissoPessoa, pv).trim();
-    const list = tpl.secoes.entregas ? table(th('Entrega') + th('Frente') + th('Prazo', 'right') + th('Esforço', 'right'), mine.map((i) => `<tr>${td(`${emailEsc(i.title)}${i.protected ? ` <span style="font-size:11px;font-weight:700;color:${C.primary}">PROTEGIDO</span>` : ''}`)}${td(emailEsc(CAPACITY_CATEGORY_LABELS[i.category] ?? i.category), 'left', `font-size:12px;color:${C.muted}`)}${td(i.dueAt ? br(i.dueAt) : `<span style="color:${C.warning}">sem prazo</span>`, 'right', 'white-space:nowrap')}${td(hours(i.minutes), 'right', 'white-space:nowrap')}</tr>`).join('')) : '';
+    const list = tpl.secoes.entregas ? table(th('Entrega') + th('Frente') + th('Prazo', 'right') + th('Esforço', 'right'), mine.map((i) => `<tr>${td(`${emailEsc(i.title)}${i.protected ? ` <span style="font-size:11px;font-weight:700;color:${C.primary}">PROTEGIDO</span>` : ''}`)}${td(emailEsc(i.front ? `${KIND_BAR_LABEL[i.front.kind]} · ${i.front.label}` : CAPACITY_CATEGORY_LABELS[i.category] ?? i.category), 'left', `font-size:12px;color:${C.muted}`)}${td(i.dueAt ? br(i.dueAt) : `<span style="color:${C.warning}">sem prazo</span>`, 'right', 'white-space:nowrap')}${td(hours(i.minutes), 'right', 'white-space:nowrap')}</tr>`).join('')) : '';
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 16px"><tr><td style="border:1px solid ${C.line};padding:14px 16px">
 <p style="margin:0 0 4px;font-size:15px;font-weight:700;color:${C.ink}">${emailEsc(name)}</p>
 ${sentence ? `<p style="margin:0 0 10px;font-size:14px;font-style:italic;color:${C.text}">“${emailEsc(sentence)}”</p>` : ''}${list}</td></tr></table>`;
   }).join('');
 
-  const objective = o.objective ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 20px"><tr><td style="border-left:4px solid ${C.primary};background:${C.soft};padding:12px 16px"><p style="margin:0 0 4px;font-size:12px;font-weight:700;color:${C.primary};text-transform:uppercase;letter-spacing:.04em">Objetivo da semana</p><p style="margin:0;font-size:16px;font-weight:600;color:${C.ink}">${emailEsc(o.objective)}</p></td></tr></table>` : '';
+  const objective = o.objective ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 20px"><tr><td style="border-left:4px solid ${C.primary};background:${C.soft};padding:12px 16px"><p style="margin:0 0 4px;font-size:12px;font-weight:700;color:${C.primary};text-transform:uppercase;letter-spacing:.04em">Objetivo da Sprint</p><p style="margin:0;font-size:16px;font-weight:600;color:${C.ink}">${emailEsc(o.objective)}</p></td></tr></table>` : '';
   const note = o.note ? `<p style="margin:0 0 18px;padding:12px 16px;border:1px solid ${C.line}"><b>Recado de ${emailEsc(o.senderName)}:</b><br>${emailEsc(o.note).replace(/\n/g, '<br>')}</p>` : '';
   const teamPledge = renderTemplate(tpl.compromissoTime, vars).trim();
   const pledgeBox = teamPledge ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:0 0 20px"><tr><td style="border:2px solid ${C.ink};padding:16px 18px"><p style="margin:0 0 8px;font-size:12px;font-weight:700;color:${C.ink};text-transform:uppercase;letter-spacing:.06em">Nosso compromisso</p>${textBlock(teamPledge)}</td></tr></table>` : '';
@@ -165,14 +236,17 @@ ${sentence ? `<p style="margin:0 0 10px;font-size:14px;font-style:italic;color:$
     ? `${h2('Pontos de atenção')}<ul style="margin:0 0 8px;padding-left:20px">${attention.map((a) => `<li style="margin:0 0 6px;color:${C.text}">${emailEsc(a)}</li>`).join('')}</ul>`
     : `${h2('Pontos de atenção')}<p style="margin:0 0 8px">Nenhum: capacidade respeitada e distribuição dentro da diretriz.</p>`;
 
+  // visual do mockup aprovado: capacidade e 70% agrupado, saldo, 20/10 e capacidade por pessoa por origem
+  const vis = planVisualHtml(o.board, sn, o.policy);
+  if (vis.front.balanceMinutes < 0) attention.unshift(`${FRONT_LABELS[o.board]} passou dos 70% em ${hours(-vis.front.balanceMinutes)}.`);
   const bodyHtml = [
-    textBlock(renderTemplate(tpl.abertura, vars)), objective, note, pledgeBox, metrics,
+    textBlock(renderTemplate(tpl.abertura, vars)), objective, note, pledgeBox,
+    tpl.secoes.distribuicao ? vis.capBlock + vis.grid + vis.blocks : metrics,
+    tpl.secoes.atencao ? (attention.length ? `${h2('Pontos de atenção')}<ul style="margin:0 0 8px;padding-left:20px">${attention.map((a) => `<li style="margin:0 0 6px;color:${C.text}">${emailEsc(a)}</li>`).join('')}</ul>` : att) : '',
+    tpl.secoes.capacidade && vis.peopleTable ? h2('Capacidade por pessoa na Sprint') + vis.peopleTable : '',
     h2('Compromissos individuais'), pledges || `<p style="margin:0 0 8px">Nenhuma entrega comprometida.</p>`,
-    tpl.secoes.distribuicao ? h2('Distribuição do esforço (diretriz 70/20/10)') + table(th('Frente') + th('Horas', 'right') + th('Planejado', 'right') + th('Diretriz', 'right'), distRows) : '',
-    tpl.secoes.atencao ? att : '',
-    tpl.secoes.capacidade && people ? h2('Capacidade por pessoa') + table(th('Pessoa') + th('Entregas', 'right') + th('Comprometido', 'right') + th('Disponível', 'right') + th('Situação'), people) : '',
     `<div style="margin-top:24px">${textBlock(renderTemplate(tpl.encerramento, vars))}</div>`,
-    `<p style="margin:8px 0 14px;font-size:12px;color:${C.muted}">O plano original fica registrado no RevOps. Mudanças durante a semana (fura-fila, retiradas) e o resultado no encerramento ficam no histórico da Sprint.</p>`,
+    `<p style="margin:8px 0 14px;font-size:12px;color:${C.muted}">O plano original fica registrado no RevOps. Mudanças durante a Sprint (fura-fila, retiradas) e o resultado no encerramento ficam no histórico da Sprint.</p>`,
   ].join('');
 
   const html = brandMailHtml({ audience: 'interno', module: 'Pacto de compromisso', subject, title: `Sprint ${label}: ${start} a ${end}`, preheader: o.objective ? `Objetivo: ${o.objective}` : `${sn.items.length} entregas, ${hours(total)} comprometidas`, bodyHtml, cta: { label: 'Ver a Sprint no RevOps', href: link }, inline: o.inline });

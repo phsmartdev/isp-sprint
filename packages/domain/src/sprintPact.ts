@@ -20,8 +20,8 @@ export const SPRINT_PACT_LIMITS = { assunto: 200, abertura: 2000, compromissoTim
 
 export const DEFAULT_SPRINT_PACT: SprintPactTemplate = {
   assunto: 'Pacto de compromisso · Sprint {{quadro}} · {{inicio}} a {{fim}}',
-  abertura: 'Time,\n\nAbrimos a Sprint de {{quadro}} da semana de {{inicio}} a {{fim}}. Este e-mail registra o que combinamos: o que vamos entregar, quem responde por cada entrega e como a nossa capacidade foi distribuída.',
-  compromissoTime: 'Nós, do time de {{quadro}}, nos comprometemos com o objetivo da semana: {{objetivo}}.\n\nSão {{entregas}} entregas e {{horas}} de trabalho comprometidas, {{ocupacao}} da nossa capacidade. Se algo ameaçar uma entrega, avisamos no mesmo dia, para decidir juntos antes do prazo.',
+  abertura: 'Time,\n\nAbrimos a Sprint de {{quadro}} de {{inicio}} a {{fim}}. Este e-mail registra o que combinamos: o que vamos entregar, quem responde por cada entrega e como a nossa capacidade foi distribuída.',
+  compromissoTime: 'Nós, do time de {{quadro}}, nos comprometemos com o objetivo da Sprint: {{objetivo}}.\n\nSão {{entregas}} entregas e {{horas}} de trabalho comprometidas, {{ocupacao}} da nossa capacidade. Se algo ameaçar uma entrega, avisamos no mesmo dia, para decidir juntos antes do prazo.',
   compromissoPessoa: 'Eu, {{pessoa}}, me comprometo com {{pessoa.entregas}} entrega(s), {{pessoa.horas}} de trabalho, até {{pessoa.prazo_final}}.',
   encerramento: 'Contamos com cada um. O resultado será apresentado no encerramento da Sprint, com o que foi entregue e o que aprendemos.\n\n{{remetente}}\nLiderança de {{quadro}}',
   secoes: { distribuicao: true, capacidade: true, atencao: true, entregas: true },

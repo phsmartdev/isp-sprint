@@ -38,9 +38,10 @@ export function taskOrigin(t: OriginInput): TaskOrigin {
  * tarefa ligada a oportunidade nasce como estratégia comercial. Sem escolha e sem oportunidade: sem categoria (precisa
  * classificar antes de entrar na semana).
  */
-export function taskCategory(t: { capacityCategory?: string | null; opportunityId?: string | null }): CapacityCategory | null {
+export function taskCategory(t: { capacityCategory?: string | null; opportunityId?: string | null; front?: boolean }): CapacityCategory | null {
   if (t.capacityCategory && (CAPACITY_CATEGORIES as readonly string[]).includes(t.capacityCategory)) return t.capacityCategory as CapacityCategory;
-  return t.opportunityId ? 'comercial' : null;
+  // tarefa da frente principal do quadro (ver taskFront) nasce nos 70%
+  return t.opportunityId || t.front ? 'comercial' : null;
 }
 
 /** Colunas do quadro (as do Marketing). Backlog = ainda não planejada para a semana; não muda o status da tarefa. */
@@ -273,3 +274,58 @@ export function dependencyState(pred: { status: string; dueDay: string | null },
   return pred.dueDay >= dependentDueDay ? 'em_risco' : 'no_prazo';
 }
 export const dependencyAtRisk = (st: DependencyState) => st === 'atrasada' || st === 'em_risco';
+
+// ------------------------------------------------------------------ frente principal (os 70%) por quadro (29/12/2026)
+
+/**
+ * O que conta nos 70% de cada quadro (a "frente principal"), agrupado em cartões:
+ * - Comercial: tarefas das oportunidades do CRM e dos contratos (um cartão por oportunidade ou contrato);
+ * - Sucesso do Cliente: tarefas das contas gerenciadas (um cartão por conta);
+ * - Marketing e Produto: tarefas lançadas direto no quadro (um cartão por responsável).
+ * O que sobra dos 70% vira saldo para outras ações planejadas.
+ */
+export const FRONT_LABELS: Record<BoardKey, string> = {
+  comercial: 'CRM e contratos', sucesso_cliente: 'Contas gerenciadas', marketing: 'Lançadas no quadro', produto: 'Lançadas no quadro',
+};
+export type FrontKind = 'oportunidade' | 'contrato' | 'conta' | 'quadro';
+export const FRONT_KIND_LABELS: Record<FrontKind, string> = { oportunidade: 'CRM', contrato: 'Contrato', conta: 'Conta gerenciada', quadro: 'Quadro' };
+export type FrontInput = {
+  opportunityId?: string | null; contractId?: string | null; contactId?: string | null; csKind?: string | null; csPlanId?: string | null; projectId?: string | null;
+  ownerId: string; oppLabel?: string | null; contractLabel?: string | null; contactName?: string | null; ownerName?: string | null;
+};
+export type Front = { key: string; kind: FrontKind; label: string };
+
+/** Frente principal da tarefa no quadro, ou null quando a tarefa não conta nos 70% automaticamente. */
+export function taskFront(board: BoardKey, t: FrontInput, managedAccounts: ReadonlySet<string>): Front | null {
+  if (board === 'comercial') {
+    if (t.opportunityId) return { key: `op:${t.opportunityId}`, kind: 'oportunidade', label: [t.oppLabel, t.contactName].filter(Boolean).join(' · ') || 'Oportunidade' };
+    if (t.contractId) return { key: `ct:${t.contractId}`, kind: 'contrato', label: [t.contractLabel, t.contactName].filter(Boolean).join(' · ') || 'Contrato' };
+    return null;
+  }
+  if (board === 'sucesso_cliente') return t.contactId && managedAccounts.has(t.contactId) ? { key: `ac:${t.contactId}`, kind: 'conta', label: t.contactName ?? 'Conta' } : null;
+  // Marketing e Produto: só o que nasceu no próprio quadro (sem oportunidade, contrato, conta de CS ou projeto)
+  if (t.opportunityId || t.contractId || t.csKind || t.csPlanId || t.projectId) return null;
+  return { key: `ow:${t.ownerId}`, kind: 'quadro', label: t.ownerName ?? 'Responsável' };
+}
+
+/** Rótulos dos três blocos no quadro: os 70% falam a língua do departamento. */
+export function boardCategoryLabel(board: BoardKey, c: CapacityCategory): string {
+  return c === 'comercial' ? `Frente principal · ${FRONT_LABELS[board]}` : CAPACITY_CATEGORY_LABELS[c];
+}
+
+export type FrontTask = { front: Front | null; category: CapacityCategory | null; minutes: number; ownerId: string; done?: boolean };
+/** Cartões agrupados da frente principal + saldo dos 70% (alvo − frente; negativo = passou dos 70%). */
+export function frontClusters(tasks: FrontTask[], target70: number) {
+  const map = new Map<string, Front & { minutes: number; doneMinutes: number; count: number; doneCount: number }>();
+  for (const t of tasks) {
+    if (!t.front) continue;
+    const c = map.get(t.front.key) ?? { ...t.front, minutes: 0, doneMinutes: 0, count: 0, doneCount: 0 };
+    c.minutes += t.minutes; c.count++;
+    if (t.done) { c.doneMinutes += t.minutes; c.doneCount++; }
+    map.set(t.front.key, c);
+  }
+  const clusters = [...map.values()].sort((a, b) => b.minutes - a.minutes || a.label.localeCompare(b.label));
+  const frontMinutes = clusters.reduce((s, c) => s + c.minutes, 0);
+  const balanceUsed = tasks.filter((t) => !t.front && t.category === 'comercial').reduce((s, t) => s + t.minutes, 0);
+  return { clusters, frontMinutes, balanceMinutes: target70 - frontMinutes, balanceUsedMinutes: balanceUsed, balanceFreeMinutes: target70 - frontMinutes - balanceUsed };
+}

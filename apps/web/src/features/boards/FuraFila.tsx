@@ -3,7 +3,7 @@
  * áreas (nova demanda, capacidade, atividades impactadas, aprovação). A ordem de consumo é a mesma regra do backend
  * (analyzeFuraFila), recalculada enquanto a liderança marca as tarefas; quem decide de fato é o servidor.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { AlertTriangle, Zap } from 'lucide-react';
@@ -44,12 +44,14 @@ export function FuraFilaListModal({ board, plan, onClose, onOpen }: { board: Boa
   );
 }
 
-function RequestForm({ board, plan, onClose, onCreated }: { board: BoardKey; plan: Plan; onClose: () => void; onCreated: (id: string) => void }) {
+export function RequestForm({ board, plan, onClose, onCreated, preset }: { board: BoardKey; plan: Plan; onClose: () => void; onCreated: (id: string) => void; preset?: string }) {
   const toast = useToast();
   const invalidate = useInvalidate(board);
   const candidates = plan.tasks.filter((t) => !t.selected);
   const [f, setF] = useState({ activityId: '', origin: '', justification: '', urgency: '', consequence: '', neededBy: '', estimate: '', ownerId: '' });
   const pick = (id: string) => { const t = candidates.find((x) => x.id === id); setF({ ...f, activityId: id, ownerId: t?.ownerId ?? f.ownerId, estimate: t?.estimateMinutes ? fmtMinutes(t.estimateMinutes) : f.estimate, neededBy: t?.dueDay ?? f.neededBy, origin: f.origin || (t?.opportunity ? `Oportunidade ${t.opportunity.label}` : '') }); };
+  // tarefa nova da frente principal que chegou depois de a Sprint abrir: já vem escolhida
+  useEffect(() => { if (preset && !f.activityId && candidates.some((x) => x.id === preset)) pick(preset); }, [preset]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = candidates.find((x) => x.id === f.activityId);
   const est = parseMinutes(f.estimate);
   const valid = !!t && !!t.category && f.origin.trim().length >= 2 && f.justification.trim().length >= 10 && f.urgency.trim().length >= 5 && f.consequence.trim().length >= 5 && !!f.neededBy && !!est && !!f.ownerId;

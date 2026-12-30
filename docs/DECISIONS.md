@@ -1079,3 +1079,21 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
 - Migração 0282 (não destrutiva). Reverter: `ALTER TABLE task_boards DROP COLUMN sprint_days, DROP COLUMN sprint_anchor; ALTER TABLE work_sprints DROP COLUMN period_days;`
 
 **Testes:** `packages/domain/src/workBoards.test.ts` (períodos e capacidade), `apps/api/test/workBoards.test.ts` (configuração e período), suítes de Sprint, fura-fila, indicadores e projetos; `tests/e2e/sprint-semanal.spec.ts`, `fura-fila.spec.ts`, `quadro-tarefas.spec.ts`.
+
+## ADR-137 — Os 70% de cada quadro: frente principal agrupada, saldo liberado e pacto no visual aprovado
+
+**Decisão (Paulo, 29/12/2026):** o que conta nos 70% depende do quadro:
+- **Comercial:** tarefas das oportunidades do CRM e dos contratos, um cartão por oportunidade ou contrato;
+- **Sucesso do Cliente:** tarefas das contas gerenciadas (`cs_accounts` com CSM), um cartão por conta;
+- **Marketing e Produto:** tarefas lançadas direto no quadro (sem oportunidade, contrato, conta de CS ou projeto), um cartão por responsável.
+
+Regras:
+- Tarefa da frente principal nasce na categoria dos 70% (a liderança ainda pode reclassificar, com justificativa, como antes).
+- Planejamento novo: as tarefas da frente com prazo dentro da Sprint entram sozinhas; a liderança tira o que não couber.
+- O saldo dos 70% (meta − frente principal) fica liberado para outras ações planejadas ("Incluir ação no saldo"). Se a frente passar dos 70%, o saldo fica negativo e abrir a Sprint pede justificativa.
+- Capacidade por pessoa separada por origem (frente, saldo, 20% e 10%).
+- Durante a Sprint, o quadro mostra no topo os cartões agrupados com o andamento. Tarefa da frente criada depois da abertura aparece no cartão com "Pedir fura-fila".
+- A fotografia da Sprint grava a frente de cada tarefa. O pacto por e-mail segue o visual do mockup aprovado: capacidade líquida, os três blocos, a barra de ocupação dos 70%, cartões por origem, saldo, blocos de 20% e 10% e capacidade por pessoa por origem.
+- Sem migração.
+
+**Testes:** `packages/domain/src/workBoards.test.ts` (`taskFront`, `frontClusters`), `apps/api/test/workBoards.test.ts` (frente por quadro, entrada pelo prazo, saldo, conta gerenciada), `apps/api/test/workSprints.test.ts` (pacto), `tests/e2e/sprint-semanal.spec.ts`.

@@ -26,7 +26,7 @@ import { errMsg } from '../../features/contracts/shared';
 import { TaskDrawer } from '../../features/tasks/TaskDrawer';
 import { CapacityModal, CloseModal, PlannerModal, usePlan, type Plan } from '../../features/boards/SprintPlanner';
 import { NewTaskDialog } from '../../features/tasks/shared';
-import { FuraFilaAnalysisModal, FuraFilaListModal } from '../../features/boards/FuraFila';
+import { FuraFilaAnalysisModal, FuraFilaListModal, RequestForm } from '../../features/boards/FuraFila';
 import { IndicatorsModal } from '../../features/boards/Indicators';
 import { useAuth } from '../../auth/AuthProvider';
 
@@ -41,6 +41,9 @@ type Data = {
   week: string; today: string; period: { start: string; days: number; end: string }; policy: Record<CapacityCategory, number> & { version: number };
   kpis: { overdue: number; dueToday: number; dueSoon: number; blocked: number; uncategorized: number; withoutEstimate: number; commercialUnplanned: number; inExecution: { name: string; n: number }[];
     week: { plannedMinutes: number; doneMinutes: number; plannedCount: number; doneCount: number; distribution: Record<CapacityCategory, number> }; openDistribution: Record<CapacityCategory, number> };
+  fronts: { label: string; status: string | null; frontMinutes: number;
+    clusters: { key: string; kind: string; kindLabel: string; label: string; minutes: number; doneMinutes: number; count: number; doneCount: number; taskIds: string[]; late: { id: string; title: string }[] }[];
+    lateOnly: { key: string; kindLabel: string; label: string; late: { id: string; title: string }[] }[] };
   owners: { id: string; name: string }[]; items: Item[]; total: number;
 };
 type View = 'todas' | 'semana' | 'nao_planejadas' | 'minhas' | 'enviadas';
@@ -56,6 +59,7 @@ export function WorkBoardPage() {
   const [u, setU] = useUrlState({ view: 'todas', week: '', q: '', owner: '', origin: '', cat: '', prio: '', blocked: '', furafila: '' });
   const { me } = useAuth();
   const [open, setOpen] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);
   const [modal, setModal] = useState<'planejar' | 'encerrar' | 'capacidade' | 'furafilas' | 'indicadores' | null>(null);
   const [mail, setMail] = useState<{ sprintId: string; justOpened: boolean } | null>(null);
   const [pact, setPact] = useState(false);
@@ -101,6 +105,7 @@ export function WorkBoardPage() {
         <>
           {d.board.teamIds.length === 0 && <p className="border-l-4 border-l-[#B45309] bg-[#FFF7E6] px-3 py-2 text-sm text-ink">Este quadro ainda não tem equipes. A gestão do departamento ou o administrador define as equipes em Configurações → Quadros de Tarefas; até lá aparecem só as tarefas enviadas para cá.</p>}
           <Summary d={d} p={p} onFuraFilas={p?.sprint?.status === 'andamento' ? () => setModal('furafilas') : undefined} />
+          <FrontClusters d={d} onOpen={setOpen} onFuraFila={p?.sprint?.status === 'andamento' ? setAsking : undefined} />
           <MarkedLane board={key} />
           <div className="flex flex-wrap items-end gap-2">
             <div className="relative w-56"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted" aria-hidden /><Input aria-label="Buscar tarefas" className="pl-8" value={u.q} onChange={(e) => setU({ q: e.target.value })} placeholder="Buscar tarefa" /></div>
@@ -125,6 +130,7 @@ export function WorkBoardPage() {
       {modal === 'encerrar' && p?.sprint && <CloseModal board={key} sprintId={p.sprint.id} onClose={() => setModal(null)} />}
       {modal === 'indicadores' && d && <IndicatorsModal board={key} week={d.week} people={d.owners} onClose={() => setModal(null)} />}
       {modal === 'capacidade' && d && <CapacityModal board={key} week={d.week} leads={leads} onClose={() => setModal(null)} />}
+      {asking && p?.sprint && <RequestForm board={key} plan={p} preset={asking} onClose={() => setAsking(null)} onCreated={(id) => { setAsking(null); setU({ furafila: id }); }} />}
       {modal === 'furafilas' && p?.sprint && <FuraFilaListModal board={key} plan={p} onClose={() => setModal(null)} onOpen={(id) => { setModal(null); setU({ furafila: id }); }} />}
       {u.furafila && me && <FuraFilaAnalysisModal board={key} rid={u.furafila} meId={me.user.id} onClose={() => { setU({ furafila: '' }); void plan.refetch(); void q.refetch(); }} />}
     </div>
@@ -290,3 +296,34 @@ function workdays(start: string, end: string) {
   return out;
 }
 const lastWorkday = (start: string, end: string) => workdays(start, end).at(-1) ?? end;
+
+/** Frente principal (70%) agrupada no topo do quadro: um cartão por oportunidade, contrato, conta ou responsável, com o andamento. */
+function FrontClusters({ d, onOpen, onFuraFila }: { d: Data; onOpen: (id: string) => void; onFuraFila?: (id: string) => void }) {
+  const f = d.fronts;
+  if (!f.clusters.length && !f.lateOnly.length) return null;
+  const all = [...f.clusters, ...f.lateOnly.map((x) => ({ ...x, kind: '', minutes: 0, doneMinutes: 0, count: 0, doneCount: 0, taskIds: [] as string[] }))];
+  const title = (id: string) => d.items.find((i) => i.id === id)?.title ?? '';
+  return (
+    <section aria-label={`70% · ${f.label}`} className="space-y-2">
+      <h2 className="text-sm font-bold text-ink">70% · {f.label} <span className="num font-normal text-muted">{all.length} cartão(ões) · {hours(f.frontMinutes)}</span></h2>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {all.map((c) => { const pct = c.minutes ? Math.round((c.doneMinutes / c.minutes) * 100) : 0; return (
+          <article key={c.key} aria-label={`${c.kindLabel}: ${c.label}`} className="card min-w-0 p-3">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-primary">{c.kindLabel}</p>
+            <p className="truncate text-sm font-semibold text-ink" title={c.label}>{c.label}</p>
+            {c.count > 0 && <>
+              <div className="mt-2 h-1.5 bg-line" role="img" aria-label={`${pct}% do esforço entregue`}><div className="h-1.5 bg-success" style={{ width: `${pct}%` }} /></div>
+              <p className="num mt-1 text-xs text-muted">{c.doneCount} de {c.count} entregues · {hours(c.doneMinutes)} de {hours(c.minutes)}</p>
+              <ul className="mt-1 space-y-0.5">{c.taskIds.slice(0, 3).map((id) => <li key={id}><button type="button" className="w-full truncate text-left text-xs text-ink hover:underline" onClick={() => onOpen(id)}>{title(id)}</button></li>)}
+                {c.taskIds.length > 3 && <li className="text-xs text-muted">+{c.taskIds.length - 3}</li>}</ul>
+            </>}
+            {c.late.length > 0 && <div className="mt-2 border-t border-line pt-2">
+              <p className="text-xs font-semibold text-[#7A4B00]">Chegou depois da abertura</p>
+              <ul className="mt-1 space-y-1">{c.late.map((x) => <li key={x.id} className="flex items-center justify-between gap-2 text-xs"><button type="button" className="min-w-0 truncate text-left hover:underline" onClick={() => onOpen(x.id)}>{x.title}</button>{onFuraFila && <Button size="sm" variant="secondary" onClick={() => onFuraFila(x.id)}>Pedir fura-fila</Button>}</li>)}</ul>
+            </div>}
+          </article>
+        ); })}
+      </div>
+    </section>
+  );
+}
