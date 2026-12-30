@@ -46,6 +46,9 @@ test('liderança planeja a semana, abre a Sprint e encerra com o comparativo', a
   await page.getByRole('button', { name: 'Planejar Sprint' }).click();
   const dlg = page.getByRole('dialog', { name: /Planejar Sprint/ });
   await dlg.getByLabel('Objetivo da Sprint').fill('Fechar propostas fictícias');
+  // os blocos 70% (frente principal + saldo), 20% e 10%
+  await expect(dlg.getByRole('region', { name: 'Frente principal (70%)' })).toContainText('70% · CRM e contratos');
+  await expect(dlg.getByRole('region', { name: 'Saldo dos 70%' })).toBeVisible();
   const pend = dlg.locator('li', { hasText: `Proposta fictícia da semana ${st}` });
   await pend.getByRole('button', { name: 'Incluir' }).click();
   await expect(dlg.getByText('Falta: sem esforço')).toBeVisible();
@@ -54,7 +57,7 @@ test('liderança planeja a semana, abre a Sprint e encerra com o comparativo', a
   // fora da diretriz (100% comercial) e Lucas sem jornada: pede justificativa
   await expect(dlg.getByRole('button', { name: 'Abrir Sprint' })).toBeDisabled();
   await dlg.getByLabel(/Justificativa para abrir/).fill('Semana só de propostas, combinada com a gerência (fictício)');
-  await page.screenshot({ path: 'test-results/planejar-semana.png' });
+  await page.screenshot({ path: 'test-results/planejar-semana.png', fullPage: true });
   await dlg.getByRole('button', { name: 'Abrir Sprint' }).click();
   await expect(page.getByText('Sprint aberta: o plano original ficou registrado')).toBeVisible();
   // logo após abrir: o pacto de compromisso para os envolvidos, com prévia e o modelo editável

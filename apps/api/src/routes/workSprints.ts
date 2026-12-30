@@ -6,14 +6,14 @@
  * imutável do plano original; durante a semana, retirar pede motivo e fica no histórico; tarefa nova não entra sozinha.
  * Encerrar compara original × revisado e devolve as pendentes ao backlog (sem empurrar em silêncio para a próxima).
  */
-import { SAMPLE_PACT_SNAPSHOT, activePact, sprintPlanEmail, sprintRecipients } from '../services/sprintPlanMail';
+import { activePact, samplePactSnapshot, sprintPlanEmail, sprintRecipients } from '../services/sprintPlanMail';
 import { sendEmail } from '../services/email';
 import type { Config } from '../config';
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
-  ABSENCE_KINDS, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, boardOfTask, categoryTargets, commitIssues, taskCategory, taskOrigin, periodCapacity, periodLastWorkday, weekStart,
+  ABSENCE_KINDS, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, boardOfTask, categoryTargets, commitIssues, frontClusters, taskCategory, FRONT_LABELS, FRONT_KIND_LABELS, taskOrigin, periodCapacity, periodLastWorkday, weekStart,
   type BoardKey, type CapacityCategory, type WeekSchedule, type SprintPactTemplate, SPRINT_PACT_LIMITS, SPRINT_PACT_VARIABLES, DEFAULT_SPRINT_PACT, unknownPactVariables,
 } from '@isp/domain';
 import { defineRoute } from '../http/route';
@@ -25,7 +25,7 @@ import { audit } from '../services/audit';
 import { taskEvent } from '../services/tasks';
 import { dueAtOf } from '../services/projects';
 import { warnDependents } from '../services/dependencies';
-import { assertBoardOpen, boardRole, boardScope, boardsConfig, capacityPolicy, periodFor, teamsByUser, ymd } from './workBoards';
+import { assertBoardOpen, boardRole, boardScope, boardsConfig, capacityPolicy, frontOfRow, managedAccounts, periodFor, teamsByUser, ymd } from './workBoards';
 
 export const Board = z.object({ board: z.enum(BOARD_KEYS) });
 export const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -68,18 +68,23 @@ export async function boardOpenTasks(db: DbOrTx, auth: AuthContext, board: Board
   const owner = alias(s.users, 'owner');
   const oppOwner = alias(s.users, 'opp_owner');
   const rows = await db.select({
-    a: s.activities, ownerName: owner.name, oppCode: s.opportunities.code, oppTitle: s.opportunities.title, oppValue: s.opportunities.valueCents, oppStage: s.opportunities.stage, oppOwnerName: oppOwner.name, contactName: s.contacts.name,
+    a: s.activities, ownerName: owner.name, contractCode: s.contracts.code, oppCode: s.opportunities.code, oppTitle: s.opportunities.title, oppValue: s.opportunities.valueCents, oppStage: s.opportunities.stage, oppOwnerName: oppOwner.name, contactName: s.contacts.name,
     blockedBy: sql<number>`(select count(*)::int from activity_dependencies d join activities x on x.id = d.depends_on_id where d.activity_id = ${s.activities.id} and x.status not in ('concluida','cancelada') and x.deleted_at is null)`,
   }).from(s.activities)
     .leftJoin(owner, eq(owner.id, s.activities.ownerId))
     .leftJoin(s.opportunities, eq(s.opportunities.id, s.activities.opportunityId))
     .leftJoin(oppOwner, eq(oppOwner.id, s.opportunities.ownerId))
     .leftJoin(s.contacts, eq(s.contacts.id, s.activities.contactId))
+    .leftJoin(s.contracts, eq(s.contracts.id, s.activities.contractId))
     .where(and(boardScope(auth, ctx.role), isNull(s.activities.parentId), sql`${s.activities.status} not in ('concluida','cancelada')`,
       or(eq(s.activities.boardKey, board), and(isNull(s.activities.boardKey), ctx.members.length ? inArray(s.activities.ownerId, ctx.members) : sql`false`))!, extra))
     .orderBy(sql`${s.activities.planOrder} asc nulls last`, sql`${s.activities.dueAt} asc nulls last`).limit(800);
-  return rows.filter((r) => boardOfTask({ boardKey: r.a.boardKey, ownerTeamIds: ctx.byUser.get(r.a.ownerId) ?? [] }, ctx.boards) === board);
+  const mine = rows.filter((r) => boardOfTask({ boardKey: r.a.boardKey, ownerTeamIds: ctx.byUser.get(r.a.ownerId) ?? [] }, ctx.boards) === board);
+  const managed = board === 'sucesso_cliente' ? await managedAccounts(db, auth.tenantId) : new Set<string>();
+  return mine.map((r) => ({ ...r, front: frontOfRow(board, r, managed) }));
 }
+/** Categoria com a frente principal do quadro: tarefa da frente nasce nos 70%. */
+export const rowCategory = (r: { a: typeof s.activities.$inferSelect; front: unknown }) => taskCategory({ ...r.a, front: !!r.front });
 const committed = (a: { remainingMinutes: number | null; estimateMinutes: number | null }) => a.remainingMinutes ?? a.estimateMinutes ?? 0;
 
 async function sprintOf(db: DbOrTx, tenantId: string, board: BoardKey, week: string) {
@@ -152,7 +157,7 @@ export const workSprintRoutes = [
       const weekEnd = period.end;
       const tasks = rows.map((r) => {
         const a = r.a;
-        const category = taskCategory(a);
+        const category = rowCategory(r);
         const dueDay = a.dueAt ? ymd(a.dueAt, auth.timezone) : null;
         const alerts: string[] = [];
         if (dueDay && dueDay < today) alerts.push('vencida');
@@ -163,6 +168,9 @@ export const workSprintRoutes = [
         return {
           id: a.id, ref: `T-${a.id.slice(0, 6).toUpperCase()}`, title: a.title, status: a.status, ownerId: a.ownerId, ownerName: r.ownerName, priority: a.priority, dueDay, agreedDueAt: a.agreedDueAt,
           category, estimateMinutes: a.estimateMinutes, remainingMinutes: a.remainingMinutes, origin: taskOrigin(a), selected: a.plannedWeek === week, planOrder: a.planOrder, protectedCommitment: a.protectedCommitment,
+          front: r.front, frontLabel: r.front ? FRONT_KIND_LABELS[r.front.kind] : null,
+          // entra sozinha: tarefa da frente principal com prazo dentro da Sprint (a liderança pode tirar antes de abrir)
+          suggested: !!r.front && !!dueDay && dueDay >= week && dueDay <= weekEnd,
           dueThisWeek: !!dueDay && dueDay >= week && dueDay <= weekEnd, issues: commitIssues({ ownerId: a.ownerId, category, estimateMinutes: a.estimateMinutes }), alerts,
           // contexto comercial: só o que existe no CRM (nada de probabilidade ou previsão inventada)
           opportunity: a.opportunityId ? { id: a.opportunityId, label: `OP-${r.oppCode}`, client: r.contactName ?? r.oppTitle, valueCents: r.oppValue, stage: r.oppStage, ownerName: r.oppOwnerName } : null,
@@ -180,11 +188,19 @@ export const workSprintRoutes = [
       const weeks = [...new Map([...[next.start, cur.start, week].map((w) => [w, null as string | null] as const), ...known.map((k) => [k.weekStart, k.status] as const)])]
         .map(([w, status]) => ({ week: w, end: addDays(w, daysOf(w) - 1), days: daysOf(w), status: status ?? (known.find((k) => k.weekStart === w)?.status ?? null) })).sort((a, b) => b.week.localeCompare(a.week));
       const totalNet = people.reduce((t, p) => t + (p.netMinutes ?? 0), 0);
-      const byPerson = people.map((p) => { const c = selected.filter((t) => t.ownerId === p.userId).reduce((t, x) => t + committed(x), 0); return { ...p, committedMinutes: c, overload: p.netMinutes === null ? c > 0 : c > p.netMinutes }; });
+      const byPerson = people.map((p) => {
+        const mine = selected.filter((t) => t.ownerId === p.userId);
+        const c = mine.reduce((t, x) => t + committed(x), 0);
+        // por origem: frente principal (70%), saldo dos 70% e os blocos de 20% e 10%
+        const byOrigin = { frente: mine.filter((x) => x.front).reduce((t, x) => t + committed(x), 0), saldo: mine.filter((x) => !x.front && x.category === 'comercial').reduce((t, x) => t + committed(x), 0), interno: mine.filter((x) => x.category === 'interno').reduce((t, x) => t + committed(x), 0), hipotese: mine.filter((x) => x.category === 'hipotese').reduce((t, x) => t + committed(x), 0) };
+        return { ...p, committedMinutes: c, byOrigin, overload: p.netMinutes === null ? c > 0 : c > p.netMinutes };
+      });
+      const targets = categoryTargets(totalNet, policy);
+      const front = { label: FRONT_LABELS[board], target70Minutes: targets.comercial, ...frontClusters(selected.map((x) => ({ front: x.front, category: x.category, minutes: committed(x), ownerId: x.ownerId })), targets.comercial) };
       const dist = distribution(selected.map((t) => ({ category: t.category, minutes: committed(t) })), policy);
       return {
         week, period: { ...period, lastWorkday: periodLastWorkday(period.start, period.days) }, sprintDays: ctx.cfg.sprintDays, today, role: ctx.role, board: { key: board, label: BOARD_LABELS[board] }, policy, weeks, furaFilas, furaFilaPending, sprint: sprint && { id: sprint.id, status: sprint.status, objective: sprint.objective, openedAt: sprint.openedAt },
-        capacity: { totalNetMinutes: totalNet, selectedMinutes: dist.total, availableMinutes: totalNet - dist.total, targets: categoryTargets(totalNet, policy), distribution: dist.by, deviationPp: dist.deviationPp, tolerancePp: DEVIATION_TOLERANCE_PP, people: byPerson, withoutSchedule: byPerson.filter((p) => p.netMinutes === null).map((p) => p.name) },
+        front, capacity: { totalNetMinutes: totalNet, selectedMinutes: dist.total, availableMinutes: totalNet - dist.total, targets: categoryTargets(totalNet, policy), distribution: dist.by, deviationPp: dist.deviationPp, tolerancePp: DEVIATION_TOLERANCE_PP, people: byPerson, withoutSchedule: byPerson.filter((p) => p.netMinutes === null).map((p) => p.name) },
         tasks,
       };
     },
@@ -258,16 +274,19 @@ export const workSprintRoutes = [
         if (open) throw unprocessable('Já existe uma Sprint em andamento neste quadro: encerre a anterior antes de abrir a próxima.');
         const rows = (await boardOpenTasks(tx, auth, board, ctx)).filter((r) => r.a.plannedWeek === sp.weekStart);
         if (!rows.length) throw unprocessable('Nenhuma tarefa planejada para a semana.');
-        const issues = rows.map((r) => ({ id: r.a.id, title: r.a.title, issues: commitIssues({ ownerId: r.a.ownerId, category: taskCategory(r.a), estimateMinutes: r.a.estimateMinutes }) })).filter((x) => x.issues.length);
+        const issues = rows.map((r) => ({ id: r.a.id, title: r.a.title, issues: commitIssues({ ownerId: r.a.ownerId, category: rowCategory(r), estimateMinutes: r.a.estimateMinutes }) })).filter((x) => x.issues.length);
         if (issues.length) throw unprocessable(`Antes de comprometer, complete: ${issues.slice(0, 5).map((x) => `“${x.title}” (${x.issues.join(', ')})`).join('; ')}${issues.length > 5 ? '…' : ''}.`, issues.map((x) => ({ path: 'tasks', message: x.id })));
         const policy = await capacityPolicy(tx, auth.tenantId, board);
         const people = await peopleCapacity(tx, auth.tenantId, board, sp.weekStart, ctx.members, ctx.byUser, ctx.boards, sp.periodDays);
-        const items = rows.map((r) => ({ id: r.a.id, title: r.a.title, ownerId: r.a.ownerId, ownerName: r.ownerName, minutes: committed(r.a), category: taskCategory(r.a)!, dueAt: r.a.dueAt, opportunityId: r.a.opportunityId, protected: r.a.protectedCommitment }));
+        const items = rows.map((r) => ({ id: r.a.id, title: r.a.title, ownerId: r.a.ownerId, ownerName: r.ownerName, minutes: committed(r.a), category: rowCategory(r)!, dueAt: r.a.dueAt, opportunityId: r.a.opportunityId, protected: r.a.protectedCommitment, front: r.front }));
         const overload = people.map((p) => ({ name: p.name, net: p.netMinutes, committed: items.filter((i) => i.ownerId === p.userId).reduce((t, i) => t + i.minutes, 0) })).filter((p) => p.net === null ? p.committed > 0 : p.committed > p.net);
         const dist = distribution(items, policy);
-        const needsJustification = overload.length > 0 || dist.deviationPp > DEVIATION_TOLERANCE_PP;
+        const totalNetOpen = people.reduce((t, p) => t + (p.netMinutes ?? 0), 0);
+        const fr = frontClusters(items.map((i) => ({ front: i.front, category: i.category, minutes: i.minutes, ownerId: i.ownerId })), categoryTargets(totalNetOpen, policy).comercial);
+        const frontOver = fr.balanceMinutes < 0;
+        const needsJustification = overload.length > 0 || dist.deviationPp > DEVIATION_TOLERANCE_PP || frontOver;
         if (needsJustification && (body.justification ?? '').length < 10)
-          throw unprocessable(`Justifique para abrir: ${[overload.length ? `sobrecarga de ${overload.map((o) => o.name).join(', ')}` : '', dist.deviationPp > DEVIATION_TOLERANCE_PP ? `distribuição ${dist.deviationPp} p.p. fora da diretriz` : ''].filter(Boolean).join(' e ')}.`, [{ path: 'justification', message: 'Obrigatório' }]);
+          throw unprocessable(`Justifique para abrir: ${[overload.length ? `sobrecarga de ${overload.map((o) => o.name).join(', ')}` : '', dist.deviationPp > DEVIATION_TOLERANCE_PP ? `distribuição ${dist.deviationPp} p.p. fora da diretriz` : '', frontOver ? `${FRONT_LABELS[board]} passa dos 70% em ${Math.round(-fr.balanceMinutes / 6) / 10}h` : ''].filter(Boolean).join(' e ')}.`, [{ path: 'justification', message: 'Obrigatório' }]);
         const snapshot = { items, people: people.map((p) => ({ userId: p.userId, name: p.name, netMinutes: p.netMinutes, allocationBp: p.allocationBp })), totalNetMinutes: people.reduce((t, p) => t + (p.netMinutes ?? 0), 0), distribution: dist.by, deviationPp: dist.deviationPp, overload, justification: body.justification ?? null, policyVersion: policy.version };
         await tx.update(s.workSprints).set({ status: 'andamento', policy: { comercial: policy.comercial, interno: policy.interno, hipotese: policy.hipotese, version: policy.version }, snapshot, openedAt: new Date(), openedBy: auth.userId }).where(eq(s.workSprints.id, sp.id));
         await tx.insert(s.workSprintItems).values(items.map((i, n) => ({ tenantId: auth.tenantId, sprintId: sp.id, activityId: i.id, entry: 'plano', committedMinutes: i.minutes, category: i.category, ownerId: i.ownerId, dueAt: i.dueAt, position: n, addedBy: auth.userId })));
@@ -437,7 +456,7 @@ export const workSprintRoutes = [
       const policy = await capacityPolicy(app.db, auth.tenantId, board);
       const sample = await periodFor(app.db, auth.tenantId, ctx.cfg, ymd(new Date(), auth.timezone));
       const week = sample.start;
-      const mail = sprintPlanEmail({ config: app.config, board, weekStart: week, periodDays: sample.days, objective: 'Objetivo de exemplo da Sprint', openedByName: auth.name, snapshot: SAMPLE_PACT_SNAPSHOT, policy, note: null, senderName: auth.name, inline: true, template: body.template });
+      const mail = sprintPlanEmail({ config: app.config, board, weekStart: week, periodDays: sample.days, objective: 'Objetivo de exemplo da Sprint', openedByName: auth.name, snapshot: samplePactSnapshot(board), policy, note: null, senderName: auth.name, inline: true, template: body.template });
       return { subject: mail.subject, html: mail.html, sample: true, unknown };
     },
   }),

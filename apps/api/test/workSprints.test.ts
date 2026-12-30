@@ -109,7 +109,8 @@ it('Planejar Semana → abrir a Sprint (fotografia) → retirar com motivo → e
   const pv = prev.json();
   expect(pv.subject).toMatch(/^Pacto de compromisso · Sprint Comercial/);
   expect(pv.html).toContain('Semana fictícia');
-  expect(pv.html).toContain('Distribuição do esforço');
+  expect(pv.html).toContain('Capacidade líquida do time');
+  expect(pv.html).toContain('SALDO DOS 70%');
   expect(pv.html).toContain('Semana de fechamento interno combinada');
   expect(pv.html).not.toContain('cid:');
   expect(pv.lastSent).toBeNull();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeFuraFila, boardColumn, boardOfTask, dependencyAtRisk, dependencyState, taskCategory, taskOrigin, weekStart, type FuraFilaCandidate } from './workBoards';
+import { analyzeFuraFila, boardColumn, boardOfTask, dependencyAtRisk, dependencyState, frontClusters, taskCategory, taskFront, taskOrigin, weekStart, type FuraFilaCandidate } from './workBoards';
 
 describe('Quadro de Tarefas: regras', () => {
   it('origem preservada pelo registro de origem', () => {
@@ -141,5 +141,34 @@ describe('períodos da Sprint (7, 15, 30 dias)', () => {
     expect(periodCapacity({ ...base, weekStart: '2026-12-28' }, 15)!.netMinutes).toBe(11 * 480);
     // período começando numa quarta
     expect(periodCapacity({ ...base, weekStart: '2026-12-30' }, 7)!.netMinutes).toBe(5 * 480);
+  });
+});
+
+describe('frente principal (70%) por quadro', () => {
+  const managed = new Set(['acc1']);
+  it('Comercial: oportunidade e contrato; Sucesso do Cliente: conta gerenciada; Marketing e Produto: lançadas no quadro', () => {
+    expect(taskFront('comercial', { opportunityId: 'o1', ownerId: 'u', oppLabel: 'OP-12', contactName: 'Hospital X' }, managed)).toMatchObject({ key: 'op:o1', kind: 'oportunidade', label: 'OP-12 · Hospital X' });
+    expect(taskFront('comercial', { contractId: 'c1', ownerId: 'u', contractLabel: 'CT-3' }, managed)).toMatchObject({ key: 'ct:c1', kind: 'contrato' });
+    expect(taskFront('comercial', { ownerId: 'u' }, managed)).toBeNull();
+    expect(taskFront('sucesso_cliente', { contactId: 'acc1', ownerId: 'u', contactName: 'Prefeitura' }, managed)).toMatchObject({ key: 'ac:acc1', kind: 'conta' });
+    expect(taskFront('sucesso_cliente', { contactId: 'outra', ownerId: 'u' }, managed)).toBeNull();
+    expect(taskFront('marketing', { ownerId: 'u1', ownerName: 'Ana' }, managed)).toMatchObject({ key: 'ow:u1', kind: 'quadro', label: 'Ana' });
+    expect(taskFront('produto', { ownerId: 'u1', projectId: 'p' }, managed)).toBeNull();
+    expect(taskCategory({ front: true })).toBe('comercial');
+    expect(taskCategory({ front: true, capacityCategory: 'interno' })).toBe('interno');
+  });
+  it('agrupa, soma o feito e calcula o saldo dos 70%', () => {
+    const f = (k: string) => ({ key: k, kind: 'oportunidade' as const, label: k });
+    const r = frontClusters([
+      { front: f('a'), category: 'comercial', minutes: 120, ownerId: 'u', done: true },
+      { front: f('a'), category: 'comercial', minutes: 60, ownerId: 'u' },
+      { front: f('b'), category: 'comercial', minutes: 300, ownerId: 'u' },
+      { front: null, category: 'comercial', minutes: 90, ownerId: 'u' },
+      { front: null, category: 'interno', minutes: 500, ownerId: 'u' },
+    ], 1000);
+    expect(r.clusters.map((c) => c.key)).toEqual(['b', 'a']);
+    expect(r.clusters[1]).toMatchObject({ minutes: 180, doneMinutes: 120, count: 2, doneCount: 1 });
+    expect(r).toMatchObject({ frontMinutes: 480, balanceMinutes: 520, balanceUsedMinutes: 90, balanceFreeMinutes: 430 });
+    expect(frontClusters([{ front: f('a'), category: 'comercial', minutes: 900, ownerId: 'u' }], 600).balanceMinutes).toBe(-300);
   });
 });

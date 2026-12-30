@@ -132,3 +132,29 @@ it('Sprint de 7, 15 ou 30 dias: a gestão escolhe; o quadro e o planejamento pas
   // volta ao padrão para os outros testes
   expect((await carlos.put('/quadros/comercial/config', { teamIds: [comTeam], wipLimit: 3, wipCountsWaiting: false, sprintDays: 7 })).statusCode).toBe(200);
 });
+
+it('70% por quadro: CRM e contratos no Comercial, contas gerenciadas no Sucesso do Cliente; prazo na Sprint entra sozinho; saldo do que sobra', async () => {
+  const lk = (await lucas.get('/meta/lookups')).json();
+  const o = (await lucas.post('/opportunities', { newContact: { name: `Conta Frente ${st}`, segment: 'empresarial', phone: '79999994002' }, planId: lk.plans[0].id })).json();
+  const plan0 = (await ana.get('/quadros/comercial/planejamento')).json();
+  const due = plan0.period.start;
+  const tOpp = (await lucas.post('/tasks', { title: `Proposta da frente ${st}`, opportunityId: o.id, dueOn: due })).json();
+  const tFree = (await lucas.post('/tasks', { title: `Tarefa avulsa ${st}`, dueOn: due })).json();
+  const plan = (await ana.get('/quadros/comercial/planejamento')).json();
+  const opp = plan.tasks.find((x: { id: string }) => x.id === tOpp.id);
+  const free = plan.tasks.find((x: { id: string }) => x.id === tFree.id);
+  expect(opp).toMatchObject({ category: 'comercial', suggested: true, frontLabel: 'CRM', front: { kind: 'oportunidade' } });
+  expect(free).toMatchObject({ suggested: false, front: null });
+  expect(plan.front).toMatchObject({ label: 'CRM e contratos' });
+  expect(plan.front.balanceMinutes).toBe(plan.front.target70Minutes - plan.front.frontMinutes);
+  // quadro: a frente vem marcada em cada tarefa
+  const b = (await ana.get('/quadros/comercial')).json();
+  expect(b.items.find((i: { id: string }) => i.id === tOpp.id).front.key).toBe(`op:${o.id}`);
+  expect(b.fronts.label).toBe('CRM e contratos');
+  // Sucesso do Cliente: só conta gerenciada (com CSM) entra na frente
+  const t = carlos.me.tenant.id;
+  await ctx.app.db.execute(sql`insert into cs_accounts (tenant_id, contact_id, csm_id) values (${t}, ${o.contactId ?? o.contact?.id}, ${mariana.me.user.id}) on conflict do nothing`);
+  const cs = (await mariana.post('/tasks', { title: `Acompanhamento da conta ${st}`, contactId: o.contactId ?? o.contact?.id })).json();
+  const csBoard = (await mariana.get('/quadros/sucesso_cliente')).json();
+  expect(csBoard.items.find((i: { id: string }) => i.id === cs.id)).toMatchObject({ category: 'comercial', front: { kind: 'conta' } });
+});

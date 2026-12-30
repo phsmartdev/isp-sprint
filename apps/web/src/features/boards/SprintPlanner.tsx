@@ -9,7 +9,7 @@ import clsx from 'clsx';
 import { AlertTriangle, ArrowDown, ArrowUp, CalendarRange, Users } from 'lucide-react';
 import {
   ABSENCE_KINDS, ABSENCE_KIND_LABELS, CAPACITY_CATEGORIES, CAPACITY_CATEGORY_LABELS, SPRINT_STATUS_LABELS, fmtMinutes, parseMinutes,
-  type BoardKey, type CapacityCategory, type SprintStatus,
+  FRONT_KIND_LABELS, type BoardKey, type CapacityCategory, type Front, type SprintStatus,
 } from '@isp/domain';
 import { api, qs } from '../../lib/api';
 import { fmtBRL, fmtDate } from '../../lib/format';
@@ -19,12 +19,16 @@ import { errMsg } from '../contracts/shared';
 
 const h = (m: number | null | undefined) => (m == null ? '—' : fmtMinutes(m) || '0h');
 const addDays = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const TILE: Record<CapacityCategory, string> = { comercial: '#4FBBFF', interno: '#A7B4C2', hipotese: '#F5B045' };
+const KIND_COLOR = { oportunidade: '#4FBBFF', contrato: '#8FD3FF', conta: '#4FBBFF', quadro: '#4FBBFF' } as const;
+const ORIGIN_BAR = { frente: 'bg-primary', saldo: 'bg-[#7FB3E0]', interno: 'bg-[#8FA7C2]', hipotese: 'bg-[#E0A526]' } as const;
+const ORIGIN_LABEL = { frente: 'Frente', saldo: 'Saldo dos 70%', interno: 'Interno', hipotese: 'Hipótese' } as const;
 const CAT_BAR: Record<CapacityCategory, string> = { comercial: 'bg-primary', interno: 'bg-[#8FA7C2]', hipotese: 'bg-[#E0A526]' };
 
 type PlanTask = {
   id: string; ref: string; title: string; status: string; ownerId: string; ownerName: string | null; priority: string; dueDay: string | null; agreedDueAt: string | null;
   category: CapacityCategory | null; estimateMinutes: number | null; remainingMinutes: number | null; origin: string; selected: boolean; planOrder: number | null; protectedCommitment: boolean;
-  dueThisWeek: boolean; issues: string[]; alerts: string[];
+  dueThisWeek: boolean; issues: string[]; alerts: string[]; front: Front | null; frontLabel: string | null; suggested: boolean;
   opportunity: { id: string; label: string; client: string | null; valueCents: number | null; stage: string | null; ownerName: string | null } | null;
 };
 type Person = { userId: string; name: string; allocationBp: number; netMinutes: number | null; grossMinutes: number | null; unavailableMinutes: number | null; committedMinutes: number; overload: boolean };
@@ -33,6 +37,7 @@ export type Plan = {
   sprint: { id: string; status: SprintStatus; objective: string | null; openedAt: string | null } | null;
   weeks: { week: string; end: string; days: number; status: SprintStatus | null }[]; period: { start: string; days: number; end: string; lastWorkday: string }; sprintDays: number; furaFilas: number; furaFilaPending: number;
   capacity: { totalNetMinutes: number; selectedMinutes: number; availableMinutes: number; targets: Record<CapacityCategory, number>; distribution: Record<CapacityCategory, number>; deviationPp: number; tolerancePp: number; people: Person[]; withoutSchedule: string[] };
+  front: { label: string; target70Minutes: number; frontMinutes: number; balanceMinutes: number };
   tasks: PlanTask[];
 };
 type Row = { id: string; ownerId: string; estimate: string; dueOn: string };
@@ -44,12 +49,14 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
   const qc = useQueryClient();
   const toast = useToast();
   const locked = plan.sprint?.status === 'andamento';
-  const initial = useMemo(() => plan.tasks.filter((t) => t.selected).sort((a, b) => (a.planOrder ?? 9999) - (b.planOrder ?? 9999))
+  // plano novo (nada salvo): a frente principal com prazo dentro da Sprint entra sozinha
+  const fresh = !plan.sprint && !plan.tasks.some((t) => t.selected);
+  const initial = useMemo(() => plan.tasks.filter((t) => t.selected || (fresh && t.suggested)).sort((a, b) => (a.planOrder ?? 9999) - (b.planOrder ?? 9999))
     .map((t): Row => ({ id: t.id, ownerId: t.ownerId, estimate: t.estimateMinutes != null ? fmtMinutes(t.estimateMinutes) : '', dueOn: t.dueDay ?? '' })), [plan]);
   const [rows, setRows] = useState<Row[]>(initial);
   const [objective, setObjective] = useState(plan.sprint?.objective ?? '');
   const [justification, setJustification] = useState('');
-  const [filter, setFilter] = useState<'todas' | 'comercial' | 'prazo' | 'alertas'>('todas');
+  const [filter, setFilter] = useState<'todas' | 'frente' | 'saldo' | 'prazo' | 'alertas'>('todas');
   const [removing, setRemoving] = useState<PlanTask | null>(null);
   useEffect(() => setRows(initial), [initial]);
   const byId = useMemo(() => new Map(plan.tasks.map((t) => [t.id, t])), [plan]);
@@ -57,13 +64,29 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
   const minutesOf = (r: Row) => { const t = byId.get(r.id)!; return t.remainingMinutes ?? parseMinutes(r.estimate) ?? 0; };
 
   // capacidade recalculada com o que está na tela
-  const perPerson = plan.capacity.people.map((p) => { const c = rows.filter((r) => r.ownerId === p.userId).reduce((s, r) => s + minutesOf(r), 0); return { ...p, committedMinutes: c, overload: p.netMinutes === null ? c > 0 : c > p.netMinutes }; });
+  const perPerson = plan.capacity.people.map((p) => {
+    const mine = rows.filter((r) => r.ownerId === p.userId);
+    const sum = (f: (x: PlanTask) => boolean) => mine.filter((r) => f(byId.get(r.id)!)).reduce((s, r) => s + minutesOf(r), 0);
+    const c = mine.reduce((s, r) => s + minutesOf(r), 0);
+    const byOrigin = { frente: sum((x) => !!x.front), saldo: sum((x) => !x.front && x.category === 'comercial'), interno: sum((x) => x.category === 'interno'), hipotese: sum((x) => x.category === 'hipotese') };
+    return { ...p, committedMinutes: c, byOrigin, overload: p.netMinutes === null ? c > 0 : c > p.netMinutes };
+  });
   const dist = Object.fromEntries(CAPACITY_CATEGORIES.map((c) => [c, rows.filter((r) => byId.get(r.id)?.category === c).reduce((s, r) => s + minutesOf(r), 0)])) as Record<CapacityCategory, number>;
   const total = rows.reduce((s, r) => s + minutesOf(r), 0);
   const deviation = total ? Math.max(...CAPACITY_CATEGORIES.map((c) => Math.abs((dist[c] / total) * 100 - plan.policy[c] / 100))) : 0;
   const rowIssues = (r: Row) => { const t = byId.get(r.id)!; const i: string[] = []; if (!t.category) i.push('sem categoria'); if (!t.remainingMinutes && !parseMinutes(r.estimate)) i.push('sem esforço'); return i; };
   const blocking = rows.filter((r) => rowIssues(r).length);
-  const needsJustification = perPerson.some((p) => p.overload) || deviation > plan.capacity.tolerancePp;
+  // frente principal (70%) agrupada por oportunidade, contrato, conta ou responsável; o resto dos 70% é saldo
+  const target70 = plan.front.target70Minutes;
+  const frontRows = rows.filter((r) => byId.get(r.id)?.front);
+  const frontMin = frontRows.reduce((s, r) => s + minutesOf(r), 0);
+  const saldoRows = rows.filter((r) => { const x = byId.get(r.id)!; return !x.front && x.category === 'comercial'; });
+  const saldoMin = saldoRows.reduce((s, r) => s + minutesOf(r), 0);
+  const balance = target70 - frontMin;
+  const groups = [...frontRows.reduce((m, r) => { const f = byId.get(r.id)!.front!; const g = m.get(f.key) ?? { front: f, rows: [] as Row[] }; g.rows.push(r); return m.set(f.key, g); }, new Map<string, { front: Front; rows: Row[] }>()).values()];
+  const frontOver = balance < 0;
+  const kindTotals = (['oportunidade', 'contrato', 'conta', 'quadro'] as const).map((k) => [k, frontRows.filter((r) => byId.get(r.id)!.front!.kind === k).reduce((s, r) => s + minutesOf(r), 0)] as const).filter(([, m]) => m > 0);
+  const needsJustification = perPerson.some((p) => p.overload) || deviation > plan.capacity.tolerancePp || frontOver;
 
   const body = () => ({ week: plan.week, objective: objective.trim() || null, items: rows.map((r, n) => ({ activityId: r.id, ownerId: r.ownerId, estimateMinutes: r.estimate.trim() ? parseMinutes(r.estimate) : null, dueOn: r.dueOn || null, position: n })) });
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['planejamento', board] }); void qc.invalidateQueries({ queryKey: ['quadro', board] }); };
@@ -75,27 +98,12 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
   });
   const cancel = useMutation({ mutationFn: () => api(`/quadros/${board}/sprints/${plan.sprint!.id}/cancelar`, { method: 'POST', body: {} }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Planejamento descartado' }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
 
-  const candidates = plan.tasks.filter((t) => !chosen.has(t.id)).filter((t) => filter === 'todas' || (filter === 'comercial' ? !!t.opportunity : filter === 'prazo' ? t.dueThisWeek || t.alerts.includes('vencida') : t.alerts.length > 0));
+  const candidates = plan.tasks.filter((t) => !chosen.has(t.id)).filter((t) => filter === 'todas' || (filter === 'frente' ? !!t.front : filter === 'saldo' ? !t.front && t.category === 'comercial' : filter === 'prazo' ? t.dueThisWeek || t.alerts.includes('vencida') : t.alerts.length > 0));
   const add = (t: PlanTask) => setRows([...rows, { id: t.id, ownerId: t.ownerId, estimate: t.estimateMinutes != null ? fmtMinutes(t.estimateMinutes) : '', dueOn: t.dueDay ?? '' }]);
   const move = (i: number, d: -1 | 1) => { const n = [...rows]; const a = n[i]!; n[i] = n[i + d]!; n[i + d] = a; setRows(n); };
   const set = (i: number, patch: Partial<Row>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
 
-  return (
-    <Modal open onClose={onClose} size="xl" title={`${locked ? 'Compromisso' : 'Planejar Sprint'} · ${fmtDate(plan.period.start)} a ${fmtDate(plan.period.lastWorkday)} (${plan.period.days} dias)`}
-      footer={locked ? <>{onCommunicate && plan.role !== 'colaborador' && <Button variant="secondary" onClick={onCommunicate}>Enviar o pacto</Button>}<Button variant="ghost" onClick={onClose}>Fechar</Button></> : <>
-        {plan.sprint && <Button variant="ghost" loading={cancel.isPending} onClick={() => cancel.mutate()}>Descartar planejamento</Button>}
-        <Button variant="secondary" loading={save.isPending} onClick={() => save.mutate()}>Salvar rascunho</Button>
-        <Button variant="primary" disabled={!rows.length || blocking.length > 0 || (needsJustification && justification.trim().length < 10)} loading={open.isPending} onClick={() => open.mutate()}>Abrir Sprint</Button>
-      </>}>
-      <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
-        <div className="min-w-0 space-y-4">
-          {locked && <p className="border-l-4 border-l-primary bg-surface-2 px-3 py-2 text-sm">A Sprint está aberta: o plano original está registrado. Para tirar uma tarefa, use Retirar (com motivo). Para incluir, aguarde o fura-fila.</p>}
-          <FormField label="Objetivo da Sprint" htmlFor="sp-obj"><Input id="sp-obj" disabled={locked} value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="O que o time precisa entregar nesta semana" /></FormField>
-          <div>
-            <h3 className="mb-1 text-sm font-bold text-ink">Na Sprint <span className="num font-normal text-muted">{rows.length} · {h(total)}</span></h3>
-            {!rows.length ? <p className="text-sm text-muted">Escolha abaixo as tarefas que o time assume nesta Sprint.</p> : (
-              <ol className="divide-y divide-line border border-line">
-                {rows.map((r, i) => { const t = byId.get(r.id)!; const issues = rowIssues(r); return (
+  const rowView = (r: Row) => { const i = rows.indexOf(r); const t = byId.get(r.id)!; const issues = rowIssues(r); return (
                   <li key={r.id} className="space-y-2 px-3 py-2">
                     <div className="flex items-start gap-2">
                       <span className="num w-5 pt-0.5 text-xs text-muted">{i + 1}</span>
@@ -116,15 +124,87 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
                       <Input aria-label={`Prazo de ${t.title}`} type="date" disabled={locked} value={r.dueOn} onChange={(e) => set(i, { dueOn: e.target.value })} />
                     </div>
                   </li>
-                ); })}
-              </ol>
+  ); };
+
+  return (
+    <Modal open onClose={onClose} size="xl" title={`${locked ? 'Compromisso' : 'Planejar Sprint'} · ${fmtDate(plan.period.start)} a ${fmtDate(plan.period.lastWorkday)} (${plan.period.days} dias)`}
+      footer={locked ? <>{onCommunicate && plan.role !== 'colaborador' && <Button variant="secondary" onClick={onCommunicate}>Enviar o pacto</Button>}<Button variant="ghost" onClick={onClose}>Fechar</Button></> : <>
+        {plan.sprint && <Button variant="ghost" loading={cancel.isPending} onClick={() => cancel.mutate()}>Descartar planejamento</Button>}
+        <Button variant="secondary" loading={save.isPending} onClick={() => save.mutate()}>Salvar rascunho</Button>
+        <Button variant="primary" disabled={!rows.length || blocking.length > 0 || (needsJustification && justification.trim().length < 10)} loading={open.isPending} onClick={() => open.mutate()}>Abrir Sprint</Button>
+      </>}>
+      <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
+        <div className="min-w-0 space-y-4">
+          {locked && <p className="border-l-4 border-l-primary bg-surface-2 px-3 py-2 text-sm">A Sprint está aberta: o plano original está registrado. Para tirar uma tarefa, use Retirar (com motivo). Para incluir, aguarde o fura-fila.</p>}
+          <FormField label="Objetivo da Sprint" htmlFor="sp-obj"><Input id="sp-obj" disabled={locked} value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="O que o time precisa entregar nesta semana" /></FormField>
+          <section aria-label="Capacidade e frentes" className="bg-[#2D3339] px-4 py-4 text-white">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[.14em] text-[#4FBBFF]">Capacidade líquida do time</p>
+                <p className="num text-3xl font-bold">{h(plan.capacity.totalNetMinutes)}</p>
+                <p className="text-xs text-[#C9D1D9]">jornadas, férias, ausências e feriados já descontados</p>
+              </div>
+              <div className="grid min-w-0 flex-1 grid-cols-3 gap-2 sm:max-w-md">
+                {CAPACITY_CATEGORIES.map((c) => <div key={c} className="min-w-0 border-t-[3px] bg-white/10 px-3 py-2" style={{ borderTopColor: TILE[c] }}><p className="truncate text-[11px] text-[#C9D1D9]">{plan.policy[c] / 100}% · {c === 'comercial' ? plan.front.label : CAPACITY_CATEGORY_LABELS[c]}</p><p className="num text-lg font-bold">{h(plan.capacity.targets[c])}</p></div>)}
+              </div>
+            </div>
+            <div className="mt-3">
+              <div className="mb-1 flex flex-wrap justify-between gap-2 text-xs text-[#C9D1D9]"><span>Como os {h(target70)} dos 70% estão ocupados</span><span className={clsx(frontOver && 'font-bold text-[#FF8A80]')}>{h(frontMin)} de {plan.front.label} · {frontOver ? `passou ${h(-balance)}` : `${h(balance)} liberados`}</span></div>
+              <div className="flex h-8 gap-0.5 overflow-hidden text-xs font-bold" role="img" aria-label={`${plan.front.label} ${h(frontMin)}, ações planejadas ${h(saldoMin)}, livre ${h(Math.max(0, balance - saldoMin))}`}>
+                {kindTotals.map(([k, m]) => <div key={k} className="flex min-w-0 items-center truncate px-2 text-[#0B2338]" style={{ flex: m, background: KIND_COLOR[k] }}>{FRONT_KIND_LABELS[k]} {h(m)}</div>)}
+                {saldoMin > 0 && <div className="flex min-w-0 items-center truncate bg-[#7BD99A] px-2 text-[#0B2E18]" style={{ flex: saldoMin }}>Ações planejadas {h(saldoMin)}</div>}
+                {balance - saldoMin > 0 && <div className="flex min-w-0 items-center truncate px-2" style={{ flex: balance - saldoMin, background: 'repeating-linear-gradient(135deg,rgba(255,255,255,.18) 0 6px,rgba(255,255,255,.06) 6px 12px)' }}>Livre {h(balance - saldoMin)}</div>}
+                {!target70 && !frontMin && !saldoMin && <div className="flex flex-1 items-center bg-white/10 px-2 font-normal text-[#C9D1D9]">Cadastre a jornada do time para ver a capacidade</div>}
+              </div>
+            </div>
+          </section>
+          <section aria-label="Frente principal (70%)" className="border border-line">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line bg-surface-2 px-3 py-2">
+              <h3 className="text-sm font-bold text-ink">70% · {plan.front.label}</h3>
+              <p className={clsx('num text-xs font-semibold', frontOver ? 'text-danger' : 'text-muted')}>{h(frontMin)} de {h(target70)} · {frontOver ? `passou ${h(-balance)}` : `saldo ${h(balance)}`}</p>
+            </div>
+            {fresh && rows.some((r) => byId.get(r.id)?.suggested) && <p className="px-3 pt-2 text-xs text-muted">As tarefas de {plan.front.label} com prazo dentro da Sprint já entraram. Tire o que não couber antes de abrir.</p>}
+            <div className="pt-3" />
+            {!groups.length ? <p className="px-3 pb-3 text-sm text-muted">Nenhuma tarefa de {plan.front.label} nesta Sprint.</p> : (
+              <div className="grid gap-3 px-3 pb-3 md:grid-cols-2">
+                {groups.map((g) => (
+                  <article key={g.front.key} aria-label={`${FRONT_KIND_LABELS[g.front.kind]}: ${g.front.label}`} className="min-w-0 border border-line">
+                    <header className="flex items-start justify-between gap-2 border-b border-line px-3 py-2">
+                      <div className="min-w-0"><span className="text-[11px] font-bold uppercase tracking-wide text-primary">{FRONT_KIND_LABELS[g.front.kind]}</span><p className="truncate text-sm font-semibold text-ink">{g.front.label}</p></div>
+                      <span className="num shrink-0 text-xs text-muted">{g.rows.length} · {h(g.rows.reduce((s, r) => s + minutesOf(r), 0))}</span>
+                    </header>
+                    <ol className="divide-y divide-line">{g.rows.map((r) => rowView(r))}</ol>
+                  </article>
+                ))}
+              </div>
             )}
-          </div>
+          </section>
+          <section aria-label="Saldo dos 70%" className="border border-line">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line bg-surface-2 px-3 py-2">
+              <h3 className="text-sm font-bold text-ink">Saldo dos 70% · outras ações planejadas</h3>
+              <p className={clsx('num text-xs font-semibold', balance - saldoMin < 0 ? 'text-danger' : 'text-muted')}>{h(saldoMin)} de {h(Math.max(0, balance))} livres</p>
+            </div>
+            {saldoRows.length ? <ol className="divide-y divide-line">{saldoRows.map((r) => rowView(r))}</ol> : <p className="px-3 py-2 text-sm text-muted">{balance > 0 ? `Sobram ${h(balance)} dos 70% para outras ações.` : 'Sem saldo: a frente principal ocupa os 70%.'}</p>}
+            {!locked && balance > 0 && <div className="border-t border-line px-3 py-2"><Button size="sm" variant="secondary" onClick={() => setFilter('saldo')}>Incluir ação no saldo</Button></div>}
+          </section>
+          {(['interno', 'hipotese'] as const).map((c) => { const list = rows.filter((r) => byId.get(r.id)?.category === c); const m = list.reduce((s, r) => s + minutesOf(r), 0); return (
+            <section key={c} aria-label={CAPACITY_CATEGORY_LABELS[c]} className="border border-line">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-line bg-surface-2 px-3 py-2">
+                <h3 className="text-sm font-bold text-ink">{plan.policy[c] / 100}% · {CAPACITY_CATEGORY_LABELS[c]}</h3>
+                <p className="num text-xs text-muted">{h(m)} de {h(plan.capacity.targets[c])}</p>
+              </div>
+              {list.length ? <ol className="divide-y divide-line">{list.map((r) => rowView(r))}</ol> : <p className="px-3 py-2 text-sm text-muted">Nada planejado.</p>}
+            </section>
+          ); })}
+          {rows.some((r) => !byId.get(r.id)?.category) && <section aria-label="Sem categoria" className="border border-danger/40">
+            <h3 className="border-b border-line px-3 py-2 text-sm font-bold text-danger">Sem categoria: classifique antes de abrir</h3>
+            <ol className="divide-y divide-line">{rows.filter((r) => !byId.get(r.id)?.category).map((r) => rowView(r))}</ol>
+          </section>}
           {!locked && <div>
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-ink">Pendentes do time <span className="num font-normal text-muted">{candidates.length}</span></h3>
               <div role="radiogroup" aria-label="Filtrar pendentes" className="ml-auto inline-flex border border-line text-xs">
-                {([['todas', 'Todas'], ['comercial', 'Comerciais'], ['prazo', 'Prazo na Sprint'], ['alertas', 'Com alerta']] as const).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={filter === k} onClick={() => setFilter(k)} className={clsx('px-2 py-1 font-semibold', filter === k ? 'bg-primary text-white' : 'bg-surface')}>{l}</button>)}
+                {([['todas', 'Todas'], ['frente', plan.front.label], ['saldo', 'Para o saldo'], ['prazo', 'Prazo na Sprint'], ['alertas', 'Com alerta']] as const).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={filter === k} onClick={() => setFilter(k)} className={clsx('px-2 py-1 font-semibold', filter === k ? 'bg-primary text-white' : 'bg-surface')}>{l}</button>)}
               </div>
             </div>
             {!candidates.length ? <p className="text-sm text-muted">Nada pendente com esse filtro.</p> : (
@@ -138,10 +218,13 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
           <div className="border border-line p-3">
             <h3 className="text-sm font-bold text-ink">Capacidade</h3>
             <p className="num text-2xl font-extrabold text-ink">{h(total)} <span className="text-sm font-normal text-muted">de {h(plan.capacity.totalNetMinutes)}</span></p>
+            <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted" aria-label="Legenda">{(['frente', 'saldo', 'interno', 'hipotese'] as const).map((k) => <li key={k} className="flex items-center gap-1"><span className={clsx('h-2 w-2', ORIGIN_BAR[k])} aria-hidden />{k === 'frente' ? plan.front.label : ORIGIN_LABEL[k]}</li>)}</ul>
             <ul className="mt-2 space-y-2">{perPerson.map((p) => (
               <li key={p.userId} className="text-xs">
                 <div className="flex justify-between"><span className="font-semibold text-ink">{p.name}</span><span className={clsx('num', p.overload && 'font-bold text-danger')}>{h(p.committedMinutes)} / {p.netMinutes == null ? 'sem jornada' : h(p.netMinutes)}</span></div>
-                <div className="mt-0.5 h-1.5 bg-surface-2"><div className={clsx('h-full', p.overload ? 'bg-danger' : 'bg-primary')} style={{ width: `${Math.min(100, p.netMinutes ? (p.committedMinutes / p.netMinutes) * 100 : p.committedMinutes ? 100 : 0)}%` }} /></div>
+                <div className={clsx('mt-0.5 flex h-1.5 overflow-hidden bg-surface-2', p.overload && 'ring-1 ring-danger')} role="img" aria-label={`${p.name}: frente ${h(p.byOrigin.frente)}, saldo ${h(p.byOrigin.saldo)}, interno ${h(p.byOrigin.interno)}, hipótese ${h(p.byOrigin.hipotese)}`}>
+                  {(['frente', 'saldo', 'interno', 'hipotese'] as const).map((k) => { const base = p.netMinutes || p.committedMinutes || 1; return <div key={k} className={ORIGIN_BAR[k]} style={{ width: `${Math.min(100, (p.byOrigin[k] / base) * 100)}%` }} />; })}
+                </div>
               </li>
             ))}</ul>
           </div>
@@ -153,7 +236,7 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
             </tbody></table>
             {deviation > plan.capacity.tolerancePp && <p className="mt-2 text-xs font-semibold text-[#7A4B00]">Distribuição {Math.round(deviation)} p.p. fora da diretriz.</p>}
           </div>
-          {!locked && needsJustification && <FormField label="Justificativa para abrir" htmlFor="sp-just" required hint="Sobrecarga ou distribuição fora da diretriz ficam registradas na Sprint"><Textarea id="sp-just" rows={3} value={justification} onChange={(e) => setJustification(e.target.value)} /></FormField>}
+          {!locked && needsJustification && <FormField label="Justificativa para abrir" htmlFor="sp-just" required hint={frontOver ? `${plan.front.label} passa dos 70% em ${h(-balance)}: explique por que a Sprint abre assim.` : 'Sobrecarga ou distribuição fora da diretriz ficam registradas na Sprint'}><Textarea id="sp-just" rows={3} value={justification} onChange={(e) => setJustification(e.target.value)} /></FormField>}
           {!locked && blocking.length > 0 && <p className="flex gap-1.5 text-xs text-danger"><AlertTriangle className="h-4 w-4 shrink-0" />{blocking.length} tarefa(s) sem categoria ou esforço: complete antes de abrir.</p>}
         </aside>
       </div>
@@ -169,6 +252,8 @@ function TaskLine({ t }: { t: PlanTask }) {
       <div className="mt-0.5 flex flex-wrap gap-1 text-xs">
         {t.category ? <Chip tone={t.category === 'comercial' ? 'blue' : 'neutral'}>{CAPACITY_CATEGORY_LABELS[t.category]}</Chip> : <Chip tone="neutral">Sem categoria</Chip>}
         <span className="text-muted">{t.ownerName ?? '—'}{t.dueDay ? ` · prazo ${fmtDate(t.dueDay)}` : ''}{t.estimateMinutes ? ` · ${h(t.estimateMinutes)}` : ''}</span>
+        {t.front && <Chip tone="blue">{t.frontLabel} · {t.front.label}</Chip>}
+        {t.suggested && !t.selected && <Chip tone="sky">Entrou pelo prazo</Chip>}
         {t.protectedCommitment && <Chip tone="sky">Protegido</Chip>}
         {t.alerts.map((a) => <Chip key={a} tone="red">{a}</Chip>)}
       </div>

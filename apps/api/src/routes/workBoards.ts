@@ -6,12 +6,12 @@
  * O departamento da tarefa é o escolhido nela ou o da equipe do responsável. No Marketing, os cartões do quadro
  * próprio aparecem espelhados (só leitura aqui; editar é no quadro do Marketing).
  */
-import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
-  BOARD_FEATURE, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, DEFAULT_CAPACITY_POLICY, boardColumn, boardOfTask, taskCategory, taskOrigin, weekStart, addDaysIso, periodStart, DEFAULT_SPRINT_ANCHOR, MKT_SPRINT_DAYS,
-  type BoardKey, type CapacityCategory, type SprintLength,
+  BOARD_FEATURE, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, DEFAULT_CAPACITY_POLICY, boardColumn, boardOfTask, taskCategory, taskOrigin, weekStart, addDaysIso, periodStart, DEFAULT_SPRINT_ANCHOR, MKT_SPRINT_DAYS, FRONT_KIND_LABELS, FRONT_LABELS, frontClusters, taskFront,
+  type BoardKey, type CapacityCategory, type SprintLength, type Front,
 } from '@isp/domain';
 import { assertModuleOpen, defineRoute } from '../http/route';
 import { forbidden, unprocessable } from '../http/errors';
@@ -130,6 +130,13 @@ export async function teamsByUser(db: DbOrTx, tenantId: string) {
   return m;
 }
 
+/** Contas gerenciadas pelo Sucesso do Cliente (com CSM na carteira). */
+export async function managedAccounts(db: DbOrTx, tenantId: string) {
+  const rows = await db.select({ id: s.csAccounts.contactId }).from(s.csAccounts).where(and(eq(s.csAccounts.tenantId, tenantId), isNotNull(s.csAccounts.csmId)));
+  return new Set(rows.map((r) => r.id));
+}
+export const frontOfRow = (board: BoardKey, r: { a: typeof s.activities.$inferSelect; ownerName: string | null; oppCode?: number | null; oppTitle?: string | null; contractCode?: number | null; contactName: string | null }, managed: ReadonlySet<string>) =>
+  taskFront(board, { ...r.a, ownerName: r.ownerName, oppLabel: r.oppCode ? `OP-${r.oppCode}` : null, contractLabel: r.contractCode ? `CT-${r.contractCode}` : null, contactName: r.contactName ?? (r.a.opportunityId ? r.oppTitle ?? null : null) }, managed);
 export const ymd = (d: Date, tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
 
 export const workBoardRoutes = [
@@ -193,12 +200,14 @@ export const workBoardRoutes = [
         .leftJoin(s.projects, eq(s.projects.id, s.activities.projectId))
         .where(and(...w)).orderBy(sql`${s.activities.planOrder} asc nulls last`, sql`${s.activities.dueAt} asc nulls last`).limit(1500);
       const now = Date.now();
+      const managed = board === 'sucesso_cliente' ? await managedAccounts(app.db, auth.tenantId) : new Set<string>();
       let items = rows
         .filter((r) => boardOfTask({ boardKey: r.a.boardKey, ownerTeamIds: byUser.get(r.a.ownerId) ?? [] }, boards) === board)
         .map((r) => {
           const a = r.a;
           const planned = a.plannedWeek === week;
-          const category = taskCategory(a);
+          const front = frontOfRow(board, r, managed);
+          const category = taskCategory({ ...a, front: !!front });
           const dueDay = a.dueAt ? ymd(a.dueAt, auth.timezone) : null;
           const done = a.status === 'concluida';
           return {
@@ -212,7 +221,7 @@ export const workBoardRoutes = [
               : a.contractId ? { kind: 'contrato', label: `Contrato ${r.contractCode ?? ''}`, to: `/contracts/${a.contractId}` }
               : a.projectId ? { kind: 'projeto', label: r.projectName ?? 'Projeto', to: `/projetos/${a.projectId}` }
               : a.contactId ? { kind: 'conta', label: r.contactName ?? 'Conta', to: `/customers/${a.contactId}` } : null,
-            readOnly: false, completedAt: a.completedAt,
+            readOnly: false, completedAt: a.completedAt, createdAt: a.createdAt, front: front as Front | null,
           };
         });
       // Marketing: os cartões do quadro do Marketing aparecem espelhados (editar é lá)
@@ -227,7 +236,7 @@ export const workBoardRoutes = [
           origin: 'marketing' as const, commercial: false, plannedWeek: null, planned: !!c.sprintId, planOrder: c.position, blocked: false, waitingOn: null, protectedCommitment: false,
           observer: c.observerIds.includes(auth.userId), observers: c.observerIds.length, depOpen: 0, depRisk: false, overdue: c.column !== 'concluido' && !!c.dueOn && c.dueOn < today, dueToday: c.column !== 'concluido' && c.dueOn === today,
           link: { kind: 'marketing', label: c.furaFila ? 'Quadro do Marketing · fura-fila' : 'Quadro do Marketing', to: `/marketing/quadro?card=${c.id}`, valueCents: null, stage: null },
-          readOnly: true, completedAt: c.completedAt,
+          readOnly: true, completedAt: c.completedAt, createdAt: c.createdAt, front: null as Front | null,
         })));
       }
       // enviadas para outros times: acompanha a execução (só leitura) — quem é do quadro de origem
@@ -245,7 +254,7 @@ export const workBoardRoutes = [
             ownerId: a.ownerId, ownerName, priority: a.priority, dueAt: a.dueAt, dueDay, agreedDueAt: a.agreedDueAt, category: taskCategory(a), categoryAuto: false, estimateMinutes: a.estimateMinutes, remainingMinutes: a.remainingMinutes,
             origin: taskOrigin(a), commercial: !!a.opportunityId, plannedWeek: a.plannedWeek, planned: !!a.plannedWeek, planOrder: a.planOrder, blocked: a.status === 'aguardando', waitingOn: a.waitingOn,
             protectedCommitment: a.protectedCommitment, observer: true, observers: a.participants.length, depOpen: 0, depRisk: false, overdue: !done && !!a.dueAt && a.dueAt.getTime() < now, dueToday: !done && dueDay === today,
-            link: { kind: 'enviada', label: `Com ${BOARD_LABELS[a.boardKey as BoardKey] ?? 'outro time'}`, to: '', valueCents: null, stage: null }, readOnly: true, completedAt: a.completedAt,
+            link: { kind: 'enviada', label: `Com ${BOARD_LABELS[a.boardKey as BoardKey] ?? 'outro time'}`, to: '', valueCents: null, stage: null }, readOnly: true, completedAt: a.completedAt, createdAt: a.createdAt, front: null as Front | null,
           };
         });
       }
@@ -280,8 +289,21 @@ export const workBoardRoutes = [
         week: { plannedMinutes: minutes(plannedAll), doneMinutes: minutes(plannedAll.filter((i) => i.status === 'concluida')), plannedCount: plannedAll.length, doneCount: plannedAll.filter((i) => i.status === 'concluida').length, distribution: dist(plannedAll) },
         openDistribution: dist(open),
       };
+      // frente principal (70%) agrupada em cartões no topo do quadro: tarefas da Sprint + as que chegaram depois de aberta (fura-fila)
+      const [sp] = await app.db.select({ status: s.workSprints.status, openedAt: s.workSprints.openedAt }).from(s.workSprints)
+        .where(and(eq(s.workSprints.tenantId, auth.tenantId), eq(s.workSprints.boardKey, board), eq(s.workSprints.weekStart, week), sql`${s.workSprints.status} <> 'cancelada'`)).limit(1);
+      const effort = (i: (typeof all)[number]) => i.remainingMinutes ?? i.estimateMinutes ?? 0;
+      const policy = await capacityPolicy(app.db, auth.tenantId, board);
+      const fc = frontClusters(plannedAll.map((i) => ({ front: i.front, category: i.category, minutes: effort(i), ownerId: i.ownerId, done: i.status === 'concluida' })), 0);
+      const late = sp?.openedAt ? open.filter((i) => i.front && !i.planned && i.createdAt && i.createdAt > sp.openedAt! && i.dueDay && i.dueDay >= period.start && i.dueDay <= period.end) : [];
+      const fronts = {
+        label: FRONT_LABELS[board], status: sp?.status ?? null,
+        clusters: fc.clusters.map((c) => ({ ...c, kindLabel: FRONT_KIND_LABELS[c.kind], taskIds: plannedAll.filter((i) => i.front?.key === c.key).map((i) => i.id), late: late.filter((i) => i.front!.key === c.key).map((i) => ({ id: i.id, title: i.title })) })),
+        lateOnly: [...new Map(late.filter((i) => !fc.clusters.some((c) => c.key === i.front!.key)).map((i) => [i.front!.key, i.front!])).values()].map((f) => ({ ...f, kindLabel: FRONT_KIND_LABELS[f.kind], late: late.filter((i) => i.front!.key === f.key).map((i) => ({ id: i.id, title: i.title })) })),
+        frontMinutes: fc.frontMinutes,
+      };
       const owners = [...new Map(all.map((i) => [i.ownerId, i.ownerName ?? ''])).entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-      return { board: { ...cfg, role }, week, period, today, policy: await capacityPolicy(app.db, auth.tenantId, board), kpis, owners, items, total: all.length };
+      return { board: { ...cfg, role }, week, period, today, policy, kpis, fronts, owners, items, total: all.length };
     },
   }),
 
