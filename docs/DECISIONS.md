@@ -1054,3 +1054,7 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
 - Modelo próprio (`sprint_pact_templates` com `board_key = 'marketing'`), com texto padrão e variáveis do Marketing (`{{investimento}}`, `{{prioridade_alta}}`); `{{horas}}` e afins são barradas. Os envios ficam na auditoria (`mkt.sprint.pact_email`). A comunicação de encerramento continua como antes.
 
 **Testes:** `apps/api/test/marketingBoard.test.ts`, `packages/domain/src/cardWork.test.ts`, `tests/e2e/mktPacto.spec.ts`.
+
+## ADR-134 — Diretoria e gestão sempre recebem o pacto dos quadros
+
+**Decisão:** todo pacto de compromisso (quadros de departamento e Marketing) marca automaticamente quem tem o perfil de acesso **Diretoria** ou **Gerência** na empresa, além da diretoria, gestão e liderança das equipes do quadro, dos responsáveis, participantes/observadores e de quem abriu. Não depende de equipe configurada no quadro. O perfil Administrador (técnico) não entra. A liderança ainda pode desmarcar alguém antes de enviar.
