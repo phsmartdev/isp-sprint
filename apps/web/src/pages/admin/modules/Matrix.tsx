@@ -6,9 +6,11 @@ import clsx from 'clsx';
 import { BUSINESS_MODULES, BUSINESS_MODULE_LABELS, LEVEL_LABELS, MODULE_LABELS, PROFILE_KEYS, PROFILE_LABELS, type AccessLevel, type BusinessModule, type Module } from '@isp/domain';
 import { api, qs } from '../../../lib/api';
 import { useLookups } from '../../../lib/hooks';
-import { Button, ErrorState, Input, LoadingRows, Pagination, Select } from '../../../components/ui/primitives';
-import { Drawer } from '../../../components/ui/overlay';
-import { REASON_TEXT, causeText, shortLabel, useModules, type FeatureResult } from './shared';
+import { Button, ErrorState, FormField, Input, LoadingRows, Pagination, Select } from '../../../components/ui/primitives';
+import { Drawer, Modal, useToast } from '../../../components/ui/overlay';
+import { MIN_NOTE, NoteField, REASON_TEXT, causeText, shortLabel, useModules, useRefreshPolicies, type FeatureResult } from './shared';
+import { useMutation } from '@tanstack/react-query';
+import { errMsg } from '../../../features/contracts/shared';
 import { GrantDialog, RevokeDialog } from './Rules';
 import { usePreview } from './Preview';
 
@@ -39,8 +41,49 @@ export function Matrix() {
     {cell && <CellDrawer {...cell} view={view} onClose={() => setCell(null)} />}</div>;
 }
 
-export function FeatureList({ items }: { items: FeatureResult[] }) {
-  return <ul className="divide-y divide-line border border-line text-sm">{items.map((f) => <li key={f.key} className="flex items-start justify-between gap-3 px-3 py-2.5"><span className="min-w-0"><span className="block text-ink">{shortLabel(f.label)}</span>{!f.on && <span className="text-[13px] text-muted">{causeText(f)}</span>}</span><span className={clsx('shrink-0 text-[13px] font-semibold', f.on ? 'text-success-text' : 'text-muted')}>{f.on ? LEVEL_LABELS[f.level] : 'Fechada'}</span></li>)}</ul>;
+/** Funcionalidades da pessoa. Com `userId`, cada item ganha Liberar (com nível), Fechar e Desfazer o ajuste, só para a pessoa. */
+export function FeatureList({ items, userId, userName }: { items: FeatureResult[]; userId?: string; userName?: string }) {
+  const [edit, setEdit] = useState<{ f: FeatureResult; effect: 'liberar' | 'fechar' | 'desfazer' } | null>(null);
+  return <><ul className="divide-y divide-line border border-line text-sm">{items.map((f) => {
+    const blocked = f.cause === 'modulo' || f.cause === 'desligada' || f.cause === 'funcionalidade_maior' || f.cause === 'dependencia';
+    return <li key={f.key} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2 px-3 py-2.5">
+      <span className="min-w-0 flex-1"><span className="block text-ink">{shortLabel(f.label)}</span>
+        {!f.on && f.override?.effect !== 'fechar' && <span className="text-[13px] text-muted">{causeText(f)}</span>}
+        {f.override && <span className="block text-[13px] text-primary">{f.override.effect === 'liberar' ? `Liberada para a pessoa (${LEVEL_LABELS[f.override.level ?? 'proprio']})` : 'Fechada para a pessoa'}{f.override.validUntil ? ` até ${f.override.validUntil.split('-').reverse().join('/')}` : ''}</span>}</span>
+      <span className="flex shrink-0 items-center gap-2"><span className={clsx('text-[13px] font-semibold', f.on ? 'text-success-text' : 'text-muted')}>{f.on ? LEVEL_LABELS[f.level] : 'Fechada'}</span>
+        {userId && !blocked && <>
+          {(!f.on || f.override?.effect === 'liberar') && <Button size="sm" variant={f.on ? 'secondary' : 'primary'} aria-label={`${f.on ? 'Mudar nível de' : 'Liberar'} ${shortLabel(f.label)}`} onClick={() => setEdit({ f, effect: 'liberar' })}>{f.on ? 'Nível' : 'Liberar'}</Button>}
+          {f.on && <Button size="sm" aria-label={`Fechar ${shortLabel(f.label)}`} onClick={() => setEdit({ f, effect: 'fechar' })}>Fechar</Button>}
+          {f.override?.id && <Button size="sm" aria-label={`Desfazer ajuste de ${shortLabel(f.label)}`} onClick={() => setEdit({ f, effect: 'desfazer' })}>Desfazer</Button>}
+        </>}
+        {userId && blocked && f.cause === 'desligada' && <span className="text-[11px] text-muted">ligar na empresa</span>}
+      </span></li>;
+  })}</ul>
+  {edit && userId && <ItemDialog {...edit} userId={userId} userName={userName ?? ''} onClose={() => setEdit(null)} />}</>;
+}
+
+/** Liberar (com nível), fechar ou desfazer o ajuste de um item para a pessoa: motivo obrigatório, validade opcional, auditoria. */
+function ItemDialog({ f, effect, userId, userName, onClose }: { f: FeatureResult; effect: 'liberar' | 'fechar' | 'desfazer'; userId: string; userName: string; onClose: () => void }) {
+  const toast = useToast(), refresh = useRefreshPolicies();
+  const [level, setLevel] = useState<'proprio' | 'equipe' | 'total'>((f.override?.level as 'proprio' | 'equipe' | 'total' | null) ?? 'proprio');
+  const [until, setUntil] = useState(f.override?.validUntil ?? ''), [note, setNote] = useState('');
+  const name = shortLabel(f.label);
+  const save = useMutation({
+    mutationFn: () => effect === 'desfazer'
+      ? api(`/admin/user-features/${f.override!.id}/revoke`, { method: 'POST', body: { note } })
+      : api(`/admin/users/${userId}/features`, { method: 'POST', body: { feature: f.key, effect, level: effect === 'liberar' ? level : null, reason: note, validUntil: until || null } }),
+    onSuccess: () => { refresh(); toast({ tone: 'success', message: effect === 'desfazer' ? 'Ajuste desfeito' : effect === 'liberar' ? `${name} liberada para ${userName}` : `${name} fechada para ${userName}` }); onClose(); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  const title = effect === 'desfazer' ? `Desfazer o ajuste de ${name}` : effect === 'liberar' ? `Liberar ${name} para ${userName}` : `Fechar ${name} para ${userName}`;
+  return <Modal open size="md" onClose={onClose} title={title} footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={note.trim().length < MIN_NOTE} loading={save.isPending} onClick={() => save.mutate()}>{effect === 'desfazer' ? 'Desfazer' : effect === 'liberar' ? 'Liberar' : 'Fechar'}</Button></>}>
+    <div className="space-y-4">
+      <p className="text-sm text-text">{effect === 'desfazer' ? 'Volta a valer o nível do perfil e a regra do módulo.' : effect === 'liberar' ? 'Só esta pessoa ganha acesso a este item. Os outros itens que dependem do mesmo nível continuam como estão para ela.' : 'Só esta pessoa perde o acesso a este item; o perfil e as outras pessoas não mudam.'}</p>
+      {effect === 'liberar' && <FormField label="Nível" htmlFor="it-l"><Select id="it-l" value={level} onChange={(e) => setLevel(e.target.value as typeof level)}><option value="proprio">Próprio (o que é dela)</option><option value="equipe">Equipe (o da equipe dela)</option><option value="total">Total (tudo)</option></Select></FormField>}
+      {effect !== 'desfazer' && <FormField label="Válido até (opcional)" htmlFor="it-v"><Input id="it-v" type="date" value={until} onChange={(e) => setUntil(e.target.value)} /></FormField>}
+      <NoteField id="it-n" value={note} onChange={setNote} />
+    </div>
+  </Modal>;
 }
 function CellDrawer({ column: c, module: m, view, onClose }: { column: Column; module: BusinessModule; view: View; onClose: () => void }) {
   const x = c.cells[m], q = usePreview(view === 'pessoa' ? c.id : '');
@@ -58,14 +101,14 @@ function CellDrawer({ column: c, module: m, view, onClose }: { column: Column; m
       {hasAccess && grant?.effect !== 'bloquear' && <Button size="sm" onClick={() => setAct('bloquear')}>Retirar acesso (bloquear)</Button>}
       {grant && <Button size="sm" onClick={() => setAct('retirar')}>Desfazer a regra</Button>}
     </div>
-    {x.kind === 'parcial' && <p className="text-xs text-muted">Parcial = algumas funcionalidades pelo nível do perfil. Para integral, ajuste o nível do perfil em Perfis e permissões, ou ligue as funcionalidades no módulo.</p>}
-    {view === 'pessoa' && <p className="text-xs text-muted">A regra da pessoa vale acima da regra da equipe; o bloqueio vale acima da liberação. Sem nível no módulo pelo perfil, liberar não basta.</p>}
+    {x.kind === 'parcial' && <p className="text-xs text-muted">Parcial = só alguns itens abertos. Libere ou feche item por item abaixo, só para esta pessoa, ou ajuste o nível do perfil em Perfis e permissões.</p>}
+    {view === 'pessoa' && <p className="text-xs text-muted">A regra da pessoa vale acima da regra da equipe; o bloqueio vale acima da liberação. Item fechado por falta de nível no perfil: libere item por item na lista abaixo.</p>}
   </section>;
   const dialogs = row && <>{(act === 'liberar' || act === 'bloquear') && <GrantDialog items={mods} module={row} preset={{ subjectType, subjectId: c.id, effect: act }} onClose={() => setAct(null)} />}
     {act === 'retirar' && grant && <RevokeDialog g={{ ...grant, module: row }} onClose={() => setAct(null)} />}</>;
   const team = useQuery({ queryKey: ['admin', 'access-matrix', 'equipe-pessoas', c.id], enabled: view === 'equipe', queryFn: () => api<Data>(`/admin/access-matrix${qs({ view: 'pessoa', team: c.id, pageSize: 50 })}`) });
   return <Drawer open onClose={onClose} title={`${BUSINESS_MODULE_LABELS[m]}: ${c.name}`}><div className="space-y-4">{change}<p className="flex flex-wrap items-center gap-2 text-sm"><span className={clsx('px-2.5 py-1 text-xs font-semibold', KIND[x.kind].cls)}>{KIND[x.kind].label}</span><span className="text-text">{view === 'equipe' ? `${x.on} de ${x.total} pessoas acessam` : REASON_TEXT[x.reason ?? ''] ?? ''}</span></p>
-    {view === 'pessoa' && (q.isPending ? <LoadingRows rows={5} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : <>{q.data.rules.filter((r) => r.module === m).map((r) => <p key={r.id} className="border border-line p-3 text-sm text-text"><b className="text-ink">{r.effect === 'liberar' ? 'Liberação' : 'Bloqueio'} {r.subjectType === 'equipe' ? `da equipe ${r.subjectName}` : 'da pessoa'}{r.expired ? ' (vencida, sem efeito)' : ''}.</b> {r.reason}</p>)}<FeatureList items={q.data.features.filter((f) => f.module === m)} /></>)}
+    {view === 'pessoa' && (q.isPending ? <LoadingRows rows={5} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : <>{q.data.rules.filter((r) => r.module === m).map((r) => <p key={r.id} className="border border-line p-3 text-sm text-text"><b className="text-ink">{r.effect === 'liberar' ? 'Liberação' : 'Bloqueio'} {r.subjectType === 'equipe' ? `da equipe ${r.subjectName}` : 'da pessoa'}{r.expired ? ' (vencida, sem efeito)' : ''}.</b> {r.reason}</p>)}<FeatureList items={q.data.features.filter((f) => f.module === m)} userId={c.id} userName={c.name} /></>)}
     {view === 'perfil' && <><dl className="divide-y divide-line border border-line text-sm">{c.levels![m].map((l) => <div key={l.module} className="flex justify-between gap-3 px-3 py-2.5"><dt className="text-ink">Nível em {MODULE_LABELS[l.module]}</dt><dd className="font-semibold text-text">{LEVEL_LABELS[l.level]}</dd></div>)}</dl><FeatureList items={c.features!.filter((f) => f.module === m)} /></>}
     {view === 'equipe' && <>{x.rule && <p className="border border-line p-3 text-sm text-text">A equipe tem {x.rule === 'liberar' ? 'uma liberação' : 'um bloqueio'} deste módulo.</p>}{team.isPending ? <LoadingRows rows={5} /> : team.isError ? <ErrorState error={team.error} onRetry={() => team.refetch()} /> : team.data.columns.length ? <><ul className="divide-y divide-line border border-line text-sm">{team.data.columns.map((p) => { const y = p.cells[m]; return <li key={p.id} className="flex items-start justify-between gap-3 px-3 py-2.5"><span className="min-w-0"><span className="block text-ink">{p.name}</span><span className="text-[13px] text-muted">{REASON_TEXT[y.reason ?? '']}</span></span><span className={clsx('num shrink-0 px-2 py-0.5 text-[13px] font-semibold', KIND[y.kind].cls)}>{y.on}/{y.total}</span></li>; })}</ul>{(team.data.total ?? 0) > team.data.columns.length && <p className="text-sm text-muted">Mostrando {team.data.columns.length} de {team.data.total}. Para ver todas, use a matriz por pessoa com o filtro desta equipe.</p>}</> : <p className="text-sm text-muted">Equipe sem pessoas ativas.</p>}</>}
   </div>{dialogs}</Drawer>;

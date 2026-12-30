@@ -5228,6 +5228,20 @@ export const tenantModules = pgTable(
 );
 
 /** Liberação ou bloqueio de um módulo para uma equipe ou uma pessoa (com motivo e validade). */
+/** Ajuste de acesso por pessoa, item por item (migração 0285). */
+export const userFeatureAccess = pgTable('user_feature_access', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
+  userId: uuid('user_id').notNull().references(() => users.id),
+  feature: text('feature').notNull(),
+  effect: text('effect').notNull(),
+  level: text('level'),
+  reason: text('reason').notNull(),
+  validUntil: date('valid_until'),
+  createdBy: uuid('created_by').references(() => users.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const moduleGrants = pgTable(
   'module_grants',
   {

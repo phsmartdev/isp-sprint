@@ -70,6 +70,25 @@ test('Central de módulos: filtra, desliga funcionalidade com impacto e motivo, 
   await expect(gd.getByLabel('Pessoa')).toHaveValue(/[0-9a-f-]{36}/); await expect(gd.getByLabel('Regra')).toHaveValue('liberar');
   await shot(page, 'matriz-liberar'); await gd.getByRole('button', { name: 'Cancelar' }).click();
   await page.keyboard.press('Escape');
+  // item por item: no detalhe da célula, ajustar uma funcionalidade só para a pessoa e desfazer
+  await page.getByRole('button', { name: /^Relatórios, Lucas/ }).click();
+  const det = page.getByRole('dialog', { name: /Relatórios: Lucas/ });
+  const act = det.getByRole('button', { name: /^(Liberar|Fechar) / }).first();
+  const label = (await act.getAttribute('aria-label'))!;
+  const item = label.replace(/^(Liberar|Fechar) /, '');
+  await act.click();
+  const it = page.getByRole('dialog', { name: new RegExp(`^(Liberar|Fechar) ${item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} para Lucas`) });
+  await it.getByLabel(/Motivo|Explique/).fill('Ajuste de teste item por item (fictício)');
+  await it.getByRole('button', { name: /^(Liberar|Fechar)$/ }).last().click(); // o X do diálogo também se chama Fechar
+  await expect(page.getByText(new RegExp(`${item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} (liberada|fechada) para Lucas`)).last()).toBeVisible();
+  await expect(det.getByText(/(Liberada|Fechada) para a pessoa/).first()).toBeVisible();
+  await shot(page, 'matriz-item');
+  await det.getByRole('button', { name: `Desfazer ajuste de ${item}` }).click();
+  const un = page.getByRole('dialog', { name: `Desfazer o ajuste de ${item}` });
+  await un.getByLabel(/Motivo|Explique/).fill('Fim do teste item por item (fictício)');
+  await un.getByRole('button', { name: 'Desfazer', exact: true }).click();
+  await expect(page.getByText('Ajuste desfeito').last()).toBeVisible();
+  await page.keyboard.press('Escape');
   for (const v of ['Por perfil', 'Por equipe']) { await page.getByRole('button', { name: v }).click(); await expect(page.getByRole('table').getByRole('button').first()).toBeVisible(); await shot(page, `matriz-${v.slice(4)}`); }
   // prévia
   await page.getByRole('tab', { name: 'Prévia de acesso' }).click(); await page.getByLabel('Usuário').selectOption({ label: 'Lucas Lima' });

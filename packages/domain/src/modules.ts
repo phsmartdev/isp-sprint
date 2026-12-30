@@ -11,7 +11,7 @@
  *   4. as ações sensíveis do perfil (exportar, ver financeiro…).
  * Nada aqui amplia acesso: a exceção individual só libera o MÓDULO, o nível continua o do perfil.
  */
-import { mergeLevels, type AccessLevel, type Module } from './access';
+import { LEVEL_RANK, mergeLevels, type AccessLevel, type Module } from './access';
 
 export const BUSINESS_MODULES = ['crm', 'marketing', 'produto', 'gestao_time', 'contratos', 'projetos', 'relatorios', 'orcamento', 'pessoas_cultura'] as const;
 export type BusinessModule = (typeof BUSINESS_MODULES)[number];
@@ -258,25 +258,28 @@ export const FEATURE_LEVELS: Record<FeatureKey, readonly Module[]> = {
   'pessoas_cultura.experiencia': ['pessoas'], 'pessoas_cultura.desenvolvimento': ['pessoas'],
 };
 
-export type FeatureCause = 'modulo' | 'desligada' | 'dependencia' | 'funcionalidade_maior' | 'perfil';
+export type FeatureCause = 'modulo' | 'desligada' | 'dependencia' | 'funcionalidade_maior' | 'perfil' | 'pessoa';
 export type FeatureStatus = { on: boolean; level: AccessLevel; cause: FeatureCause | null; /** módulo ou funcionalidade que impede */ blockedBy: string | null };
 /** A decisão de `featureOn` mais o nível do perfil, com a causa quando não abre. */
-export function featureStatus(key: FeatureKey, enabled: Record<BusinessModule, boolean>, disabledFeatures: string[], access: Record<Module, AccessLevel>): FeatureStatus {
+export function featureStatus(key: FeatureKey, enabled: Record<BusinessModule, boolean>, disabledFeatures: string[], access: Record<Module, AccessLevel>, companyDisabled: string[] = disabledFeatures): FeatureStatus {
   const f = featureDef(key);
   const level = mergeLevels(FEATURE_LEVELS[key].map((m) => access[m] ?? 'nenhum'));
   if (featureOn(key, enabled, disabledFeatures, access)) return level === 'nenhum' ? { on: false, level, cause: 'perfil', blockedBy: null } : { on: true, level, cause: null, blockedBy: null };
   const no = (cause: FeatureCause, blockedBy: string | null = null): FeatureStatus => ({ on: false, level: 'nenhum', cause, blockedBy });
   if (!enabled[f.module]) return no('modulo', f.module);
-  if (disabledFeatures.includes(key)) return no('desligada');
-  if (f.within && disabledFeatures.includes(f.within)) return no('funcionalidade_maior', f.within);
+  if (companyDisabled.includes(key)) return no('desligada');
+  // fechada só para a pessoa (ajuste item por item)
+  if (disabledFeatures.includes(key)) return no('pessoa');
+  if (f.within && disabledFeatures.includes(f.within)) return no(companyDisabled.includes(f.within) ? 'funcionalidade_maior' : 'pessoa', f.within);
   const missing = (f.requires ?? []).find((m) => !enabled[m]);
   return missing ? no('dependencia', missing) : no('perfil');
 }
 
 export type AccessSummary = { kind: 'integral' | 'parcial' | 'sem' | 'bloqueado'; on: number; total: number };
 /** Resumo do módulo para a pessoa: funcionalidades abertas entre as que a empresa mantém ligadas. */
-export function accessSummary(module: BusinessModule, reason: ModuleDecision['reason'], enabled: Record<BusinessModule, boolean>, disabledFeatures: string[], access: Record<Module, AccessLevel>): AccessSummary {
-  const live = (FEATURES as readonly FeatureDef[]).filter((f) => f.module === module && !disabledFeatures.includes(f.key) && !(f.within && disabledFeatures.includes(f.within)));
+export function accessSummary(module: BusinessModule, reason: ModuleDecision['reason'], enabled: Record<BusinessModule, boolean>, disabledFeatures: string[], access: Record<Module, AccessLevel>, companyDisabled: string[] = disabledFeatures): AccessSummary {
+  // o total são as funcionalidades que a empresa mantém ligadas (as fechadas só para a pessoa contam como fechadas)
+  const live = (FEATURES as readonly FeatureDef[]).filter((f) => f.module === module && !companyDisabled.includes(f.key) && !(f.within && companyDisabled.includes(f.within)));
   const on = live.filter((f) => featureStatus(f.key as FeatureKey, enabled, disabledFeatures, access).on).length;
   if (reason === 'pessoa_bloqueada' || reason === 'equipe_bloqueada') return { kind: 'bloqueado', on, total: live.length };
   return { kind: !on ? 'sem' : on === live.length ? 'integral' : 'parcial', on, total: live.length };
@@ -325,3 +328,39 @@ export function redactMoney<T>(v: T): T {
   return v;
 }
 
+
+// ------------------------------------------------------------------ ajuste por pessoa, item por item (30/12/2026)
+
+/** Ajuste de uma funcionalidade para uma pessoa: liberar (com nível) ou fechar. Vale acima do perfil; a chave da empresa continua mandando. */
+export type FeatureOverride = { id?: string; feature: string; effect: 'liberar' | 'fechar'; level: AccessLevel | null; validUntil?: string | null };
+
+/**
+ * Aplica os ajustes da pessoa sobre o nível do perfil (antes de desligar módulos).
+ * - liberar: eleva, só para a pessoa, o nível do módulo técnico que abre o item;
+ * - o que só abriria por causa dessa elevação, e não foi liberado, fica fechado (liberar um item não abre os vizinhos);
+ * - fechar: o item fecha para a pessoa, mesmo com nível no perfil;
+ * - item desligado na empresa continua desligado.
+ */
+export function applyFeatureOverrides(profile: Record<Module, AccessLevel>, companyDisabled: string[], overrides: FeatureOverride[], today: string) {
+  const live = overrides.filter((o) => !o.validUntil || o.validUntil >= today);
+  const access = { ...profile };
+  const opened = new Set<string>(), closed = new Set<string>(), raised = new Set<Module>();
+  for (const o of live) {
+    if (!(FEATURES as readonly FeatureDef[]).some((f) => f.key === o.feature)) continue;
+    if (o.effect === 'fechar') { closed.add(o.feature); continue; }
+    if (companyDisabled.includes(o.feature)) continue;
+    const m = FEATURE_LEVELS[o.feature as FeatureKey]?.[0];
+    if (!m) continue;
+    const lv = o.level && o.level !== 'nenhum' ? o.level : 'proprio';
+    opened.add(o.feature);
+    if (LEVEL_RANK[lv] > LEVEL_RANK[access[m] ?? 'nenhum']) { access[m] = lv; if ((profile[m] ?? 'nenhum') === 'nenhum') raised.add(m); }
+  }
+  if (raised.size) for (const f of FEATURES as readonly FeatureDef[]) {
+    if (opened.has(f.key) || closed.has(f.key)) continue;
+    const mods = FEATURE_LEVELS[f.key as FeatureKey] ?? [];
+    const fromProfile = mods.some((m) => (profile[m] ?? 'nenhum') !== 'nenhum');
+    if (!fromProfile && mods.some((m) => raised.has(m))) closed.add(f.key);
+  }
+  for (const k of opened) closed.delete(k);
+  return { access, personalClosed: [...closed], personalOpened: [...opened] };
+}

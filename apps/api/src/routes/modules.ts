@@ -187,6 +187,40 @@ export const moduleRoutes = [
     },
   }),
   defineRoute({
+    method: 'POST', url: '/admin/users/:id/features', summary: 'Ajuste de acesso por pessoa, item por item: libera a funcionalidade com um nível, ou fecha só para ela (substitui o ajuste anterior do mesmo item)', tag: 'Administração', ...ADMIN, params: IdParams,
+    body: z.object({ feature: z.enum(FEATURES.map((f) => f.key) as [string, ...string[]]), effect: z.enum(['liberar', 'fechar']), level: z.enum(['proprio', 'equipe', 'total']).nullable().default(null), reason: z.string().trim().max(500), validUntil: z.string().date().nullable().default(null) }),
+    handler: async ({ app, auth, req, params, body, reply }) => {
+      const errs = grantErrors(body, todayIn(auth.timezone));
+      if (errs.length) throw unprocessable(errs[0]!);
+      if (body.effect === 'liberar' && !body.level) throw unprocessable('Escolha o nível (próprio, equipe ou total).', [{ path: 'level', message: 'Escolha o nível' }]);
+      const [u] = await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(and(eq(s.users.id, params.id), eq(s.users.tenantId, auth.tenantId))).limit(1);
+      if (!u) throw unprocessable('Pessoa não encontrada.');
+      const value = { effect: body.effect, level: body.effect === 'liberar' ? body.level : null, reason: body.reason, validUntil: body.validUntil, createdBy: auth.userId, createdAt: new Date() };
+      const row = await app.db.transaction(async (tx) => {
+        await lockPolicies(tx, auth.tenantId);
+        const [old] = await tx.select().from(s.userFeatureAccess).where(and(eq(s.userFeatureAccess.tenantId, auth.tenantId), eq(s.userFeatureAccess.userId, u.id), eq(s.userFeatureAccess.feature, body.feature))).limit(1);
+        const [r] = old
+          ? await tx.update(s.userFeatureAccess).set(value).where(eq(s.userFeatureAccess.id, old.id)).returning()
+          : await tx.insert(s.userFeatureAccess).values({ tenantId: auth.tenantId, userId: u.id, feature: body.feature, ...value }).returning();
+        await audit(tx, req, { action: 'user.feature_access', entityType: 'user', entityId: u.id, metadata: { userName: u.name, feature: body.feature, from: old ? { effect: old.effect, level: old.level, reason: old.reason, validUntil: old.validUntil } : null, to: { effect: value.effect, level: value.level, reason: body.reason, validUntil: body.validUntil } } });
+        return r;
+      });
+      reply.code(201);
+      return row;
+    },
+  }),
+  defineRoute({
+    method: 'POST', url: '/admin/user-features/:id/revoke', summary: 'Desfaz o ajuste do item para a pessoa (volta a valer o perfil e a regra do módulo)', tag: 'Administração', ...ADMIN, params: IdParams,
+    body: z.object({ note: z.string().trim().min(10, 'Explique o motivo (pelo menos 10 caracteres).').max(500) }),
+    handler: async ({ app, auth, req, params, body }) => app.db.transaction(async (tx) => {
+      await lockPolicies(tx, auth.tenantId);
+      const [g] = await tx.delete(s.userFeatureAccess).where(and(eq(s.userFeatureAccess.id, params.id), eq(s.userFeatureAccess.tenantId, auth.tenantId))).returning();
+      if (!g) throw notFound();
+      await audit(tx, req, { action: 'user.feature_access_revoked', entityType: 'user', entityId: g.userId, metadata: { feature: g.feature, effect: g.effect, level: g.level, reason: g.reason, note: body.note } });
+      return { ok: true };
+    }),
+  }),
+  defineRoute({
     method: 'POST', url: '/admin/module-grants/:id/revoke', summary: 'Retira a liberação ou o bloqueio (volta à regra do módulo)', tag: 'Administração', ...ADMIN, params: IdParams,
     body: z.object({ note: z.string().trim().min(10, 'Explique o motivo (pelo menos 10 caracteres).').max(500) }),
     handler: async ({ app, auth, req, params, body }) => {

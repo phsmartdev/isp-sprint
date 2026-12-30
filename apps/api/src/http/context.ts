@@ -4,7 +4,7 @@ import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 import {
   BUDGET_ACCESS_LEVEL, type BudgetGrant, BUSINESS_MODULES, DEFAULT_ACTIONS, MODULES, SENSITIVE_ACTIONS, defaultTenantModule, gateAccess, mergeLevels, moduleDecision,
   type AccessLevel, type BusinessModule, type ModuleDecision, type ModuleGrant, type Module, type ReleaseMode, type Sector, type SensitiveAction, SECTOR_ROLES, type SectorRole,
-  EMPTY_ROOM, ROOM_PROFILE, featureOn, roomAccess, roomScreens, type RoomConfig } from '@isp/domain';
+  EMPTY_ROOM, ROOM_PROFILE, applyFeatureOverrides, featureOn, type FeatureOverride, roomAccess, roomScreens, type RoomConfig } from '@isp/domain';
 import type { DB } from '../db/client';
 import type { Config } from '../config';
 import * as s from '../db/schema';
@@ -39,7 +39,12 @@ export type AuthContext = {
   /** Etapa 1: módulos de negócio ligados para a pessoa (e por quê), funcionalidades desligadas na empresa e ações sensíveis. */
   modules: Record<BusinessModule, boolean>;
   moduleReasons: Record<BusinessModule, ModuleDecision['reason']>;
+  /** funcionalidades fechadas para a pessoa: as desligadas na empresa + as fechadas só para ela (ajuste item por item) */
   disabledFeatures: string[];
+  /** só as desligadas na empresa (para explicar o motivo) */
+  companyDisabledFeatures: string[];
+  /** ajustes da pessoa, item por item (liberar com nível ou fechar) */
+  featureOverrides: FeatureOverride[];
   actions: Record<SensitiveAction, boolean>;
   /** Nível do perfil antes de desligar módulos (só para mostrar "módulo desligado" em vez de "sem acesso"). */
   profileAccess: Record<Module, AccessLevel>;
@@ -205,6 +210,8 @@ export type AuthBundle = {
   /** papel no orçamento: null = regra desligada (valem os perfis) */
   budget: BudgetGrant | null;
   room?: (RoomConfig & { members: string[] }) | null;
+  /** ajustes da pessoa, item por item */
+  features?: FeatureOverride[];
 };
 
 /**
@@ -228,7 +235,8 @@ async function authBundle(db: DB, userId: string, tenantId: string): Promise<Aut
          from budget_access_settings bs left join budget_access a on a.tenant_id = bs.tenant_id and a.user_id = ${userId} where bs.tenant_id = ${tenantId} and bs.enforced_at is not null) as budget,
       (select json_build_object('screens', rr.screens, 'alerts', rr.alerts, 'message', rr.message, 'seconds', rr.seconds, 'teamIds', rr.team_ids, 'showMoney', rr.show_money,
           'members', coalesce((select json_agg(distinct tm.user_id) from team_memberships tm where tm.team_id = any(rr.team_ids)), '[]'))
-        from report_rooms rr where rr.user_id = ${userId} and rr.tenant_id = ${tenantId}) as room`);
+        from report_rooms rr where rr.user_id = ${userId} and rr.tenant_id = ${tenantId}) as room,
+      coalesce((select json_agg(json_build_object('id', id, 'feature', feature, 'effect', effect, 'level', level, 'validUntil', valid_until)) from user_feature_access where tenant_id = ${tenantId} and user_id = ${userId}), '[]') as features`);
   return r.rows[0]!;
 }
 
@@ -237,7 +245,7 @@ async function buildAuth(db: DB, row: UserBasics): Promise<AuthContext> {
 }
 
 /** A decisão de acesso, sem ir ao banco. É a única: vale para a sessão, a prévia, a matriz e a prévia de impacto. */
-export function resolveAuth(row: UserBasics, { roles: roleRows, policies, memberships, members, tms, grants, actionRows, budget: budgetRow, room: saved }: AuthBundle): AuthContext {
+export function resolveAuth(row: UserBasics, { roles: roleRows, policies, memberships, members, tms, grants, actionRows, budget: budgetRow, room: saved, features: overrides = [] }: AuthBundle): AuthContext {
   const levels = Object.fromEntries(
     MODULES.map((m) => [m, mergeLevels(policies.filter((p) => p.module === m).map((p) => p.level as AccessLevel))]),
   ) as Record<Module, AccessLevel>;
@@ -265,7 +273,12 @@ export function resolveAuth(row: UserBasics, { roles: roleRows, policies, member
   })])) as Record<SensitiveAction, boolean>;
 
   if (cfg) { for (const a of SENSITIVE_ACTIONS) actions[a] = a === 'ver_financeiro' && cfg.showMoney; }
-  const access = gateAccess(profileAccess, modules), disabledFeatures = [...new Set(BUSINESS_MODULES.flatMap((m) => tms.find((x) => x.module === m)?.disabledFeatures ?? defaultTenantModule(m).disabledFeatures))];
+  const companyDisabledFeatures = [...new Set(BUSINESS_MODULES.flatMap((m) => tms.find((x) => x.module === m)?.disabledFeatures ?? defaultTenantModule(m).disabledFeatures))];
+  // ajuste por pessoa, item por item (a TV de sala não tem): eleva só o necessário e não abre os vizinhos
+  const featureOverrides = cfg ? [] : overrides;
+  const personal = applyFeatureOverrides(profileAccess, companyDisabledFeatures, featureOverrides, today);
+  for (const m of MODULES) profileAccess[m] = personal.access[m];
+  const access = gateAccess(profileAccess, modules), disabledFeatures = [...new Set([...companyDisabledFeatures, ...personal.personalClosed])];
   // módulo ou funcionalidade desligada tira a tela da sala, sem apagar a escolha
   const room = cfg && { screens: roomScreens(cfg.screens).filter((x) => x.modules.every((m) => access[m] !== 'nenhum') && (!x.feature || featureOn(x.feature, modules, disabledFeatures, access))).map((x) => x.key), alerts: cfg.alerts, message: cfg.message, seconds: cfg.seconds, teamIds: cfg.teamIds, showMoney: cfg.showMoney };
 
@@ -288,6 +301,8 @@ export function resolveAuth(row: UserBasics, { roles: roleRows, policies, member
     moduleReasons: Object.fromEntries(BUSINESS_MODULES.map((m) => [m, decisions[m].reason])) as Record<BusinessModule, ModuleDecision['reason']>,
     // sem linha gravada para o módulo, vale o padrão (que já deixa desligado o que começa desligado, como os Quadros de Tarefas)
     disabledFeatures,
+    companyDisabledFeatures,
+    featureOverrides,
     actions,
     teamIds: memberships.map((m) => m.teamId),
     teamMemberIds: [...new Set([row.userId, ...members.map((m) => m.userId), ...(isRoom ? saved?.members ?? [] : [])])],

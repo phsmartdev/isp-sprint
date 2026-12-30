@@ -246,3 +246,42 @@ describe('Etapa 1: módulos de negócio', () => {
     expect(routeRegistry.filter((x) => !x.public && !x.module && !x.anyAuthenticated)).toEqual([]);
   });
 });
+
+describe('ajuste de acesso por pessoa, item por item', () => {
+  it('liberar o Quadro do Marketing abre só ele; fechar tira só da pessoa; desfazer volta ao perfil', async () => {
+    const had = (await ctx.db.execute(sql`select 1 from tenant_modules where tenant_id = ${tenantId} and module = 'marketing'`)).rows.length > 0;
+    if (!had) await ctx.db.execute(sql`insert into tenant_modules (tenant_id, module, enabled, mode, disabled_features) values (${tenantId}, 'marketing', true, 'todos', '{}')`);
+    const uid = impl.me.user.id;
+    try {
+      const me = impl;
+      expect((await me.get('/marketing/quadro')).statusCode).toBe(403);
+      // motivo curto e liberar sem nível são recusados
+      expect((await carlos.post(`/admin/users/${uid}/features`, { feature: 'marketing.quadro', effect: 'liberar', level: 'equipe', reason: 'curto' })).statusCode).toBe(422);
+      expect((await carlos.post(`/admin/users/${uid}/features`, { feature: 'marketing.quadro', effect: 'liberar', reason: 'Pessoa do time de marketing (fictício)' })).statusCode).toBe(422);
+      const o = ok(await carlos.post(`/admin/users/${uid}/features`, { feature: 'marketing.quadro', effect: 'liberar', level: 'equipe', reason: 'Pessoa do time de marketing (fictício)' }), 201).json();
+      expect((await me.get('/marketing/quadro')).statusCode).toBe(200);
+      // o vizinho que depende do mesmo nível (Campanhas) não abriu
+      expect((await me.get('/campaigns')).statusCode).toBe(403);
+      // a matriz explica item por item
+      const pv = ok(await carlos.get(`/admin/access-preview/${uid}`)).json();
+      const fs = pv.features as { key: string; on: boolean; cause: string | null; override: { effect: string; level: string } | null }[];
+      expect(fs.find((f) => f.key === 'marketing.quadro')).toMatchObject({ on: true, override: { effect: 'liberar', level: 'equipe' } });
+      expect(fs.find((f) => f.key === 'marketing.campanhas')).toMatchObject({ on: false, cause: 'pessoa' });
+      // fechar o mesmo item: fecha só para a pessoa, com o motivo certo
+      ok(await carlos.post(`/admin/users/${uid}/features`, { feature: 'marketing.quadro', effect: 'fechar', reason: 'Saiu do time de marketing (fictício)' }), 201);
+      const r = await me.get('/marketing/quadro');
+      expect(r.statusCode).toBe(403);
+      expect(r.json().detail).toMatch(/fechada para você/);
+      // desfazer: volta a valer o perfil (sem nível em Campanhas)
+      const cur = (await ctx.db.execute<{ id: string }>(sql`select id from user_feature_access where user_id = ${uid} and feature = 'marketing.quadro'`)).rows[0]!.id;
+      expect(cur).toBe(o.id);
+      ok(await carlos.post(`/admin/user-features/${cur}/revoke`, { note: 'Teste concluído (fictício)' }));
+      expect((await ctx.db.execute(sql`select 1 from user_feature_access where user_id = ${uid}`)).rows.length).toBe(0);
+      // quem não administra não ajusta
+      expect((await lucas.post(`/admin/users/${uid}/features`, { feature: 'marketing.quadro', effect: 'liberar', level: 'total', reason: 'Tentativa sem permissão' })).statusCode).toBe(403);
+    } finally {
+      await ctx.db.execute(sql`delete from user_feature_access where user_id = ${uid}`);
+      if (!had) await ctx.db.execute(sql`delete from tenant_modules where tenant_id = ${tenantId} and module = 'marketing'`);
+    }
+  });
+});

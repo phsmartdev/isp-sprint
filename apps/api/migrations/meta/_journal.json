@@ -1989,6 +1989,13 @@
       "when": 1801000504000,
       "tag": "0284_quadro_pessoas",
       "breakpoints": true
+    },
+    {
+      "idx": 284,
+      "version": "7",
+      "when": 1801086904000,
+      "tag": "0285_acesso_item_pessoa",
+      "breakpoints": true
     }
   ]
 }

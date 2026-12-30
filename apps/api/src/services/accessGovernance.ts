@@ -23,6 +23,7 @@ export type Snapshot = {
   roles: Map<string, AuthBundle['roles']>; policies: AuthBundle['policies']; memberships: Map<string, AuthBundle['memberships']>; roleIds: Map<string, string>;
   /** papéis do orçamento; null = regra desligada */ budget: Map<string, BudgetGrant> | null;
   rooms: Map<string, NonNullable<AuthBundle['room']>>;
+  /** ajustes item por item, por pessoa */ features: Map<string, NonNullable<AuthBundle['features']>>;
 };
 
 const group = <T, V>(rows: T[], key: (r: T) => string, value: (r: T) => V) => { const m = new Map<string, V[]>(); for (const r of rows) { const k = key(r), l = m.get(k); if (l) l.push(value(r)); else m.set(k, [value(r)]); } return m; };
@@ -30,7 +31,7 @@ const group = <T, V>(rows: T[], key: (r: T) => string, value: (r: T) => V) => { 
 /** Tudo o que a decisão precisa, para as pessoas pedidas (ou todas as ativas), em consultas fixas: o número delas não cresce com o de pessoas. */
 export async function loadSnapshot(db: DbOrTx, tenantId: string, userIds?: string[]): Promise<Snapshot> {
   const only = (col: SQL | typeof s.users.id | typeof s.userRoles.userId | typeof s.teamMemberships.userId) => (userIds ? inArray(col as typeof s.users.id, userIds.length ? userIds : ['00000000-0000-0000-0000-000000000000']) : undefined);
-  const [people, tms, grants, roles, userRoles, policies, actionRows, memberships, budgetRules, budgetRows, rooms] = await Promise.all([
+  const [people, tms, grants, roles, userRoles, policies, actionRows, memberships, budgetRules, budgetRows, rooms, overrides] = await Promise.all([
     db.select({ userId: s.users.id, tenantId: s.users.tenantId, name: s.users.name, email: s.users.email, jobTitle: s.users.jobTitle, sectors: s.users.sectors, sectorViewer: s.users.sectorViewer, sectorRole: s.users.sectorRole, ipBypass: s.users.ipBypass, service: s.users.service, timezone: s.tenants.timezone, tenantName: s.tenants.name, avatar: s.userAvatars.userId })
       .from(s.users).innerJoin(s.tenants, eq(s.tenants.id, s.users.tenantId)).leftJoin(s.userAvatars, eq(s.userAvatars.userId, s.users.id))
       .where(and(eq(s.users.tenantId, tenantId), eq(s.users.active, true), only(s.users.id))).orderBy(asc(s.users.name), asc(s.users.id)),
@@ -44,10 +45,12 @@ export async function loadSnapshot(db: DbOrTx, tenantId: string, userIds?: strin
     db.select({ on: s.budgetAccessSettings.enforcedAt }).from(s.budgetAccessSettings).where(eq(s.budgetAccessSettings.tenantId, tenantId)),
     db.select({ userId: s.budgetAccess.userId, role: s.budgetAccess.role, costCenterIds: s.budgetAccess.costCenterIds, canConfigure: s.budgetAccess.canConfigure }).from(s.budgetAccess).where(eq(s.budgetAccess.tenantId, tenantId)),
     db.select().from(s.reportRooms).where(eq(s.reportRooms.tenantId, tenantId)),
+    db.select({ id: s.userFeatureAccess.id, userId: s.userFeatureAccess.userId, feature: s.userFeatureAccess.feature, effect: s.userFeatureAccess.effect, level: s.userFeatureAccess.level, validUntil: s.userFeatureAccess.validUntil }).from(s.userFeatureAccess).where(and(eq(s.userFeatureAccess.tenantId, tenantId), only(s.userFeatureAccess.userId as never))),
   ]);
   return {
     people: people.map(({ avatar, ...p }) => ({ ...p, sessionId: '', hasAvatar: !!avatar })), tms, grants, actionRows, policies, roleIds: new Map(roles.map((r) => [r.key, r.id])), rooms: new Map(rooms.map((r) => [r.userId, { ...r, members: [] }])),
     budget: budgetRules[0]?.on ? new Map(budgetRows.map(({ userId, ...b }) => [userId, b as BudgetGrant])) : null,
+    features: group(overrides, (o) => o.userId, (o) => ({ id: o.id, feature: o.feature, effect: o.effect as 'liberar' | 'fechar', level: o.level as never, validUntil: o.validUntil })),
     roles: group(userRoles, (r) => r.userId, (r) => ({ key: r.key, roleId: r.roleId })), memberships: group(memberships, (m) => m.userId, (m) => ({ teamId: m.teamId, isLead: m.isLead })),
   };
 }
@@ -57,7 +60,7 @@ export function authOf(snap: Snapshot, p: UserBasics): AuthContext {
   const roles = snap.roles.get(p.userId) ?? [], memberships = snap.memberships.get(p.userId) ?? [], roleIds = new Set(roles.map((r) => r.roleId)), subjects = new Set([p.userId, ...memberships.map((m) => m.teamId)]);
   return resolveAuth(p, {
     roles, memberships, members: [], tms: snap.tms, policies: snap.policies.filter((x) => roleIds.has(x.roleId)), actionRows: snap.actionRows.filter((x) => roleIds.has(x.roleId)), grants: snap.grants.filter((g) => subjects.has(g.subjectId)), room: snap.rooms.get(p.userId) ?? null,
-    budget: snap.budget && (snap.budget.get(p.userId) ?? { role: null, costCenterIds: [], canConfigure: false }),
+    budget: snap.budget && (snap.budget.get(p.userId) ?? { role: null, costCenterIds: [], canConfigure: false }), features: snap.features?.get(p.userId) ?? [],
   });
 }
 
@@ -70,8 +73,12 @@ export function authOfProfile(snap: Snapshot, key: string, timezone: string): Au
 }
 
 export type Cell = AccessSummary & { reason: ModuleDecision['reason'] };
-export const cellsOf = (a: AuthContext) => Object.fromEntries(BUSINESS_MODULES.map((m) => [m, { ...accessSummary(m, a.moduleReasons[m], a.modules, a.disabledFeatures, a.access), reason: a.moduleReasons[m] }])) as Record<BusinessModule, Cell>;
-export const featuresOf = (a: AuthContext) => FEATURES.map((f) => ({ key: f.key, module: f.module, label: f.label, ...featureStatus(f.key, a.modules, a.disabledFeatures, a.access) }));
+export const cellsOf = (a: AuthContext) => Object.fromEntries(BUSINESS_MODULES.map((m) => [m, { ...accessSummary(m, a.moduleReasons[m], a.modules, a.disabledFeatures, a.access, a.companyDisabledFeatures ?? a.disabledFeatures), reason: a.moduleReasons[m] }])) as Record<BusinessModule, Cell>;
+/** Cada funcionalidade para a pessoa, com o ajuste dela (liberar com nível ou fechar), quando houver. */
+export const featuresOf = (a: AuthContext) => FEATURES.map((f) => {
+  const o = (a.featureOverrides ?? []).find((x) => x.feature === f.key);
+  return { key: f.key, module: f.module, label: f.label, ...featureStatus(f.key, a.modules, a.disabledFeatures, a.access, a.companyDisabledFeatures ?? a.disabledFeatures), override: o ? { id: o.id ?? null, effect: o.effect, level: o.level, validUntil: o.validUntil ?? null } : null };
+});
 
 export const configOf = (snap: Pick<Snapshot, 'tms'>, m: BusinessModule) => {
   const t = snap.tms.find((x) => x.module === m);
