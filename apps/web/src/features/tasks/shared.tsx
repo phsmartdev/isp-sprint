@@ -57,7 +57,7 @@ export function TaskLine({ t, onOpen, showOwner }: { t: TaskItem; onOpen: (id: s
   );
 }
 
-export type TaskPrefill = { contactId?: string | null; opportunityId?: string | null; contractId?: string | null; arpId?: string | null; projectId?: string | null; parentId?: string | null; label?: string };
+export type TaskPrefill = { boardKey?: string | null; contactId?: string | null; opportunityId?: string | null; contractId?: string | null; arpId?: string | null; projectId?: string | null; parentId?: string | null; label?: string };
 const todayLocal = () => new Date().toLocaleDateString('en-CA');
 
 export function useTaskTemplates(enabled: boolean) {
@@ -85,7 +85,7 @@ export function NewTaskDialog({ open, onClose, prefill, onCreated }: { open: boo
       body: {
         title: f.title, notes: f.notes || null, ownerId: f.ownerId || undefined, dueOn: f.dueOn || null, priority: f.priority, templateId: f.templateId || null,
         tags: f.tags ? f.tags.split(/[,\s]+/).map((x) => x.replace(/^#/, '')).filter(Boolean) : undefined,
-        contactId: prefill?.contactId ?? null, opportunityId: prefill?.opportunityId ?? null, contractId: prefill?.contractId ?? null, arpId: prefill?.arpId ?? null, projectId: prefill?.projectId ?? null, parentId: prefill?.parentId ?? null,
+        contactId: prefill?.contactId ?? null, opportunityId: prefill?.opportunityId ?? null, contractId: prefill?.contractId ?? null, arpId: prefill?.arpId ?? null, projectId: prefill?.projectId ?? null, parentId: prefill?.parentId ?? null, ...(prefill?.boardKey ? { boardKey: prefill.boardKey } : {}),
       },
     }),
     onSuccess: (r) => { invalidate(); onClose(); toast({ tone: 'success', message: f.ownerId && f.ownerId !== me?.user.id ? 'Tarefa criada e enviada ao responsável' : 'Tarefa criada' }); onCreated?.(r.id); },

@@ -35,7 +35,7 @@ export async function context(db: DbOrTx, auth: AuthContext, board: BoardKey) {
   assertBoardOpen(auth, board);
   const boards = await boardsConfig(db, auth.tenantId);
   const cfg = boards.find((b) => b.key === board)!;
-  const role = await boardRole(db, auth, cfg.teamIds);
+  const role = await boardRole(db, auth, cfg.teamIds, board);
   const byUser = await teamsByUser(db, auth.tenantId);
   const members = [...byUser.entries()].filter(([, ts]) => ts.some((t) => cfg.teamIds.includes(t))).map(([u]) => u);
   return { boards, cfg, role, byUser, members };
@@ -137,10 +137,26 @@ async function planMail(db: DbOrTx, config: Config, auth: AuthContext, board: Bo
     .where(and(eq(s.opportunities.tenantId, auth.tenantId), inArray(s.opportunities.id, oppIds), isNull(s.opportunities.deletedAt), sql`${s.opportunities.stage} not in ('ganha','perdida')`)) : [];
   const recipients = await sprintRecipients(db, auth.tenantId, teamIds, snap, sp.openedBy);
   const tpl = template ?? (await activePact(db, auth.tenantId, board)).template;
-  const mail = sprintPlanEmail({ config, board, weekStart: sp.weekStart, periodDays: sp.periodDays, objective: sp.objective, openedByName: opener?.name ?? '—', snapshot: snap, policy, note, senderName: auth.name, inline,
+  // Marketing no motor comum: investimento previsto (orçamento + brindes dos cartões) e entregas de prioridade alta
+  let extraVars: Record<string, string> | undefined;
+  if (board === 'marketing') {
+    const ids = snap.items.map((i) => i.id);
+    const cards = ids.length ? await db.select({ budget: s.mktCards.budgetCents, gifts: s.mktCards.gifts, priority: s.mktCards.priority }).from(s.mktCards).where(and(eq(s.mktCards.tenantId, auth.tenantId), inArray(s.mktCards.activityId, ids))) : [];
+    const cents = cards.reduce((t, c) => t + (c.budget ?? 0) + (c.gifts ?? []).reduce((g, x) => g + x.qty * x.unitCostCents, 0), 0);
+    extraVars = { investimento: cents ? (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }) : 'sem investimento previsto', prioridade_alta: String(cards.filter((c) => c.priority === 'alta').length) };
+  }
+  const mail = sprintPlanEmail({ extraVars, config, board, weekStart: sp.weekStart, periodDays: sp.periodDays, objective: sp.objective, openedByName: opener?.name ?? '—', snapshot: snap, policy, note, senderName: auth.name, inline,
     pipeline: { count: opps.length, valueCents: opps.reduce((t, o) => t + (o.v ?? 0), 0) }, template: tpl });
   return { sp, recipients, mail };
 }
+
+/** Variáveis desconhecidas no modelo; o Marketing (no motor comum) aceita as do departamento e as do Marketing. */
+const pactUnknown = (board: BoardKey, tpl: Parameters<typeof unknownPactVariables>[0]) => {
+  const dep = unknownPactVariables(tpl, 'departamento');
+  if (board !== 'marketing') return dep;
+  const mkt = new Set(unknownPactVariables(tpl, 'marketing'));
+  return dep.filter((v) => mkt.has(v));
+};
 
 export const workSprintRoutes = [
   // ------------------------------------------------------------------ Planejar Semana
@@ -419,7 +435,6 @@ export const workSprintRoutes = [
     params: Board,
     handler: async ({ app, auth, params }) => {
       const board = params.board as BoardKey;
-      if (board === 'marketing') throw unprocessable('O pacto do Marketing fica no quadro do Marketing.');
       const ctx = await context(app.db, auth, board);
       assertLeads(ctx.role);
       return { ...(await activePact(app.db, auth.tenantId, board)), defaults: DEFAULT_SPRINT_PACT, variables: SPRINT_PACT_VARIABLES.filter((v) => v.kinds.includes('departamento')), limits: SPRINT_PACT_LIMITS, kind: 'departamento' };
@@ -430,10 +445,9 @@ export const workSprintRoutes = [
     params: Board, body: PactBody,
     handler: async ({ app, auth, params, body, req }) => {
       const board = params.board as BoardKey;
-      if (board === 'marketing') throw unprocessable('O pacto do Marketing fica no quadro do Marketing.');
       const ctx = await context(app.db, auth, board);
       assertLeads(ctx.role);
-      const bad = unknownPactVariables(body);
+      const bad = pactUnknown(board, body);
       if (bad.length) throw unprocessable(`Variável que não existe neste modelo: ${bad.map((b) => `{{${b}}}`).join(', ')}.`, [{ path: 'template', message: bad.join(', ') }]);
       await app.db.insert(s.sprintPactTemplates).values({ tenantId: auth.tenantId, boardKey: board, template: body, createdBy: auth.userId });
       await audit(app.db, req, { action: 'work_sprint.pact_template', entityType: 'sprint_pact_template', entityId: undefined, metadata: { board } });
@@ -445,10 +459,9 @@ export const workSprintRoutes = [
     params: Board, body: z.object({ template: PactBody, sprintId: z.string().uuid().optional() }),
     handler: async ({ app, auth, params, body }) => {
       const board = params.board as BoardKey;
-      if (board === 'marketing') throw unprocessable('O pacto do Marketing fica no quadro do Marketing.');
       const ctx = await context(app.db, auth, board);
       assertLeads(ctx.role);
-      const unknown = unknownPactVariables(body.template);
+      const unknown = pactUnknown(board, body.template);
       if (body.sprintId) {
         const m = await planMail(app.db, app.config, auth, board, body.sprintId, ctx.cfg.teamIds, null, true, body.template);
         return { subject: m.mail.subject, html: m.mail.html, sample: false, unknown };
@@ -456,7 +469,7 @@ export const workSprintRoutes = [
       const policy = await capacityPolicy(app.db, auth.tenantId, board);
       const sample = await periodFor(app.db, auth.tenantId, ctx.cfg, ymd(new Date(), auth.timezone));
       const week = sample.start;
-      const mail = sprintPlanEmail({ config: app.config, board, weekStart: week, periodDays: sample.days, objective: 'Objetivo de exemplo da Sprint', openedByName: auth.name, snapshot: samplePactSnapshot(board), policy, note: null, senderName: auth.name, inline: true, template: body.template });
+      const mail = sprintPlanEmail({ extraVars: board === 'marketing' ? { investimento: 'R$ 1.800 (exemplo)', prioridade_alta: '1' } : undefined, config: app.config, board, weekStart: week, periodDays: sample.days, objective: 'Objetivo de exemplo da Sprint', openedByName: auth.name, snapshot: samplePactSnapshot(board), policy, note: null, senderName: auth.name, inline: true, template: body.template });
       return { subject: mail.subject, html: mail.html, sample: true, unknown };
     },
   }),

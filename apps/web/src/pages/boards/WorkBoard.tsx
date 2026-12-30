@@ -123,7 +123,7 @@ export function WorkBoardPage() {
         </>
       )}
       <TaskDrawer id={open} onClose={() => { setOpen(null); void q.refetch(); void plan.refetch(); }} onOpen={setOpen} />
-      <NewTaskDialog open={creating} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); void q.refetch(); void plan.refetch(); setOpen(id); }} />
+      <NewTaskDialog open={creating} prefill={{ boardKey: key }} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); void q.refetch(); void plan.refetch(); setOpen(id); }} />
       {modal === 'planejar' && p && <PlannerModal board={key} plan={p} onClose={() => setModal(null)} onOpened={(id) => { setModal(null); setMail({ sprintId: id, justOpened: true }); }} onCommunicate={p.sprint ? () => { setModal(null); setMail({ sprintId: p.sprint!.id, justOpened: false }); } : undefined} />}
       {pact && <SprintPactEditor board={key} sprintId={p?.sprint?.status === 'andamento' ? p.sprint.id : undefined} onClose={() => setPact(false)} />}
       {mail && <SprintMailModal board={key} sprintId={mail.sprintId} justOpened={mail.justOpened} onClose={() => setMail(null)} />}

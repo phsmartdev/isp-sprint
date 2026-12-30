@@ -4,6 +4,7 @@ import { alias } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
+  BOARD_KEYS,
   taskCategory, taskOrigin,
   RACI_KEYS, RECURRENCE_FREQS, TASK_MANUAL_STATUSES, slaDueAt, TASK_STATUSES, TASK_STATUS_LABELS, atLeast, bucketOf, checklistProgress, createsCycle, describeRecurrence, validateRecurrence,
   type ChecklistItem, type MyTaskBucket, type TaskStatus,
@@ -49,7 +50,7 @@ const TaskFields = {
   raciKey: z.string().max(60).refine((k) => RACI_KEYS.includes(k), 'Atividade fora da matriz RACI').nullable().optional(),
   evidenceRequired: z.boolean().optional(),
 };
-const TaskCreate = z.object({ ...TaskFields, projectId: uuidN, parentId: uuidN, templateId: uuidN, status: z.enum(['a_fazer', 'em_andamento', 'aguardando']).optional(), waitingOn: z.string().max(200).nullable().optional() });
+const TaskCreate = z.object({ ...TaskFields, boardKey: z.enum(BOARD_KEYS).nullable().optional(), projectId: uuidN, parentId: uuidN, templateId: uuidN, status: z.enum(['a_fazer', 'em_andamento', 'aguardando']).optional(), waitingOn: z.string().max(200).nullable().optional() });
 const TaskPatch = z.object({ ...TaskFields, title: TaskFields.title.optional(), rowVersion: z.number().int(), status: z.enum(TASK_STATUSES).optional(), waitingOn: z.string().max(200).nullable().optional(), statusNote: z.string().max(1000).optional() });
 
 const owner = alias(s.users, 'task_owner');
@@ -217,6 +218,8 @@ export const taskRoutes = [
       const [parent] = t.parentId ? await app.db.select({ id: s.activities.id, title: s.activities.title }).from(s.activities).where(eq(s.activities.id, t.parentId)).limit(1) : [];
       await app.db.insert(s.activityReads).values({ userId: auth.userId, activityId: t.id }).onConflictDoUpdate({ target: [s.activityReads.userId, s.activityReads.activityId], set: { lastReadAt: new Date() } });
       const blockers = await blockersOf(app.db, t);
+      // tarefa do Marketing: o cartão do Marketing guarda orçamento, brindes, verticais, quem pediu, estúdio e SEO
+      const [mkt] = t.boardKey === 'marketing' ? await app.db.select({ id: s.mktCards.id, code: s.mktCards.code }).from(s.mktCards).where(eq(s.mktCards.activityId, t.id)).limit(1) : [];
       return {
         ...dto(row!, auth, today),
         subtasks: subtasks.map((r) => dto(r, auth, today)), ...(await dependencyLinks(app.db, auth, t.id)), comments, time, files, events, parent: parent ?? null,
@@ -225,6 +228,7 @@ export const taskRoutes = [
         planning: {
           boardKey: t.boardKey, originBoard: t.originBoard, sentAt: t.sentAt, category: taskCategory(t), categoryAuto: !t.capacityCategory && !!taskCategory(t), origin: taskOrigin(t),
           estimateMinutes: t.estimateMinutes, remainingMinutes: t.remainingMinutes, agreedDueAt: t.agreedDueAt, plannedWeek: t.plannedWeek, protectedCommitment: t.protectedCommitment,
+          marketingCard: mkt ?? null,
         },
       };
     },
@@ -273,6 +277,7 @@ export const taskRoutes = [
         const handoff = !!b.requireAccept && ownerId !== auth.userId;
         const [a] = await tx.insert(s.activities).values({
           acceptStatus: handoff ? 'pendente' : null, handoffFrom: handoff ? auth.userId : null, raciKey: b.raciKey ?? null, evidenceRequired: !!b.evidenceRequired,
+          boardKey: b.boardKey ?? null,
           tenantId: auth.tenantId, type: 'tarefa', title: b.title, notes: b.notes ?? null, priority: b.priority ?? 'media', ownerId, createdBy: auth.userId,
           dueAt: (slaDue ?? dueAtOf(auth, b.dueOn)) as unknown as Date, startOn: b.startOn ?? null, status: b.status ?? 'a_fazer', waitingOn: b.status === 'aguardando' ? b.waitingOn ?? null : null,
           estimateMinutes: b.estimateMinutes ?? null, tags: [...new Set(b.tags ?? [])], category: b.category ?? null, participants: [...new Set(b.participants ?? [])],

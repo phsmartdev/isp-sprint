@@ -1097,3 +1097,16 @@ Regras:
 - Sem migração.
 
 **Testes:** `packages/domain/src/workBoards.test.ts` (`taskFront`, `frontClusters`), `apps/api/test/workBoards.test.ts` (frente por quadro, entrada pelo prazo, saldo, conta gerenciada), `apps/api/test/workSprints.test.ts` (pacto), `tests/e2e/sprint-semanal.spec.ts`.
+
+## ADR-138: Marketing on the same engine as the department boards
+
+**Decision (Paulo: "Mesmo motor"):**
+- Every Marketing card (`mkt_cards`) now has a task in the common engine (`activities`, `board_key = 'marketing'`), via `mkt_cards.activity_id`. Database triggers keep both sides in sync. Changing title, briefing, owner, watchers, due date, priority, checklist, column/status, 70/20/10 allocation or archiving on one side shows up on the other. A task created on the Marketing board gets its MKT card, with a code.
+- Migration 0283 creates the task for every existing card, keeping creation and completion dates. No card is deleted. The fortnightly Sprint history (`mkt_sprints`) stays as it was.
+- The **Marketing task board** (`/quadro/marketing`) uses the department engine: Sprint planning (7/15/30 days, 15 by default), capacity, 70/20/10 with the main front "launched on the board", fura-fila, indicators, managers' view and pact. Cards are no longer mirrored read-only: the tasks are native.
+- The card screen (`/marketing/quadro`, now "Cartões e orçamento") keeps budget, gifts, verticals, requester, studio and SEO. The task drawer links to the MKT card. A fortnightly Sprint that is already open can still be closed there. New Sprints are planned on the task board.
+- Marketing leadership (Campaigns access at team level or higher) leads the board even without teams configured.
+- The Marketing pact in the common engine uses the Marketing template (accepts department and Marketing variables, including `{{investimento}}` and `{{prioridade_alta}}`).
+- Revert: see the header of migration 0283 (drops the triggers and the column; tasks that were created remain).
+
+**Tests:** `apps/api/test/marketingMotor.test.ts` (sync both ways, task → card, native board, main front), `apps/api/test/marketingBoard.test.ts`, `tests/e2e/marketingMotor.spec.ts`, `tests/e2e/marketingBoard.spec.ts`, `tests/e2e/mktPacto.spec.ts`.

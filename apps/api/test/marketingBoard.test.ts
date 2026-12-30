@@ -11,6 +11,9 @@ afterAll(async () => ctx.close());
 
 it('fluxo completo do quadro', async () => {
   const tid = (await ctx.db.execute<{ tenant_id: string }>(sql`select tenant_id from users where email = 'carlos@yepnet.test'`)).rows[0]!.tenant_id;
+  // limpa os cartões e o que aponta para eles; a tarefa ligada (motor comum) sai do quadro
+  await ctx.db.execute(sql`delete from work_files where mkt_card_id in (select id from mkt_cards where tenant_id = ${tid})`);
+  await ctx.db.execute(sql`update activities set deleted_at = now() where id in (select activity_id from mkt_cards where tenant_id = ${tid})`);
   await ctx.db.execute(sql`delete from mkt_cards where tenant_id = ${tid}`);
   await ctx.db.execute(sql`delete from mkt_sprints where tenant_id = ${tid}`);
   await ctx.db.execute(sql`delete from mkt_tags where tenant_id = ${tid}`);
@@ -63,7 +66,8 @@ it('fluxo completo do quadro', async () => {
   expect((await carlos.put('/marketing/quadro/pacto', { ...mt.template, abertura: '{{horas}} de trabalho' })).statusCode).toBe(422);
   ok(await carlos.put('/marketing/quadro/pacto', { ...mt.template, compromissoTime: 'Pacto da quinzena: {{entregas}} entregas e {{investimento}}.' }));
   expect(ok(await carlos.get(`/marketing/quadro/sprints/${sp.id}/pacto`)).json().html).toMatch(/Pacto da quinzena: \d+ entregas e /);
-  expect((await carlos.put('/quadros/marketing/pacto', mt.template)).statusCode).toBe(422);
+  // Marketing no motor comum: o mesmo modelo serve ao quadro de tarefas do Marketing
+  ok(await carlos.put('/quadros/marketing/pacto', mt.template));
   await ctx.app.db.execute(sql`delete from sprint_pact_templates where board_key = 'marketing'`);
   const f = ok(await carlos.post('/marketing/quadro/cards', { title: 'Material para licitação urgente', ownerId: other, sprintId: sp.id, furaFila: { criterion: 'receita', reason: 'Pedido do comercial com prazo do edital' } }), 201).json().id;
   board = ok(await carlos.get('/marketing/quadro')).json();
