@@ -9,17 +9,17 @@ import { Button, ErrorState, FormField, Input, LoadingRows, Textarea } from '../
 import { useToast } from '../../components/ui/overlay';
 import { errMsg } from '../../features/contracts/shared';
 
-type Cfg = { key: BoardKey; label: string; teamIds: string[]; wipLimit: number; wipCountsWaiting: boolean; role: string };
+type Cfg = { key: BoardKey; label: string; teamIds: string[]; wipLimit: number; wipCountsWaiting: boolean; role: string; open?: boolean; canConfigure?: boolean };
 type Policy = { current: { version: number; comercial: number; interno: number; hipotese: number; reason: string }; versions: { version: number; comercial: number; interno: number; hipotese: number; reason: string; createdAt: string; by: string | null }[] };
 
 export function BoardsSettingsPage() {
-  const q = useQuery({ queryKey: ['quadros'], queryFn: () => api<{ items: Cfg[] }>('/quadros') });
+  const q = useQuery({ queryKey: ['quadros', 'configuracao'], queryFn: () => api<{ items: Cfg[] }>('/quadros/configuracao') });
   return (
     <div className="space-y-4">
       <div><h1 className="text-2xl font-extrabold tracking-tight text-ink">Quadros de Tarefas</h1><p className="text-sm text-muted">Cada departamento tem o seu quadro. Ligue ou esconda o submenu de cada um em Módulos e liberação. Aqui: as equipes de cada quadro, o limite de tarefas em execução e a diretriz 70/20/10.</p></div>
       {q.isLoading ? <LoadingRows rows={4} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : !q.data!.items.length
-        ? <p className="text-sm text-muted">Nenhum Quadro de Tarefas está ligado. Ligue em Configurações → Módulos e liberação (Comercial, Sucesso do Cliente ou Produto).</p>
-        : q.data!.items.filter((b) => b.key !== 'marketing').map((b) => <BoardCard key={b.key} b={b} />)}
+        ? <p className="text-sm text-muted">Seu perfil não configura nenhum quadro. Quem configura é a gestão do departamento, a diretoria, a gerência ou o administrador.</p>
+        : q.data!.items.map((b) => <BoardCard key={b.key} b={b} />)}
     </div>
   );
 }
@@ -31,7 +31,7 @@ function BoardCard({ b }: { b: Cfg }) {
   const [f, setF] = useState({ teamIds: b.teamIds, wipLimit: String(b.wipLimit), wipCountsWaiting: b.wipCountsWaiting });
   const save = useMutation({
     mutationFn: () => api(`/quadros/${b.key}/config`, { method: 'PUT', body: { teamIds: f.teamIds, wipLimit: Number(f.wipLimit) || 3, wipCountsWaiting: f.wipCountsWaiting } }),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['quadros'] }); toast({ tone: 'success', message: `Quadro ${BOARD_LABELS[b.key]} salvo` }); },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['quadros'] }); void qc.invalidateQueries({ queryKey: ['quadros', 'configuracao'] }); toast({ tone: 'success', message: `Quadro ${BOARD_LABELS[b.key]} salvo` }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
   const pol = useQuery({ queryKey: ['quadros', b.key, 'politica'], queryFn: () => api<Policy>(`/quadros/${b.key}/politica`) });
@@ -44,7 +44,10 @@ function BoardCard({ b }: { b: Cfg }) {
   const sum = p ? Number(p.comercial) + Number(p.interno) + Number(p.hipotese) : 100;
   return (
     <section className="card space-y-4 p-5" aria-label={`Quadro ${BOARD_LABELS[b.key]}`}>
-      <h2 className="text-lg font-bold text-ink">{BOARD_LABELS[b.key]}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-bold text-ink">{BOARD_LABELS[b.key]}</h2>
+        {b.open === false && <span className="bg-warning-soft px-2 py-0.5 text-xs font-semibold text-warning-text">Submenu desligado: ligue em Configurações → Módulos e liberação</span>}
+      </div>
       <fieldset>
         <legend className="mb-1 text-sm font-semibold text-ink">Equipes do departamento</legend>
         <p className="mb-2 text-xs text-muted">A tarefa aparece no quadro da equipe de quem é responsável por ela. Líder de equipe planeja; gerente e diretor da equipe fazem a gestão.</p>

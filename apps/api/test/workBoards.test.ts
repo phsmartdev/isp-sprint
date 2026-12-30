@@ -99,3 +99,19 @@ it('tarefa de oportunidade nasce comercial; mudar a categoria pede justificativa
   expect((await ana.get('/quadros/comercial')).json().policy).toMatchObject({ comercial: 6000, interno: 3000, hipotese: 1000 });
   await ctx.app.db.execute(sql`update teams set manager_ids = '{}' where id = ${comTeam}`);
 });
+
+it('configuração mostra os quatro quadros à gestão, com o submenu ligado ou não; quem não gere não configura', async () => {
+  const r = await carlos.get('/quadros/configuracao');
+  expect(r.statusCode, r.body).toBe(200);
+  const boards = r.json().items as { key: string; canConfigure: boolean; open: boolean }[];
+  expect(boards.map((b) => b.key).sort()).toEqual(['comercial', 'marketing', 'produto', 'sucesso_cliente']);
+  expect(boards.every((b) => b.canConfigure)).toBe(true);
+  expect(boards.find((b) => b.key === 'produto')!.open).toBe(false);
+  // a gestão configura o quadro mesmo com o submenu desligado (fica pronto para quando ligar)
+  expect((await carlos.put('/quadros/produto/config', { teamIds: [comTeam], wipLimit: 4, wipCountsWaiting: false })).statusCode).toBe(200);
+  // colaborador não vê o que não pode configurar nem abrir
+  const lb = ((await lucas.get('/quadros/configuracao')).json().items as { key: string; canConfigure: boolean }[]);
+  expect(lb.every((b) => !b.canConfigure)).toBe(true);
+  expect(lb.map((b) => b.key)).not.toContain('produto');
+  expect((await lucas.put('/quadros/marketing/config', { teamIds: [comTeam], wipLimit: 3, wipCountsWaiting: false })).statusCode).toBe(403);
+});

@@ -1058,3 +1058,14 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
 ## ADR-134 — Diretoria e gestão sempre recebem o pacto dos quadros
 
 **Decisão:** todo pacto de compromisso (quadros de departamento e Marketing) marca automaticamente quem tem o perfil de acesso **Diretoria** ou **Gerência** na empresa, além da diretoria, gestão e liderança das equipes do quadro, dos responsáveis, participantes/observadores e de quem abriu. Não depende de equipe configurada no quadro. O perfil Administrador (técnico) não entra. A liderança ainda pode desmarcar alguém antes de enviar.
+
+## ADR-135 — Editor visual nos campos de texto e configuração dos quatro quadros
+
+**Decisão:**
+- Os campos de texto ricos (descrição da tarefa, briefing do cartão, comentários longos) passam a usar um **editor visual** (TipTap): quem escreve vê negrito, títulos, listas, lista de verificação, citação e link já formatados, sem ver símbolos. Barra com Título, Subtítulo, Negrito, Itálico, Riscado, Código, listas, citação, linha, Link (Ctrl+K), Desfazer e Refazer; contador de caracteres.
+- O texto continua **gravado em Markdown leve**, como antes: os e-mails, a leitura (`RichText`) e o histórico não mudam, e o que já estava gravado abre formatado. Sem HTML gravado; link só http/https.
+- O editor só avisa o formulário quando o texto muda de fato (abrir o cartão ou trocar o modo de leitura não sobrescreve os outros campos).
+- **Configuração dos quadros** mostra os quatro (Comercial, Sucesso do Cliente, Produto e Marketing) para a diretoria, gerência, administrador ou gestão do próprio quadro (`GET /quadros/configuracao`, `canConfigureBoard`), mesmo com o submenu desligado (fica pronto para quando ligar, com selo "Submenu desligado"). Liderança e colaborador continuam sem configurar.
+- Sem migração. Reverter: voltar o `RichText.tsx` e a tela de configuração; os textos gravados seguem válidos.
+
+**Testes:** `apps/api/test/workBoards.test.ts` (configuração dos quatro quadros e permissão), `tests/e2e/cardWork.spec.ts` (editor visual: negrito, lista, link e o Markdown gravado), `tests/e2e/quadro-tarefas.spec.ts`.
