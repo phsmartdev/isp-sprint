@@ -20,6 +20,8 @@ it('exclui o contrato e tudo o que pertence a ele; oportunidades e cliente ficam
   const before = { lines: await n(sql`select count(*) n from contract_lines where contract_id = ${id}`), meas: await n(sql`select count(*) n from contract_measurements where contract_id = ${id}`), ev: await n(sql`select count(*) n from contract_events where contract_id = ${id}`), opps: await n(sql`select count(*) n from opportunities where contact_id = ${c!.contact_id}`) };
   expect(before.lines).toBeGreaterThan(0);
   expect(before.ev).toBeGreaterThan(0);
+  // e-mail enviado ligado ao contrato (registro imutável): não impede a exclusão e fica intacto
+  await ctx.db.execute(sql`insert into email_messages (tenant_id, kind, to_address, subject, status, contract_id, created_by) values (${tid}, 'contrato', 'cliente@ficticio.test', 'Contrato fictício', 'enviado', ${id}, ${carlos.me.user.id})`);
   // uma tarefa só do contrato vai para a lixeira
   await ctx.db.execute(sql`insert into activities (tenant_id, type, title, owner_id, status, contract_id, created_by) values (${tid}, 'tarefa', 'Tarefa só do contrato (fictícia)', ${carlos.me.user.id}, 'a_fazer', ${id}, ${carlos.me.user.id})`);
   expect((await carlos.post(`/contracts/${id}/excluir`, { confirm: 'CT-0', reason: 'Cadastrado por engano (fictício)' })).statusCode).toBe(422);
@@ -32,6 +34,7 @@ it('exclui o contrato e tudo o que pertence a ele; oportunidades e cliente ficam
   expect(await n(sql`select count(*) n from contract_events where contract_id = ${id}`)).toBe(0);
   expect(await n(sql`select count(*) n from contract_versions where contract_id = ${id}`)).toBe(0);
   // o que é de outras áreas fica
+  expect(await n(sql`select count(*) n from email_messages where contract_id = ${id}`)).toBe(1);
   expect(await n(sql`select count(*) n from opportunities where contact_id = ${c!.contact_id}`)).toBe(before.opps);
   expect(await n(sql`select count(*) n from contacts where id = ${c!.contact_id}`)).toBe(1);
   expect(await n(sql`select count(*) n from activities where title = 'Tarefa só do contrato (fictícia)' and deleted_at is not null and contract_id is null`)).toBe(1);

@@ -977,11 +977,11 @@ export const contractRoutes = [
       await app.db.transaction(async (tx) => {
         // só dentro desta exclusão os livros imutáveis do contrato podem ser apagados
         await tx.execute(sql`select set_config('isp.allow_purge', 'on', true)`);
-        // ligações sem chave estrangeira: tarefas só do contrato vão para a lixeira; as que têm outra ligação, e-mails, projetos e oportunidades ficam sem o vínculo
+        // ligações sem chave estrangeira: tarefas só do contrato vão para a lixeira; as que têm outra ligação, conversas, projetos e oportunidades ficam sem o vínculo
         await tx.execute(sql`update activities set deleted_at = now(), contract_id = null where contract_id = ${c.id} and opportunity_id is null and contact_id is null and project_id is null and deleted_at is null`);
         await tx.execute(sql`update activities set contract_id = null where contract_id = ${c.id}`);
         await tx.execute(sql`update cs_visits set contract_ids = array_remove(contract_ids, ${c.id}::uuid) where ${c.id}::uuid = any(contract_ids)`);
-        await tx.execute(sql`update email_messages set contract_id = null where contract_id = ${c.id}`);
+        // e-mails enviados são registro imutável (correspondência real): ficam como estão, com a referência ao contrato excluído
         await tx.execute(sql`update mail_threads set contract_id = null where contract_id = ${c.id}`);
         await tx.execute(sql`update opportunities set measurement_contract_id = null where measurement_contract_id = ${c.id}`);
         await tx.execute(sql`update projects set contract_id = null where contract_id = ${c.id}`);
