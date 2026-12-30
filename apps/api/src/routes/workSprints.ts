@@ -13,7 +13,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
-  ABSENCE_KINDS, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, boardOfTask, categoryTargets, commitIssues, taskCategory, taskOrigin, weekCapacity, weekStart,
+  ABSENCE_KINDS, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, boardOfTask, categoryTargets, commitIssues, taskCategory, taskOrigin, periodCapacity, periodLastWorkday, weekStart,
   type BoardKey, type CapacityCategory, type WeekSchedule, type SprintPactTemplate, SPRINT_PACT_LIMITS, SPRINT_PACT_VARIABLES, DEFAULT_SPRINT_PACT, unknownPactVariables,
 } from '@isp/domain';
 import { defineRoute } from '../http/route';
@@ -25,7 +25,7 @@ import { audit } from '../services/audit';
 import { taskEvent } from '../services/tasks';
 import { dueAtOf } from '../services/projects';
 import { warnDependents } from '../services/dependencies';
-import { assertBoardOpen, boardRole, boardScope, boardsConfig, capacityPolicy, teamsByUser, ymd } from './workBoards';
+import { assertBoardOpen, boardRole, boardScope, boardsConfig, capacityPolicy, periodFor, teamsByUser, ymd } from './workBoards';
 
 export const Board = z.object({ board: z.enum(BOARD_KEYS) });
 export const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -43,9 +43,9 @@ export async function context(db: DbOrTx, auth: AuthContext, board: BoardKey) {
 export const assertLeads = (role: string) => { if (role === 'colaborador') throw forbidden('Planejar a semana e abrir ou encerrar a Sprint é da liderança ou da gestão deste time.'); };
 
 /** Capacidade líquida de cada pessoa do departamento na semana (null = sem jornada cadastrada). */
-export async function peopleCapacity(db: DbOrTx, tenantId: string, board: BoardKey, week: string, members: string[], byUser: Map<string, string[]>, boards: { key: BoardKey; teamIds: string[] }[]) {
+export async function peopleCapacity(db: DbOrTx, tenantId: string, board: BoardKey, week: string, members: string[], byUser: Map<string, string[]>, boards: { key: BoardKey; teamIds: string[] }[], days = 7) {
   if (!members.length) return [];
-  const end = addDays(week, 6);
+  const end = addDays(week, days - 1);
   const [users, schedules, holidays, vacations, absences] = await Promise.all([
     db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(and(inArray(s.users.id, members), eq(s.users.active, true))),
     db.select().from(s.workSchedules).where(and(eq(s.workSchedules.tenantId, tenantId), inArray(s.workSchedules.userId, members), lte(s.workSchedules.validFrom, end))).orderBy(desc(s.workSchedules.validFrom), desc(s.workSchedules.createdAt)),
@@ -58,7 +58,7 @@ export async function peopleCapacity(db: DbOrTx, tenantId: string, board: BoardK
     // parte da pessoa neste quadro: a cadastrada, ou dividida igualmente entre os quadros das equipes dela
     const inBoards = boards.filter((b) => b.teamIds.some((t) => (byUser.get(u.id) ?? []).includes(t))).length || 1;
     const allocationBp = sc?.allocations?.[board] ?? Math.round(10_000 / inBoards);
-    const cap = weekCapacity({ weekStart: week, schedule: (sc?.minutesByWeekday ?? null) as WeekSchedule | null, holidays: holidays.map((h) => h.day), vacations: vacations.filter((v) => v.userId === u.id), absences: absences.filter((a) => a.userId === u.id), allocationBp });
+    const cap = periodCapacity({ weekStart: week, schedule: (sc?.minutesByWeekday ?? null) as WeekSchedule | null, holidays: holidays.map((h) => h.day), vacations: vacations.filter((v) => v.userId === u.id), absences: absences.filter((a) => a.userId === u.id), allocationBp }, days);
     return { userId: u.id, name: u.name, allocationBp, netMinutes: cap?.netMinutes ?? null, grossMinutes: cap?.grossMinutes ?? null, unavailableMinutes: cap?.unavailableMinutes ?? null, days: cap?.days ?? [] };
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 }
@@ -132,7 +132,7 @@ async function planMail(db: DbOrTx, config: Config, auth: AuthContext, board: Bo
     .where(and(eq(s.opportunities.tenantId, auth.tenantId), inArray(s.opportunities.id, oppIds), isNull(s.opportunities.deletedAt), sql`${s.opportunities.stage} not in ('ganha','perdida')`)) : [];
   const recipients = await sprintRecipients(db, auth.tenantId, teamIds, snap, sp.openedBy);
   const tpl = template ?? (await activePact(db, auth.tenantId, board)).template;
-  const mail = sprintPlanEmail({ config, board, weekStart: sp.weekStart, objective: sp.objective, openedByName: opener?.name ?? '—', snapshot: snap, policy, note, senderName: auth.name, inline,
+  const mail = sprintPlanEmail({ config, board, weekStart: sp.weekStart, periodDays: sp.periodDays, objective: sp.objective, openedByName: opener?.name ?? '—', snapshot: snap, policy, note, senderName: auth.name, inline,
     pipeline: { count: opps.length, valueCents: opps.reduce((t, o) => t + (o.v ?? 0), 0) }, template: tpl });
   return { sp, recipients, mail };
 }
@@ -146,16 +146,17 @@ export const workSprintRoutes = [
       const board = params.board as BoardKey;
       const ctx = await context(app.db, auth, board);
       const today = ymd(new Date(), auth.timezone);
-      const week = weekStart(query.week ?? today);
-      const [policy, sprint, people, rows] = await Promise.all([capacityPolicy(app.db, auth.tenantId, board), sprintOf(app.db, auth.tenantId, board, week), peopleCapacity(app.db, auth.tenantId, board, week, ctx.members, ctx.byUser, ctx.boards), boardOpenTasks(app.db, auth, board, ctx)]);
-      const weekEnd = addDays(week, 6);
+      const period = await periodFor(app.db, auth.tenantId, ctx.cfg, query.week ?? today);
+      const week = period.start;
+      const [policy, sprint, people, rows] = await Promise.all([capacityPolicy(app.db, auth.tenantId, board), sprintOf(app.db, auth.tenantId, board, week), peopleCapacity(app.db, auth.tenantId, board, week, ctx.members, ctx.byUser, ctx.boards, period.days), boardOpenTasks(app.db, auth, board, ctx)]);
+      const weekEnd = period.end;
       const tasks = rows.map((r) => {
         const a = r.a;
         const category = taskCategory(a);
         const dueDay = a.dueAt ? ymd(a.dueAt, auth.timezone) : null;
         const alerts: string[] = [];
         if (dueDay && dueDay < today) alerts.push('vencida');
-        else if (dueDay && dueDay < week) alerts.push('prazo antes da semana');
+        else if (dueDay && dueDay < week) alerts.push('prazo antes da Sprint');
         if (a.status === 'aguardando') alerts.push('bloqueada');
         if (r.blockedBy) alerts.push(`depende de ${r.blockedBy} tarefa(s) em aberto`);
         if (a.opportunityId && !a.estimateMinutes) alerts.push('comercial sem estimativa');
@@ -170,17 +171,19 @@ export const workSprintRoutes = [
       const selected = tasks.filter((t) => t.selected);
       const furaFilas = sprint ? (await app.db.select({ n: sql<number>`count(*)::int` }).from(s.workSprintItems).where(and(eq(s.workSprintItems.sprintId, sprint.id), eq(s.workSprintItems.entry, 'fura_fila'), isNull(s.workSprintItems.removedAt))))[0]?.n ?? 0 : 0;
       const furaFilaPending = sprint ? (await app.db.select({ n: sql<number>`count(*)::int` }).from(s.workSprintRequests).where(and(eq(s.workSprintRequests.sprintId, sprint.id), inArray(s.workSprintRequests.status, ['pendente', 'ajustes', 'aguardando_gerencia']))))[0]?.n ?? 0 : 0;
-      // seletor do cabeçalho: Sprints já criadas + a semana atual e a próxima
-      const known = await app.db.select({ weekStart: s.workSprints.weekStart, status: s.workSprints.status }).from(s.workSprints)
+      // seletor do cabeçalho: Sprints já criadas + o período atual e o próximo
+      const known = await app.db.select({ weekStart: s.workSprints.weekStart, status: s.workSprints.status, days: s.workSprints.periodDays }).from(s.workSprints)
         .where(and(eq(s.workSprints.tenantId, auth.tenantId), eq(s.workSprints.boardKey, board), sql`${s.workSprints.status} <> 'cancelada'`)).orderBy(desc(s.workSprints.weekStart)).limit(20);
-      const cur = weekStart(today);
-      const weeks = [...new Map([...[addDays(cur, 7), cur, week].map((w) => [w, null as string | null] as const), ...known.map((k) => [k.weekStart, k.status] as const)])]
-        .map(([w, status]) => ({ week: w, status: status ?? (known.find((k) => k.weekStart === w)?.status ?? null) })).sort((a, b) => b.week.localeCompare(a.week));
+      const cur = await periodFor(app.db, auth.tenantId, ctx.cfg, today);
+      const next = await periodFor(app.db, auth.tenantId, ctx.cfg, addDays(cur.end, 1));
+      const daysOf = (w: string) => known.find((k) => k.weekStart === w)?.days ?? (w === cur.start ? cur.days : w === next.start ? next.days : w === week ? period.days : ctx.cfg.sprintDays);
+      const weeks = [...new Map([...[next.start, cur.start, week].map((w) => [w, null as string | null] as const), ...known.map((k) => [k.weekStart, k.status] as const)])]
+        .map(([w, status]) => ({ week: w, end: addDays(w, daysOf(w) - 1), days: daysOf(w), status: status ?? (known.find((k) => k.weekStart === w)?.status ?? null) })).sort((a, b) => b.week.localeCompare(a.week));
       const totalNet = people.reduce((t, p) => t + (p.netMinutes ?? 0), 0);
       const byPerson = people.map((p) => { const c = selected.filter((t) => t.ownerId === p.userId).reduce((t, x) => t + committed(x), 0); return { ...p, committedMinutes: c, overload: p.netMinutes === null ? c > 0 : c > p.netMinutes }; });
       const dist = distribution(selected.map((t) => ({ category: t.category, minutes: committed(t) })), policy);
       return {
-        week, today, role: ctx.role, board: { key: board, label: BOARD_LABELS[board] }, policy, weeks, furaFilas, furaFilaPending, sprint: sprint && { id: sprint.id, status: sprint.status, objective: sprint.objective, openedAt: sprint.openedAt },
+        week, period: { ...period, lastWorkday: periodLastWorkday(period.start, period.days) }, sprintDays: ctx.cfg.sprintDays, today, role: ctx.role, board: { key: board, label: BOARD_LABELS[board] }, policy, weeks, furaFilas, furaFilaPending, sprint: sprint && { id: sprint.id, status: sprint.status, objective: sprint.objective, openedAt: sprint.openedAt },
         capacity: { totalNetMinutes: totalNet, selectedMinutes: dist.total, availableMinutes: totalNet - dist.total, targets: categoryTargets(totalNet, policy), distribution: dist.by, deviationPp: dist.deviationPp, tolerancePp: DEVIATION_TOLERANCE_PP, people: byPerson, withoutSchedule: byPerson.filter((p) => p.netMinutes === null).map((p) => p.name) },
         tasks,
       };
@@ -198,12 +201,13 @@ export const workSprintRoutes = [
       const board = params.board as BoardKey;
       const ctx = await context(app.db, auth, board);
       assertLeads(ctx.role);
-      const week = weekStart(body.week);
+      const period = await periodFor(app.db, auth.tenantId, ctx.cfg, body.week);
+      const week = period.start;
       return app.db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`sprint:${auth.tenantId}:${board}:${week}`}))`);
         let sp = await sprintOf(tx, auth.tenantId, board, week);
-        if (sp && sp.status !== 'planejamento') throw unprocessable('A Sprint desta semana já foi aberta: mudanças no compromisso entram pelo fura-fila ou pela retirada com motivo.');
-        if (!sp) sp = (await tx.insert(s.workSprints).values({ tenantId: auth.tenantId, boardKey: board, weekStart: week, objective: body.objective ?? null, createdBy: auth.userId }).returning())[0]!;
+        if (sp && sp.status !== 'planejamento') throw unprocessable('A Sprint deste período já foi aberta: mudanças no compromisso entram pelo fura-fila ou pela retirada com motivo.');
+        if (!sp) sp = (await tx.insert(s.workSprints).values({ tenantId: auth.tenantId, boardKey: board, weekStart: week, periodDays: period.days, objective: body.objective ?? null, createdBy: auth.userId }).returning())[0]!;
         else if (body.objective !== undefined) await tx.update(s.workSprints).set({ objective: body.objective }).where(eq(s.workSprints.id, sp.id));
         const rows = await boardOpenTasks(tx, auth, board, ctx);
         const ids = new Set(rows.map((r) => r.a.id));
@@ -257,7 +261,7 @@ export const workSprintRoutes = [
         const issues = rows.map((r) => ({ id: r.a.id, title: r.a.title, issues: commitIssues({ ownerId: r.a.ownerId, category: taskCategory(r.a), estimateMinutes: r.a.estimateMinutes }) })).filter((x) => x.issues.length);
         if (issues.length) throw unprocessable(`Antes de comprometer, complete: ${issues.slice(0, 5).map((x) => `“${x.title}” (${x.issues.join(', ')})`).join('; ')}${issues.length > 5 ? '…' : ''}.`, issues.map((x) => ({ path: 'tasks', message: x.id })));
         const policy = await capacityPolicy(tx, auth.tenantId, board);
-        const people = await peopleCapacity(tx, auth.tenantId, board, sp.weekStart, ctx.members, ctx.byUser, ctx.boards);
+        const people = await peopleCapacity(tx, auth.tenantId, board, sp.weekStart, ctx.members, ctx.byUser, ctx.boards, sp.periodDays);
         const items = rows.map((r) => ({ id: r.a.id, title: r.a.title, ownerId: r.a.ownerId, ownerName: r.ownerName, minutes: committed(r.a), category: taskCategory(r.a)!, dueAt: r.a.dueAt, opportunityId: r.a.opportunityId, protected: r.a.protectedCommitment }));
         const overload = people.map((p) => ({ name: p.name, net: p.netMinutes, committed: items.filter((i) => i.ownerId === p.userId).reduce((t, i) => t + i.minutes, 0) })).filter((p) => p.net === null ? p.committed > 0 : p.committed > p.net);
         const dist = distribution(items, policy);
@@ -271,8 +275,8 @@ export const workSprintRoutes = [
         return { tasks: items.length, minutes: dist.total };
       });
       await audit(app.db, req, { action: 'work_sprint.open', entityType: 'work_sprint', entityId: params.id, metadata: out });
-      const [opened] = await app.db.select({ weekStart: s.workSprints.weekStart, objective: s.workSprints.objective }).from(s.workSprints).where(eq(s.workSprints.id, params.id)).limit(1);
-      await notifyTeam(app.db, auth, ctx.members, { event: 'sprint_aberta', title: `Sprint aberta: ${BOARD_LABELS[board]}, semana de ${opened!.weekStart.split('-').reverse().join('/')}`, body: opened!.objective ? `Objetivo: ${opened!.objective}` : null, link: `/quadro/${board}?week=${opened!.weekStart}`, key: `${params.id}:aberta` }).catch(() => undefined);
+      const [opened] = await app.db.select({ weekStart: s.workSprints.weekStart, periodDays: s.workSprints.periodDays, objective: s.workSprints.objective }).from(s.workSprints).where(eq(s.workSprints.id, params.id)).limit(1);
+      await notifyTeam(app.db, auth, ctx.members, { event: 'sprint_aberta', title: `Sprint aberta: ${BOARD_LABELS[board]}, ${opened!.weekStart.split('-').reverse().join('/')} a ${periodLastWorkday(opened!.weekStart, opened!.periodDays).split('-').reverse().join('/')}`, body: opened!.objective ? `Objetivo: ${opened!.objective}` : null, link: `/quadro/${board}?week=${opened!.weekStart}`, key: `${params.id}:aberta` }).catch(() => undefined);
       return { ok: true, ...out };
     },
   }),
@@ -431,8 +435,9 @@ export const workSprintRoutes = [
         return { subject: m.mail.subject, html: m.mail.html, sample: false, unknown };
       }
       const policy = await capacityPolicy(app.db, auth.tenantId, board);
-      const week = weekStart(new Date().toISOString().slice(0, 10));
-      const mail = sprintPlanEmail({ config: app.config, board, weekStart: week, objective: 'Objetivo de exemplo da semana', openedByName: auth.name, snapshot: SAMPLE_PACT_SNAPSHOT, policy, note: null, senderName: auth.name, inline: true, template: body.template });
+      const sample = await periodFor(app.db, auth.tenantId, ctx.cfg, ymd(new Date(), auth.timezone));
+      const week = sample.start;
+      const mail = sprintPlanEmail({ config: app.config, board, weekStart: week, periodDays: sample.days, objective: 'Objetivo de exemplo da Sprint', openedByName: auth.name, snapshot: SAMPLE_PACT_SNAPSHOT, policy, note: null, senderName: auth.name, inline: true, template: body.template });
       return { subject: mail.subject, html: mail.html, sample: true, unknown };
     },
   }),
@@ -477,13 +482,14 @@ export const workSprintRoutes = [
     handler: async ({ app, auth, params, query }) => {
       const board = params.board as BoardKey;
       const ctx = await context(app.db, auth, board);
-      const week = weekStart(query.week ?? ymd(new Date(), auth.timezone));
-      const people = await peopleCapacity(app.db, auth.tenantId, board, week, ctx.members, ctx.byUser, ctx.boards);
+      const period = await periodFor(app.db, auth.tenantId, ctx.cfg, query.week ?? ymd(new Date(), auth.timezone));
+      const week = period.start;
+      const people = await peopleCapacity(app.db, auth.tenantId, board, week, ctx.members, ctx.byUser, ctx.boards, period.days);
       const schedules = ctx.members.length ? await app.db.select().from(s.workSchedules).where(and(eq(s.workSchedules.tenantId, auth.tenantId), inArray(s.workSchedules.userId, ctx.members))).orderBy(desc(s.workSchedules.validFrom), desc(s.workSchedules.createdAt)) : [];
       const absences = ctx.members.length ? await app.db.select({ id: s.workAbsences.id, userId: s.workAbsences.userId, kind: s.workAbsences.kind, startOn: s.workAbsences.startOn, endOn: s.workAbsences.endOn, minutesPerDay: s.workAbsences.minutesPerDay, note: s.workAbsences.note })
         .from(s.workAbsences).where(and(eq(s.workAbsences.tenantId, auth.tenantId), inArray(s.workAbsences.userId, ctx.members), isNull(s.workAbsences.deletedAt), gte(s.workAbsences.endOn, addDays(week, -60)))).orderBy(desc(s.workAbsences.startOn)) : [];
       const holidays = await app.db.select({ id: s.companyHolidays.id, day: s.companyHolidays.day, name: s.companyHolidays.name }).from(s.companyHolidays).where(and(eq(s.companyHolidays.tenantId, auth.tenantId), gte(s.companyHolidays.day, addDays(week, -30)))).orderBy(asc(s.companyHolidays.day));
-      return { week, role: ctx.role, people: people.map((p) => ({ ...p, schedule: schedules.find((x) => x.userId === p.userId) ?? null })), absences, holidays };
+      return { week, days: period.days, end: period.end, role: ctx.role, people: people.map((p) => ({ ...p, schedule: schedules.find((x) => x.userId === p.userId) ?? null })), absences, holidays };
     },
   }),
 

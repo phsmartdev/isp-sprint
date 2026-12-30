@@ -6,7 +6,7 @@
  */
 import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import { BOARD_LABELS, DEPENDENCY_STATE_LABELS, boardOfTask, dependencyAtRisk, dependencyState, frontSummary, weekStart, type BoardKey } from '@isp/domain';
+import { BOARD_LABELS, DEPENDENCY_STATE_LABELS, boardOfTask, dependencyAtRisk, dependencyState, frontSummary, periodStart, type BoardKey } from '@isp/domain';
 import { defineRoute, IdParams } from '../http/route';
 import * as s from '../db/schema';
 import { loadProject, todayLocal } from '../services/projects';
@@ -19,7 +19,6 @@ export const workProjectRoutes = [
     handler: async ({ app, auth, params }) => {
       const { p: project } = await loadProject(app.db, auth, params.id);
       const today = todayLocal(auth);
-      const week = weekStart(today);
       const owner = alias(s.users, 'owner');
       const [tasks, boards, byUser, milestones] = await Promise.all([
         app.db.select({ id: s.activities.id, title: s.activities.title, status: s.activities.status, ownerId: s.activities.ownerId, ownerName: owner.name, dueAt: s.activities.dueAt, plannedWeek: s.activities.plannedWeek, boardKey: s.activities.boardKey, milestoneId: s.activities.milestoneId, completedAt: s.activities.completedAt })
@@ -37,6 +36,9 @@ export const workProjectRoutes = [
         const dueDay = t.dueAt ? ymd(t.dueAt, auth.timezone) : null;
         const done = t.status === 'concluida';
         const board = boardOf(t);
+        // início da Sprint atual do quadro (7, 15 ou 30 dias)
+        const cfg = boards.find((b) => b.key === board);
+        const week = periodStart(today, cfg?.sprintDays ?? 7, cfg?.sprintAnchor);
         return {
           id: t.id, ref: `T-${t.id.slice(0, 6).toUpperCase()}`, title: t.title, status: t.status, ownerName: t.ownerName, dueDay, board, done,
           overdue: !done && !!dueDay && dueDay < today, blocked: t.status === 'aguardando',

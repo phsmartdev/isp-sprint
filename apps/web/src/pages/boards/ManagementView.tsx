@@ -25,7 +25,7 @@ type Dept = {
   pendingApprovals: { id: string; title: string; since: string }[]; pendingDecisions: number; overdue: number; blocked: number;
 };
 type Data = {
-  week: string; departments: Dept[];
+  today: string; departments: Dept[];
   business: { opportunities: { id: string; label: string; valueCents: number | null; stage: string | null; ownerName: string | null; reasons: string[]; departments: string[] }[]; opportunitiesCount: number; valueCents: number };
   projectsAtRisk: { id: string; label: string; overdue: number; blocked: number; depRisk: number; departments: string[] }[];
   dependencies: { predecessor: { id: string; title: string; board: string }; dependent: { id: string; title: string; board: string; link: string | null }; state: string }[];
@@ -36,7 +36,7 @@ export function ManagementViewPage() {
   const d = q.data;
   return (
     <div className="space-y-4">
-      <PageHeader icon={<Building2 className="h-9 w-9" strokeWidth={2.2} />} title="Visão da gerência" subtitle={d ? `Departamentos sob a sua gestão · semana de ${fmtDate(d.week)} · esforço estimado/comprometido, não horas trabalhadas` : 'Departamentos sob a sua gestão'} />
+      <PageHeader icon={<Building2 className="h-9 w-9" strokeWidth={2.2} />} title="Visão da gerência" subtitle={d ? `Departamentos sob a sua gestão · hoje, ${fmtDate(d.today)} · esforço estimado/comprometido, não horas trabalhadas` : 'Departamentos sob a sua gestão'} />
       {q.isLoading ? <LoadingRows rows={8} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : d && (
         <>
           <section aria-label="Departamentos" className="grid gap-3 lg:grid-cols-2 2xl:grid-cols-3">
@@ -49,10 +49,10 @@ export function ManagementViewPage() {
                     <Link to={`/quadro/${x.key}`} className="inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline">Abrir quadro <ArrowRight className="h-4 w-4" aria-hidden /></Link>
                   </div>
                   <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-                    <dt className="text-muted">Sprint da semana</dt><dd>{x.sprint ? `${SPRINT_STATUS_LABELS[x.sprint.status]}${x.sprint.progressPct != null ? ` · ${p(x.sprint.progressPct)} entregue` : ''}` : 'Não planejada'}</dd>
+                    <dt className="text-muted">Sprint atual</dt><dd>{x.sprint ? `${SPRINT_STATUS_LABELS[x.sprint.status]}${x.sprint.progressPct != null ? ` · ${p(x.sprint.progressPct)} entregue` : ''}` : 'Não planejada'}</dd>
                     <dt className="text-muted">Capacidade</dt><dd className={clsx(x.capacity.committedMinutes > x.capacity.totalNetMinutes && 'font-semibold text-danger')}>{h(x.capacity.committedMinutes)} de {h(x.capacity.totalNetMinutes)}</dd>
                     <dt className="text-muted">Última Sprint encerrada</dt><dd>{x.lastClosed ? `${fmtDate(x.lastClosed.weekStart)}: original ${p(x.lastClosed.originalPct)} · revisado ${p(x.lastClosed.revisedPct)}` : '—'}</dd>
-                    <dt className="text-muted">Fura-filas (8 semanas)</dt><dd>{x.furaFilas}{x.displacedComercialMinutes ? <span className="font-semibold text-danger"> · {h(x.displacedComercialMinutes)} do comercial deslocadas</span> : ''}</dd>
+                    <dt className="text-muted">Fura-filas (últimos 2 meses)</dt><dd>{x.furaFilas}{x.displacedComercialMinutes ? <span className="font-semibold text-danger"> · {h(x.displacedComercialMinutes)} do comercial deslocadas</span> : ''}</dd>
                     <dt className="text-muted">Atrasadas · bloqueadas</dt><dd className={clsx(x.overdue && 'font-semibold text-danger')}>{x.overdue} · {x.blocked}</dd>
                   </dl>
                   {x.sprint?.planned && total > 0 && (

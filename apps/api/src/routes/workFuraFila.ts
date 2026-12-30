@@ -55,7 +55,7 @@ async function notify(db: DbOrTx, tenantId: string, userIds: (string | null | un
 async function analysisFor(db: DbOrTx, auth: AuthContext, board: BoardKey, ctx: Ctx, sprint: typeof s.workSprints.$inferSelect, req: { activityId: string; estimateMinutes: number; ownerId: string }, selection?: string[]) {
   const owner = alias(s.users, 'owner');
   const [people, items] = await Promise.all([
-    peopleCapacity(db, auth.tenantId, board, sprint.weekStart, ctx.members, ctx.byUser, ctx.boards),
+    peopleCapacity(db, auth.tenantId, board, sprint.weekStart, ctx.members, ctx.byUser, ctx.boards, sprint.periodDays),
     db.select({ i: s.workSprintItems, title: s.activities.title, status: s.activities.status, remaining: s.activities.remainingMinutes, protectedCommitment: s.activities.protectedCommitment, dueAt: s.activities.dueAt,
       ownerName: owner.name, oppId: s.activities.opportunityId, oppCode: s.opportunities.code, oppTitle: s.opportunities.title, client: s.contacts.name, projectName: s.projects.name })
       .from(s.workSprintItems).innerJoin(s.activities, eq(s.activities.id, s.workSprintItems.activityId)).leftJoin(owner, eq(owner.id, s.workSprintItems.ownerId))

@@ -1,15 +1,15 @@
 /** Configurações → Quadros de Tarefas: equipes de cada departamento, limite em execução e a diretriz 70/20/10 (versionada). */
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BOARD_LABELS, type BoardKey } from '@isp/domain';
+import { BOARD_LABELS, SPRINT_LENGTHS, SPRINT_LENGTH_LABELS, type BoardKey } from '@isp/domain';
 import { api } from '../../lib/api';
 import { useLookups } from '../../lib/hooks';
 import { fmtDate } from '../../lib/format';
-import { Button, ErrorState, FormField, Input, LoadingRows, Textarea } from '../../components/ui/primitives';
+import { Button, ErrorState, FormField, Input, LoadingRows, Select, Textarea } from '../../components/ui/primitives';
 import { useToast } from '../../components/ui/overlay';
 import { errMsg } from '../../features/contracts/shared';
 
-type Cfg = { key: BoardKey; label: string; teamIds: string[]; wipLimit: number; wipCountsWaiting: boolean; role: string; open?: boolean; canConfigure?: boolean };
+type Cfg = { key: BoardKey; label: string; teamIds: string[]; wipLimit: number; wipCountsWaiting: boolean; sprintDays: number; role: string; open?: boolean; canConfigure?: boolean };
 type Policy = { current: { version: number; comercial: number; interno: number; hipotese: number; reason: string }; versions: { version: number; comercial: number; interno: number; hipotese: number; reason: string; createdAt: string; by: string | null }[] };
 
 export function BoardsSettingsPage() {
@@ -28,9 +28,9 @@ function BoardCard({ b }: { b: Cfg }) {
   const qc = useQueryClient();
   const toast = useToast();
   const teams = (useLookups().data?.teams ?? []) as { id: string; name: string }[];
-  const [f, setF] = useState({ teamIds: b.teamIds, wipLimit: String(b.wipLimit), wipCountsWaiting: b.wipCountsWaiting });
+  const [f, setF] = useState({ teamIds: b.teamIds, wipLimit: String(b.wipLimit), wipCountsWaiting: b.wipCountsWaiting, sprintDays: b.sprintDays ?? 7 });
   const save = useMutation({
-    mutationFn: () => api(`/quadros/${b.key}/config`, { method: 'PUT', body: { teamIds: f.teamIds, wipLimit: Number(f.wipLimit) || 3, wipCountsWaiting: f.wipCountsWaiting } }),
+    mutationFn: () => api(`/quadros/${b.key}/config`, { method: 'PUT', body: { teamIds: f.teamIds, wipLimit: Number(f.wipLimit) || 3, wipCountsWaiting: f.wipCountsWaiting, sprintDays: f.sprintDays } }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ['quadros'] }); void qc.invalidateQueries({ queryKey: ['quadros', 'configuracao'] }); toast({ tone: 'success', message: `Quadro ${BOARD_LABELS[b.key]} salvo` }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
@@ -56,6 +56,7 @@ function BoardCard({ b }: { b: Cfg }) {
         ))}</div>
       </fieldset>
       <div className="flex flex-wrap items-end gap-4">
+        <FormField label="Duração da Sprint" htmlFor={`sd-${b.key}`} hint="Vale a partir da próxima Sprint; as já abertas mantêm a duração."><Select id={`sd-${b.key}`} className="w-40" value={String(f.sprintDays)} onChange={(e) => setF({ ...f, sprintDays: Number(e.target.value) })}>{SPRINT_LENGTHS.map((n) => <option key={n} value={n}>{SPRINT_LENGTH_LABELS[n]}</option>)}</Select></FormField>
         <FormField label="Tarefas em execução por pessoa" htmlFor={`wip-${b.key}`}><Input id={`wip-${b.key}`} className="w-24" inputMode="numeric" value={f.wipLimit} onChange={(e) => setF({ ...f, wipLimit: e.target.value.replace(/\D/g, '') })} /></FormField>
         <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={f.wipCountsWaiting} onChange={(e) => setF({ ...f, wipCountsWaiting: e.target.checked })} />Bloqueadas (aguardando terceiros) contam no limite</label>
         <Button variant="primary" loading={save.isPending} onClick={() => save.mutate()}>Salvar quadro</Button>

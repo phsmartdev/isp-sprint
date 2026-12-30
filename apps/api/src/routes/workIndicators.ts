@@ -9,13 +9,13 @@
  */
 import { and, desc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, dependencyAtRisk, dependencyState, weekStart, type BoardKey, type CapacityCategory } from '@isp/domain';
+import { BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, dependencyAtRisk, dependencyState, type BoardKey, type CapacityCategory } from '@isp/domain';
 import { defineRoute } from '../http/route';
 import { forbidden } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
-import { ymd } from './workBoards';
+import { periodFor, ymd } from './workBoards';
 import { level } from '../services/scope';
 import { Board, addDays, boardOpenTasks, context, isoDay, peopleCapacity } from './workSprints';
 
@@ -84,9 +84,10 @@ export const workIndicatorRoutes = [
       const board = params.board as BoardKey;
       const ctx = await context(app.db, auth, board);
       const today = ymd(new Date(), auth.timezone);
-      const to = weekStart(query.to ?? today);
-      const from = weekStart(query.from ?? addDays(to, -49));
-      const sprints = await app.db.select().from(s.workSprints).where(and(eq(s.workSprints.tenantId, auth.tenantId), eq(s.workSprints.boardKey, board), inArray(s.workSprints.status, ['andamento', 'encerrada']), gte(s.workSprints.weekStart, from), lte(s.workSprints.weekStart, to))).orderBy(desc(s.workSprints.weekStart));
+      // Sprints de 7, 15 ou 30 dias: entra toda Sprint que cruza o período
+      const to = query.to ?? today;
+      const from = query.from ?? addDays(to, -55);
+      const sprints = await app.db.select().from(s.workSprints).where(and(eq(s.workSprints.tenantId, auth.tenantId), eq(s.workSprints.boardKey, board), inArray(s.workSprints.status, ['andamento', 'encerrada']), sql`${s.workSprints.weekStart} + (${s.workSprints.periodDays} - 1) >= ${from}::date`, lte(s.workSprints.weekStart, to))).orderBy(desc(s.workSprints.weekStart));
       const history = await Promise.all(sprints.map((sp) => sprintStats(app.db, auth, sp, query.ownerId)));
       const tot = (f: (h: (typeof history)[number]) => number) => history.reduce((t, h) => t + f(h), 0);
       const displaced = zero(); const planned = zero(); const executed = zero();
@@ -101,7 +102,8 @@ export const workIndicatorRoutes = [
 
       // situação atual do quadro
       const open = (await openWithBusiness(app.db, auth, board, ctx)).filter((t) => !query.ownerId || t.a.ownerId === query.ownerId);
-      const cur = weekStart(today);
+      const curPeriod = await periodFor(app.db, auth.tenantId, ctx.cfg, today);
+      const cur = curPeriod.start;
       const commercialOut = open.filter((t) => t.opportunity && t.a.plannedWeek !== cur);
       const opps = new Map(commercialOut.map((t) => [t.opportunity!.id, t.opportunity!]));
       const critical = open.filter((t) => t.overdue && (t.opportunity || t.contract || t.project || t.a.contactId));
@@ -112,7 +114,7 @@ export const workIndicatorRoutes = [
       const blocked = open.filter((t) => t.a.status === 'aguardando').map((t) => { const at = since.find((x) => x.id === t.a.id)?.at; return { id: t.a.id, title: t.a.title, ownerName: t.ownerName, waitingOn: t.a.waitingOn, days: at ? Math.floor((now - new Date(at).getTime()) / 86_400_000) : null }; });
 
       // capacidade por pessoa na semana atual: disponível, comprometida e restante (estimado, não horas trabalhadas)
-      const people = await peopleCapacity(app.db, auth.tenantId, board, cur, ctx.members, ctx.byUser, ctx.boards);
+      const people = await peopleCapacity(app.db, auth.tenantId, board, cur, ctx.members, ctx.byUser, ctx.boards, curPeriod.days);
       const [curSprint] = await app.db.select().from(s.workSprints).where(and(eq(s.workSprints.tenantId, auth.tenantId), eq(s.workSprints.boardKey, board), eq(s.workSprints.weekStart, cur), sql`${s.workSprints.status} <> 'cancelada'`)).limit(1);
       const curItems = curSprint ? await app.db.select({ ownerId: s.workSprintItems.ownerId, minutes: s.workSprintItems.committedMinutes, status: s.activities.status, remaining: s.activities.remainingMinutes }).from(s.workSprintItems)
         .innerJoin(s.activities, eq(s.activities.id, s.workSprintItems.activityId)).where(and(eq(s.workSprintItems.sprintId, curSprint.id), isNull(s.workSprintItems.removedAt))) : [];
@@ -170,8 +172,7 @@ export const workIndicatorRoutes = [
       // escopo sobre vários departamentos: diretoria/administrador ou perfil com alcance total das tarefas (ex.: gerência geral)
       const wide = auth.profiles.some((p) => ['diretoria', 'administrador'].includes(p)) || level(auth, 'atividades') === 'total';
       const today = ymd(new Date(), auth.timezone);
-      const cur = weekStart(today);
-      const since = addDays(cur, -56);
+      const since = addDays(today, -62);
       const departments = [];
       const allOpen: (Awaited<ReturnType<typeof openWithBusiness>>[number] & { board: BoardKey })[] = [];
       for (const board of BOARD_KEYS.filter((b) => b !== 'marketing')) {
@@ -179,12 +180,14 @@ export const workIndicatorRoutes = [
         try { ctx = await context(app.db, auth, board); } catch { continue; }
         if (ctx.role !== 'gestao' && !wide) continue;
         if (!ctx.cfg.teamIds.length) continue;
+        const period = await periodFor(app.db, auth.tenantId, ctx.cfg, today);
+        const cur = period.start;
         const sprints = await app.db.select().from(s.workSprints).where(and(eq(s.workSprints.tenantId, auth.tenantId), eq(s.workSprints.boardKey, board), inArray(s.workSprints.status, ['planejamento', 'andamento', 'encerrada']), gte(s.workSprints.weekStart, since), lte(s.workSprints.weekStart, cur))).orderBy(desc(s.workSprints.weekStart));
         const current = sprints.find((x) => x.weekStart === cur) ?? null;
         const lastClosed = sprints.find((x) => x.status === 'encerrada') ?? null;
         const [curStats, lastStats] = await Promise.all([current && current.status !== 'planejamento' ? sprintStats(app.db, auth, current) : null, lastClosed ? sprintStats(app.db, auth, lastClosed) : null]);
         const periodStats = await Promise.all(sprints.filter((x) => x.status !== 'planejamento').map((x) => sprintStats(app.db, auth, x)));
-        const people = await peopleCapacity(app.db, auth.tenantId, board, cur, ctx.members, ctx.byUser, ctx.boards);
+        const people = await peopleCapacity(app.db, auth.tenantId, board, cur, ctx.members, ctx.byUser, ctx.boards, period.days);
         const curItems = current ? await app.db.select({ ownerId: s.workSprintItems.ownerId, minutes: s.workSprintItems.committedMinutes }).from(s.workSprintItems).where(and(eq(s.workSprintItems.sprintId, current.id), isNull(s.workSprintItems.removedAt))) : [];
         const overload = people.map((p) => ({ name: p.name, net: p.netMinutes, committed: curItems.filter((i) => i.ownerId === p.userId).reduce((t, i) => t + i.minutes, 0) })).filter((p) => (p.net === null ? p.committed > 0 : p.committed > p.net));
         const pending = current ? await app.db.select({ id: s.workSprintRequests.id, title: s.activities.title, status: s.workSprintRequests.status, createdAt: s.workSprintRequests.createdAt }).from(s.workSprintRequests)
@@ -192,7 +195,7 @@ export const workIndicatorRoutes = [
         const open = await openWithBusiness(app.db, auth, board, ctx);
         allOpen.push(...open.map((o) => ({ ...o, board })));
         departments.push({
-          key: board, label: BOARD_LABELS[board], role: ctx.role,
+          key: board, label: BOARD_LABELS[board], role: ctx.role, period,
           capacity: { totalNetMinutes: people.reduce((t, p) => t + (p.netMinutes ?? 0), 0), committedMinutes: curItems.reduce((t, i) => t + i.minutes, 0), withoutSchedule: people.filter((p) => p.netMinutes === null).map((p) => p.name) },
           sprint: current ? { id: current.id, status: current.status, objective: current.objective, progressPct: curStats ? pct(curStats.revised.deliveredMinutes, curStats.revised.minutes) : null, planned: curStats?.planned ?? null, deviationPp: curStats?.plannedDeviationPp ?? null, furaFilas: curStats?.furaFilas ?? 0 } : null,
           lastClosed: lastStats ? { weekStart: lastStats.weekStart, originalPct: pct(lastStats.original.deliveredMinutes, lastStats.original.minutes), revisedPct: pct(lastStats.revised.deliveredMinutes, lastStats.revised.minutes) } : null,
@@ -242,7 +245,7 @@ export const workIndicatorRoutes = [
       }
       const projectsAtRisk = [...projects.values()].filter((p) => p.overdue || p.blocked || p.depRisk).map((p) => ({ ...p, departments: [...p.departments] }));
       return {
-        week: cur, departments,
+        today, departments,
         business: { opportunities: impacted.slice(0, 40), opportunitiesCount: impacted.length, valueCents: impacted.reduce((t, o) => t + (o.valueCents ?? 0), 0) },
         projectsAtRisk, dependencies,
       };

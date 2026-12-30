@@ -119,3 +119,27 @@ describe('dependências: situação e risco de atraso', () => {
     expect(dependencyAtRisk('em_risco') && dependencyAtRisk('atrasada') && !dependencyAtRisk('sem_prazo')).toBe(true);
   });
 });
+
+import { periodCapacity, periodLastWorkday, periodStart } from './workBoards';
+describe('períodos da Sprint (7, 15, 30 dias)', () => {
+  it('7 dias é a semana; 15 e 30 contam blocos a partir da âncora', () => {
+    expect(periodStart('2026-12-30', 7)).toBe('2026-12-28');
+    expect(periodStart('2026-12-28', 7)).toBe('2026-12-28');
+    expect(periodStart('2024-01-15', 15)).toBe('2024-01-01');
+    expect(periodStart('2024-01-16', 15)).toBe('2024-01-16');
+    expect(periodStart('2026-12-30', 15, '2026-12-28')).toBe('2026-12-28');
+    expect(periodStart('2027-01-12', 15, '2026-12-28')).toBe('2027-01-12');
+    expect(periodStart('2027-01-26', 30, '2026-12-28')).toBe('2026-12-28');
+    expect(periodStart('2026-12-27', 30, '2026-12-28')).toBe('2026-11-28');
+    expect(periodLastWorkday('2026-12-28', 7)).toBe('2027-01-01');
+    expect(periodLastWorkday('2026-12-28', 15)).toBe('2027-01-11');
+  });
+  it('capacidade soma a jornada de cada dia do período, pelo dia da semana', () => {
+    const schedule = { 1: 480, 2: 480, 3: 480, 4: 480, 5: 480, 6: 0, 7: 0 };
+    const base = { schedule, holidays: [], vacations: [], absences: [], allocationBp: 10_000 };
+    expect(periodCapacity({ ...base, weekStart: '2026-12-28' }, 7)!.netMinutes).toBe(5 * 480);
+    expect(periodCapacity({ ...base, weekStart: '2026-12-28' }, 15)!.netMinutes).toBe(11 * 480);
+    // período começando numa quarta
+    expect(periodCapacity({ ...base, weekStart: '2026-12-30' }, 7)!.netMinutes).toBe(5 * 480);
+  });
+});

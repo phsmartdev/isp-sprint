@@ -115,3 +115,20 @@ it('configuração mostra os quatro quadros à gestão, com o submenu ligado ou 
   expect(lb.map((b) => b.key)).not.toContain('produto');
   expect((await lucas.put('/quadros/marketing/config', { teamIds: [comTeam], wipLimit: 3, wipCountsWaiting: false })).statusCode).toBe(403);
 });
+
+it('Sprint de 7, 15 ou 30 dias: a gestão escolhe; o quadro e o planejamento passam a usar o período; Marketing começa em 15', async () => {
+  const cfg = (await carlos.get('/quadros/configuracao')).json().items as { key: string; sprintDays: number }[];
+  expect(cfg.find((b) => b.key === 'comercial')!.sprintDays).toBe(7);
+  expect(cfg.find((b) => b.key === 'marketing')!.sprintDays).toBe(15);
+  expect((await carlos.put('/quadros/comercial/config', { teamIds: [comTeam], wipLimit: 3, wipCountsWaiting: false, sprintDays: 10 })).statusCode).toBe(422);
+  const ok = await carlos.put('/quadros/comercial/config', { teamIds: [comTeam], wipLimit: 3, wipCountsWaiting: false, sprintDays: 15 });
+  expect(ok.statusCode, ok.body).toBe(200);
+  const board = (await ana.get('/quadros/comercial')).json();
+  expect(board.period.days).toBe(15);
+  const plan = (await ana.get('/quadros/comercial/planejamento')).json();
+  expect(plan.period).toMatchObject({ days: 15, start: board.period.start });
+  const diff = (Date.parse(plan.period.end) - Date.parse(plan.period.start)) / 86_400_000;
+  expect(diff).toBe(14);
+  // volta ao padrão para os outros testes
+  expect((await carlos.put('/quadros/comercial/config', { teamIds: [comTeam], wipLimit: 3, wipCountsWaiting: false, sprintDays: 7 })).statusCode).toBe(200);
+});

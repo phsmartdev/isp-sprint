@@ -128,7 +128,7 @@ it('Planejar Semana → abrir a Sprint (fotografia) → retirar com motivo → e
   expect(badTpl.json().detail).toContain('{{objtivo}}');
   const sample = (await ana.post('/quadros/comercial/pacto/previa', { template: custom })).json();
   expect(sample.sample).toBe(true);
-  expect(sample.html).toContain('assinamos este pacto: Objetivo de exemplo da semana');
+  expect(sample.html).toContain('assinamos este pacto: Objetivo de exemplo da Sprint');
   expect((await ana.put('/quadros/comercial/pacto', custom)).json().isDefault).toBe(false);
   const pv2 = (await ana.get(`/quadros/comercial/sprints/${sprintId}/comunicacao`)).json();
   expect(pv2.html).toContain('assinamos este pacto: Semana fictícia');

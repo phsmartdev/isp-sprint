@@ -10,8 +10,8 @@ import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
-  BOARD_FEATURE, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, DEFAULT_CAPACITY_POLICY, boardColumn, boardOfTask, taskCategory, taskOrigin, weekStart,
-  type BoardKey, type CapacityCategory,
+  BOARD_FEATURE, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, DEFAULT_CAPACITY_POLICY, boardColumn, boardOfTask, taskCategory, taskOrigin, weekStart, addDaysIso, periodStart, DEFAULT_SPRINT_ANCHOR, MKT_SPRINT_DAYS,
+  type BoardKey, type CapacityCategory, type SprintLength,
 } from '@isp/domain';
 import { assertModuleOpen, defineRoute } from '../http/route';
 import { forbidden, unprocessable } from '../http/errors';
@@ -32,7 +32,7 @@ export async function boardsConfig(db: DbOrTx, tenantId: string) {
   const rows = await db.select().from(s.taskBoards).where(eq(s.taskBoards.tenantId, tenantId));
   return BOARD_KEYS.map((key) => {
     const r = rows.find((x) => x.key === key);
-    return { key, label: BOARD_LABELS[key], teamIds: r?.teamIds ?? [], wipLimit: r?.wipLimit ?? 3, wipCountsWaiting: r?.wipCountsWaiting ?? false };
+    return { key, label: BOARD_LABELS[key], teamIds: r?.teamIds ?? [], wipLimit: r?.wipLimit ?? 3, wipCountsWaiting: r?.wipCountsWaiting ?? false, sprintDays: (r?.sprintDays ?? (key === 'marketing' ? MKT_SPRINT_DAYS : 7)) as SprintLength, sprintAnchor: r?.sprintAnchor ?? DEFAULT_SPRINT_ANCHOR };
   });
 }
 
@@ -42,6 +42,19 @@ export async function canConfigureBoard(db: DbOrTx, auth: AuthContext, teamIds: 
   return (await boardRole(db, auth, teamIds)) === 'gestao';
 }
 const boardOpen = (auth: AuthContext, key: BoardKey) => { try { assertBoardOpen(auth, key); return true; } catch { return false; } };
+/**
+ * Período da Sprint que contém a data: se já existe Sprint (não cancelada) cobrindo o dia, vale a dela
+ * (com a duração gravada); senão, o período pela configuração atual do quadro (7, 15 ou 30 dias).
+ */
+export async function periodFor(db: DbOrTx, tenantId: string, cfg: { key: BoardKey; sprintDays: number; sprintAnchor: string }, date: string) {
+  const [sp] = await db.select({ start: s.workSprints.weekStart, days: s.workSprints.periodDays }).from(s.workSprints)
+    .where(and(eq(s.workSprints.tenantId, tenantId), eq(s.workSprints.boardKey, cfg.key), sql`${s.workSprints.status} <> 'cancelada'`,
+      sql`${s.workSprints.weekStart} <= ${date}::date`, sql`${s.workSprints.weekStart} + (${s.workSprints.periodDays} - 1) >= ${date}::date`))
+    .orderBy(desc(s.workSprints.weekStart)).limit(1);
+  const start = sp ? sp.start : periodStart(date, cfg.sprintDays, cfg.sprintAnchor);
+  const days = sp ? sp.days : cfg.sprintDays;
+  return { start, days, end: addDaysIso(start, days - 1) };
+}
 
 /** Diretriz 70/20/10 vigente do quadro (a última versão) ou o padrão. */
 export async function capacityPolicy(db: DbOrTx, tenantId: string, board: BoardKey) {
@@ -157,7 +170,8 @@ export const workBoardRoutes = [
       const byUser = await teamsByUser(app.db, auth.tenantId);
       const members = [...byUser.entries()].filter(([, ts]) => ts.some((t) => cfg.teamIds.includes(t))).map(([u]) => u);
       const today = ymd(new Date(), auth.timezone);
-      const week = weekStart(query.week ?? today);
+      const period = await periodFor(app.db, auth.tenantId, cfg, query.week ?? today);
+      const week = period.start;
       const owner = alias(s.users, 'owner');
       // liderança e gestão do quadro veem todas as tarefas do departamento (a especificação: tudo sob a sua responsabilidade),
       // mesmo que o perfil geral só alcance as próprias; colaborador vê o que o perfil dele já permite
@@ -267,7 +281,7 @@ export const workBoardRoutes = [
         openDistribution: dist(open),
       };
       const owners = [...new Map(all.map((i) => [i.ownerId, i.ownerName ?? ''])).entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-      return { board: { ...cfg, role }, week, today, policy: await capacityPolicy(app.db, auth.tenantId, board), kpis, owners, items, total: all.length };
+      return { board: { ...cfg, role }, week, period, today, policy: await capacityPolicy(app.db, auth.tenantId, board), kpis, owners, items, total: all.length };
     },
   }),
 
@@ -283,7 +297,7 @@ export const workBoardRoutes = [
   defineRoute({
     method: 'PUT', url: '/quadros/:board/config', summary: 'Equipes do departamento e limite de tarefas em execução (gestão)', tag: 'Quadro de Tarefas', anyAuthenticated: true,
     params: Board,
-    body: z.object({ teamIds: z.array(z.string().uuid()).max(30), wipLimit: z.number().int().min(1).max(20), wipCountsWaiting: z.boolean() }),
+    body: z.object({ teamIds: z.array(z.string().uuid()).max(30), wipLimit: z.number().int().min(1).max(20), wipCountsWaiting: z.boolean(), sprintDays: z.union([z.literal(7), z.literal(15), z.literal(30)]).optional() }),
     handler: async ({ app, auth, params, body, req }) => {
       const board = params.board as BoardKey;
       const cfgNow = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === board)!;
@@ -293,8 +307,18 @@ export const workBoardRoutes = [
         if (ok.length !== new Set(body.teamIds).size) throw unprocessable('Equipe não encontrada.');
       }
       const before = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === board)!;
-      await app.db.insert(s.taskBoards).values({ tenantId: auth.tenantId, key: board, teamIds: [...new Set(body.teamIds)], wipLimit: body.wipLimit, wipCountsWaiting: body.wipCountsWaiting, updatedBy: auth.userId })
-        .onConflictDoUpdate({ target: [s.taskBoards.tenantId, s.taskBoards.key], set: { teamIds: [...new Set(body.teamIds)], wipLimit: body.wipLimit, wipCountsWaiting: body.wipCountsWaiting, updatedBy: auth.userId, updatedAt: new Date() } });
+      // mudar a duração da Sprint: só sem Sprint em planejamento ou em andamento; os períodos novos começam nesta semana (ou na próxima, se esta já teve Sprint)
+      let sprint = { sprintDays: before.sprintDays, sprintAnchor: before.sprintAnchor };
+      if (body.sprintDays && body.sprintDays !== before.sprintDays) {
+        const [busy] = await app.db.select({ status: s.workSprints.status }).from(s.workSprints).where(and(eq(s.workSprints.tenantId, auth.tenantId), eq(s.workSprints.boardKey, board), inArray(s.workSprints.status, ['planejamento', 'andamento']))).limit(1);
+        if (busy) throw unprocessable(busy.status === 'andamento' ? 'Encerre a Sprint em andamento antes de mudar a duração.' : 'Abra ou descarte a Sprint em planejamento antes de mudar a duração.');
+        let anchor = weekStart(ymd(new Date(), auth.timezone));
+        const [used] = await app.db.select({ id: s.workSprints.id }).from(s.workSprints).where(and(eq(s.workSprints.tenantId, auth.tenantId), eq(s.workSprints.boardKey, board), eq(s.workSprints.weekStart, anchor), sql`${s.workSprints.status} <> 'cancelada'`)).limit(1);
+        if (used) anchor = addDaysIso(anchor, 7);
+        sprint = { sprintDays: body.sprintDays, sprintAnchor: anchor };
+      }
+      await app.db.insert(s.taskBoards).values({ tenantId: auth.tenantId, key: board, teamIds: [...new Set(body.teamIds)], wipLimit: body.wipLimit, wipCountsWaiting: body.wipCountsWaiting, ...sprint, updatedBy: auth.userId })
+        .onConflictDoUpdate({ target: [s.taskBoards.tenantId, s.taskBoards.key], set: { teamIds: [...new Set(body.teamIds)], wipLimit: body.wipLimit, wipCountsWaiting: body.wipCountsWaiting, ...sprint, updatedBy: auth.userId, updatedAt: new Date() } });
       await audit(app.db, req, { action: 'task_board.config', entityType: 'task_board', entityId: board, metadata: { from: before, to: body } });
       return { ok: true };
     },

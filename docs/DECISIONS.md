@@ -1069,3 +1069,13 @@ Com a meta comprovada antes do fim da janela, vale o resultado antecipado, que s
 - Sem migração. Reverter: voltar o `RichText.tsx` e a tela de configuração; os textos gravados seguem válidos.
 
 **Testes:** `apps/api/test/workBoards.test.ts` (configuração dos quatro quadros e permissão), `tests/e2e/cardWork.spec.ts` (editor visual: negrito, lista, link e o Markdown gravado), `tests/e2e/quadro-tarefas.spec.ts`.
+
+## ADR-136 — Sprint com duração configurável: 7, 15 ou 30 dias
+
+**Decisão:**
+- Cada quadro (Comercial, Sucesso do Cliente, Produto e Marketing) escolhe em Configurações → Quadros de Tarefas a **duração da Sprint**: semanal (7), quinzenal (15) ou mensal (30 dias). Padrão: 7 nos departamentos; o Marketing continua em 15, como já trabalhava.
+- Os períodos seguem blocos de N dias a partir de uma âncora gravada quando a duração muda (a segunda-feira desta semana, ou a próxima se esta já teve Sprint). Cada Sprint grava a sua duração (`work_sprints.period_days`): mudar a configuração não altera Sprint já planejada ou encerrada, e a mudança é recusada com Sprint em planejamento ou em andamento.
+- Capacidade, Planejar Sprint, abertura, fura-fila, indicadores, visão da gerência, projetos por departamento e o pacto de compromisso usam o período inteiro (dias úteis de segunda a sexta, menos feriados, férias e ausências). Textos "semana" viraram "Sprint".
+- Migração 0282 (não destrutiva). Reverter: `ALTER TABLE task_boards DROP COLUMN sprint_days, DROP COLUMN sprint_anchor; ALTER TABLE work_sprints DROP COLUMN period_days;`
+
+**Testes:** `packages/domain/src/workBoards.test.ts` (períodos e capacidade), `apps/api/test/workBoards.test.ts` (configuração e período), suítes de Sprint, fura-fila, indicadores e projetos; `tests/e2e/sprint-semanal.spec.ts`, `fura-fila.spec.ts`, `quadro-tarefas.spec.ts`.
