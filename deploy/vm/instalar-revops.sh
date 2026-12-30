@@ -220,6 +220,14 @@ Persistent=true
 WantedBy=timers.target
 EOF
   systemctl daemon-reload
+  # complementos do serviço criados fora deste script (ex.: um 20-release.conf apontando para outra pasta) fariam a API antiga continuar no ar
+  local extra; extra=$(systemctl show -p DropInPaths --value $SVC 2>/dev/null | tr ' ' '\n' | grep -v '^$' || true)
+  if [ -n "$extra" ]; then
+    aviso "O serviço $SVC tem complementos de configuração que não são deste script:"
+    for f in $extra; do echo "  $f"; sed 's/^/    /' "$f"; done
+    local wd; wd=$(systemctl show -p WorkingDirectory --value $SVC)
+    [ "$wd" = "$APP_DIR/apps/api" ] || erro "Com esses complementos a API roda em '$wd', e não na versão nova em $APP_DIR/apps/api. Nada foi apagado: tire o complemento do caminho (ex.: mv <arquivo> /root/) e rode a atualização de novo."
+  fi
   systemctl enable -q --now revops-alertas.timer
   systemctl enable -q $SVC
   systemctl restart $SVC
