@@ -9,7 +9,7 @@ import { Button, ErrorState, FormField, Input, LoadingRows, Select, Textarea } f
 import { useToast } from '../../components/ui/overlay';
 import { errMsg } from '../../features/contracts/shared';
 
-type Cfg = { key: BoardKey; label: string; teamIds: string[]; wipLimit: number; wipCountsWaiting: boolean; sprintDays: number; role: string; open?: boolean; canConfigure?: boolean };
+type Cfg = { key: BoardKey; label: string; teamIds: string[]; wipLimit: number; wipCountsWaiting: boolean; sprintDays: number; role: string; open?: boolean; canConfigure?: boolean; moduleMembers?: string[] };
 type Policy = { current: { version: number; comercial: number; interno: number; hipotese: number; reason: string }; versions: { version: number; comercial: number; interno: number; hipotese: number; reason: string; createdAt: string; by: string | null }[] };
 
 export function BoardsSettingsPage() {
@@ -48,13 +48,21 @@ function BoardCard({ b }: { b: Cfg }) {
         <h2 className="text-lg font-bold text-ink">{BOARD_LABELS[b.key]}</h2>
         {b.open === false && <span className="bg-warning-soft px-2 py-0.5 text-xs font-semibold text-warning-text">Submenu desligado: ligue em Configurações → Módulos e liberação</span>}
       </div>
-      <fieldset>
-        <legend className="mb-1 text-sm font-semibold text-ink">Equipes do departamento</legend>
-        <p className="mb-2 text-xs text-muted">A tarefa aparece no quadro da equipe de quem é responsável por ela. Líder de equipe planeja; gerente e diretor da equipe fazem a gestão.</p>
-        <div className="flex flex-wrap gap-2">{teams.map((t) => (
-          <label key={t.id} className="flex items-center gap-1.5 border border-line px-2 py-1 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={f.teamIds.includes(t.id)} onChange={(e) => setF({ ...f, teamIds: e.target.checked ? [...f.teamIds, t.id] : f.teamIds.filter((x) => x !== t.id) })} />{t.name}</label>
-        ))}</div>
-      </fieldset>
+      {b.key === 'marketing' ? (
+        <div>
+          <p className="mb-1 text-sm font-semibold text-ink">Pessoas do Marketing</p>
+          <p className="mb-2 text-xs text-muted">São os usuários liberados no módulo Marketing (Configurações → Módulos e liberação). Só eles acessam o quadro, seja qual for o cargo. Quem tem gestão total em Campanhas faz a gestão; acesso de equipe, a liderança.</p>
+          {b.moduleMembers?.length ? <ul className="flex flex-wrap gap-2" aria-label="Pessoas liberadas no módulo Marketing">{b.moduleMembers.map((n) => <li key={n} className="border border-line px-2 py-1 text-sm">{n}</li>)}</ul> : <p className="text-sm text-muted">Ninguém liberado no módulo ainda.</p>}
+        </div>
+      ) : (
+        <fieldset>
+          <legend className="mb-1 text-sm font-semibold text-ink">Equipes do departamento</legend>
+          <p className="mb-2 text-xs text-muted">A tarefa aparece no quadro da equipe de quem é responsável por ela. Líder de equipe planeja; gerente e diretor da equipe fazem a gestão.</p>
+          <div className="flex flex-wrap gap-2">{teams.map((t) => (
+            <label key={t.id} className="flex items-center gap-1.5 border border-line px-2 py-1 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={f.teamIds.includes(t.id)} onChange={(e) => setF({ ...f, teamIds: e.target.checked ? [...f.teamIds, t.id] : f.teamIds.filter((x) => x !== t.id) })} />{t.name}</label>
+          ))}</div>
+        </fieldset>
+      )}
       <div className="flex flex-wrap items-end gap-4">
         <FormField label="Duração da Sprint" htmlFor={`sd-${b.key}`} hint="Vale a partir da próxima Sprint; as já abertas mantêm a duração."><Select id={`sd-${b.key}`} className="w-40" value={String(f.sprintDays)} onChange={(e) => setF({ ...f, sprintDays: Number(e.target.value) })}>{SPRINT_LENGTHS.map((n) => <option key={n} value={n}>{SPRINT_LENGTH_LABELS[n]}</option>)}</Select></FormField>
         <FormField label="Tarefas em execução por pessoa" htmlFor={`wip-${b.key}`}><Input id={`wip-${b.key}`} className="w-24" inputMode="numeric" value={f.wipLimit} onChange={(e) => setF({ ...f, wipLimit: e.target.value.replace(/\D/g, '') })} /></FormField>

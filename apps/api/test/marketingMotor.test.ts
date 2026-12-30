@@ -55,3 +55,26 @@ it('tarefa lançada no quadro do Marketing ganha o cartão (orçamento, brindes,
   // frente principal do Marketing: lançadas no quadro
   expect(items.find((i: { id: string }) => i.id === t.id).front).toMatchObject({ kind: 'quadro' });
 });
+
+it('quadro do Marketing: só quem está liberado no módulo entra e conta como pessoa do quadro, seja qual for o cargo', async () => {
+  // as pessoas do quadro (capacidade e responsáveis) são as liberadas no módulo
+  const plan = ok(await carlos.get('/quadros/marketing/planejamento')).json();
+  const allowed = (await ctx.db.execute<{ id: string }>(sql`select id from users where tenant_id = ${tid} and active`)).rows.map((r) => r.id);
+  const { usersWithModule } = await import('../src/services/moduleAccess');
+  const inModule = await usersWithModule(ctx.db, tid, 'marketing', 'campanhas');
+  expect(plan.capacity.people.map((p: { userId: string }) => p.userId).sort()).toEqual([...inModule].filter((u) => allowed.includes(u)).sort());
+  // gerente bloqueado no módulo: não abre, não configura e não vê o quadro na configuração
+  await ctx.db.execute(sql`insert into module_grants (tenant_id, module, subject_type, subject_id, effect, reason) values (${tid}, 'marketing', 'usuario', ${carlos.me.user.id}, 'bloquear', 'teste fictício')`);
+  try {
+    const c2 = await login(ctx.app, 'carlos@yepnet.test');
+    expect(c2.me.user.id).toBe(carlos.me.user.id);
+    expect((await c2.get('/quadros/marketing')).statusCode).toBe(403);
+    expect((await c2.put('/quadros/marketing/config', { teamIds: [], wipLimit: 3, wipCountsWaiting: false })).statusCode).toBe(403);
+    const cfg = ok(await c2.get('/quadros/configuracao')).json().items as { key: string }[];
+    expect(cfg.map((b) => b.key)).not.toContain('marketing');
+    // e não pode ser responsável por tarefa do Marketing
+    expect((await carlos.post('/tasks', { title: `Sem acesso ${st}`, boardKey: 'marketing', ownerId: carlos.me.user.id })).statusCode).toBe(422);
+  } finally {
+    await ctx.db.execute(sql`delete from module_grants where tenant_id = ${tid} and module = 'marketing' and subject_id = ${carlos.me.user.id}`);
+  }
+});

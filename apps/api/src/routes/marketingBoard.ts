@@ -212,7 +212,7 @@ async function mktPact(db: DbOrTx, config: Config, auth: AuthContext, id: string
   const cards: MktPactCard[] = rows.map(({ c, ownerName }) => ({ id: c.id, code: c.code, title: c.title, ownerId: c.ownerId, ownerName, dueOn: c.dueOn, priority: c.priority, allocation: c.allocation, budgetCents: c.budgetCents, giftCents: c.gifts.reduce((t, g) => t + g.qty * g.unitCostCents, 0), furaFila: c.furaFila }));
   const [opener] = sp.openedBy ? await db.select({ name: s.users.name }).from(s.users).where(eq(s.users.id, sp.openedBy)).limit(1) : [];
   const teamIds = (await boardsConfig(db, auth.tenantId)).find((b) => b.key === 'marketing')?.teamIds ?? [];
-  const recipients = await pactRecipients(db, auth.tenantId, { owners: rows.map((r) => r.c.ownerId), watchers: rows.flatMap((r) => r.c.observerIds), teamIds, openedBy: sp.openedBy });
+  const recipients = await pactRecipients(db, auth.tenantId, { only: await usersWithModule(db, auth.tenantId, 'marketing', 'campanhas'), owners: rows.map((r) => r.c.ownerId), watchers: rows.flatMap((r) => r.c.observerIds), teamIds, openedBy: sp.openedBy });
   const tpl = template ?? (await activePact(db, auth.tenantId, 'marketing')).template;
   const mail = mktPactEmail({ config, startOn: sp.startOn, endOn: sp.endOn, name: sp.name, objective: sp.objective, openedByName: opener?.name ?? '—', cards, note, senderName: auth.name, inline, template: tpl });
   return { sp, recipients, mail };

@@ -177,6 +177,13 @@ export async function taskSector(db: DbOrTx, tenantId: string, t: { boardKey?: s
   return boardOfTask({ boardKey: t.boardKey ?? null, ownerTeamIds: byUser.get(t.ownerId) ?? [] }, boards);
 }
 
+/** Marketing: o responsável também precisa estar liberado no módulo (as pessoas do Marketing são as do módulo). */
+export async function assertMarketingOwner(db: DbOrTx, tenantId: string, boardKey: string | null | undefined, ownerId: string) {
+  if (boardKey !== 'marketing') return;
+  const people = await sectorPeople(db, tenantId, 'marketing');
+  if (people && !people.has(ownerId)) throw unprocessable('O responsável precisa ter acesso ao Marketing.', [{ path: 'ownerId', message: 'Pessoa sem acesso ao Marketing' }]);
+}
+
 /** Observadores (participantes) só entre quem tem acesso ao módulo do setor da tarefa; quem já estava continua. */
 export async function assertSectorWatchers(db: DbOrTx, tenantId: string, t: { boardKey?: string | null; ownerId: string }, added: string[]) {
   if (!added.length) return;
