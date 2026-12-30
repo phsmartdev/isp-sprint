@@ -66,6 +66,29 @@ export function weekStart(iso: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+/** Durações possíveis da Sprint, em dias corridos (configuradas por quadro). */
+export const SPRINT_LENGTHS = [7, 15, 30] as const;
+export type SprintLength = (typeof SPRINT_LENGTHS)[number];
+export const SPRINT_LENGTH_LABELS: Record<SprintLength, string> = { 7: 'Semanal (7 dias)', 15: 'Quinzenal (15 dias)', 30: 'Mensal (30 dias)' };
+/** Ponto de partida dos períodos quando o quadro não tem um (uma segunda-feira): com 7 dias, o período é a semana. */
+export const DEFAULT_SPRINT_ANCHOR = '2024-01-01';
+
+const dayNum = (iso: string) => Math.round(Date.parse(`${iso}T12:00:00Z`) / 86_400_000);
+/** Início do período da Sprint que contém a data: blocos de N dias contados a partir da âncora do quadro. */
+export function periodStart(iso: string, days: number = 7, anchor: string = DEFAULT_SPRINT_ANCHOR): string {
+  const diff = dayNum(iso) - dayNum(anchor);
+  return addDaysIso(anchor, Math.floor(diff / days) * days);
+}
+/** Último dia do período (inclusive). */
+export const periodEnd = (start: string, days: number = 7) => addDaysIso(start, days - 1);
+/** Último dia útil (segunda a sexta) do período: é o "fim" mostrado no planejamento e no pacto. */
+export function periodLastWorkday(start: string, days: number = 7): string {
+  for (let n = days - 1; n >= 0; n--) { const d = addDaysIso(start, n); const w = new Date(`${d}T12:00:00Z`).getUTCDay(); if (w >= 1 && w <= 5) return d; }
+  return periodEnd(start, days);
+}
+/** Dia da semana no formato da jornada (1 = segunda … 7 = domingo). */
+export const isoWeekday = (iso: string) => ((new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
+
 /** Quadro de uma tarefa: o escolhido nela ou o da primeira equipe do responsável que está num quadro. */
 export function boardOfTask(t: { boardKey?: string | null; ownerTeamIds: string[] }, boards: { key: BoardKey; teamIds: string[] }[]): BoardKey | null {
   if (t.boardKey && (BOARD_KEYS as readonly string[]).includes(t.boardKey)) return t.boardKey as BoardKey;
@@ -101,12 +124,16 @@ const addDaysIso = (iso: string, n: number) => { const d = new Date(`${iso}T12:0
  * dela no departamento. Rotinas que já são tarefas não entram aqui (seriam deduzidas duas vezes).
  */
 export function weekCapacity(i: CapacityInput): CapacityResult {
+  return periodCapacity(i, 7);
+}
+/** Capacidade de um período de N dias a partir de i.weekStart (o início do período), dia a dia pela jornada. */
+export function periodCapacity(i: CapacityInput, length: number): CapacityResult {
   if (!i.schedule || !Object.values(i.schedule).some((m) => (m ?? 0) > 0)) return null;
   const days: { day: string; minutes: number; reason: string | null }[] = [];
   let gross = 0, unavailable = 0;
-  for (let n = 0; n < 7; n++) {
+  for (let n = 0; n < length; n++) {
     const day = addDaysIso(i.weekStart, n);
-    const base = i.schedule[(n + 1) as 1] ?? 0;
+    const base = i.schedule[isoWeekday(day) as 1] ?? 0;
     if (!base) continue;
     gross += base;
     let lost = 0; let reason: string | null = null;

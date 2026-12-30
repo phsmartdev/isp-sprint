@@ -935,6 +935,9 @@ export const taskBoards = pgTable('task_boards', {
   wipLimit: integer('wip_limit').notNull().default(3),
   /** aguardando terceiros conta no limite? (o impacto no prazo aparece de qualquer jeito) */
   wipCountsWaiting: boolean('wip_counts_waiting').notNull().default(false),
+  /** duração da Sprint (7, 15 ou 30 dias corridos) e o dia a partir do qual os períodos são contados */
+  sprintDays: integer('sprint_days').notNull().default(7),
+  sprintAnchor: date('sprint_anchor', { mode: 'string' }),
   updatedBy: uuid('updated_by').references(() => users.id),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 }, (t) => ({ uq: uniqueIndex('task_boards_uq').on(t.tenantId, t.key), keyCk: check('task_boards_key_ck', sql`key in ('comercial','sucesso_cliente','produto','marketing')`) }));
@@ -985,7 +988,10 @@ export const workSprints = pgTable('work_sprints', {
   id: id(),
   tenantId: tenantId(),
   boardKey: text('board_key').notNull(),
+  /** início do período da Sprint (o nome ficou da época em que toda Sprint era semanal) */
   weekStart: date('week_start', { mode: 'string' }).notNull(),
+  /** duração deste período, gravada na criação (7, 15 ou 30 dias) */
+  periodDays: integer('period_days').notNull().default(7),
   status: text('status').notNull().default('planejamento'),
   objective: text('objective'),
   policy: jsonb('policy').$type<Record<string, number>>(),

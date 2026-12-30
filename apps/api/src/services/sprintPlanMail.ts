@@ -5,7 +5,7 @@
  * atenção (sobrecarga, desvio, justificativa) e as entregas por pessoa. Nada sai sem a liderança clicar em Enviar.
  */
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
-import { BOARD_LABELS, CAPACITY_CATEGORIES, CAPACITY_CATEGORY_LABELS, DEFAULT_MKT_SPRINT_PACT, DEFAULT_SPRINT_PACT, MKT_ALLOCATION_LABELS, MKT_ALLOCATION_TARGET, MKT_ALLOCATIONS, MKT_PRIORITY_LABELS, type BoardKey, type MktAllocation, type MktPriority, type CapacityCategory, type SprintPactTemplate } from '@isp/domain';
+import { BOARD_LABELS, CAPACITY_CATEGORIES, CAPACITY_CATEGORY_LABELS, DEFAULT_MKT_SPRINT_PACT, DEFAULT_SPRINT_PACT, periodLastWorkday, MKT_ALLOCATION_LABELS, MKT_ALLOCATION_TARGET, MKT_ALLOCATIONS, MKT_PRIORITY_LABELS, type BoardKey, type MktAllocation, type MktPriority, type CapacityCategory, type SprintPactTemplate } from '@isp/domain';
 import { renderTemplate } from '@isp/shared';
 import type { DbOrTx } from '../db/client';
 import type { Config } from '../config';
@@ -92,7 +92,7 @@ const textBlock = (raw: string) => brandedTextHtml(raw);
 
 /** Monta o pacto (assunto, HTML e texto) a partir do modelo e da fotografia do plano comprometido ao abrir. */
 export function sprintPlanEmail(o: {
-  config: Config; board: BoardKey; weekStart: string; objective: string | null; openedByName: string; snapshot: Snapshot;
+  config: Config; board: BoardKey; weekStart: string; periodDays?: number; objective: string | null; openedByName: string; snapshot: Snapshot;
   policy: Record<CapacityCategory, number>; note: string | null; senderName: string; inline?: boolean;
   /** negociações abertas ligadas às entregas: quanto do funil a semana destrava */
   pipeline?: { count: number; valueCents: number } | null;
@@ -101,7 +101,7 @@ export function sprintPlanEmail(o: {
   const tpl = o.template ?? DEFAULT_SPRINT_PACT;
   const sn = o.snapshot;
   const label = BOARD_LABELS[o.board];
-  const start = br(o.weekStart), end = br(addDays(o.weekStart, 4));
+  const start = br(o.weekStart), end = br(periodLastWorkday(o.weekStart, o.periodDays ?? 7));
   const total = sn.items.reduce((t, i) => t + i.minutes, 0);
   const occupancy = sn.totalNetMinutes ? Math.round((total / sn.totalNetMinutes) * 100) : null;
   const link = publicLink(o.config, `/quadro/${o.board}`);
