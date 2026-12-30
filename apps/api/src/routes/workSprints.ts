@@ -435,8 +435,9 @@ export const workSprintRoutes = [
         return { subject: m.mail.subject, html: m.mail.html, sample: false, unknown };
       }
       const policy = await capacityPolicy(app.db, auth.tenantId, board);
-      const week = weekStart(new Date().toISOString().slice(0, 10));
-      const mail = sprintPlanEmail({ config: app.config, board, weekStart: week, objective: 'Objetivo de exemplo da semana', openedByName: auth.name, snapshot: SAMPLE_PACT_SNAPSHOT, policy, note: null, senderName: auth.name, inline: true, template: body.template });
+      const sample = await periodFor(app.db, auth.tenantId, ctx.cfg, ymd(new Date(), auth.timezone));
+      const week = sample.start;
+      const mail = sprintPlanEmail({ config: app.config, board, weekStart: week, periodDays: sample.days, objective: 'Objetivo de exemplo da Sprint', openedByName: auth.name, snapshot: SAMPLE_PACT_SNAPSHOT, policy, note: null, senderName: auth.name, inline: true, template: body.template });
       return { subject: mail.subject, html: mail.html, sample: true, unknown };
     },
   }),
@@ -481,13 +482,14 @@ export const workSprintRoutes = [
     handler: async ({ app, auth, params, query }) => {
       const board = params.board as BoardKey;
       const ctx = await context(app.db, auth, board);
-      const week = weekStart(query.week ?? ymd(new Date(), auth.timezone));
-      const people = await peopleCapacity(app.db, auth.tenantId, board, week, ctx.members, ctx.byUser, ctx.boards);
+      const period = await periodFor(app.db, auth.tenantId, ctx.cfg, query.week ?? ymd(new Date(), auth.timezone));
+      const week = period.start;
+      const people = await peopleCapacity(app.db, auth.tenantId, board, week, ctx.members, ctx.byUser, ctx.boards, period.days);
       const schedules = ctx.members.length ? await app.db.select().from(s.workSchedules).where(and(eq(s.workSchedules.tenantId, auth.tenantId), inArray(s.workSchedules.userId, ctx.members))).orderBy(desc(s.workSchedules.validFrom), desc(s.workSchedules.createdAt)) : [];
       const absences = ctx.members.length ? await app.db.select({ id: s.workAbsences.id, userId: s.workAbsences.userId, kind: s.workAbsences.kind, startOn: s.workAbsences.startOn, endOn: s.workAbsences.endOn, minutesPerDay: s.workAbsences.minutesPerDay, note: s.workAbsences.note })
         .from(s.workAbsences).where(and(eq(s.workAbsences.tenantId, auth.tenantId), inArray(s.workAbsences.userId, ctx.members), isNull(s.workAbsences.deletedAt), gte(s.workAbsences.endOn, addDays(week, -60)))).orderBy(desc(s.workAbsences.startOn)) : [];
       const holidays = await app.db.select({ id: s.companyHolidays.id, day: s.companyHolidays.day, name: s.companyHolidays.name }).from(s.companyHolidays).where(and(eq(s.companyHolidays.tenantId, auth.tenantId), gte(s.companyHolidays.day, addDays(week, -30)))).orderBy(asc(s.companyHolidays.day));
-      return { week, role: ctx.role, people: people.map((p) => ({ ...p, schedule: schedules.find((x) => x.userId === p.userId) ?? null })), absences, holidays };
+      return { week, days: period.days, end: period.end, role: ctx.role, people: people.map((p) => ({ ...p, schedule: schedules.find((x) => x.userId === p.userId) ?? null })), absences, holidays };
     },
   }),
 

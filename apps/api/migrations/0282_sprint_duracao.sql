@@ -13,3 +13,6 @@ ALTER TABLE "work_sprints" ADD COLUMN IF NOT EXISTS "period_days" integer DEFAUL
 ALTER TABLE "work_sprints" DROP CONSTRAINT IF EXISTS "work_sprints_period_days_ck";
 --> statement-breakpoint
 ALTER TABLE "work_sprints" ADD CONSTRAINT "work_sprints_period_days_ck" CHECK ("period_days" in (7, 15, 30));
+--> statement-breakpoint
+-- o Marketing já trabalhava em quinzenas: mantém 15 dias
+UPDATE "task_boards" SET "sprint_days" = 15 WHERE "key" = 'marketing';

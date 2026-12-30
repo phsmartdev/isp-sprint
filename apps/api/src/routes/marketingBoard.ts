@@ -465,11 +465,12 @@ export const marketingBoardRoutes = [
 
   // ---------------------------------------------------------------- Sprint
   defineRoute({
-    method: 'POST', url: '/marketing/quadro/sprints', summary: 'Planeja a próxima Sprint (15 dias)', ...M,
+    method: 'POST', url: '/marketing/quadro/sprints', summary: 'Planeja a próxima Sprint (duração configurada no quadro: 7, 15 ou 30 dias)', ...M,
     body: z.object({ name: z.string().trim().max(80).nullable().default(null), startOn: z.string().date(), objective: z.string().trim().max(500).nullable().default(null) }),
     handler: async ({ app, auth, body, reply }) => {
       if (!isLead(auth)) throw forbidden('A Sprint é planejada pela liderança de Marketing.');
-      const endOn = addDaysIso(body.startOn, MKT_SPRINT_DAYS - 1);
+      const days = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === 'marketing')?.sprintDays ?? MKT_SPRINT_DAYS;
+      const endOn = addDaysIso(body.startOn, days - 1);
       const [sp] = await app.db.insert(s.mktSprints).values({ tenantId: auth.tenantId, name: body.name || `Sprint ${body.startOn.split('-').reverse().slice(0, 2).join('/')} a ${endOn.split('-').reverse().slice(0, 2).join('/')}`, startOn: body.startOn, endOn, objective: body.objective, createdBy: auth.userId }).returning();
       reply.code(201);
       return sp;
@@ -549,7 +550,8 @@ export const marketingBoardRoutes = [
       const unknown = unknownPactVariables(body.template, 'marketing');
       if (body.sprintId) { const m = await mktPact(app.db, app.config, auth, body.sprintId, null, true, body.template); return { subject: m.mail.subject, html: m.mail.html, sample: false, unknown }; }
       const today = todayIn('America/Sao_Paulo');
-      const mail = mktPactEmail({ config: app.config, startOn: today, endOn: addDaysIso(today, MKT_SPRINT_DAYS - 1), name: 'Sprint de exemplo', objective: 'Objetivo de exemplo da quinzena', openedByName: auth.name, cards: SAMPLE_MKT_CARDS, note: null, senderName: auth.name, inline: true, template: body.template });
+      const sampleDays = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === 'marketing')?.sprintDays ?? MKT_SPRINT_DAYS;
+      const mail = mktPactEmail({ config: app.config, startOn: today, endOn: addDaysIso(today, sampleDays - 1), name: 'Sprint de exemplo', objective: 'Objetivo de exemplo da Sprint', openedByName: auth.name, cards: SAMPLE_MKT_CARDS, note: null, senderName: auth.name, inline: true, template: body.template });
       return { subject: mail.subject, html: mail.html, sample: true, unknown };
     },
   }),

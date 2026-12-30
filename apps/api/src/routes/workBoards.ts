@@ -10,7 +10,7 @@ import { and, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
-  BOARD_FEATURE, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, DEFAULT_CAPACITY_POLICY, boardColumn, boardOfTask, taskCategory, taskOrigin, weekStart, addDaysIso, periodStart, DEFAULT_SPRINT_ANCHOR,
+  BOARD_FEATURE, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, DEFAULT_CAPACITY_POLICY, boardColumn, boardOfTask, taskCategory, taskOrigin, weekStart, addDaysIso, periodStart, DEFAULT_SPRINT_ANCHOR, MKT_SPRINT_DAYS,
   type BoardKey, type CapacityCategory, type SprintLength,
 } from '@isp/domain';
 import { assertModuleOpen, defineRoute } from '../http/route';
@@ -32,7 +32,7 @@ export async function boardsConfig(db: DbOrTx, tenantId: string) {
   const rows = await db.select().from(s.taskBoards).where(eq(s.taskBoards.tenantId, tenantId));
   return BOARD_KEYS.map((key) => {
     const r = rows.find((x) => x.key === key);
-    return { key, label: BOARD_LABELS[key], teamIds: r?.teamIds ?? [], wipLimit: r?.wipLimit ?? 3, wipCountsWaiting: r?.wipCountsWaiting ?? false, sprintDays: (r?.sprintDays ?? 7) as SprintLength, sprintAnchor: r?.sprintAnchor ?? DEFAULT_SPRINT_ANCHOR };
+    return { key, label: BOARD_LABELS[key], teamIds: r?.teamIds ?? [], wipLimit: r?.wipLimit ?? 3, wipCountsWaiting: r?.wipCountsWaiting ?? false, sprintDays: (r?.sprintDays ?? (key === 'marketing' ? MKT_SPRINT_DAYS : 7)) as SprintLength, sprintAnchor: r?.sprintAnchor ?? DEFAULT_SPRINT_ANCHOR };
   });
 }
 

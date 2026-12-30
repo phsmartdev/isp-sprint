@@ -1,6 +1,6 @@
 /**
- * Planejar Semana (liderança/gestão do time): escolhe as tarefas, ajusta responsável, esforço, prazo e ordem, vê a
- * capacidade de cada pessoa e a distribuição 70/20/10 em horas. Salvar = rascunho; Abrir Sprint = compromisso da semana.
+ * Planejar Sprint (liderança/gestão do time): escolhe as tarefas, ajusta responsável, esforço, prazo e ordem, vê a
+ * capacidade de cada pessoa e a distribuição 70/20/10 em horas. Salvar = rascunho; Abrir Sprint = compromisso do período (7, 15 ou 30 dias).
  * Também: encerrar com o comparativo, retirar com motivo e o cadastro de capacidade (abertos pelo cabeçalho do quadro).
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -31,7 +31,7 @@ type Person = { userId: string; name: string; allocationBp: number; netMinutes: 
 export type Plan = {
   week: string; today: string; role: 'gestao' | 'lideranca' | 'colaborador'; policy: Record<CapacityCategory, number> & { version: number };
   sprint: { id: string; status: SprintStatus; objective: string | null; openedAt: string | null } | null;
-  weeks: { week: string; status: SprintStatus | null }[]; furaFilas: number; furaFilaPending: number;
+  weeks: { week: string; end: string; days: number; status: SprintStatus | null }[]; period: { start: string; days: number; end: string; lastWorkday: string }; sprintDays: number; furaFilas: number; furaFilaPending: number;
   capacity: { totalNetMinutes: number; selectedMinutes: number; availableMinutes: number; targets: Record<CapacityCategory, number>; distribution: Record<CapacityCategory, number>; deviationPp: number; tolerancePp: number; people: Person[]; withoutSchedule: string[] };
   tasks: PlanTask[];
 };
@@ -81,7 +81,7 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
   const set = (i: number, patch: Partial<Row>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
 
   return (
-    <Modal open onClose={onClose} size="xl" title={`${locked ? 'Compromisso' : 'Planejar semana'} · ${fmtDate(plan.week)} a ${fmtDate(addDays(plan.week, 4))}`}
+    <Modal open onClose={onClose} size="xl" title={`${locked ? 'Compromisso' : 'Planejar Sprint'} · ${fmtDate(plan.period.start)} a ${fmtDate(plan.period.lastWorkday)} (${plan.period.days} dias)`}
       footer={locked ? <>{onCommunicate && plan.role !== 'colaborador' && <Button variant="secondary" onClick={onCommunicate}>Enviar o pacto</Button>}<Button variant="ghost" onClick={onClose}>Fechar</Button></> : <>
         {plan.sprint && <Button variant="ghost" loading={cancel.isPending} onClick={() => cancel.mutate()}>Descartar planejamento</Button>}
         <Button variant="secondary" loading={save.isPending} onClick={() => save.mutate()}>Salvar rascunho</Button>
@@ -90,10 +90,10 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="min-w-0 space-y-4">
           {locked && <p className="border-l-4 border-l-primary bg-surface-2 px-3 py-2 text-sm">A Sprint está aberta: o plano original está registrado. Para tirar uma tarefa, use Retirar (com motivo). Para incluir, aguarde o fura-fila.</p>}
-          <FormField label="Objetivo da semana" htmlFor="sp-obj"><Input id="sp-obj" disabled={locked} value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="O que o time precisa entregar nesta semana" /></FormField>
+          <FormField label="Objetivo da Sprint" htmlFor="sp-obj"><Input id="sp-obj" disabled={locked} value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="O que o time precisa entregar nesta semana" /></FormField>
           <div>
-            <h3 className="mb-1 text-sm font-bold text-ink">Na semana <span className="num font-normal text-muted">{rows.length} · {h(total)}</span></h3>
-            {!rows.length ? <p className="text-sm text-muted">Escolha abaixo as tarefas que o time assume nesta semana.</p> : (
+            <h3 className="mb-1 text-sm font-bold text-ink">Na Sprint <span className="num font-normal text-muted">{rows.length} · {h(total)}</span></h3>
+            {!rows.length ? <p className="text-sm text-muted">Escolha abaixo as tarefas que o time assume nesta Sprint.</p> : (
               <ol className="divide-y divide-line border border-line">
                 {rows.map((r, i) => { const t = byId.get(r.id)!; const issues = rowIssues(r); return (
                   <li key={r.id} className="space-y-2 px-3 py-2">
@@ -124,7 +124,7 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
             <div className="mb-1 flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-ink">Pendentes do time <span className="num font-normal text-muted">{candidates.length}</span></h3>
               <div role="radiogroup" aria-label="Filtrar pendentes" className="ml-auto inline-flex border border-line text-xs">
-                {([['todas', 'Todas'], ['comercial', 'Comerciais'], ['prazo', 'Prazo na semana'], ['alertas', 'Com alerta']] as const).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={filter === k} onClick={() => setFilter(k)} className={clsx('px-2 py-1 font-semibold', filter === k ? 'bg-primary text-white' : 'bg-surface')}>{l}</button>)}
+                {([['todas', 'Todas'], ['comercial', 'Comerciais'], ['prazo', 'Prazo na Sprint'], ['alertas', 'Com alerta']] as const).map(([k, l]) => <button key={k} type="button" role="radio" aria-checked={filter === k} onClick={() => setFilter(k)} className={clsx('px-2 py-1 font-semibold', filter === k ? 'bg-primary text-white' : 'bg-surface')}>{l}</button>)}
               </div>
             </div>
             {!candidates.length ? <p className="text-sm text-muted">Nada pendente com esse filtro.</p> : (
@@ -134,7 +134,7 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
             )}
           </div>}
         </div>
-        <aside aria-label="Capacidade da semana" className="space-y-4">
+        <aside aria-label="Capacidade da Sprint" className="space-y-4">
           <div className="border border-line p-3">
             <h3 className="text-sm font-bold text-ink">Capacidade</h3>
             <p className="num text-2xl font-extrabold text-ink">{h(total)} <span className="text-sm font-normal text-muted">de {h(plan.capacity.totalNetMinutes)}</span></p>
@@ -188,7 +188,7 @@ function RemoveModal({ board, sprintId, task, onClose }: { board: BoardKey; spri
   });
   return (
     <Modal open onClose={onClose} title="Retirar da Sprint" footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={reason.trim().length < 10} loading={m.isPending} onClick={() => m.mutate()}>Retirar</Button></>}>
-      <p className="mb-3 text-sm">“{task.title}” sai do compromisso da semana e volta para as pendentes. O plano original continua registrado.</p>
+      <p className="mb-3 text-sm">“{task.title}” sai do compromisso da Sprint e volta para as pendentes. O plano original continua registrado.</p>
       <FormField label="Motivo" htmlFor="rm-reason" required><Textarea id="rm-reason" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} /></FormField>
     </Modal>
   );
@@ -226,7 +226,7 @@ export function CloseModal({ board, sprintId, onClose }: { board: BoardKey; spri
           </tbody></table>
           <p>Entregue por categoria: {CAPACITY_CATEGORIES.map((c) => `${CAPACITY_CATEGORY_LABELS[c]} ${h(result.finalDistribution[c])}`).join(' · ')}</p>
           {result.displacedByFuraFila && CAPACITY_CATEGORIES.some((c) => result.displacedByFuraFila![c] > 0) && <p>Deslocado por fura-filas: {CAPACITY_CATEGORIES.map((c) => `${CAPACITY_CATEGORY_LABELS[c]} ${h(result.displacedByFuraFila![c])}`).join(' · ')}{result.displacedByFuraFila.comercial > 0 ? ' (o deslocamento do comercial teve aprovação da gerência)' : ''}</p>}
-          {[['Não entregues (voltaram para as pendentes)', result.notDelivered], ['Retiradas durante a semana', result.replanned], ['Entraram por fura-fila', result.furaFilas]].map(([label, list]) => (list as { title: string; minutes: number; reason?: string | null }[]).length > 0 && (
+          {[['Não entregues (voltaram para as pendentes)', result.notDelivered], ['Retiradas durante a Sprint', result.replanned], ['Entraram por fura-fila', result.furaFilas]].map(([label, list]) => (list as { title: string; minutes: number; reason?: string | null }[]).length > 0 && (
             <div key={label as string}><h4 className="font-bold text-ink">{label as string}</h4><ul className="list-disc pl-5">{(list as { title: string; minutes: number; reason?: string | null }[]).map((x, i) => <li key={i}>{x.title} ({h(x.minutes)}){x.reason ? ` · ${x.reason}` : ''}</li>)}</ul></div>
           ))}
           {result.impediments.length > 0 && <div><h4 className="font-bold text-ink">Impedimentos</h4><ul className="list-disc pl-5">{result.impediments.map((x, i) => <li key={i}>{x.title}{x.waitingOn ? ` · aguardando ${x.waitingOn}` : ''}</li>)}</ul></div>}
@@ -256,7 +256,7 @@ export function CapacityModal({ board, week, leads, onClose }: { board: BoardKey
   const d = q.data;
   const name = (id: string) => d?.people.find((p) => p.userId === id)?.name ?? '—';
   return (
-    <Modal open onClose={onClose} size="xl" title={`Capacidade · semana de ${fmtDate(week)}`} footer={<Button variant="ghost" onClick={onClose}>Fechar</Button>}>
+    <Modal open onClose={onClose} size="xl" title={`Capacidade · Sprint a partir de ${fmtDate(week)}`} footer={<Button variant="ghost" onClick={onClose}>Fechar</Button>}>
       {q.isLoading ? <LoadingRows rows={4} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : !d!.people.length ? <EmptyState title="Ninguém neste quadro" description="Defina as equipes do quadro em Configurações → Quadros de Tarefas." /> : (
         <div className="space-y-5">
           <p className="text-sm text-muted">Horas líquidas = jornada − feriados − férias programadas − ausências e rotinas, na parte da pessoa neste departamento.</p>

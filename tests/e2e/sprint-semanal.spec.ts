@@ -44,13 +44,13 @@ test('liderança planeja a semana, abre a Sprint e encerra com o comparativo', a
   await expect(resumo).toContainText('Vencem em 2 dias');
   await expect(resumo).toContainText('Fura-filas');
   await page.getByRole('button', { name: 'Planejar Sprint' }).click();
-  const dlg = page.getByRole('dialog', { name: /Planejar semana/ });
-  await dlg.getByLabel('Objetivo da semana').fill('Fechar propostas fictícias');
+  const dlg = page.getByRole('dialog', { name: /Planejar Sprint/ });
+  await dlg.getByLabel('Objetivo da Sprint').fill('Fechar propostas fictícias');
   const pend = dlg.locator('li', { hasText: `Proposta fictícia da semana ${st}` });
   await pend.getByRole('button', { name: 'Incluir' }).click();
   await expect(dlg.getByText('Falta: sem esforço')).toBeVisible();
   await dlg.getByLabel(`Esforço de Proposta fictícia da semana ${st}`).fill('3h');
-  await expect(dlg.getByRole('complementary', { name: 'Capacidade da semana' })).toContainText('3h');
+  await expect(dlg.getByRole('complementary', { name: 'Capacidade da Sprint' })).toContainText('3h');
   // fora da diretriz (100% comercial) e Lucas sem jornada: pede justificativa
   await expect(dlg.getByRole('button', { name: 'Abrir Sprint' })).toBeDisabled();
   await dlg.getByLabel(/Justificativa para abrir/).fill('Semana só de propostas, combinada com a gerência (fictício)');
@@ -99,8 +99,8 @@ test('liderança planeja a semana, abre a Sprint e encerra com o comparativo', a
   // indicadores do departamento, no próprio quadro
   await page.getByRole('button', { name: 'Indicadores' }).click();
   const ind = page.getByRole('dialog', { name: 'Indicadores do departamento' });
-  await ind.getByLabel('Semanas a partir de').fill(week);
-  await ind.getByLabel('Até a semana de').fill(week);
+  await ind.getByLabel('Sprints a partir de').fill(week);
+  await ind.getByLabel('Até', { exact: true }).fill(week);
   await expect(ind.getByRole('region', { name: 'Cumprimento do planejamento' })).toContainText('Cumprimento do plano original');
   await expect(ind.getByRole('region', { name: 'Cumprimento do planejamento' })).toContainText('0%');
   await expect(ind).toContainText('não são horas trabalhadas');

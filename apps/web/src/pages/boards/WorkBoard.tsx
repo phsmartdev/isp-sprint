@@ -1,7 +1,7 @@
 /**
  * Quadro de Tarefas do departamento (Comercial e Contratos, Sucesso do Cliente, Produto). Cada time tem o seu.
  * Mostra as tarefas que já existem nos módulos (sem cópia): abrir abre a mesma tarefa; mover muda a situação dela.
- * Backlog = ainda não planejada para a semana (não muda a situação). Tarefas enviadas a outro time: visão "Enviadas".
+ * Backlog = ainda não planejada para a Sprint (não muda a situação). Tarefas enviadas a outro time: visão "Enviadas".
  */
 import { MarkedLane } from '../../features/cards/CardWork';
 import { SprintMailModal } from '../../features/boards/SprintMail';
@@ -38,13 +38,13 @@ type Item = {
 };
 type Data = {
   board: { key: BoardKey; label: string; teamIds: string[]; wipLimit: number; role: 'gestao' | 'lideranca' | 'colaborador' };
-  week: string; today: string; policy: Record<CapacityCategory, number> & { version: number };
+  week: string; today: string; period: { start: string; days: number; end: string }; policy: Record<CapacityCategory, number> & { version: number };
   kpis: { overdue: number; dueToday: number; dueSoon: number; blocked: number; uncategorized: number; withoutEstimate: number; commercialUnplanned: number; inExecution: { name: string; n: number }[];
     week: { plannedMinutes: number; doneMinutes: number; plannedCount: number; doneCount: number; distribution: Record<CapacityCategory, number> }; openDistribution: Record<CapacityCategory, number> };
   owners: { id: string; name: string }[]; items: Item[]; total: number;
 };
 type View = 'todas' | 'semana' | 'nao_planejadas' | 'minhas' | 'enviadas';
-const VIEWS: [View, string][] = [['todas', 'Todas'], ['semana', 'Semana'], ['nao_planejadas', 'Não planejadas'], ['minhas', 'Minhas'], ['enviadas', 'Enviadas a outros times']];
+const VIEWS: [View, string][] = [['todas', 'Todas'], ['semana', 'Sprint'], ['nao_planejadas', 'Não planejadas'], ['minhas', 'Minhas'], ['enviadas', 'Enviadas a outros times']];
 const CAT_COLOR: Record<CapacityCategory, string> = { comercial: 'bg-primary text-white', interno: 'bg-[#E8EEF5] text-ink', hipotese: 'bg-[#FFF1D6] text-[#7A4B00]' };
 const CAT_BAR: Record<CapacityCategory, string> = { comercial: 'bg-primary', interno: 'bg-[#8FA7C2]', hipotese: 'bg-[#E0A526]' };
 const addDays = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
@@ -76,12 +76,12 @@ export function WorkBoardPage() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-xl font-bold text-ink"><KanbanSquare className="h-6 w-6 text-primary" aria-hidden />Quadro do {BOARD_LABELS[key]}</h1>
-          <p className="text-sm text-muted">Sprint semanal, um responsável por tarefa e observadores. No máximo {d?.board.wipLimit ?? 3} tarefas em execução por pessoa.{d && d.board.role !== 'colaborador' ? ` Você ${d.board.role === 'gestao' ? 'faz a gestão deste time' : 'lidera este time'}.` : ''}</p>
+          <p className="text-sm text-muted">Sprint de {d?.period.days ?? 7} dias, um responsável por tarefa e observadores. No máximo {d?.board.wipLimit ?? 3} tarefas em execução por pessoa.{d && d.board.role !== 'colaborador' ? ` Você ${d.board.role === 'gestao' ? 'faz a gestão deste time' : 'lidera este time'}.` : ''}</p>
         </div>
         {d && (
           <div className="flex flex-wrap items-center gap-2">
             <Select aria-label="Sprint" className="w-80" value={d.week} onChange={(e) => setU({ week: e.target.value === d.today ? '' : e.target.value })}>
-              {(p?.weeks ?? [{ week: d.week, status: null }]).map((w) => <option key={w.week} value={w.week}>Sprint {fmtDayMonth(w.week)} a {fmtDayMonth(addDays(w.week, 4))} · {w.status ? SPRINT_STATUS_LABELS[w.status].toLowerCase() : 'não planejada'}</option>)}
+              {(p?.weeks ?? [{ week: d.week, end: d.period.end, days: d.period.days, status: null }]).map((w) => <option key={w.week} value={w.week}>Sprint {fmtDayMonth(w.week)} a {fmtDayMonth(lastWorkday(w.week, w.end))} · {w.status ? SPRINT_STATUS_LABELS[w.status].toLowerCase() : 'não planejada'}</option>)}
             </Select>
             <Button icon={<Users className="h-4 w-4" />} onClick={() => setModal('capacidade')}>Capacidade</Button>
             <Button icon={<BarChart3 className="h-4 w-4" />} onClick={() => setModal('indicadores')}>Indicadores</Button>
@@ -150,17 +150,19 @@ function Summary({ d, p, onFuraFilas }: { d: Data; p: Plan | undefined; onFuraFi
   const w = k.week;
   const pct = w.plannedMinutes ? Math.round((w.doneMinutes / w.plannedMinutes) * 100) : 0;
   const total = CAPACITY_CATEGORIES.reduce((t, c) => t + w.distribution[c], 0);
-  // dias úteis da semana (seg–sex) que ainda faltam, e quanto do tempo já passou
-  const elapsed = Math.min(5, Math.max(0, Math.round((Date.parse(`${d.today}T12:00:00Z`) - Date.parse(`${d.week}T12:00:00Z`)) / 86_400_000)));
+  // dias úteis (seg–sex) da Sprint que ainda faltam, e quanto do tempo já passou
+  const all = workdays(d.period.start, d.period.end);
+  const elapsed = all.filter((x) => x < d.today).length;
+  const running = d.today >= d.period.start && d.today <= d.period.end;
   const st = p?.sprint?.status;
   const statusLabel = st ? SPRINT_STATUS_LABELS[st].toLowerCase() : 'não planejada';
   return (
     <section aria-label="Resumo da Sprint" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1.4fr_repeat(4,1fr)_1.6fr]">
       <div className="card p-4">
-        <p className="text-xs font-semibold text-muted">Sprint {fmtDayMonth(d.week)} a {fmtDayMonth(addDays(d.week, 4))} · {statusLabel}</p>
+        <p className="text-xs font-semibold text-muted">Sprint {fmtDayMonth(d.period.start)} a {fmtDayMonth(lastWorkday(d.period.start, d.period.end))} · {statusLabel}</p>
         <p className="mt-1 text-2xl font-bold text-ink"><span className="num">{w.doneCount}</span><span className="text-base font-semibold text-muted"> de {w.plannedCount} entregues</span></p>
         <div className="mt-2 h-2 bg-line" aria-hidden><div className="h-2 bg-success" style={{ width: `${pct}%` }} /></div>
-        <p className="mt-1 text-xs text-muted">{pct}% do esforço ({hours(w.doneMinutes)} de {hours(w.plannedMinutes)}){d.today >= d.week && d.today <= addDays(d.week, 6) ? ` · ${5 - elapsed} dia(s) restante(s) · ${elapsed * 20}% do tempo` : ''}</p>
+        <p className="mt-1 text-xs text-muted">{pct}% do esforço ({hours(w.doneMinutes)} de {hours(w.plannedMinutes)}){running && all.length ? ` · ${all.length - elapsed} dia(s) útil(eis) restante(s) · ${Math.round((elapsed / all.length) * 100)}% do tempo` : ''}</p>
         {p?.sprint?.objective && <p className="mt-1 line-clamp-2 text-xs text-ink">Objetivo: {p.sprint.objective}</p>}
         {p && <p className="mt-1 text-xs text-muted">Capacidade: {hours(p.capacity.selectedMinutes)} de {hours(p.capacity.totalNetMinutes)}{p.capacity.withoutSchedule.length ? ` · sem jornada: ${p.capacity.withoutSchedule.join(', ')}` : ''}</p>}
       </div>
@@ -195,7 +197,7 @@ function Kanban({ d, onOpen, onAdd }: { d: Data; onOpen: (i: Item) => void; onAd
     const i = e.active.data.current?.item as Item | undefined;
     const to = e.over?.id as BoardColumn | undefined;
     if (!i || !to || to === i.column) return;
-    if ((to === 'a_fazer' && i.column === 'backlog') || to === 'backlog') return toast({ tone: 'error', message: 'Entrar ou sair da semana é planejamento: use Planejar Semana.' });
+    if ((to === 'a_fazer' && i.column === 'backlog') || to === 'backlog') return toast({ tone: 'error', message: 'Entrar ou sair da Sprint é planejamento: use Planejar Sprint.' });
     // limite de tarefas em execução por pessoa
     if (to === 'em_execucao' && by.em_execucao.filter((x) => x.ownerId === i.ownerId && !x.blocked).length >= d.board.wipLimit)
       return toast({ tone: 'error', message: `${i.ownerName ?? 'A pessoa'} já tem ${d.board.wipLimit} tarefas em execução. Conclua ou bloqueie uma antes.` });
@@ -280,3 +282,11 @@ function SentList({ items, onOpen }: { items: Item[]; onOpen: (id: string) => vo
   );
 }
 
+
+/** Dias úteis (segunda a sexta) entre duas datas ISO, inclusive. */
+function workdays(start: string, end: string) {
+  const out: string[] = [];
+  for (let x = start; x <= end; x = addDays(x, 1)) { const wd = new Date(`${x}T12:00:00Z`).getUTCDay(); if (wd >= 1 && wd <= 5) out.push(x); }
+  return out;
+}
+const lastWorkday = (start: string, end: string) => workdays(start, end).at(-1) ?? end;

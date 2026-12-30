@@ -53,14 +53,14 @@ function Bars({ d, policy }: { d: Cat; policy: Cat | null }) {
 }
 
 export function IndicatorsModal({ board, week, people, onClose }: { board: BoardKey; week: string; people: { id: string; name: string }[]; onClose: () => void }) {
-  const [f, setF] = useState({ from: addDays(week, -49), to: week, ownerId: '' });
+  const [f, setF] = useState({ from: addDays(week, -55), to: week, ownerId: '' });
   const q = useQuery({ queryKey: ['quadro', board, 'indicadores', f], queryFn: () => api<Data>(`/quadros/${board}/indicadores${qs({ from: f.from, to: f.to, ownerId: f.ownerId || undefined })}`) });
   const d = q.data;
   return (
     <Modal open onClose={onClose} size="xl" title="Indicadores do departamento" footer={<Button variant="ghost" onClick={onClose}>Fechar</Button>}>
       <div className="mb-3 flex flex-wrap items-end gap-2">
-        <FormField label="Semanas a partir de" htmlFor="ind-from"><Input id="ind-from" type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></FormField>
-        <FormField label="Até a semana de" htmlFor="ind-to"><Input id="ind-to" type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></FormField>
+        <FormField label="Sprints a partir de" htmlFor="ind-from"><Input id="ind-from" type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></FormField>
+        <FormField label="Até" htmlFor="ind-to"><Input id="ind-to" type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></FormField>
         <FormField label="Responsável" htmlFor="ind-owner"><Select id="ind-owner" className="w-56" value={f.ownerId} onChange={(e) => setF({ ...f, ownerId: e.target.value })}><option value="">Todo o departamento</option>{people.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></FormField>
       </div>
       {q.isLoading ? <LoadingRows rows={6} /> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : d && (
@@ -94,7 +94,7 @@ export function IndicatorsModal({ board, week, people, onClose }: { board: Board
             </section>
           </div>
           <section aria-label="Capacidade por colaborador" className="border border-line">
-            <h3 className="border-b border-line px-3 py-2 text-sm font-bold text-ink">Capacidade por colaborador nesta semana</h3>
+            <h3 className="border-b border-line px-3 py-2 text-sm font-bold text-ink">Capacidade por colaborador na Sprint atual</h3>
             <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs text-muted"><tr><th className="px-3 py-1 font-semibold">Pessoa</th><th className="px-3 py-1 font-semibold">Disponível</th><th className="px-3 py-1 font-semibold">Comprometido</th><th className="px-3 py-1 font-semibold">Restante</th></tr></thead>
               <tbody>{d.capacity.map((c) => <tr key={c.userId} className="border-t border-line"><td className="px-3 py-1">{c.name}</td><td className="num px-3 py-1">{c.availableMinutes == null ? 'sem jornada' : h(c.availableMinutes)}</td><td className={clsx('num px-3 py-1', c.overload && 'font-bold text-danger')}>{h(c.committedMinutes)}</td><td className="num px-3 py-1">{h(c.remainingMinutes)}</td></tr>)}</tbody>
             </table>
@@ -102,7 +102,7 @@ export function IndicatorsModal({ board, week, people, onClose }: { board: Board
           <section aria-label="Evolução das Sprints" className="border border-line">
             <h3 className="border-b border-line px-3 py-2 text-sm font-bold text-ink">Evolução do planejamento</h3>
             {!d.history.length ? <p className="px-3 py-2 text-sm text-muted">Nenhuma Sprint aberta no período.</p> : (
-              <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs text-muted"><tr>{['Semana', 'Original', 'Revisado', 'Não planejado', 'Fura-filas', 'Comercial deslocado', 'Desvio 70/20/10'].map((x) => <th key={x} className="px-3 py-1 font-semibold">{x}</th>)}</tr></thead>
+              <table className="w-full text-sm"><thead className="bg-surface-2 text-left text-xs text-muted"><tr>{['Sprint', 'Original', 'Revisado', 'Não planejado', 'Fura-filas', 'Comercial deslocado', 'Desvio 70/20/10'].map((x) => <th key={x} className="px-3 py-1 font-semibold">{x}</th>)}</tr></thead>
                 <tbody>{d.history.map((x) => <tr key={x.weekStart} className="border-t border-line"><td className="px-3 py-1">{fmtDate(x.weekStart)}{x.status === 'andamento' ? ' (em andamento)' : ''}</td><td className="num px-3 py-1">{p(x.originalPct)} de {h(x.originalMinutes)}</td><td className="num px-3 py-1">{p(x.revisedPct)} de {h(x.revisedMinutes)}</td><td className="num px-3 py-1">{h(x.unplannedMinutes)}</td><td className="num px-3 py-1">{x.furaFilas}</td><td className={clsx('num px-3 py-1', x.displacedComercial ? 'font-semibold text-danger' : '')}>{h(x.displacedComercial)}</td><td className="num px-3 py-1">{x.plannedDeviationPp == null ? '—' : `${String(x.plannedDeviationPp).replace('.', ',')} p.p.`}</td></tr>)}</tbody>
               </table>
             )}
