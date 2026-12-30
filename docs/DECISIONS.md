@@ -1152,3 +1152,14 @@ Regras:
 - Migração 0285 (`user_feature_access`). Reverter: `DROP TABLE user_feature_access;`
 
 **Testes:** `packages/domain/src/featureOverrides.test.ts`, `apps/api/test/modules.test.ts` (liberar só o Quadro, vizinho fechado, fechar com motivo certo, desfazer, sem permissão), `tests/e2e/modules.spec.ts`.
+
+## ADR-143 — Exclusão definitiva de contrato
+
+**Decisão (Paulo, 30/12/2026):** "Me dê a opção de excluir contrato." Respostas: exclusão **definitiva**, de **qualquer contrato**, por quem tem a ação sensível **"Arquivar e excluir registros"**.
+- Botão "Excluir contrato" no detalhe do contrato. Confirmação: digitar o código (CT-n) e o motivo (mínimo de 10 caracteres). Não dá para desfazer.
+- Apaga o contrato e tudo o que pertence a ele, seguindo as chaves estrangeiras (`isp_purge_where`, migração 0286): itens, medições, faturamento, documentos (os arquivos ficam no banco e saem junto), versões, eventos, livros, processos, SLAs, aditivos, ofícios, vínculos com ERP, GLPI e atas. Os livros imutáveis só podem ser apagados dentro desta operação (`isp.allow_purge`, o mesmo mecanismo do Limpar base); fora dela continuam bloqueados.
+- Ficam, só sem o vínculo: cliente, oportunidades, projetos, e-mails, visitas do Sucesso do Cliente e registros de outras áreas com ligação opcional. As tarefas só do contrato vão para a lixeira de tarefas; as que também são de oportunidade, cliente ou projeto ficam.
+- A auditoria (`contract.deleted`) guarda código, motivo, etapa, cliente, oportunidade, a última versão (número, objeto, valores, vigência) e quanto foi apagado.
+- Reverter a função: `DROP FUNCTION isp_purge_where(regclass, text, int);` (contratos já excluídos não voltam).
+
+**Testes:** `apps/api/test/contractDelete.test.ts`, `tests/e2e/contractDelete.spec.ts`; ensaio da exclusão em todos os contratos da base de teste, desfeito ao fim.

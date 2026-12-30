@@ -39,7 +39,7 @@ export type ContractDetail = {
   address: { street: string | null; number: string | null; district: string | null; city: string | null; state: string | null } | null;
   opportunity: { id: string; code: number; title: string; stage: string; handoffStage: string | null } | null;
   processes: Process[]; alerts: Alert[]; daysLeft: number | null; pendencies: Pend;
-  permissions: { edit: boolean; manage: boolean; validate: boolean };
+  permissions: { edit: boolean; manage: boolean; validate: boolean; delete?: boolean };
 };
 
 export const STAGE_TONE: Record<ContractStage, 'neutral' | 'blue' | 'green' | 'orange' | 'purple' | 'red' | 'yellow'> = {
