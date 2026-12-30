@@ -116,6 +116,7 @@ it('Planejar Semana → abrir a Sprint (fotografia) → retirar com motivo → e
   const lucasR = pv.recipients.find((r: { userId: string }) => r.userId === lucas.me.user.id);
   expect(lucasR.roles).toContain('Responsável por entrega');
   expect(pv.recipients.some((r: { userId: string; roles: string[] }) => r.userId === ana.me.user.id)).toBe(true);
+  expect(pv.recipients.find((r: { userId: string }) => r.userId === carlos.me.user.id).roles).toContain('Gestão');
   // modelo do pacto: padrão, variável errada barrada, versão nova vale no e-mail
   const pact = (await ana.get('/quadros/comercial/pacto')).json();
   expect(pact.isDefault).toBe(true);

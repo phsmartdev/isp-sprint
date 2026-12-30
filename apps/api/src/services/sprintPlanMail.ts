@@ -23,9 +23,9 @@ export type Recipient = { userId: string; name: string; email: string; roles: st
 const hours = (m: number) => `${(Math.round((m / 60) * 10) / 10).toLocaleString('pt-BR')} h`;
 const br = (d: string) => d.slice(0, 10).split('-').reverse().join('/');
 const addDays = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-const ROLE_ORDER = ['Diretoria', 'Liderança', 'Responsável por entrega', 'Participante', 'Abriu a Sprint'];
+const ROLE_ORDER = ['Diretoria', 'Gestão', 'Liderança', 'Responsável por entrega', 'Participante', 'Abriu a Sprint'];
 
-/** Destinatários do pacto: responsáveis, quem acompanha, liderança e diretoria das equipes do quadro e quem abriu. */
+/** Destinatários do pacto: responsáveis, quem acompanha, diretoria e gestão da empresa, liderança e diretoria das equipes do quadro e quem abriu. */
 export async function pactRecipients(db: DbOrTx, tenantId: string, o: { owners: string[]; watchers: string[]; teamIds: string[]; openedBy: string | null; leads?: string[] }): Promise<Recipient[]> {
   const roles = new Map<string, Set<string>>();
   const add = (u: string | null | undefined, r: string) => { if (!u) return; if (!roles.has(u)) roles.set(u, new Set()); roles.get(u)!.add(r); };
@@ -40,6 +40,10 @@ export async function pactRecipients(db: DbOrTx, tenantId: string, o: { owners: 
     teams.forEach((t) => { t.directorIds.forEach((u) => add(u, 'Diretoria')); t.managerIds.forEach((u) => add(u, 'Liderança')); });
     leads.forEach((l) => add(l.userId, 'Liderança'));
   }
+  // diretoria e gestão da empresa (perfis Diretoria e Gerência) recebem sempre, em qualquer quadro
+  const mgmt = await db.select({ userId: s.userRoles.userId, key: s.roles.key }).from(s.userRoles).innerJoin(s.roles, eq(s.roles.id, s.userRoles.roleId))
+    .where(and(eq(s.roles.tenantId, tenantId), inArray(s.roles.key, ['diretoria', 'gerencia'])));
+  mgmt.forEach((m) => add(m.userId, m.key === 'diretoria' ? 'Diretoria' : 'Gestão'));
   add(o.openedBy, 'Abriu a Sprint');
   if (!roles.size) return [];
   const users = await db.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users)

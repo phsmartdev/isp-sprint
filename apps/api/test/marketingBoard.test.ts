@@ -55,6 +55,8 @@ it('fluxo completo do quadro', async () => {
   expect(pact.html).toContain('Peças da campanha');
   expect(pact.html).toContain('Distribuição das entregas');
   expect(pact.recipients.length).toBeGreaterThan(0);
+  // a gestão da empresa (perfil Gerência) entra sempre, mesmo sem equipe configurada no quadro
+  expect(pact.recipients.find((r: { email: string }) => r.email === 'carlos@yepnet.test').roles).toContain('Gestão');
   const mt = ok(await carlos.get('/marketing/quadro/pacto')).json();
   expect(mt).toMatchObject({ isDefault: true, kind: 'marketing' });
   expect(mt.variables.some((v: { key: string }) => v.key === 'horas')).toBe(false);
