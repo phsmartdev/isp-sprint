@@ -138,9 +138,13 @@ function EditDrawer({ c, onClose }: { c: ContractDetail; onClose: () => void }) 
 
 function ValidateModal({ c, open, onClose }: { c: ContractDetail; open: boolean; onClose: () => void }) {
   const qc = useQueryClient();
-  const [result, setResult] = useState<null | { provisioning: { emails: { to: string; status: string }[]; tasks: number }; delivery: { emails: { to: string; status: string }[]; tasks: number }; erp: { tasks: number } }>(null);
+  const [result, setResult] = useState<null | { provisioning: { emails: { to: string; status: string }[]; tasks: number }; delivery: { emails: { to: string; status: string }[]; tasks: number }; erp: { tasks: number }; credited?: number; later?: string[] }>(null);
+  // contrato por medição: o saldo é opcional na validação (a importação inicial pode lançar depois)
+  const measured = isMeasured(c.billingType);
+  const [credit, setCredit] = useState(() => (measured && c.current.totalCents ? (c.current.totalCents / 100).toFixed(2).replace('.', ',') : ''));
+  const creditCents = Math.round(Number(credit.replace(/\./g, '').replace(',', '.')) * 100) || 0;
   const [error, setError] = useState<string | null>(null);
-  const v = useMutation({ mutationFn: () => api<NonNullable<typeof result>>(`/contracts/${c.id}/validate`, { method: 'POST' }), onSuccess: (r) => { setResult(r); qc.invalidateQueries({ queryKey: ['contract', c.id] }); qc.invalidateQueries({ queryKey: ['contracts'] }); }, onError: (e) => setError(errMsg(e)) });
+  const v = useMutation({ mutationFn: () => api<NonNullable<typeof result>>(`/contracts/${c.id}/validate`, { method: 'POST', body: measured && creditCents > 0 ? { initialCreditCents: creditCents } : {} }), onSuccess: (r) => { setResult(r); qc.invalidateQueries({ queryKey: ['contract', c.id] }); qc.invalidateQueries({ queryKey: ['contracts'] }); }, onError: (e) => setError(errMsg(e)) });
   const mails = (list: { to: string; status: string }[]) => (list.length ? list.map((m) => `${m.to} (${m.status === 'enviado' ? 'enviado' : m.status === 'nao_configurado' ? 'não enviado: SMTP não configurado' : 'falhou'})`).join(', ') : 'nenhum destinatário — configure em Configurações → Módulos e liberação → Contratos ou os setores dos usuários');
   return (
     <Modal open={open} onClose={onClose} title="Validar cadastro" size="md" footer={result ? <Button variant="primary" onClick={onClose}>Ver o contrato</Button> : <><Button onClick={onClose}>Cancelar</Button><Button variant="primary" loading={v.isPending} onClick={() => { setError(null); v.mutate(); }}>Validar e iniciar implantação</Button></>}>
@@ -154,6 +158,8 @@ function ValidateModal({ c, open, onClose }: { c: ContractDetail; open: boolean;
             <li>avisa o time de implantação e entrega;</li>
             <li>registra tudo no histórico da negociação e passa a oportunidade para Sucesso do Cliente.</li>
           </ul>
+          {measured && <FormField label="Saldo do contrato: crédito inicial (opcional)" htmlFor="val-credit" hint="Se o contrato ainda não tem saldo no extrato, entra como crédito. Deixe em branco para lançar depois em Execução → Extrato."><Input id="val-credit" inputMode="decimal" placeholder="0,00" value={credit} onChange={(e) => setCredit(e.target.value)} /></FormField>}
+          <p className="text-xs text-muted">Saldo e notas de empenho não impedem a validação: o que faltar fica como pendência para lançar depois.</p>
         </div>
       ) : (
         <div className="space-y-2 text-sm">
@@ -161,6 +167,8 @@ function ValidateModal({ c, open, onClose }: { c: ContractDetail; open: boolean;
           <p><strong>ERP:</strong> {result.erp.tasks} tarefa(s) de cadastro criada(s). Registre o código na etapa da implantação.</p>
           <p><strong>Financeiro:</strong> {result.provisioning.tasks} tarefa(s). E-mails: {mails(result.provisioning.emails)}.</p>
           <p><strong>Implantação:</strong> {result.delivery.tasks} tarefa(s). E-mails: {mails(result.delivery.emails)}.</p>
+          {!!result.credited && <p><strong>Saldo:</strong> crédito inicial de {fmtBRL(result.credited)} lançado no extrato.</p>}
+          {!!result.later?.length && <p className="rounded-md bg-warning-soft px-3 py-2 text-warning-text"><strong>Para lançar depois:</strong> {result.later.join('; ')}.</p>}
         </div>
       )}
     </Modal>

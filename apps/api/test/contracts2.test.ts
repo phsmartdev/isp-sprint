@@ -308,3 +308,16 @@ describe('aditivos e reajuste pelo índice oficial', () => {
     expect(am.limits.supressao.cents).toBe(10_000);
   });
 });
+
+describe('importação inicial', () => {
+  it('importação inicial: medição sem saldo e contrato sem empenhos validam; o que falta volta como pendência; o crédito pode vir na validação', async () => {
+    const semSaldo = await wonContract('Cliente Importado Sem Saldo Fictício', 'medicao');
+    const r1 = ok(await carlos.post(`/contracts/${semSaldo.id}/validate`)).json();
+    expect(r1.later).toContain('saldo do contrato (crédito em Execução → Extrato)');
+    expect((await lucas.get(`/contracts/${semSaldo.id}/ledger`)).json().totals.credited).toBe(0);
+    const comCredito = await wonContract('Cliente Importado Com Crédito Fictício', 'medicao');
+    const r2 = ok(await carlos.post(`/contracts/${comCredito.id}/validate`, { initialCreditCents: 250_000 })).json();
+    expect(r2).toMatchObject({ credited: 250_000, later: [] });
+    expect((await lucas.get(`/contracts/${comCredito.id}/ledger`)).json().totals).toMatchObject({ credited: 250_000, available: 250_000 });
+  });
+});

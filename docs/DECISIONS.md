@@ -1163,3 +1163,12 @@ Regras:
 - Reverter a função: `DROP FUNCTION isp_purge_where(regclass, text, int);` (contratos já excluídos não voltam).
 
 **Testes:** `apps/api/test/contractDelete.test.ts`, `tests/e2e/contractDelete.spec.ts`; ensaio da exclusão em todos os contratos da base de teste, desfeito ao fim.
+
+## ADR-144 — Validar contrato sem saldo e sem empenhos (importação inicial)
+
+**Decisão (Paulo, 30/12/2026):** "Preciso conseguir lançar e validar o contrato mesmo sem os empenhos lançados; isso será útil para a primeira importação dos dados no sistema."
+- O saldo de contrato por medição deixa de bloquear a validação. A janela de validação traz o campo opcional **"Saldo do contrato: crédito inicial"**, já preenchido com o valor global: confirmado, entra no extrato como um crédito comum (com evento no histórico); em branco, fica para lançar depois em Execução → Extrato.
+- Notas de empenho nunca bloquearam o cadastro nem a validação; agora a validação devolve **"Para lançar depois"** com o que falta (saldo, notas de empenho), sem impedir.
+- A mensagem de pendência da validação sai uma vez só, sem repetir cada item (antes: "saldo do contrato (medição). saldo do contrato (medição)").
+
+**Testes:** `apps/api/test/contracts2.test.ts` (importação inicial: medição sem saldo valida com pendência; crédito na validação vai ao extrato).
