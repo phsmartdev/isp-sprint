@@ -1,142 +1,135 @@
 /**
- * Editor de texto da descrição dos cartões: barra de formatação, atalhos (Ctrl+B, Ctrl+I, Ctrl+K), listas que continuam
- * com Enter e aba de pré-visualização. Guarda em texto simples com marcação leve (Markdown), que continua legível
- * em qualquer lugar; nada de HTML é gravado nem interpretado (a pré-visualização monta os elementos um a um).
+ * Editor visual da descrição dos cartões (tarefas e briefing do Marketing): o texto aparece formatado enquanto se
+ * digita (negrito, títulos, listas, lista de verificação, citação, links), com barra de ferramentas e atalhos.
+ * Grava em texto com marcação leve (Markdown), o mesmo formato de antes: o que já existe abre igual e os e-mails
+ * e a leitura continuam funcionando. A leitura (RichText) monta os elementos um a um, sem interpretar HTML.
  */
-import { Fragment, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { Bold, Code, Heading2, Italic, Link2, List, ListChecks, ListOrdered, Quote, Strikethrough } from 'lucide-react';
+import { EditorContent, useEditor, type Editor } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import Link from '@tiptap/extension-link';
+import TaskList from '@tiptap/extension-task-list';
+import TaskItem from '@tiptap/extension-task-item';
+import Placeholder from '@tiptap/extension-placeholder';
+import { Markdown } from 'tiptap-markdown';
+import { Bold, Code, Heading2, Heading3, Italic, Link2, List, ListChecks, ListOrdered, Minus, Quote, Redo2, Strikethrough, Undo2, Unlink } from 'lucide-react';
 
 type Props = {
   id?: string; value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; readOnly?: boolean;
   maxLength?: number; 'aria-label'?: string; 'aria-describedby'?: string;
 };
 
-const LIST_RE = /^(\s*)([-*]|\d+\.)\s(\[[ xX]\]\s)?/;
+const md = (e: Editor) => (e.storage as { markdown: { getMarkdown: () => string } }).markdown.getMarkdown();
+const httpUrl = (raw: string) => { const v = raw.trim(); const withProto = /^[a-z]+:\/\//i.test(v) ? v : `https://${v}`; try { const u = new URL(withProto); return u.protocol === 'http:' || u.protocol === 'https:' ? u.toString() : null; } catch { return null; } };
 
 export function RichTextEditor({ id, value, onChange, rows = 6, placeholder, readOnly, maxLength = 10_000, ...aria }: Props) {
-  const ref = useRef<HTMLTextAreaElement>(null);
   const auto = useId();
   const tid = id ?? auto;
-  const [mode, setMode] = useState<'escrever' | 'ver'>(readOnly ? 'ver' : 'escrever');
+  const last = useRef(value);
+  // o TipTap guarda o primeiro onUpdate: lê sempre o onChange mais recente
+  const change = useRef(onChange);
+  change.current = onChange;
+  const linkKey = useRef<() => void>(() => {});
+  const [linking, setLinking] = useState<string | null>(null);
+  const [len, setLen] = useState(value.length);
+  const editor = useEditor({
+    editable: !readOnly,
+    extensions: [
+      StarterKit.configure({ heading: { levels: [2, 3] } }),
+      Link.configure({ openOnClick: false, autolink: true, linkOnPaste: true, protocols: ['http', 'https'], HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' }, validate: (href) => /^https?:\/\//i.test(href) }),
+      TaskList, TaskItem.configure({ nested: true }),
+      Placeholder.configure({ placeholder: placeholder ?? '' }),
+      Markdown.configure({ html: false, linkify: true, breaks: true, transformPastedText: true, tightLists: true }),
+    ],
+    content: value,
+    editorProps: {
+      attributes: {
+        id: tid, role: 'textbox', 'aria-multiline': 'true', ...(aria['aria-label'] ? { 'aria-label': aria['aria-label'] } : {}), ...(aria['aria-describedby'] ? { 'aria-describedby': aria['aria-describedby'] } : {}),
+        class: 'rte-content max-w-none px-3 py-2 text-sm leading-relaxed text-ink outline-none',
+        style: `min-height:${rows * 1.6}rem`,
+      },
+      handleKeyDown: (_v, e) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); linkKey.current(); return true; } return false; },
+    },
+    onUpdate: ({ editor: e }) => {
+      let out = md(e);
+      if (out.length > maxLength) out = out.slice(0, maxLength);
+      if (out === last.current) return; // só avisa quando o texto muda de fato
+      last.current = out; setLen(out.length); change.current(out);
+    },
+  });
+  // valor trocado por fora (outro cartão, restaurar): recarrega sem disparar onChange
+  useEffect(() => { if (editor && value !== last.current) { last.current = value; editor.commands.setContent(value, false); setLen(value.length); } }, [value, editor]);
+  useEffect(() => { editor?.setEditable(!readOnly, false); }, [readOnly, editor]);
+  // o rótulo do formulário (label for=id) passa a nomear a área editável
+  useEffect(() => {
+    const el = document.getElementById(tid);
+    const label = document.querySelector<HTMLLabelElement>(`label[for="${CSS.escape(tid)}"]`);
+    if (el && label && !aria['aria-label']) { if (!label.id) label.id = `${tid}-label`; el.setAttribute('aria-labelledby', label.id); }
+  }, [tid, editor, aria]);
 
-  const apply = (next: string, selStart: number, selEnd = selStart) => {
-    onChange(next.slice(0, maxLength));
-    requestAnimationFrame(() => { const el = ref.current; if (el) { el.focus(); el.setSelectionRange(selStart, selEnd); } });
-  };
-  const sel = () => { const el = ref.current!; return { a: el.selectionStart, b: el.selectionEnd, text: value.slice(el.selectionStart, el.selectionEnd) }; };
-
-  /** envolve a seleção (ou insere o marcador e põe o cursor no meio) */
-  const wrap = (before: string, after = before, sample = 'texto') => {
-    const { a, b, text } = sel();
-    const body = text || sample;
-    const next = value.slice(0, a) + before + body + after + value.slice(b);
-    apply(next, a + before.length, a + before.length + body.length);
-  };
-  /** aplica um prefixo a cada linha da seleção (lista, citação, título); repetir tira */
-  const prefix = (make: (i: number) => string, strip: RegExp) => {
-    const { a, b } = sel();
-    const start = value.lastIndexOf('\n', a - 1) + 1;
-    const endIdx = value.indexOf('\n', b);
-    const end = endIdx < 0 ? value.length : endIdx;
-    const lines = value.slice(start, end).split('\n');
-    const all = lines.every((l) => strip.test(l));
-    const out = lines.map((l, i) => (all ? l.replace(strip, '') : make(i) + l.replace(strip, ''))).join('\n');
-    apply(value.slice(0, start) + out + value.slice(end), start, start + out.length);
-  };
-  const link = () => {
-    const { a, b, text } = sel();
-    const isUrl = /^https?:\/\/\S+$/.test(text);
-    const label = isUrl ? 'link' : text || 'texto do link';
-    const url = isUrl ? text : 'https://';
-    const md = `[${label}](${url})`;
-    const next = value.slice(0, a) + md + value.slice(b);
-    // seleciona o endereço para digitar por cima (ou o rótulo, quando já veio o endereço)
-    const urlStart = a + label.length + 3;
-    apply(next, isUrl ? a + 1 : urlStart, isUrl ? a + 1 + label.length : urlStart + url.length);
-  };
-
-  const tools: { label: string; key?: string; icon: ReactNode; run: () => void }[] = [
-    { label: 'Negrito', key: 'Ctrl+B', icon: <Bold className="h-4 w-4" />, run: () => wrap('**') },
-    { label: 'Itálico', key: 'Ctrl+I', icon: <Italic className="h-4 w-4" />, run: () => wrap('*') },
-    { label: 'Riscado', icon: <Strikethrough className="h-4 w-4" />, run: () => wrap('~~') },
-    { label: 'Título', icon: <Heading2 className="h-4 w-4" />, run: () => prefix(() => '## ', /^#{1,3}\s/) },
-    { label: 'Lista', icon: <List className="h-4 w-4" />, run: () => prefix(() => '- ', /^\s*[-*]\s(?!\[)/) },
-    { label: 'Lista numerada', icon: <ListOrdered className="h-4 w-4" />, run: () => prefix((i) => `${i + 1}. `, /^\s*\d+\.\s/) },
-    { label: 'Lista de verificação', icon: <ListChecks className="h-4 w-4" />, run: () => prefix(() => '- [ ] ', /^\s*[-*]\s\[[ xX]\]\s/) },
-    { label: 'Citação', icon: <Quote className="h-4 w-4" />, run: () => prefix(() => '> ', /^>\s?/) },
-    { label: 'Código', icon: <Code className="h-4 w-4" />, run: () => wrap('`', '`', 'código') },
-    { label: 'Link', key: 'Ctrl+K', icon: <Link2 className="h-4 w-4" />, run: link },
-  ];
-
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    const mod = e.ctrlKey || e.metaKey;
-    if (mod && !e.shiftKey && ['b', 'i', 'k'].includes(e.key.toLowerCase())) {
-      e.preventDefault();
-      ({ b: () => wrap('**'), i: () => wrap('*'), k: link } as Record<string, () => void>)[e.key.toLowerCase()]!();
-      return;
-    }
-    if (e.key === 'Enter' && !e.shiftKey && !mod) {
-      const { a, b } = sel();
-      if (a !== b) return;
-      const start = value.lastIndexOf('\n', a - 1) + 1;
-      const line = value.slice(start, a);
-      const m = LIST_RE.exec(line);
-      if (!m) return;
-      e.preventDefault();
-      // item vazio: Enter encerra a lista
-      if (line.trim() === m[0].trim()) { apply(value.slice(0, start) + value.slice(a), start); return; }
-      const num = /^\d+$/.test(m[2]!.replace('.', '')) ? `${Number(m[2]!.replace('.', '')) + 1}.` : m[2]!;
-      const ins = `\n${m[1]}${num} ${m[3] ? '[ ] ' : ''}`;
-      apply(value.slice(0, a) + ins + value.slice(a), a + ins.length);
-    }
-  };
-
-  const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pasted = e.clipboardData.getData('text/plain').trim();
-    const { a, b, text } = sel();
-    // colar um endereço sobre um texto selecionado vira link
-    if (text && /^https?:\/\/\S+$/.test(pasted) && !/\n/.test(text)) {
-      e.preventDefault();
-      const md = `[${text}](${pasted})`;
-      apply(value.slice(0, a) + md + value.slice(b), a + md.length);
-    }
+  linkKey.current = () => openLink();
+  function openLink() { if (!editor) return; setLinking((editor.getAttributes('link').href as string | undefined) ?? ''); }
+  const applyLink = () => {
+    if (!editor || linking === null) return;
+    const url = linking.trim() ? httpUrl(linking) : null;
+    const chain = editor.chain().focus().extendMarkRange('link');
+    if (!url) chain.unsetLink().run();
+    else if (editor.state.selection.empty && !editor.isActive('link')) { const { $from } = editor.state.selection; const before = $from.parent.textBetween(Math.max(0, $from.parentOffset - 1), $from.parentOffset); chain.insertContent([...(before && !/\s/.test(before) ? [{ type: 'text', text: ' ' }] : []), { type: 'text', text: url, marks: [{ type: 'link', attrs: { href: url } }] }]).run(); }
+    else chain.setLink({ href: url }).run();
+    setLinking(null);
   };
 
   if (readOnly) return <div className="min-h-[3rem] border border-line bg-surface-2 px-3 py-2">{value.trim() ? <RichText text={value} /> : <p className="text-sm text-muted">Sem descrição.</p>}</div>;
+  if (!editor) return <div className="border border-line-strong bg-surface" style={{ minHeight: `${rows * 1.6 + 3}rem` }} />;
 
+  const B = ({ label, keys, active, onClick, children, disabled }: { label: string; keys?: string; active?: boolean; onClick: () => void; children: ReactNode; disabled?: boolean }) => (
+    <button type="button" title={keys ? `${label} (${keys})` : label} aria-label={label} aria-pressed={active} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={onClick}
+      className={clsx('inline-flex h-8 w-8 items-center justify-center disabled:opacity-30', active ? 'bg-primary-soft text-primary-text' : 'text-text hover:bg-surface hover:text-ink')}>{children}</button>
+  );
+  const Sep = () => <span className="mx-0.5 h-5 w-px bg-line" aria-hidden />;
+  const c = () => editor.chain().focus();
   return (
     <div className="border border-line-strong bg-surface focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
-      <div className="flex flex-wrap items-center gap-1 border-b border-line bg-surface-2 px-1.5 py-1">
-        <div role="tablist" aria-label="Modo do editor" className="mr-1 flex">
-          {(['escrever', 'ver'] as const).map((m) => (
-            <button key={m} type="button" role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
-              className={clsx('h-8 px-2.5 text-sm font-semibold', mode === m ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink')}>{m === 'escrever' ? 'Escrever' : 'Visualizar'}</button>
-          ))}
+      <div role="toolbar" aria-label="Formatação" className="sticky top-0 z-10 flex flex-wrap items-center gap-0.5 border-b border-line bg-surface-2 px-1.5 py-1">
+        <B label="Título" active={editor.isActive('heading', { level: 2 })} onClick={() => c().toggleHeading({ level: 2 }).run()}><Heading2 className="h-4 w-4" /></B>
+        <B label="Subtítulo" active={editor.isActive('heading', { level: 3 })} onClick={() => c().toggleHeading({ level: 3 }).run()}><Heading3 className="h-4 w-4" /></B>
+        <Sep />
+        <B label="Negrito" keys="Ctrl+B" active={editor.isActive('bold')} onClick={() => c().toggleBold().run()}><Bold className="h-4 w-4" /></B>
+        <B label="Itálico" keys="Ctrl+I" active={editor.isActive('italic')} onClick={() => c().toggleItalic().run()}><Italic className="h-4 w-4" /></B>
+        <B label="Riscado" active={editor.isActive('strike')} onClick={() => c().toggleStrike().run()}><Strikethrough className="h-4 w-4" /></B>
+        <B label="Código" active={editor.isActive('code')} onClick={() => c().toggleCode().run()}><Code className="h-4 w-4" /></B>
+        <Sep />
+        <B label="Lista" active={editor.isActive('bulletList')} onClick={() => c().toggleBulletList().run()}><List className="h-4 w-4" /></B>
+        <B label="Lista numerada" active={editor.isActive('orderedList')} onClick={() => c().toggleOrderedList().run()}><ListOrdered className="h-4 w-4" /></B>
+        <B label="Lista de verificação" active={editor.isActive('taskList')} onClick={() => c().toggleTaskList().run()}><ListChecks className="h-4 w-4" /></B>
+        <B label="Citação" active={editor.isActive('blockquote')} onClick={() => c().toggleBlockquote().run()}><Quote className="h-4 w-4" /></B>
+        <B label="Linha divisória" onClick={() => c().setHorizontalRule().run()}><Minus className="h-4 w-4" /></B>
+        <Sep />
+        <B label="Link" keys="Ctrl+K" active={editor.isActive('link')} onClick={openLink}><Link2 className="h-4 w-4" /></B>
+        {editor.isActive('link') && <B label="Tirar o link" onClick={() => c().extendMarkRange('link').unsetLink().run()}><Unlink className="h-4 w-4" /></B>}
+        <Sep />
+        <B label="Desfazer" keys="Ctrl+Z" disabled={!editor.can().undo()} onClick={() => c().undo().run()}><Undo2 className="h-4 w-4" /></B>
+        <B label="Refazer" keys="Ctrl+Shift+Z" disabled={!editor.can().redo()} onClick={() => c().redo().run()}><Redo2 className="h-4 w-4" /></B>
+      </div>
+      {linking !== null && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2">
+          <label htmlFor={`${tid}-url`} className="text-xs font-semibold text-muted">Endereço do link</label>
+          <input id={`${tid}-url`} autoFocus value={linking} placeholder="https://" onChange={(e) => setLinking(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyLink(); } if (e.key === 'Escape') { e.preventDefault(); setLinking(null); editor.commands.focus(); } }}
+            className="h-8 min-w-0 flex-1 border border-line-strong px-2 text-sm text-ink outline-none focus:border-primary" />
+          <button type="button" onClick={applyLink} className="h-8 bg-primary px-3 text-sm font-semibold text-on-primary">Aplicar</button>
+          <button type="button" onClick={() => { setLinking(null); editor.commands.focus(); }} className="h-8 px-2 text-sm text-muted hover:text-ink">Cancelar</button>
         </div>
-        {mode === 'escrever' && <span className="mx-1 h-5 w-px bg-line" aria-hidden />}
-        {mode === 'escrever' && tools.map((t) => (
-          <button key={t.label} type="button" title={t.key ? `${t.label} (${t.key})` : t.label} aria-label={t.label} onMouseDown={(e) => e.preventDefault()} onClick={t.run}
-            className="inline-flex h-8 w-8 items-center justify-center text-text hover:bg-surface hover:text-ink">{t.icon}</button>
-        ))}
-      </div>
-      {mode === 'escrever' ? (
-        <textarea ref={ref} id={tid} rows={rows} value={value} placeholder={placeholder} maxLength={maxLength} onChange={(e) => onChange(e.target.value)} onKeyDown={onKey} onPaste={onPaste}
-          aria-label={aria['aria-label']} aria-describedby={aria['aria-describedby']}
-          className="block w-full resize-y bg-surface px-3 py-2 font-body text-sm leading-relaxed text-ink outline-none placeholder:text-muted" />
-      ) : (
-        <div className="px-3 py-2" style={{ minHeight: `${rows * 1.6}rem` }}>{value.trim() ? <RichText text={value} /> : <p className="text-sm text-muted">Nada para visualizar.</p>}</div>
       )}
-      <div className="flex justify-between border-t border-line px-3 py-1 text-xs text-muted">
-        <span>**negrito**, *itálico*, - lista, - [ ] tarefa, [texto](link)</span>
-        <span className="num">{value.length.toLocaleString('pt-BR')}/{maxLength.toLocaleString('pt-BR')}</span>
-      </div>
+      <EditorContent editor={editor} className="max-h-[60vh] overflow-y-auto" />
+      <div className="flex justify-end border-t border-line px-3 py-1 text-xs text-muted"><span className="num">{len.toLocaleString('pt-BR')}/{maxLength.toLocaleString('pt-BR')}</span></div>
     </div>
   );
 }
 
 // ------------------------------------------------------------------ pré-visualização (sem HTML: elementos montados um a um)
-const INLINE = /(\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\s][^*]*\*|`[^`]+`|\[[^\]]+\]\((https?:\/\/[^)\s]+)\)|https?:\/\/[^\s)]+)/g;
+const INLINE = /(\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\s][^*]*\*|`[^`]+`|\[[^\]]+\]\((https?:\/\/[^)\s]+)\)|<https?:\/\/[^>\s]+>|https?:\/\/[^\s)<>]+)/g;
 
 function inline(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = [];
@@ -149,6 +142,7 @@ function inline(text: string, key: string): ReactNode[] {
     else if (t.startsWith('~~')) out.push(<s key={k}>{inline(t.slice(2, -2), k)}</s>);
     else if (t.startsWith('`')) out.push(<code key={k} className="bg-surface-2 px-1 font-mono text-[0.9em]">{t.slice(1, -1)}</code>);
     else if (t.startsWith('[')) { const label = t.slice(1, t.indexOf('](')); out.push(<a key={k} href={m[2]} target="_blank" rel="noreferrer noopener" className="text-primary underline">{label}</a>); }
+    else if (t.startsWith('<http')) { const u = t.slice(1, -1); out.push(<a key={k} href={u} target="_blank" rel="noreferrer noopener" className="break-all text-primary underline">{u}</a>); }
     else if (t.startsWith('http')) out.push(<a key={k} href={t} target="_blank" rel="noreferrer noopener" className="break-all text-primary underline">{t}</a>);
     else out.push(<em key={k}>{inline(t.slice(1, -1), k)}</em>);
     last = i + t.length;

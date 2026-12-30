@@ -187,3 +187,21 @@ main#conteudo .num:not(td, th, td *, th *), main#conteudo .card :is(h2, h3, dt, 
 
 /* Playbook ABM: entrada curta dos cartões ao trocar a seleção (desligada com "reduzir movimento") */
 @keyframes abmIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/* Editor visual (RichTextEditor): o conteúdo aparece formatado enquanto se digita */
+.rte-content > * + * { margin-top: 0.5rem; }
+.rte-content h2 { font-size: 1.05rem; font-weight: 700; color: rgb(var(--color-ink, 45 51 57)); }
+.rte-content h3 { font-size: 0.95rem; font-weight: 700; }
+.rte-content strong { font-weight: 700; }
+.rte-content ul { list-style: disc; padding-left: 1.25rem; }
+.rte-content ol { list-style: decimal; padding-left: 1.25rem; }
+.rte-content li > p { margin: 0; }
+.rte-content ul[data-type="taskList"] { list-style: none; padding-left: 0.1rem; }
+.rte-content ul[data-type="taskList"] li { display: flex; gap: 0.5rem; align-items: flex-start; }
+.rte-content ul[data-type="taskList"] li > label { margin-top: 0.2rem; user-select: none; }
+.rte-content ul[data-type="taskList"] li[data-checked="true"] > div { text-decoration: line-through; opacity: 0.6; }
+.rte-content blockquote { border-left: 4px solid #cfd6de; padding-left: 0.75rem; color: #5f6b76; }
+.rte-content code { background: rgba(0, 0, 0, 0.06); padding: 0 0.25rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
+.rte-content a { color: #2f5986; text-decoration: underline; cursor: text; }
+.rte-content hr { border: 0; border-top: 1px solid #e1e5ea; margin: 0.75rem 0; }
+.rte-content p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: #8a95a0; float: left; height: 0; pointer-events: none; }

@@ -36,6 +36,13 @@ export async function boardsConfig(db: DbOrTx, tenantId: string) {
   });
 }
 
+/** Quem configura um quadro: administrador, diretoria e gerência da empresa, ou a gestão do próprio quadro (não depende do submenu estar ligado). */
+export async function canConfigureBoard(db: DbOrTx, auth: AuthContext, teamIds: string[]) {
+  if (auth.profiles.some((p) => GESTAO.includes(p))) return true;
+  return (await boardRole(db, auth, teamIds)) === 'gestao';
+}
+const boardOpen = (auth: AuthContext, key: BoardKey) => { try { assertBoardOpen(auth, key); return true; } catch { return false; } };
+
 /** Diretriz 70/20/10 vigente do quadro (a última versão) ou o padrão. */
 export async function capacityPolicy(db: DbOrTx, tenantId: string, board: BoardKey) {
   const [p] = await db.select().from(s.capacityPolicies).where(and(eq(s.capacityPolicies.tenantId, tenantId), eq(s.capacityPolicies.boardKey, board))).orderBy(desc(s.capacityPolicies.version)).limit(1);
@@ -119,6 +126,15 @@ export const workBoardRoutes = [
       const all = await boardsConfig(app.db, auth.tenantId);
       const open = all.filter((b) => { try { assertBoardOpen(auth, b.key); return true; } catch { return false; } });
       return { items: await Promise.all(open.map(async (b) => ({ ...b, role: await boardRole(app.db, auth, b.teamIds) }))) };
+    },
+  }),
+
+  defineRoute({
+    method: 'GET', url: '/quadros/configuracao', summary: 'Os quatro quadros (Comercial, Sucesso do Cliente, Produto e Marketing) para configurar, com o submenu ligado ou não', tag: 'Quadro de Tarefas', anyAuthenticated: true,
+    handler: async ({ app, auth }) => {
+      const all = await boardsConfig(app.db, auth.tenantId);
+      const items = await Promise.all(all.map(async (b) => ({ ...b, role: await boardRole(app.db, auth, b.teamIds), open: boardOpen(auth, b.key), canConfigure: await canConfigureBoard(app.db, auth, b.teamIds) })));
+      return { items: items.filter((b) => b.open || b.canConfigure) };
     },
   }),
 
@@ -270,10 +286,8 @@ export const workBoardRoutes = [
     body: z.object({ teamIds: z.array(z.string().uuid()).max(30), wipLimit: z.number().int().min(1).max(20), wipCountsWaiting: z.boolean() }),
     handler: async ({ app, auth, params, body, req }) => {
       const board = params.board as BoardKey;
-      assertBoardOpen(auth, board);
       const cfgNow = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === board)!;
-      if (!auth.profiles.includes('administrador') && (await boardRole(app.db, auth, cfgNow.teamIds)) !== 'gestao' && !(cfgNow.teamIds.length === 0 && auth.profiles.some((p) => GESTAO.includes(p))))
-        throw forbidden('Quem configura o quadro é a gestão do departamento ou o administrador.');
+      if (!(await canConfigureBoard(app.db, auth, cfgNow.teamIds))) throw forbidden('Quem configura o quadro é a gestão do departamento, a diretoria, a gerência ou o administrador.');
       if (body.teamIds.length) {
         const ok = await app.db.select({ id: s.teams.id }).from(s.teams).where(and(eq(s.teams.tenantId, auth.tenantId), isNull(s.teams.deletedAt), inArray(s.teams.id, body.teamIds)));
         if (ok.length !== new Set(body.teamIds).size) throw unprocessable('Equipe não encontrada.');
@@ -290,7 +304,8 @@ export const workBoardRoutes = [
     method: 'GET', url: '/quadros/:board/politica', summary: 'Diretriz de capacidade 70/20/10 do departamento: vigente e histórico de versões', tag: 'Quadro de Tarefas', anyAuthenticated: true,
     params: Board,
     handler: async ({ app, auth, params }) => {
-      assertBoardOpen(auth, params.board as BoardKey);
+      const teamIds = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === params.board)!.teamIds;
+      if (!boardOpen(auth, params.board as BoardKey) && !(await canConfigureBoard(app.db, auth, teamIds))) assertBoardOpen(auth, params.board as BoardKey);
       const versions = await app.db.select({ version: s.capacityPolicies.version, comercial: s.capacityPolicies.commercialBp, interno: s.capacityPolicies.internalBp, hipotese: s.capacityPolicies.hypothesisBp, reason: s.capacityPolicies.reason, createdAt: s.capacityPolicies.createdAt, by: s.users.name })
         .from(s.capacityPolicies).leftJoin(s.users, eq(s.users.id, s.capacityPolicies.createdBy)).where(and(eq(s.capacityPolicies.tenantId, auth.tenantId), eq(s.capacityPolicies.boardKey, params.board))).orderBy(desc(s.capacityPolicies.version));
       return { current: await capacityPolicy(app.db, auth.tenantId, params.board as BoardKey), versions };
@@ -304,9 +319,8 @@ export const workBoardRoutes = [
       .refine((b) => b.comercial + b.interno + b.hipotese === 10_000, 'As três categorias somam 100%.'),
     handler: async ({ app, auth, params, body, req, reply }) => {
       const board = params.board as BoardKey;
-      assertBoardOpen(auth, board);
       const teamIds = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === board)!.teamIds;
-      if ((await boardRole(app.db, auth, teamIds)) !== 'gestao') throw forbidden('A diretriz de capacidade do departamento é definida pela gerência ou pela diretoria dele.');
+      if (!(await canConfigureBoard(app.db, auth, teamIds))) throw forbidden('A diretriz de capacidade do departamento é definida pela gerência ou pela diretoria dele.');
       const cur = await capacityPolicy(app.db, auth.tenantId, board);
       const [r] = await app.db.insert(s.capacityPolicies).values({ tenantId: auth.tenantId, boardKey: board, version: cur.version + 1, commercialBp: body.comercial, internalBp: body.interno, hypothesisBp: body.hipotese, reason: body.reason, createdBy: auth.userId }).returning();
       await audit(app.db, req, { action: 'capacity_policy.create', entityType: 'task_board', entityId: board, metadata: { from: cur, to: body } });

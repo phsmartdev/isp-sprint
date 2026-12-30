@@ -41,24 +41,31 @@ test('cartão: editor, checklist, evidências e setor marcado', async ({ page })
   await page.goto(`/marketing/quadro?tarefa=${card.id}`);
   const dr = page.getByRole('dialog', { name: new RegExp(`MKT-${card.code}`) });
 
-  // editor do briefing: negrito pela barra, lista que continua com Enter, pré-visualização
+  // editor visual do briefing: o texto aparece formatado; negrito pela barra; lista ao digitar "- "
   const brief = dr.getByLabel('Briefing');
-  await brief.fill('A Superlux aplicou a marca fora do padrão');
+  await brief.click();
+  await brief.pressSequentially('A Superlux aplicou a marca fora do padrão');
   await brief.selectText();
   await dr.getByRole('button', { name: 'Negrito' }).click();
+  await expect(brief.locator('strong', { hasText: 'A Superlux aplicou a marca fora do padrão' })).toBeVisible();
   await brief.press('End');
   await brief.press('Enter');
   await brief.pressSequentially('- fachada');
   await brief.press('Enter');
   await brief.pressSequentially('placa interna');
-  await expect(brief).toHaveValue('**A Superlux aplicou a marca fora do padrão**\n- fachada\n- placa interna');
-  await dr.getByRole('tab', { name: 'Visualizar' }).click();
-  await expect(dr.locator('strong', { hasText: 'A Superlux aplicou a marca fora do padrão' })).toBeVisible();
-  await expect(dr.getByRole('listitem').filter({ hasText: 'placa interna' })).toBeVisible();
+  await expect(brief.locator('li', { hasText: 'placa interna' })).toBeVisible();
+  await dr.getByRole('button', { name: 'Link' }).click();
+  await dr.getByLabel('Endereço do link').fill('https://drive.example.com/fotos');
+  await dr.getByRole('button', { name: 'Aplicar' }).click();
+  await expect(brief.locator('a[href="https://drive.example.com/fotos"]')).toBeVisible();
   await shot(page, 'cartao-editor');
-  await dr.getByRole('tab', { name: 'Escrever' }).click();
   await dr.getByRole('button', { name: 'Salvar' }).click();
   await expect(page.getByText(/Tarefa (salva|atualizada)|Alterações salvas/).last()).toBeVisible();
+  // grava com a marcação leve de sempre (os e-mails e a leitura continuam funcionando)
+  const saved = await (await page.request.get(`/api/v1/marketing/quadro/cards/${card.id}`)).json();
+  expect(saved.briefing).toContain('**A Superlux aplicou a marca fora do padrão**');
+  expect(saved.briefing).toMatch(/- fachada/);
+  expect(saved.briefing).toMatch(/placa interna <https:\/\/drive\.example\.com\/fotos>/);
 
   // checklist e evidências
   await page.goto(`/marketing/quadro?tarefa=${card.id}`);
@@ -101,7 +108,7 @@ test('cartão: editor, checklist, evidências e setor marcado', async ({ page })
   await page.goto(`/tarefas?task=${task.id}`);
   const td = page.getByRole('dialog', { name: 'Tarefa' });
   await expect(td.getByRole('heading', { name: 'Checklist' })).toBeVisible();
-  await td.getByLabel('Descrição').fill('Levar a **prova** ao cliente');
+  await td.getByLabel('Descrição').fill('Levar a prova ao cliente');
   await td.getByRole('button', { name: 'Negociação ou tarefa' }).click();
   await td.getByLabel('Buscar negociação, tarefa ou cartão').fill(`Logo BKT ${st}`);
   await td.getByRole('listitem').filter({ hasText: `Correção Logo BKT ${st}` }).getByRole('button', { name: 'Vincular' }).click();
