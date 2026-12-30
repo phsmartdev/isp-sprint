@@ -91,9 +91,11 @@ export function periodLastWorkday(start: string, days: number = 7): string {
 export const isoWeekday = (iso: string) => ((new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7) + 1;
 
 /** Quadro de uma tarefa: o escolhido nela ou o da primeira equipe do responsável que está num quadro. */
-export function boardOfTask(t: { boardKey?: string | null; ownerTeamIds: string[] }, boards: { key: BoardKey; teamIds: string[] }[]): BoardKey | null {
+export function boardOfTask(t: { boardKey?: string | null; ownerId?: string; ownerTeamIds: string[] }, boards: { key: BoardKey; teamIds: string[]; memberIds?: string[] | null }[]): BoardKey | null {
   if (t.boardKey && (BOARD_KEYS as readonly string[]).includes(t.boardKey)) return t.boardKey as BoardKey;
-  for (const b of boards) if (b.teamIds.some((id) => t.ownerTeamIds.includes(id))) return b.key;
+  // quadro com pessoas escolhidas: vale a lista; sem lista, valem as equipes
+  for (const b of boards) if (b.memberIds && t.ownerId && b.memberIds.includes(t.ownerId)) return b.key;
+  for (const b of boards) if (!b.memberIds && b.teamIds.some((id) => t.ownerTeamIds.includes(id))) return b.key;
   return null;
 }
 

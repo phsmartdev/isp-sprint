@@ -10,7 +10,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'dr
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
-  BOARD_FEATURE, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, DEFAULT_CAPACITY_POLICY, boardColumn, boardOfTask, taskCategory, taskOrigin, weekStart, addDaysIso, periodStart, DEFAULT_SPRINT_ANCHOR, MKT_SPRINT_DAYS, atLeast, FRONT_KIND_LABELS, FRONT_LABELS, frontClusters, taskFront,
+  BOARD_ACCESS, BOARD_FEATURE, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, DEFAULT_CAPACITY_POLICY, boardColumn, boardOfTask, taskCategory, taskOrigin, weekStart, addDaysIso, periodStart, DEFAULT_SPRINT_ANCHOR, MKT_SPRINT_DAYS, atLeast, FRONT_KIND_LABELS, FRONT_LABELS, frontClusters, taskFront,
   type BoardKey, type CapacityCategory, type SprintLength, type Front,
 } from '@isp/domain';
 import { assertModuleOpen, defineRoute } from '../http/route';
@@ -33,7 +33,7 @@ export async function boardsConfig(db: DbOrTx, tenantId: string) {
   const rows = await db.select().from(s.taskBoards).where(eq(s.taskBoards.tenantId, tenantId));
   return BOARD_KEYS.map((key) => {
     const r = rows.find((x) => x.key === key);
-    return { key, label: BOARD_LABELS[key], teamIds: r?.teamIds ?? [], wipLimit: r?.wipLimit ?? 3, wipCountsWaiting: r?.wipCountsWaiting ?? false, sprintDays: (r?.sprintDays ?? (key === 'marketing' ? MKT_SPRINT_DAYS : 7)) as SprintLength, sprintAnchor: r?.sprintAnchor ?? DEFAULT_SPRINT_ANCHOR };
+    return { key, label: BOARD_LABELS[key], teamIds: r?.teamIds ?? [], memberIds: (r?.memberIds ?? null) as string[] | null, wipLimit: r?.wipLimit ?? 3, wipCountsWaiting: r?.wipCountsWaiting ?? false, sprintDays: (r?.sprintDays ?? (key === 'marketing' ? MKT_SPRINT_DAYS : 7)) as SprintLength, sprintAnchor: r?.sprintAnchor ?? DEFAULT_SPRINT_ANCHOR };
   });
 }
 
@@ -81,10 +81,14 @@ export function marketingRole(auth: AuthContext): 'gestao' | 'lideranca' | 'cola
   return lv === 'total' ? 'gestao' : atLeast(lv, 'equipe') ? 'lideranca' : 'colaborador';
 }
 /** Pessoas do quadro: no Marketing, quem está liberado no módulo; nos departamentos, quem é das equipes configuradas. */
-export async function boardMembers(db: DbOrTx, tenantId: string, cfg: { key: BoardKey; teamIds: string[] }, byUser: Map<string, string[]>) {
-  if (cfg.key === 'marketing') return [...(await usersWithModule(db, tenantId, 'marketing', 'campanhas'))];
+export async function boardMembers(db: DbOrTx, tenantId: string, cfg: { key: BoardKey; teamIds: string[]; memberIds?: string[] | null }, byUser: Map<string, string[]>) {
+  // pessoas escolhidas na configuração, sempre entre quem está liberado no módulo do quadro (perdeu a liberação, sai)
+  if (cfg.memberIds) { const ok = await boardCandidates(db, tenantId, cfg.key); return cfg.memberIds.filter((u) => ok.has(u)); }
+  if (cfg.key === 'marketing') return [...(await boardCandidates(db, tenantId, 'marketing'))];
   return [...byUser.entries()].filter(([, ts]) => ts.some((t) => cfg.teamIds.includes(t))).map(([u]) => u);
 }
+/** Quem pode entrar no quadro: usuários ativos liberados no módulo do quadro (mesma decisão do login). */
+export const boardCandidates = (db: DbOrTx, tenantId: string, key: BoardKey) => usersWithModule(db, tenantId, BOARD_ACCESS[key].module, BOARD_ACCESS[key].technical);
 async function teamRole(db: DbOrTx, auth: AuthContext, teamIds: string[]): Promise<'gestao' | 'lideranca' | 'colaborador'> {
   if (!teamIds.length) return 'colaborador';
   const [mgr] = await db.select({ n: sql<number>`count(*)::int` }).from(s.teams).where(and(inArray(s.teams.id, teamIds), isNull(s.teams.deletedAt), sql`(${auth.userId}::uuid = any(${s.teams.managerIds}) or ${auth.userId}::uuid = any(${s.teams.directorIds}))`));
@@ -97,7 +101,7 @@ async function teamRole(db: DbOrTx, auth: AuthContext, teamIds: string[]): Promi
 export async function currentBoardOf(db: DbOrTx, tenantId: string, t: { boardKey: string | null; ownerId: string }) {
   const boards = await boardsConfig(db, tenantId);
   const byUser = await teamsByUser(db, tenantId);
-  return { board: boardOfTask({ boardKey: t.boardKey, ownerTeamIds: byUser.get(t.ownerId) ?? [] }, boards), boards };
+  return { board: boardOfTask({ boardKey: t.boardKey, ownerId: t.ownerId, ownerTeamIds: byUser.get(t.ownerId) ?? [] }, boards), boards };
 }
 
 /**
@@ -172,11 +176,13 @@ export const workBoardRoutes = [
     handler: async ({ app, auth }) => {
       const all = await boardsConfig(app.db, auth.tenantId);
       const items = await Promise.all(all.map(async (b) => ({ ...b, role: await boardRole(app.db, auth, b.teamIds, b.key), open: boardOpen(auth, b.key), canConfigure: await canConfigureBoard(app.db, auth, b.teamIds, b.key) })));
-      // Marketing: as pessoas do quadro são as liberadas no módulo (não há equipes a escolher)
+      // pessoas de cada quadro: escolhidas entre as liberadas no módulo do quadro
       const visible = items.filter((b) => b.open || b.canConfigure);
-      const mkt = visible.some((b) => b.key === 'marketing') ? (await usersWithModule(app.db, auth.tenantId, 'marketing', 'campanhas')) : null;
-      const names = mkt?.size ? await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, [...mkt])) : [];
-      return { items: visible.map((b) => (b.key === 'marketing' ? { ...b, moduleMembers: names.map((u) => u.name).sort((x, y) => x.localeCompare(y, 'pt-BR')) } : b)) };
+      const byUser = await teamsByUser(app.db, auth.tenantId);
+      const names = new Map((await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(and(eq(s.users.tenantId, auth.tenantId), eq(s.users.active, true)))).map((u) => [u.id, u.name]));
+      const sort = (ids: Iterable<string>) => [...ids].filter((u) => names.has(u)).map((id) => ({ id, name: names.get(id)! })).sort((x, y) => x.name.localeCompare(y.name, 'pt-BR'));
+      const out = await Promise.all(visible.map(async (b) => ({ ...b, candidates: sort(await boardCandidates(app.db, auth.tenantId, b.key)), members: sort(await boardMembers(app.db, auth.tenantId, b, byUser)), membersAuto: !b.memberIds })));
+      return { items: out };
     },
   }),
 
@@ -224,7 +230,7 @@ export const workBoardRoutes = [
       const now = Date.now();
       const managed = board === 'sucesso_cliente' ? await managedAccounts(app.db, auth.tenantId) : new Set<string>();
       let items = rows
-        .filter((r) => boardOfTask({ boardKey: r.a.boardKey, ownerTeamIds: byUser.get(r.a.ownerId) ?? [] }, boards) === board)
+        .filter((r) => boardOfTask({ boardKey: r.a.boardKey, ownerId: r.a.ownerId, ownerTeamIds: byUser.get(r.a.ownerId) ?? [] }, boards) === board)
         .map((r) => {
           const a = r.a;
           const planned = a.plannedWeek === week;
@@ -326,7 +332,9 @@ export const workBoardRoutes = [
   defineRoute({
     method: 'PUT', url: '/quadros/:board/config', summary: 'Equipes do departamento e limite de tarefas em execução (gestão)', tag: 'Quadro de Tarefas', anyAuthenticated: true,
     params: Board,
-    body: z.object({ teamIds: z.array(z.string().uuid()).max(30), wipLimit: z.number().int().min(1).max(20), wipCountsWaiting: z.boolean(), sprintDays: z.union([z.literal(7), z.literal(15), z.literal(30)]).optional() }),
+    body: z.object({ teamIds: z.array(z.string().uuid()).max(30), wipLimit: z.number().int().min(1).max(20), wipCountsWaiting: z.boolean(), sprintDays: z.union([z.literal(7), z.literal(15), z.literal(30)]).optional(),
+      /** pessoas do quadro (entre as liberadas no módulo); null = automático; ausente = mantém */
+      memberIds: z.array(z.string().uuid()).max(200).nullable().optional() }),
     handler: async ({ app, auth, params, body, req }) => {
       const board = params.board as BoardKey;
       const cfgNow = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === board)!;
@@ -336,6 +344,15 @@ export const workBoardRoutes = [
         if (ok.length !== new Set(body.teamIds).size) throw unprocessable('Equipe não encontrada.');
       }
       const before = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === board)!;
+      let memberIds = before.memberIds;
+      if (body.memberIds !== undefined) {
+        if (body.memberIds) {
+          const ok = await boardCandidates(app.db, auth.tenantId, board);
+          const out = [...new Set(body.memberIds)].filter((u) => !ok.has(u));
+          if (out.length) throw unprocessable(`Só entra no quadro quem está liberado no módulo de ${BOARD_LABELS[board]} (Configurações → Módulos e liberação).`, [{ path: 'memberIds', message: 'Pessoa sem liberação no módulo' }]);
+          memberIds = [...new Set(body.memberIds)];
+        } else memberIds = null;
+      }
       // mudar a duração da Sprint: só sem Sprint em planejamento ou em andamento; os períodos novos começam nesta semana (ou na próxima, se esta já teve Sprint)
       let sprint = { sprintDays: before.sprintDays, sprintAnchor: before.sprintAnchor };
       if (body.sprintDays && body.sprintDays !== before.sprintDays) {
@@ -346,8 +363,8 @@ export const workBoardRoutes = [
         if (used) anchor = addDaysIso(anchor, 7);
         sprint = { sprintDays: body.sprintDays, sprintAnchor: anchor };
       }
-      await app.db.insert(s.taskBoards).values({ tenantId: auth.tenantId, key: board, teamIds: [...new Set(body.teamIds)], wipLimit: body.wipLimit, wipCountsWaiting: body.wipCountsWaiting, ...sprint, updatedBy: auth.userId })
-        .onConflictDoUpdate({ target: [s.taskBoards.tenantId, s.taskBoards.key], set: { teamIds: [...new Set(body.teamIds)], wipLimit: body.wipLimit, wipCountsWaiting: body.wipCountsWaiting, ...sprint, updatedBy: auth.userId, updatedAt: new Date() } });
+      await app.db.insert(s.taskBoards).values({ tenantId: auth.tenantId, key: board, teamIds: [...new Set(body.teamIds)], memberIds, wipLimit: body.wipLimit, wipCountsWaiting: body.wipCountsWaiting, ...sprint, updatedBy: auth.userId })
+        .onConflictDoUpdate({ target: [s.taskBoards.tenantId, s.taskBoards.key], set: { teamIds: [...new Set(body.teamIds)], memberIds, wipLimit: body.wipLimit, wipCountsWaiting: body.wipCountsWaiting, ...sprint, updatedBy: auth.userId, updatedAt: new Date() } });
       await audit(app.db, req, { action: 'task_board.config', entityType: 'task_board', entityId: board, metadata: { from: before, to: body } });
       return { ok: true };
     },

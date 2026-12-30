@@ -78,3 +78,25 @@ it('quadro do Marketing: só quem está liberado no módulo entra e conta como p
     await ctx.db.execute(sql`delete from module_grants where tenant_id = ${tid} and module = 'marketing' and subject_id = ${carlos.me.user.id}`);
   }
 });
+
+it('pessoas do quadro: a gestão escolhe entre os liberados no módulo, recusa quem não é, e pode voltar ao automático', async () => {
+  const items = (await carlos.get('/quadros/configuracao')).json().items as { key: string; candidates: { id: string }[]; members: { id: string }[]; membersAuto: boolean }[];
+  const mk = items.find((b) => b.key === 'marketing')!;
+  expect(mk.membersAuto).toBe(true);
+  expect(mk.members.map((m) => m.id).sort()).toEqual(mk.candidates.map((m) => m.id).sort());
+  const pick = mk.candidates.slice(0, 2).map((c) => c.id);
+  const put = (memberIds: string[] | null) => carlos.put('/quadros/marketing/config', { teamIds: [], wipLimit: 3, wipCountsWaiting: false, memberIds });
+  try {
+    ok(await put(pick));
+    const plan = ok(await carlos.get('/quadros/marketing/planejamento')).json();
+    expect(plan.capacity.people.map((p: { userId: string }) => p.userId).sort()).toEqual([...pick].sort());
+    const after = ((await carlos.get('/quadros/configuracao')).json().items as typeof items).find((b) => b.key === 'marketing')!;
+    expect(after).toMatchObject({ membersAuto: false });
+    expect(after.members.map((m) => m.id).sort()).toEqual([...pick].sort());
+    // quem não está liberado no módulo não entra
+    const outsider = (await ctx.db.execute<{ id: string }>(sql`select id from users where tenant_id = ${tid} and active and not (id = any(${`{${mk.candidates.map((c) => c.id).join(',')}}`}::uuid[])) limit 1`)).rows[0];
+    if (outsider) expect((await put([...pick, outsider.id])).statusCode).toBe(422);
+  } finally {
+    ok(await put(null));
+  }
+});

@@ -31,7 +31,7 @@ export const workProjectRoutes = [
       const ids = tasks.map((t) => t.id);
       const inSprint = new Set(ids.length ? (await app.db.select({ id: s.workSprintItems.activityId }).from(s.workSprintItems).innerJoin(s.workSprints, eq(s.workSprints.id, s.workSprintItems.sprintId))
         .where(and(inArray(s.workSprintItems.activityId, ids), isNull(s.workSprintItems.removedAt), eq(s.workSprints.status, 'andamento')))).map((x) => x.id) : []);
-      const boardOf = (t: { boardKey: string | null; ownerId: string }) => boardOfTask({ boardKey: t.boardKey, ownerTeamIds: byUser.get(t.ownerId) ?? [] }, boards);
+      const boardOf = (t: { boardKey: string | null; ownerId: string }) => boardOfTask({ boardKey: t.boardKey, ownerId: t.ownerId, ownerTeamIds: byUser.get(t.ownerId) ?? [] }, boards);
       const shaped = tasks.map((t) => {
         const dueDay = t.dueAt ? ymd(t.dueAt, auth.timezone) : null;
         const done = t.status === 'concluida';

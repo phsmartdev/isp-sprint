@@ -35,7 +35,7 @@ export async function dependencyLinks(db: DbOrTx, auth: AuthContext, activityId:
     const dueDay = r.dueAt ? ymd(r.dueAt, auth.timezone) : null;
     // predecessora frente a esta; ou esta (predecessora) frente à dependente
     const state = side === 'predecessora' ? dependencyState({ status: r.status, dueDay }, selfDue, today) : dependencyState({ status: self?.status ?? 'a_fazer', dueDay: selfDue }, dueDay, today);
-    const board = boardOfTask({ boardKey: r.boardKey, ownerTeamIds: byUser.get(r.ownerId) ?? [] }, boards);
+    const board = boardOfTask({ boardKey: r.boardKey, ownerId: r.ownerId, ownerTeamIds: byUser.get(r.ownerId) ?? [] }, boards);
     return { id: r.id, ref: `T-${r.id.slice(0, 6).toUpperCase()}`, title: r.title, status: r.status, ownerId: r.ownerId, ownerName: r.ownerName, dueDay, board, boardLabel: board ? BOARD_LABELS[board] : null, state, stateLabel: DEPENDENCY_STATE_LABELS[state], atRisk: dependencyAtRisk(state) };
   };
   return { blockedBy: preds.map((r) => shape(r, 'predecessora')), blocking: deps.filter((d) => d.status !== 'cancelada').map((r) => shape(r, 'dependente')) };
@@ -69,7 +69,7 @@ export async function warnDependents(db: DbOrTx, auth: AuthContext, activityId: 
 export async function crossBoardTask(db: DbOrTx, auth: AuthContext, id: string, boardOpen: (b: BoardKey) => boolean) {
   const [t] = await db.select().from(s.activities).where(and(eq(s.activities.id, id), eq(s.activities.tenantId, auth.tenantId), isNull(s.activities.deletedAt), notInArray(s.activities.status, ['concluida', 'cancelada']))).limit(1);
   if (!t) return null;
-  const board = boardOfTask({ boardKey: t.boardKey, ownerTeamIds: (await teamsByUser(db, auth.tenantId)).get(t.ownerId) ?? [] }, await boardsConfig(db, auth.tenantId));
+  const board = boardOfTask({ boardKey: t.boardKey, ownerId: t.ownerId, ownerTeamIds: (await teamsByUser(db, auth.tenantId)).get(t.ownerId) ?? [] }, await boardsConfig(db, auth.tenantId));
   return board && boardOpen(board) ? { t, board } : null;
 }
 
@@ -87,7 +87,7 @@ export async function searchBoardTasks(db: DbOrTx, auth: AuthContext, q: string,
       members.length ? sql`(${s.activities.boardKey} = any(${`{${openBoards.join(',')}}`}::text[]) or ${inArray(s.activities.ownerId, members)})` : sql`${s.activities.boardKey} = any(${`{${openBoards.join(',')}}`}::text[])`))
     .limit(40);
   return rows.map((r) => {
-    const board = boardOfTask({ boardKey: r.boardKey, ownerTeamIds: byUser.get(r.ownerId) ?? [] }, boards);
+    const board = boardOfTask({ boardKey: r.boardKey, ownerId: r.ownerId, ownerTeamIds: byUser.get(r.ownerId) ?? [] }, boards);
     return { id: r.id, ref: `T-${r.id.slice(0, 6).toUpperCase()}`, title: r.title, status: r.status, ownerName: r.ownerName, dueDay: r.dueAt ? ymd(r.dueAt, auth.timezone) : null, board, boardLabel: board ? BOARD_LABELS[board] : null };
   }).filter((r) => r.board && openBoards.includes(r.board)).slice(0, 20);
 }
