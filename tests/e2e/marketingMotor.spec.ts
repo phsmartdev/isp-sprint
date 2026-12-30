@@ -39,6 +39,13 @@ test('quadro do Marketing no motor comum: tarefa nova, cartão MKT e Planejar Sp
     const dlg = page.getByRole('dialog', { name: /Planejar Sprint/ });
     await expect(dlg.getByRole('region', { name: 'Frente principal (70%)' })).toContainText('70% · Lançadas no quadro');
     await page.screenshot({ path: 'test-results/marketing-motor.png' });
+    // configuração: as pessoas do quadro são escolhidas entre os liberados no módulo
+    await page.keyboard.press('Escape');
+    await page.goto('/settings/quadros');
+    const people = page.getByRole('list', { name: 'Pessoas do quadro Marketing' });
+    await expect(people.getByRole('checkbox').first()).toBeVisible();
+    await page.getByRole('heading', { name: 'Marketing', exact: true }).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: 'test-results/marketing-pessoas.png', fullPage: true });
   } finally {
     psql(`update activities set deleted_at = now() where tenant_id = '${tid}' and title like '%${st}%'`);
     if (!hadMod) psql(`delete from tenant_modules where module = 'marketing' and tenant_id = '${tid}'`);

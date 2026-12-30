@@ -80,7 +80,7 @@ export async function boardOpenTasks(db: DbOrTx, auth: AuthContext, board: Board
     .where(and(boardScope(auth, ctx.role), isNull(s.activities.parentId), sql`${s.activities.status} not in ('concluida','cancelada')`,
       or(eq(s.activities.boardKey, board), and(isNull(s.activities.boardKey), ctx.members.length ? inArray(s.activities.ownerId, ctx.members) : sql`false`))!, extra))
     .orderBy(sql`${s.activities.planOrder} asc nulls last`, sql`${s.activities.dueAt} asc nulls last`).limit(800);
-  const mine = rows.filter((r) => boardOfTask({ boardKey: r.a.boardKey, ownerTeamIds: ctx.byUser.get(r.a.ownerId) ?? [] }, ctx.boards) === board);
+  const mine = rows.filter((r) => boardOfTask({ boardKey: r.a.boardKey, ownerId: r.a.ownerId, ownerTeamIds: ctx.byUser.get(r.a.ownerId) ?? [] }, ctx.boards) === board);
   const managed = board === 'sucesso_cliente' ? await managedAccounts(db, auth.tenantId) : new Set<string>();
   return mine.map((r) => ({ ...r, front: frontOfRow(board, r, managed) }));
 }

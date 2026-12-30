@@ -1121,3 +1121,13 @@ Regras:
 - O pacto do Marketing (motor comum e quadro antigo) só vai para quem está liberado no módulo; diretor ou gerente com o módulo continua recebendo.
 
 **Testes:** `apps/api/test/marketingMotor.test.ts` (pessoas = liberados; gerente bloqueado no módulo sem acesso, sem configuração e sem ser responsável).
+
+## ADR-140 — Pessoas de cada quadro escolhidas entre os liberados no módulo
+
+**Decisão (Paulo, 30/12/2026):** "não tem que ser fixo, eu preciso conseguir mudar e inserir as pessoas nos quadros, de acordo com a liberação do módulo".
+- Configurações → Quadros de Tarefas → **Pessoas do quadro**: em cada quadro (Comercial, Sucesso do Cliente, Produto e Marketing), a gestão marca quem faz parte, entre os usuários liberados no módulo do quadro. Quem não está liberado não aparece e a API recusa.
+- Sem escolha (automático): Marketing = todos os liberados no módulo; departamentos = as pessoas das equipes marcadas. "Voltar ao automático" desfaz a escolha.
+- Com escolha, a lista vale para a capacidade, os responsáveis, o Planejar Sprint e para decidir de que quadro é a tarefa de cada pessoa. Quem perder a liberação no módulo sai do quadro sozinho.
+- Migração 0284 (`task_boards.member_ids`, não destrutiva). Reverter: `ALTER TABLE task_boards DROP COLUMN member_ids;`
+
+**Testes:** `apps/api/test/marketingMotor.test.ts` (escolher, recusar quem não é liberado, voltar ao automático), `tests/e2e/marketingMotor.spec.ts`.

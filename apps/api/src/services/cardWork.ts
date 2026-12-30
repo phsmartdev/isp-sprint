@@ -35,7 +35,7 @@ export async function loadCardCtx(db: DbOrTx, auth: AuthContext, type: CardType,
     const { t, can } = await loadBoardTask(db, auth, id);
     const boards = await boardsConfig(db, auth.tenantId);
     const byUser = await teamsByUser(db, auth.tenantId);
-    const board = boardOfTask({ boardKey: t.boardKey, ownerTeamIds: byUser.get(t.ownerId) ?? [] }, boards);
+    const board = boardOfTask({ boardKey: t.boardKey, ownerId: t.ownerId, ownerTeamIds: byUser.get(t.ownerId) ?? [] }, boards);
     return { type, id: t.id, tenantId: t.tenantId, ref: taskRef(t.id), title: t.title, ownerId: t.ownerId, watchers: t.participants, board, canEdit: can.edit, canView: true };
   }
   if (level(auth, 'campanhas') === 'nenhum') throw forbidden('Seu perfil não tem acesso ao Marketing.');
@@ -105,7 +105,7 @@ export async function summaries(db: DbOrTx, auth: AuthContext, items: { type: Ca
     ]);
     const vis = new Set(visible.map((v) => v.id));
     for (const r of rows) {
-      const board = boardOfTask({ boardKey: r.boardKey, ownerTeamIds: byUser.get(r.ownerId) ?? [] }, boards);
+      const board = boardOfTask({ boardKey: r.boardKey, ownerId: r.ownerId, ownerTeamIds: byUser.get(r.ownerId) ?? [] }, boards);
       out.set(`tarefa:${r.id}`, {
         type: 'tarefa', id: r.id, ref: taskRef(r.id), title: r.title, board, boardLabel: board ? BOARD_LABELS[board] : null, ownerName: r.ownerName,
         dueOn: r.dueAt ? ymd(r.dueAt, auth.timezone) : null, status: r.status, statusLabel: TASK_STATUS_LABELS[r.status as TaskStatus] ?? r.status,
@@ -174,7 +174,7 @@ export { boardRole };
 /** Setor da tarefa (o escolhido nela ou o da equipe do responsável). */
 export async function taskSector(db: DbOrTx, tenantId: string, t: { boardKey?: string | null; ownerId: string }): Promise<BoardKey | null> {
   const [boards, byUser] = await Promise.all([boardsConfig(db, tenantId), teamsByUser(db, tenantId)]);
-  return boardOfTask({ boardKey: t.boardKey ?? null, ownerTeamIds: byUser.get(t.ownerId) ?? [] }, boards);
+  return boardOfTask({ boardKey: t.boardKey ?? null, ownerId: t.ownerId, ownerTeamIds: byUser.get(t.ownerId) ?? [] }, boards);
 }
 
 /** Marketing: o responsável também precisa estar liberado no módulo (as pessoas do Marketing são as do módulo). */

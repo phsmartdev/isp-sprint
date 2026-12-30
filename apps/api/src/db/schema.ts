@@ -938,6 +938,8 @@ export const taskBoards = pgTable('task_boards', {
   /** duração da Sprint (7, 15 ou 30 dias corridos) e o dia a partir do qual os períodos são contados */
   sprintDays: integer('sprint_days').notNull().default(7),
   sprintAnchor: date('sprint_anchor', { mode: 'string' }),
+  /** pessoas escolhidas na configuração (entre as liberadas no módulo); null = automático (migração 0284) */
+  memberIds: uuid('member_ids').array(),
   updatedBy: uuid('updated_by').references(() => users.id),
   updatedAt: ts('updated_at').notNull().defaultNow(),
 }, (t) => ({ uq: uniqueIndex('task_boards_uq').on(t.tenantId, t.key), keyCk: check('task_boards_key_ck', sql`key in ('comercial','sucesso_cliente','produto','marketing')`) }));

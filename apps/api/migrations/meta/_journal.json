@@ -1982,6 +1982,13 @@
       "when": 1800914104000,
       "tag": "0283_marketing_mesmo_motor",
       "breakpoints": true
+    },
+    {
+      "idx": 283,
+      "version": "7",
+      "when": 1801000504000,
+      "tag": "0284_quadro_pessoas",
+      "breakpoints": true
     }
   ]
 }
