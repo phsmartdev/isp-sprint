@@ -1123,7 +1123,9 @@ export const contractRoutes = [
     tag: 'Contratos',
     module: 'contratos',
     params: IdParams,
-    handler: async ({ app, auth, params, req }) => {
+    /** contrato por medição sem saldo: o crédito inicial confirmado na própria validação (vai para o extrato como um crédito comum) */
+    body: z.object({ initialCreditCents: z.number().int().min(1).max(1_000_000_000_000).optional() }).optional(),
+    handler: async ({ app, auth, params, req, body }) => {
       requireAction(auth, 'validar_contrato');
       const c = await loadContract(app.db, auth, params.id);
       if (c.stage !== 'cadastro_validacao') throw unprocessable('Este contrato já foi validado.');
@@ -1131,13 +1133,21 @@ export const contractRoutes = [
       const cur = await currentVersion(app.db, c);
       const missing = [
         !cur.signedAt && 'data de assinatura', !cur.startAt && 'início da vigência', !cur.endAt && 'término da vigência', c.billingType === 'recorrente' && !cur.monthlyCents && 'valor mensal',
-        isMeasured(c.billingType) && !(await ledgerOf(app.db, c.id)).totals.credited && 'saldo do contrato (medição)', !isMeasured(c.billingType) && !cur.items.length && 'produtos e serviços',
+!isMeasured(c.billingType) && !cur.items.length && 'produtos e serviços',
         c.kind === 'publico' && !cur.publicTerms?.agency && 'órgão contratante',
       ].filter(Boolean);
-      if (missing.length) throw unprocessable(`Complete antes de validar: ${missing.join(', ')}.`, missing.map((m) => ({ path: 'version', message: String(m) })));
+      // uma mensagem só, dizendo o que falta (sem repetir cada item como erro de campo)
+      if (missing.length) throw unprocessable(`Complete antes de validar: ${missing.join('; ')}.`);
       const cfg = await contractSettingsOf(app.db, auth.tenantId);
       const today = new Date().toISOString().slice(0, 10);
+      // saldo e empenhos não impedem a validação (importação inicial): ficam como pendência, lançados depois em Execução
+      const hasCredit = isMeasured(c.billingType) ? (await ledgerOf(app.db, c.id)).totals.credited > 0 : true;
+      const credit = isMeasured(c.billingType) && body?.initialCreditCents && !hasCredit ? body.initialCreditCents : 0;
       const result = await app.db.transaction(async (tx) => {
+        if (credit) {
+          const [e] = await tx.insert(s.contractLedger).values({ tenantId: auth.tenantId, contractId: c.id, kind: 'credito', amountCents: credit, occurredOn: cur.startAt ?? today, description: 'Saldo inicial informado na validação do cadastro', createdBy: auth.userId }).returning({ id: s.contractLedger.id });
+          await addEvent(tx, auth.tenantId, c.id, auth.userId, 'credito', `Crédito de saldo de ${brl(credit)}: saldo inicial informado na validação do cadastro`, { ledgerId: e!.id, amountCents: credit });
+        }
         await tx.update(s.contracts).set({ validatedAt: new Date(), validatedBy: auth.userId, nextAction: 'Cadastrar no ERP e provisionar faturamento', nextActionAt: addDays(today, cfg.provisioningSlaDays), updatedAt: new Date(), rowVersion: sql`${s.contracts.rowVersion} + 1` }).where(eq(s.contracts.id, c.id));
         c.validatedAt = new Date();
         await addEvent(tx, auth.tenantId, c.id, auth.userId, 'validado', 'Cadastro validado', null);
@@ -1199,7 +1209,14 @@ export const contractRoutes = [
         return { erp: { status: 'pendente_integracao', tasks: erpTasks.length }, provisioning: { emails: finMails, tasks: finTasks.length }, delivery: { emails: opsMails, tasks: opsTasks.length } };
       });
       await audit(app.db, req, { action: 'contract.validate', entityType: 'contract', entityId: c.id, metadata: result });
-      return { ok: true, ...result };
+      // pendências que não bloqueiam: saldo (medição) e empenhos (público), lançados depois em Execução e no Controle de Empenhos
+      const later: string[] = [];
+      if (isMeasured(c.billingType) && !hasCredit && !credit) later.push('saldo do contrato (crédito em Execução → Extrato)');
+      if (c.kind === 'publico') {
+        const [{ n }] = (await app.db.execute<{ n: number }>(sql`select count(*)::int n from contract_commitments where contract_id = ${c.id}`)).rows as [{ n: number }];
+        if (!n) later.push('notas de empenho (Controle de Empenhos)');
+      }
+      return { ok: true, ...result, credited: credit, later };
     },
   }),
 
