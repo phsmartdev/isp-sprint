@@ -31,7 +31,7 @@ afterAll(async () => {
 
 describe('checklist do cartão', () => {
   it('item com responsável, prazo, custo previsto × realizado e situação; o responsável do item registra a execução', async () => {
-    const w0 = ok(await carlos.post(`/cards/mkt/${mktId}/checklist`, { op: 'add', text: 'Orçar nova fachada', ownerId: carlos.me.user.id, dueOn: day(-1), plannedCents: 150_000 })).json();
+    const w0 = ok(await carlos.post(`/cards/mkt/${mktId}/checklist`, { op: 'add', text: 'Orçar nova fachada', ownerId: carlos.me.user.id, dueOn: day(-3), plannedCents: 150_000 })).json();
     expect(w0.checklist[0]).toMatchObject({ text: 'Orçar nova fachada', status: 'a_fazer', plannedCents: 150_000, late: true });
     const id = w0.checklist[0].id;
     ok(await carlos.post(`/cards/mkt/${mktId}/checklist`, { op: 'add', text: 'Aplicar a marca', plannedCents: 50_000 }));
