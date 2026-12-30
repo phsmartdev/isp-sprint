@@ -153,6 +153,7 @@ const ApiDocsPage = lazy(() => import('./pages/playbooks/ApiDocs').then((m) => (
 const AdminPlans = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminPlans })));
 const WorkBoardPage = lazy(() => import('./pages/boards/WorkBoard').then((m) => ({ default: m.WorkBoardPage })));
 const ManagementViewPage = lazy(() => import('./pages/boards/ManagementView').then((m) => ({ default: m.ManagementViewPage })));
+const NotificationCenterPage = lazy(() => import('./pages/admin/NotificationCenter').then((m) => ({ default: m.NotificationCenterPage })));
 const BoardsSettingsPage = lazy(() => import('./pages/admin/BoardsSettings').then((m) => ({ default: m.BoardsSettingsPage })));
 const AdminSources = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminSources })));
 const AdminIntegrations = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminIntegrations })));
@@ -370,7 +371,8 @@ export function App() {
           <Route path="integrations" element={<AdminIntegrations />} />
           <Route path="webservice" element={<AdminWebservice />} />
           <Route path="ia" element={<AdminAiAccess />} />
-          <Route path="notifications" element={<Navigate to="/settings/modelos?aba=emails" replace />} />
+          <Route path="notifications" element={<Navigate to="/settings/notificacoes" replace />} />
+          <Route path="notificacoes" element={<NotificationCenterPage />} />
           <Route path="security" element={<AdminSecurity />} />
           <Route path="branding" element={<AdminBranding />} />
           <Route path="logs" element={<AdminLogs />} />

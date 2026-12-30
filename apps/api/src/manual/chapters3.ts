@@ -190,6 +190,7 @@ export const CH_INTEGRACOES: ManualChapter = {
 | RD Station (Data Import Engine) | Importação de contas, oportunidades e histórico | Configurações → Importação |
 | Zenith | Espelho do cadastro do contrato: cada campo com o valor e a origem (CRM ou cadastro Zenith) e as pendências | Gestão de Contratos (listas do cadastro Zenith) |
 | Rotina diária (cron) | Alertas, automações paradas, monitoramento de contratos, sinais do ABM, chamados do GLPI, alertas do Marketing | Agendamento do servidor com CRON_SECRET |
+| Notificações programadas (cron) | Notificações personalizadas da Central, conferidas a cada 5 minutos | Agendamento do servidor com CRON_SECRET (Configurações → Central de notificações) |
 
 # GLPI: o que precisa existir
 1) GLPI 11 acessível pela internet.

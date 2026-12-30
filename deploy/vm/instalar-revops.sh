@@ -219,6 +219,24 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+  # Central de notificações: as notificações personalizadas programadas (confere a cada 5 minutos)
+  cat > /etc/systemd/system/revops-notificacoes.service <<EOF
+[Unit]
+Description=RevOps — notificações programadas da Central
+[Service]
+Type=oneshot
+EnvironmentFile=$ENV_FILE
+ExecStart=/bin/sh -c 'curl -fsS -H "Authorization: Bearer \$CRON_SECRET" http://127.0.0.1:3333/api/v1/cron/notifications'
+EOF
+  cat > /etc/systemd/system/revops-notificacoes.timer <<EOF
+[Unit]
+Description=RevOps — notificações programadas (a cada 5 min)
+[Timer]
+OnCalendar=*:0/5
+Persistent=false
+[Install]
+WantedBy=timers.target
+EOF
   systemctl daemon-reload
   # complementos do serviço criados fora deste script (ex.: um 20-release.conf apontando para outra pasta) fariam a API antiga continuar no ar
   local extra; extra=$(systemctl show -p DropInPaths --value $SVC 2>/dev/null | tr ' ' '\n' | grep -v '^$' || true)
@@ -229,6 +247,7 @@ EOF
     [ "$wd" = "$APP_DIR/apps/api" ] || erro "Com esses complementos a API roda em '$wd', e não na versão nova em $APP_DIR/apps/api. Nada foi apagado: tire o complemento do caminho (ex.: mv <arquivo> /root/) e rode a atualização de novo."
   fi
   systemctl enable -q --now revops-alertas.timer
+  systemctl enable -q --now revops-notificacoes.timer
   systemctl enable -q $SVC
   systemctl restart $SVC
   for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:3333/health/live >/dev/null 2>&1 && break; sleep 1; done

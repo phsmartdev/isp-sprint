@@ -22,6 +22,7 @@ import { sendZapiText, waPhone } from './whatsapp';
 import { brandMailHtml, type EmailAudience } from './emailBrand';
 import { waTemplateOn } from './waTemplateOn';
 import { contractCommOf } from './contracts';
+import { notificationAllowed, SUPPRESSED_TEXT } from './notificationGate';
 
 export async function notifyRulesOf(db: DbOrTx, tenantId: string): Promise<NotifyRules> {
   const [r] = await db.select({ settings: s.contractSettings.settings }).from(s.contractSettings).where(eq(s.contractSettings.tenantId, tenantId)).limit(1);
@@ -168,6 +169,7 @@ export async function notifyTask(db: DbOrTx, config: Config, taskId: string, eve
           error = res && !res.ok ? res.error ?? null : null;
         } else if (to && channel === 'whatsapp') {
           if (!zapi) { status = 'nao_configurado'; error = 'WhatsApp (Z-API) não configurado.'; }
+          else if (!(await notificationAllowed(db, task.tenantId, 'whatsapp.contratos_tarefas'))) { status = 'nao_configurado'; error = SUPPRESSED_TEXT; }
           else {
             try { await sendZapiText(zapi, to, `*${title}*\n${lines.join('\n')}\n\nLeia${r.kind === 'actor' ? ' e responda' : ''} por aqui: ${link}`); status = 'enviado'; }
             catch (e) { status = 'falhou'; error = (e as Error).message.slice(0, 300); }

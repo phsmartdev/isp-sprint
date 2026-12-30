@@ -18,6 +18,7 @@ import { publicLink } from './alerts';
 import { zapiCfg } from './contractNotify';
 import { glpiConfig } from './glpi';
 import { sendZapiText, waPhone } from './whatsapp';
+import { notificationAllowed, SUPPRESSED_TEXT } from './notificationGate';
 export { waTemplateOn } from './waTemplateOn';
 
 /** Pendência aberta: quem precisa agir (Operação), quando surgiu, prazo e as variáveis do modelo. */
@@ -154,6 +155,7 @@ export async function runWaEscalations(db: DbOrTx, config: Config, tenantId: str
           let status: 'enviado' | 'falhou' | 'sem_contato' | 'nao_configurado' = 'enviado', error: string | null = null;
           if (!phone) { status = 'sem_contato'; error = 'Sem WhatsApp no cadastro do usuário.'; }
           else if (!zapi) { status = 'nao_configurado'; error = 'WhatsApp (Z-API) não configurado.'; }
+          else if (!(await notificationAllowed(db, tenantId, 'whatsapp.contratos_escalonamento'))) { status = 'nao_configurado'; error = SUPPRESSED_TEXT; }
           else { try { await sendZapiText(zapi, phone, text); } catch (e) { status = 'falhou'; error = (e as Error).message.slice(0, 300); } }
           await db.update(s.waEscalationSends).set({ status, error }).where(eq(s.waEscalationSends.id, claim.id));
           out[status] = (out[status] ?? 0) + 1;

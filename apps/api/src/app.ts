@@ -155,6 +155,7 @@ import { adminRoutes } from './routes/admin';
 import { metaRoutes } from './routes/meta';
 import { sprintRoutes } from './routes/sprint';
 import { settingsRoutes } from './routes/settings';
+import { notificationCenterRoutes } from './routes/notificationCenter';
 import { businessRoutes } from './routes/business';
 import { objectJourneyRoutes } from './routes/objectJourneys';
 import { waTemplateRoutes } from './routes/waTemplates';
@@ -305,6 +306,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...metaRoutes,
     ...sprintRoutes,
     ...settingsRoutes,
+    ...notificationCenterRoutes,
     ...businessRoutes,
     ...objectJourneyRoutes,
     ...waTemplateRoutes,

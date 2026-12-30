@@ -11,6 +11,7 @@ import * as s from '../db/schema';
 import { brandForKind, brandMailHtml, type EmailBrand } from './emailBrand';
 import { BRAND_LOGO_CID, brandLogoAttachment } from './brandLogo';
 import { getActiveInstruction } from './instructions';
+import { notificationAllowed, SUPPRESSED_TEXT } from './notificationGate';
 
 // ------------------------------------------------------------------ cifra da senha SMTP
 
@@ -72,7 +73,7 @@ export type SendInput = {
   /** Identidade explícita em fluxos com mais de um público. HTML pronto continua prioritário. */
   brand?: EmailBrand;
 };
-export type SendResult = { ok: true; messageId: string; id: string } | { ok: false; error: string; id: string; notConfigured?: boolean };
+export type SendResult = { ok: true; messageId: string; id: string } | { ok: false; error: string; id: string; notConfigured?: boolean; suppressed?: boolean };
 
 const escapeHtml = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 export const textToHtml = (t: string) =>
@@ -139,6 +140,11 @@ export async function sendEmail(db: DbOrTx, input: SendInput): Promise<SendResul
       .returning({ id: s.emailMessages.id });
     return row!.id;
   };
+  // Central de notificações: o tipo de e-mail pode estar desligado, pausado ou fora dos dias programados
+  if (!(await notificationAllowed(db, input.tenantId, `email.${input.kind}`))) {
+    const error = SUPPRESSED_TEXT;
+    return { ok: false, error, suppressed: true, id: await log('ignorado', error, null) };
+  }
   if (!cfg || !cfg.enabled) {
     const error = `SMTP de ${SMTP_CHANNEL_LABELS[channel]} não configurado ou desativado. Confira Configurações → E-mail e alertas.`;
     return { ok: false, error, notConfigured: true, id: await log('ignorado', error, null) };

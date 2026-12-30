@@ -15,6 +15,7 @@ import { decryptSecret, sendAlert, smtpConfig } from './email';
 import { integrationRow, logEvent } from './integrations';
 import { sendZapiText, waPhone } from './whatsapp';
 import { approvalSettingsOf, loadForAnalysis } from './approvals';
+import { notificationAllowed, SUPPRESSED_TEXT } from './notificationGate';
 
 export async function chatOf(db: DbOrTx, tenantId: string, oppId: string) {
   const rows = await db
@@ -70,6 +71,7 @@ export async function notifyPeople(app: FastifyInstance, tenantId: string, oppId
     const z = await integrationRow(app.db, tenantId, 'zapi');
     const tok = z.secrets.instanceToken ? decryptSecret(z.secrets.instanceToken) : null;
     if (!z.enabled || !z.config.instanceId || !tok) report.push('WhatsApp não enviado: Z-API não configurada.');
+    else if (!(await notificationAllowed(app.db, tenantId, 'whatsapp.negociacao'))) report.push(`WhatsApp não enviado: ${SUPPRESSED_TEXT}`);
     else for (const u of to) {
       const ph = waPhone(u.phone);
       if (!ph) { report.push(`WhatsApp para ${u.name}: sem número no cadastro do usuário.`); continue; }

@@ -17,6 +17,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     { to: '/settings/users', label: 'Usuários', desc: 'Cadastro de pessoas, perfis, equipes e setores.', admin: true, keywords: 'perfil equipe setor csm' },
     { to: '/settings/modulos', label: 'Módulos e liberação', desc: 'Módulos ligados, liberação por equipe ou pessoa e ações sensíveis.', admin: true, keywords: 'permissões financeiro exportar aprovar viabilidade contratos' },
     { to: '/settings/security', label: 'Segurança', desc: 'Nível de acesso por módulo e perfil, sessões e senha.', admin: true, keywords: 'matriz acesso' },
+    { to: '/settings/notificacoes', label: 'Central de notificações', desc: 'Todos os avisos do sistema no sino, e-mail e WhatsApp: ligar, desligar, pausar, programar, criar avisos próprios e ver a estatística.', admin: true, keywords: 'notificação notificacoes aviso alerta sino email whatsapp lembrete programar estatística' },
     { to: '/settings/logs', label: 'Logs do sistema', desc: 'Auditoria de todas as ações na plataforma.', admin: true, keywords: 'auditoria' },
   ] },
   { key: 'vendas', label: 'Vendas e funil', desc: 'Como a oportunidade nasce, anda e é aprovada.', items: [

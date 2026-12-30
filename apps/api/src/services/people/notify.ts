@@ -16,6 +16,7 @@ import { zapiCfg } from '../contractNotify';
 import { sendZapiText, waPhone } from '../whatsapp';
 import { peopleSettingsOf } from './settings';
 import { eligibleMembers, inAudience, type Audience } from './audience';
+import { notificationAllowed, SUPPRESSED_TEXT } from '../notificationGate';
 
 export const PEOPLE_EVENTS = {
   mencao: { label: 'Menção em publicação ou comentário', mandatory: false },
@@ -91,6 +92,7 @@ export async function notifyPeople(db: DbOrTx, config: Config | null, tenantId: 
         if (!to) { await log('whatsapp', 'sem_contato', 'Sem WhatsApp cadastrado.'); continue; }
         if (zapi === undefined) zapi = await zapiCfg(db, tenantId);
         if (!zapi) { await log('whatsapp', 'nao_configurado', 'WhatsApp (Z-API) não configurado.'); continue; }
+        if (!(await notificationAllowed(db, tenantId, 'whatsapp.pessoas'))) { await log('whatsapp', 'desativado', SUPPRESSED_TEXT); continue; }
         try { await sendZapiText(zapi, to, text); await log('whatsapp', 'enviado'); } catch (e) { await log('whatsapp', 'falhou', (e as Error).message); }
       }
     }
@@ -112,7 +114,7 @@ export async function myPeopleNotifications(db: DbOrTx, tenantId: string, userId
   return db.select({ id: s.userNotifications.id, module: s.userNotifications.module, event: s.userNotifications.event, title: s.userNotifications.title, body: s.userNotifications.body, link: s.userNotifications.link, at: s.userNotifications.createdAt, readAt: s.userNotifications.readAt, author: s.users.name })
     .from(s.userNotifications).leftJoin(s.users, eq(s.users.id, s.userNotifications.actorId))
     // o sino mostra marcações e comunicação institucional de Pessoas e os avisos da Gestão de Contratos, do Marketing e dos quadros de tarefas
-    .where(and(eq(s.userNotifications.tenantId, tenantId), eq(s.userNotifications.userId, userId), onlyBell ? or(inArray(s.userNotifications.event, BELL_EVENTS), and(inArray(s.userNotifications.module, ['oportunidades', 'jornadas']), eq(s.userNotifications.event, 'automacao')), inArray(s.userNotifications.module, ['contratos', 'marketing', 'campanhas', 'quadro'])) : undefined))
+    .where(and(eq(s.userNotifications.tenantId, tenantId), eq(s.userNotifications.userId, userId), onlyBell ? or(inArray(s.userNotifications.event, BELL_EVENTS), and(inArray(s.userNotifications.module, ['oportunidades', 'jornadas']), eq(s.userNotifications.event, 'automacao')), inArray(s.userNotifications.module, ['contratos', 'marketing', 'campanhas', 'quadro', 'central'])) : undefined))
     .orderBy(sql`${s.userNotifications.createdAt} desc`).limit(limit);
 }
 

@@ -28,6 +28,7 @@ import { computeEconomics, economicsContext, isStale } from '../services/economi
 import {
   approvalLevelOf, approvalSettingsOf, buildAnalysis, classificationHistory, escalateOverdueApprovals, financialSummary, higherLevel, latestProposal, loadForAnalysis, requestsOf, timelines, APPROVAL_ESCALATION_HOURS, type Analysis, type RequestView,
 } from '../services/approvals';
+import { notificationAllowed, SUPPRESSED_TEXT } from '../services/notificationGate';
 
 const money = (c: number | null | undefined) => (c === null || c === undefined ? '—' : (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const cents = z.number().int().min(0).max(1_000_000_000);
@@ -94,6 +95,7 @@ async function notify(app: FastifyInstance, tenantId: string, oppId: string, req
     const z = await integrationRow(app.db, tenantId, 'zapi');
     const tok = z.secrets.instanceToken ? decryptSecret(z.secrets.instanceToken) : null;
     if (!z.enabled || !z.config.instanceId || !tok) report.push('WhatsApp não enviado: Z-API não configurada.');
+    else if (!(await notificationAllowed(app.db, tenantId, 'whatsapp.aprovacoes'))) report.push(`WhatsApp não enviado: ${SUPPRESSED_TEXT}`);
     else for (const u of to) {
       const ph = waPhone(u.phone);
       if (!ph) { report.push(`WhatsApp para ${u.name}: sem número no cadastro do usuário.`); continue; }

@@ -1172,3 +1172,15 @@ Regras:
 - A mensagem de pendência da validação sai uma vez só, sem repetir cada item (antes: "saldo do contrato (medição). saldo do contrato (medição)").
 
 **Testes:** `apps/api/test/contracts2.test.ts` (importação inicial: medição sem saldo valida com pendência; crédito na validação vai ao extrato).
+
+## ADR-145 — Central de notificações em Configurações
+
+**Decisão (Paulo, 30/12/2026):** "Quero uma central de notificação em Configurações. Quero ver nessa central todas as notificações do sistema, em todos os canais, e nela preciso fazer gestão dessas notificações: ligar e desligar, incluir e excluir, programar e desprogramar e ver estatística."
+- **Catálogo** (`packages/domain/src/notificationCenter.ts`): cada aviso tem uma chave — sino `<módulo>.<evento>` (famílias com `*`, ex.: `contratos.alerta_*`), e-mail `email.<tipo>` e WhatsApp `whatsapp.<origem>` —, área, canal, tipo (quando acontece, rotina, transacional) e se é obrigatório. O que aparece nos registros e não está no catálogo também é listado ("encontrado nos registros").
+- **Regras** (`notification_rules`): ligado/desligado, pausado até uma data e dias da semana em que pode sair. Sem regra = normal; voltar ao normal apaga a regra. Obrigatórios (redefinição de senha, envios de teste, comunicado urgente, moderação, feedback) não desligam.
+- **Portão único** `isp_notification_gate(tenant, chave)`: regra exata vence a de família; barrado conta em `notification_suppressions` (estatística "barradas"). Pontos de controle: gatilho BEFORE INSERT em `user_notifications` (sino, e os canais que partem dele); `sendEmail` pelo tipo (grava "ignorado" com o motivo); cada ponto de envio de WhatsApp pela origem.
+- **Personalizadas** (`notification_custom` e `notification_custom_runs`): título, mensagem, link, canais, público (todos, pessoas ou setores) e programação (uma vez, diária, semanal, mensal) no fuso da empresa. Criar, editar, programar/desprogramar, enviar agora e excluir (os avisos já enviados ficam no histórico). Agendador `GET /api/v1/cron/notifications` a cada 5 min (timer `revops-notificacoes` no `instalar-revops.sh`), com reserva da execução para não enviar duas vezes.
+- **Estatística e histórico:** por dia e canal, leitura do sino, falhas, barradas, os que mais saíram e por área; histórico dos três canais com o resultado de cada envio.
+- Acesso: Configurações (Total). Toda mudança vai para a auditoria (`notification.*`).
+
+**Testes:** `apps/api/test/notificationCenter.test.ts`, `tests/e2e/notificationCenter.spec.ts`.
