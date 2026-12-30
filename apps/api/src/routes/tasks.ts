@@ -19,7 +19,7 @@ import { assertProjectLinks, dueAtOf, loadProject, todayLocal } from '../service
 import { notifyTask, noticesOf } from '../services/contractNotify';
 import { assertBoardManagement, assertBoardOpen } from './workBoards';
 import { crossBoardTask, dependencyLinks, loadTaskOrDependencyPeer, warnDependents } from '../services/dependencies';
-import { assertSectorWatchers, sectorPeople, taskSector } from '../services/cardWork';
+import { assertMarketingOwner, assertSectorWatchers, sectorPeople, taskSector } from '../services/cardWork';
 import { activityScope, applyStatus, assertAssignee, assertUsersActive, blockersOf, decideApproval, loadTask, taskEvent } from '../services/tasks';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida');
@@ -268,7 +268,8 @@ export const taskRoutes = [
         await assertAssignee(tx, auth, ownerId, projectId);
         await assertLinks(tx, auth, b);
         await assertUsersActive(tx, auth, b.participants ?? [], 'participants');
-        await assertSectorWatchers(tx, auth.tenantId, { boardKey: null, ownerId }, b.participants ?? []);
+        await assertMarketingOwner(tx, auth.tenantId, b.boardKey, ownerId);
+        await assertSectorWatchers(tx, auth.tenantId, { boardKey: b.boardKey ?? null, ownerId }, b.participants ?? []);
         await checkApprover(tx, auth, !!b.requiresApproval, b.approverId, ownerId);
         if (b.recurrence) { const e = validateRecurrence(b.recurrence); if (e.length) throw unprocessable(e[0]!); if (!b.dueOn) throw unprocessable('Tarefa recorrente precisa de prazo (a série conta a partir dele).', [{ path: 'dueOn', message: 'Obrigatório na recorrência' }]); }
         if (b.startOn && b.dueOn && b.dueOn < b.startOn) throw unprocessable('O prazo não pode ser antes do início.', [{ path: 'dueOn', message: 'Antes do início' }]);
@@ -328,6 +329,7 @@ export const taskRoutes = [
           : body.requireAccept === true && t.acceptStatus === null && ownerId !== auth.userId ? { acceptStatus: 'pendente', handoffFrom: auth.userId }
           : body.requireAccept === false ? { acceptStatus: null, handoffFrom: null } : {};
         await assertLinks(tx, auth, body);
+        if (body.ownerId && body.ownerId !== t.ownerId) await assertMarketingOwner(tx, auth.tenantId, t.boardKey, body.ownerId);
         if (body.participants) {
           await assertUsersActive(tx, auth, body.participants, 'participants');
           await assertSectorWatchers(tx, auth.tenantId, { boardKey: t.boardKey, ownerId: body.ownerId ?? t.ownerId }, body.participants.filter((u) => !t.participants.includes(u)));

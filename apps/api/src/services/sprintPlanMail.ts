@@ -26,7 +26,7 @@ const addDays = (d: string, n: number) => { const x = new Date(`${d}T12:00:00Z`)
 const ROLE_ORDER = ['Diretoria', 'Gestão', 'Liderança', 'Responsável por entrega', 'Participante', 'Abriu a Sprint'];
 
 /** Destinatários do pacto: responsáveis, quem acompanha, diretoria e gestão da empresa, liderança e diretoria das equipes do quadro e quem abriu. */
-export async function pactRecipients(db: DbOrTx, tenantId: string, o: { owners: string[]; watchers: string[]; teamIds: string[]; openedBy: string | null; leads?: string[] }): Promise<Recipient[]> {
+export async function pactRecipients(db: DbOrTx, tenantId: string, o: { owners: string[]; watchers: string[]; teamIds: string[]; openedBy: string | null; leads?: string[]; only?: Set<string> }): Promise<Recipient[]> {
   const roles = new Map<string, Set<string>>();
   const add = (u: string | null | undefined, r: string) => { if (!u) return; if (!roles.has(u)) roles.set(u, new Set()); roles.get(u)!.add(r); };
   o.owners.forEach((u) => add(u, 'Responsável por entrega'));
@@ -49,15 +49,16 @@ export async function pactRecipients(db: DbOrTx, tenantId: string, o: { owners: 
   const users = await db.select({ id: s.users.id, name: s.users.name, email: s.users.email }).from(s.users)
     .where(and(eq(s.users.tenantId, tenantId), inArray(s.users.id, [...roles.keys()]), eq(s.users.active, true)));
   const rank = (r: string[]) => Math.min(...r.map((x) => ROLE_ORDER.indexOf(x)));
-  return users.filter((u) => u.email).map((u) => ({ userId: u.id, name: u.name, email: u.email, roles: [...roles.get(u.id)!].sort((a, b) => ROLE_ORDER.indexOf(a) - ROLE_ORDER.indexOf(b)) }))
+  // Marketing: só quem está liberado no módulo, seja qual for o cargo
+  return users.filter((u) => u.email && (!o.only || o.only.has(u.id))).map((u) => ({ userId: u.id, name: u.name, email: u.email, roles: [...roles.get(u.id)!].sort((a, b) => ROLE_ORDER.indexOf(a) - ROLE_ORDER.indexOf(b)) }))
     .sort((a, b) => rank(a.roles) - rank(b.roles) || a.name.localeCompare(b.name, 'pt-BR'));
 }
 
 /** Quem recebe por padrão na Sprint de departamento. */
-export async function sprintRecipients(db: DbOrTx, tenantId: string, teamIds: string[], snap: Snapshot, openedBy: string | null): Promise<Recipient[]> {
+export async function sprintRecipients(db: DbOrTx, tenantId: string, teamIds: string[], snap: Snapshot, openedBy: string | null, only?: Set<string>): Promise<Recipient[]> {
   const ids = snap.items.map((i) => i.id);
   const watchers = ids.length ? (await db.select({ participants: s.activities.participants }).from(s.activities).where(inArray(s.activities.id, ids))).flatMap((a) => a.participants) : [];
-  return pactRecipients(db, tenantId, { owners: snap.items.map((i) => i.ownerId), watchers, teamIds, openedBy });
+  return pactRecipients(db, tenantId, { owners: snap.items.map((i) => i.ownerId), watchers, teamIds, openedBy, only });
 }
 
 const th = (t: string, align = 'left') => `<th align="${align}" style="padding:8px 10px;border-bottom:2px solid ${C.line};font-size:12px;font-weight:700;color:${C.muted};text-transform:uppercase;letter-spacing:.04em">${emailEsc(t)}</th>`;

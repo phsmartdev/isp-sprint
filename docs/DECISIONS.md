@@ -1110,3 +1110,14 @@ Regras:
 - Revert: see the header of migration 0283 (drops the triggers and the column; tasks that were created remain).
 
 **Tests:** `apps/api/test/marketingMotor.test.ts` (sync both ways, task → card, native board, main front), `apps/api/test/marketingBoard.test.ts`, `tests/e2e/marketingMotor.spec.ts`, `tests/e2e/marketingBoard.spec.ts`, `tests/e2e/mktPacto.spec.ts`.
+
+## ADR-139 — Quadro do Marketing: pessoas e acesso pelo módulo, não pelo cargo
+
+**Decisão (Paulo, 30/12/2026):** "As pessoas do marketing devem ser definidas nos usuários liberados no módulo. Não importa se é gerente ou diretor, só acessa o quadro se tiver permissão de acesso ao módulo."
+- As pessoas do quadro do Marketing (capacidade, responsáveis, Planejar Sprint) são os usuários liberados no módulo Marketing (`usersWithModule`: módulo ligado e liberado + nível em Campanhas). Não há equipes a escolher na configuração do Marketing; a tela lista quem está liberado.
+- Papel no quadro pelo nível em Campanhas: total = gestão; equipe = liderança; próprio = colaborador.
+- Diretoria, gerência e administrador sem o módulo não abrem, não configuram e não veem o quadro do Marketing na configuração. Com o módulo, configura quem tem gestão total ou perfil de diretoria/gerência.
+- Responsável de tarefa do Marketing precisa estar liberado no módulo (como os observadores). Tarefa enviada de outro time ao Marketing vai para a liderança liberada no módulo.
+- O pacto do Marketing (motor comum e quadro antigo) só vai para quem está liberado no módulo; diretor ou gerente com o módulo continua recebendo.
+
+**Testes:** `apps/api/test/marketingMotor.test.ts` (pessoas = liberados; gerente bloqueado no módulo sem acesso, sem configuração e sem ser responsável).

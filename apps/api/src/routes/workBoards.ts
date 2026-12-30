@@ -19,6 +19,7 @@ import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { level } from '../services/scope';
+import { usersWithModule, usersWithModuleLevel } from '../services/moduleAccess';
 import { audit } from '../services/audit';
 import { searchBoardTasks } from '../services/dependencies';
 import { activityScope, loadTask, taskEvent } from '../services/tasks';
@@ -37,7 +38,9 @@ export async function boardsConfig(db: DbOrTx, tenantId: string) {
 }
 
 /** Quem configura um quadro: administrador, diretoria e gerência da empresa, ou a gestão do próprio quadro (não depende do submenu estar ligado). */
-export async function canConfigureBoard(db: DbOrTx, auth: AuthContext, teamIds: string[]) {
+export async function canConfigureBoard(db: DbOrTx, auth: AuthContext, teamIds: string[], board?: BoardKey) {
+  // Marketing: só quem tem acesso ao módulo, seja qual for o cargo
+  if (board === 'marketing') return boardOpen(auth, 'marketing') && (marketingRole(auth) === 'gestao' || auth.profiles.some((p) => GESTAO.includes(p)));
   if (auth.profiles.some((p) => GESTAO.includes(p))) return true;
   return (await boardRole(db, auth, teamIds)) === 'gestao';
 }
@@ -68,9 +71,19 @@ export async function capacityPolicy(db: DbOrTx, tenantId: string, board: BoardK
  * Quem gere os dois times (a mesma gestão) faz nos dois. Perfil de administrador só configura o quadro.
  */
 export async function boardRole(db: DbOrTx, auth: AuthContext, teamIds: string[], board?: BoardKey): Promise<'gestao' | 'lideranca' | 'colaborador'> {
-  const r = await teamRole(db, auth, teamIds);
-  // Marketing no motor comum: quem lidera o Marketing (acesso de equipe ou mais em Campanhas) continua liderando o quadro
-  return r === 'colaborador' && board === 'marketing' && atLeast(level(auth, 'campanhas'), 'equipe') ? 'lideranca' : r;
+  // Marketing: o papel vem do acesso ao módulo (nível em Campanhas), não do cargo nem das equipes
+  if (board === 'marketing') return marketingRole(auth);
+  return teamRole(db, auth, teamIds);
+}
+export function marketingRole(auth: AuthContext): 'gestao' | 'lideranca' | 'colaborador' {
+  try { assertBoardOpen(auth, 'marketing'); } catch { return 'colaborador'; }
+  const lv = level(auth, 'campanhas');
+  return lv === 'total' ? 'gestao' : atLeast(lv, 'equipe') ? 'lideranca' : 'colaborador';
+}
+/** Pessoas do quadro: no Marketing, quem está liberado no módulo; nos departamentos, quem é das equipes configuradas. */
+export async function boardMembers(db: DbOrTx, tenantId: string, cfg: { key: BoardKey; teamIds: string[] }, byUser: Map<string, string[]>) {
+  if (cfg.key === 'marketing') return [...(await usersWithModule(db, tenantId, 'marketing', 'campanhas'))];
+  return [...byUser.entries()].filter(([, ts]) => ts.some((t) => cfg.teamIds.includes(t))).map(([u]) => u);
 }
 async function teamRole(db: DbOrTx, auth: AuthContext, teamIds: string[]): Promise<'gestao' | 'lideranca' | 'colaborador'> {
   if (!teamIds.length) return 'colaborador';
@@ -158,8 +171,12 @@ export const workBoardRoutes = [
     method: 'GET', url: '/quadros/configuracao', summary: 'Os quatro quadros (Comercial, Sucesso do Cliente, Produto e Marketing) para configurar, com o submenu ligado ou não', tag: 'Quadro de Tarefas', anyAuthenticated: true,
     handler: async ({ app, auth }) => {
       const all = await boardsConfig(app.db, auth.tenantId);
-      const items = await Promise.all(all.map(async (b) => ({ ...b, role: await boardRole(app.db, auth, b.teamIds, b.key), open: boardOpen(auth, b.key), canConfigure: await canConfigureBoard(app.db, auth, b.teamIds) })));
-      return { items: items.filter((b) => b.open || b.canConfigure) };
+      const items = await Promise.all(all.map(async (b) => ({ ...b, role: await boardRole(app.db, auth, b.teamIds, b.key), open: boardOpen(auth, b.key), canConfigure: await canConfigureBoard(app.db, auth, b.teamIds, b.key) })));
+      // Marketing: as pessoas do quadro são as liberadas no módulo (não há equipes a escolher)
+      const visible = items.filter((b) => b.open || b.canConfigure);
+      const mkt = visible.some((b) => b.key === 'marketing') ? (await usersWithModule(app.db, auth.tenantId, 'marketing', 'campanhas')) : null;
+      const names = mkt?.size ? await app.db.select({ id: s.users.id, name: s.users.name }).from(s.users).where(inArray(s.users.id, [...mkt])) : [];
+      return { items: visible.map((b) => (b.key === 'marketing' ? { ...b, moduleMembers: names.map((u) => u.name).sort((x, y) => x.localeCompare(y, 'pt-BR')) } : b)) };
     },
   }),
 
@@ -180,7 +197,7 @@ export const workBoardRoutes = [
       const cfg = boards.find((b) => b.key === board)!;
       const role = await boardRole(app.db, auth, cfg.teamIds, board);
       const byUser = await teamsByUser(app.db, auth.tenantId);
-      const members = [...byUser.entries()].filter(([, ts]) => ts.some((t) => cfg.teamIds.includes(t))).map(([u]) => u);
+      const members = await boardMembers(app.db, auth.tenantId, cfg, byUser);
       const today = ymd(new Date(), auth.timezone);
       const period = await periodFor(app.db, auth.tenantId, cfg, query.week ?? today);
       const week = period.start;
@@ -313,7 +330,7 @@ export const workBoardRoutes = [
     handler: async ({ app, auth, params, body, req }) => {
       const board = params.board as BoardKey;
       const cfgNow = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === board)!;
-      if (!(await canConfigureBoard(app.db, auth, cfgNow.teamIds))) throw forbidden('Quem configura o quadro é a gestão do departamento, a diretoria, a gerência ou o administrador.');
+      if (!(await canConfigureBoard(app.db, auth, cfgNow.teamIds, board))) throw forbidden(board === 'marketing' ? 'O quadro do Marketing é configurado por quem tem acesso ao módulo com gestão total.' : 'Quem configura o quadro é a gestão do departamento, a diretoria, a gerência ou o administrador.');
       if (body.teamIds.length) {
         const ok = await app.db.select({ id: s.teams.id }).from(s.teams).where(and(eq(s.teams.tenantId, auth.tenantId), isNull(s.teams.deletedAt), inArray(s.teams.id, body.teamIds)));
         if (ok.length !== new Set(body.teamIds).size) throw unprocessable('Equipe não encontrada.');
@@ -341,7 +358,7 @@ export const workBoardRoutes = [
     params: Board,
     handler: async ({ app, auth, params }) => {
       const teamIds = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === params.board)!.teamIds;
-      if (!boardOpen(auth, params.board as BoardKey) && !(await canConfigureBoard(app.db, auth, teamIds))) assertBoardOpen(auth, params.board as BoardKey);
+      if (!boardOpen(auth, params.board as BoardKey) && !(await canConfigureBoard(app.db, auth, teamIds, params.board as BoardKey))) assertBoardOpen(auth, params.board as BoardKey);
       const versions = await app.db.select({ version: s.capacityPolicies.version, comercial: s.capacityPolicies.commercialBp, interno: s.capacityPolicies.internalBp, hipotese: s.capacityPolicies.hypothesisBp, reason: s.capacityPolicies.reason, createdAt: s.capacityPolicies.createdAt, by: s.users.name })
         .from(s.capacityPolicies).leftJoin(s.users, eq(s.users.id, s.capacityPolicies.createdBy)).where(and(eq(s.capacityPolicies.tenantId, auth.tenantId), eq(s.capacityPolicies.boardKey, params.board))).orderBy(desc(s.capacityPolicies.version));
       return { current: await capacityPolicy(app.db, auth.tenantId, params.board as BoardKey), versions };
@@ -356,7 +373,7 @@ export const workBoardRoutes = [
     handler: async ({ app, auth, params, body, req, reply }) => {
       const board = params.board as BoardKey;
       const teamIds = (await boardsConfig(app.db, auth.tenantId)).find((b) => b.key === board)!.teamIds;
-      if (!(await canConfigureBoard(app.db, auth, teamIds))) throw forbidden('A diretriz de capacidade do departamento é definida pela gerência ou pela diretoria dele.');
+      if (!(await canConfigureBoard(app.db, auth, teamIds, params.board as BoardKey))) throw forbidden('A diretriz de capacidade do departamento é definida pela gerência ou pela diretoria dele.');
       const cur = await capacityPolicy(app.db, auth.tenantId, board);
       const [r] = await app.db.insert(s.capacityPolicies).values({ tenantId: auth.tenantId, boardKey: board, version: cur.version + 1, commercialBp: body.comercial, internalBp: body.interno, hypothesisBp: body.hipotese, reason: body.reason, createdBy: auth.userId }).returning();
       await audit(app.db, req, { action: 'capacity_policy.create', entityType: 'task_board', entityId: board, metadata: { from: cur, to: body } });
@@ -381,11 +398,20 @@ export const workBoardRoutes = [
         if (t.originBoard && from !== t.originBoard) await assertBoardManagement(tx, auth, t); // reenviar de quem recebeu é decisão de quem recebeu
         // chega para a liderança do time de destino, que distribui e planeja
         const target = boards.find((b) => b.key === to)!;
-        if (!target.teamIds.length) throw unprocessable(`O quadro ${BOARD_LABELS[to]} ainda não tem equipes configuradas.`);
-        const [lead] = await tx.select({ userId: s.teamMemberships.userId }).from(s.teamMemberships).innerJoin(s.users, eq(s.users.id, s.teamMemberships.userId))
-          .where(and(inArray(s.teamMemberships.teamId, target.teamIds), eq(s.teamMemberships.isLead, true), eq(s.users.active, true))).limit(1);
-        const [mgr] = lead ? [] : await tx.select({ ids: s.teams.managerIds }).from(s.teams).where(and(inArray(s.teams.id, target.teamIds), sql`cardinality(${s.teams.managerIds}) > 0`)).limit(1);
-        const newOwner = lead?.userId ?? mgr?.ids[0];
+        let newOwner: string | undefined;
+        if (to === 'marketing') {
+          // Marketing: quem recebe é a liderança liberada no módulo (gestão total primeiro, depois equipe)
+          const lv = await usersWithModuleLevel(tx, auth.tenantId, 'marketing', 'campanhas');
+          const active = new Set((await tx.select({ id: s.users.id }).from(s.users).where(and(eq(s.users.tenantId, auth.tenantId), eq(s.users.active, true)))).map((u) => u.id));
+          newOwner = [...lv].filter(([u]) => active.has(u)).sort((a, b) => (a[1] === 'total' ? 0 : 1) - (b[1] === 'total' ? 0 : 1)).find(([, l]) => atLeast(l, 'equipe'))?.[0];
+          if (!newOwner) throw unprocessable('Ninguém com liderança no Marketing está liberado no módulo para receber a tarefa.');
+        } else {
+          if (!target.teamIds.length) throw unprocessable(`O quadro ${BOARD_LABELS[to]} ainda não tem equipes configuradas.`);
+          const [lead] = await tx.select({ userId: s.teamMemberships.userId }).from(s.teamMemberships).innerJoin(s.users, eq(s.users.id, s.teamMemberships.userId))
+            .where(and(inArray(s.teamMemberships.teamId, target.teamIds), eq(s.teamMemberships.isLead, true), eq(s.users.active, true))).limit(1);
+          const [mgr] = lead ? [] : await tx.select({ ids: s.teams.managerIds }).from(s.teams).where(and(inArray(s.teams.id, target.teamIds), sql`cardinality(${s.teams.managerIds}) > 0`)).limit(1);
+          newOwner = lead?.userId ?? mgr?.ids[0];
+        }
         if (!newOwner) throw unprocessable(`O quadro ${BOARD_LABELS[to]} não tem líder nem gestor nas equipes: configure antes de enviar.`);
         // acompanham (observadores): quem enviou, o responsável anterior e a liderança do time de origem
         const originTeams = boards.find((b) => b.key === (t.originBoard ?? from))?.teamIds ?? [];

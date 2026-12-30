@@ -6,6 +6,7 @@
  * imutável do plano original; durante a semana, retirar pede motivo e fica no histórico; tarefa nova não entra sozinha.
  * Encerrar compara original × revisado e devolve as pendentes ao backlog (sem empurrar em silêncio para a próxima).
  */
+import { usersWithModule } from '../services/moduleAccess';
 import { activePact, samplePactSnapshot, sprintPlanEmail, sprintRecipients } from '../services/sprintPlanMail';
 import { sendEmail } from '../services/email';
 import type { Config } from '../config';
@@ -25,7 +26,7 @@ import { audit } from '../services/audit';
 import { taskEvent } from '../services/tasks';
 import { dueAtOf } from '../services/projects';
 import { warnDependents } from '../services/dependencies';
-import { assertBoardOpen, boardRole, boardScope, boardsConfig, capacityPolicy, frontOfRow, managedAccounts, periodFor, teamsByUser, ymd } from './workBoards';
+import { assertBoardOpen, boardMembers, boardRole, boardScope, boardsConfig, capacityPolicy, frontOfRow, managedAccounts, periodFor, teamsByUser, ymd } from './workBoards';
 
 export const Board = z.object({ board: z.enum(BOARD_KEYS) });
 export const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -37,7 +38,7 @@ export async function context(db: DbOrTx, auth: AuthContext, board: BoardKey) {
   const cfg = boards.find((b) => b.key === board)!;
   const role = await boardRole(db, auth, cfg.teamIds, board);
   const byUser = await teamsByUser(db, auth.tenantId);
-  const members = [...byUser.entries()].filter(([, ts]) => ts.some((t) => cfg.teamIds.includes(t))).map(([u]) => u);
+  const members = await boardMembers(db, auth.tenantId, cfg, byUser);
   return { boards, cfg, role, byUser, members };
 }
 export const assertLeads = (role: string) => { if (role === 'colaborador') throw forbidden('Planejar a semana e abrir ou encerrar a Sprint é da liderança ou da gestão deste time.'); };
@@ -135,7 +136,7 @@ async function planMail(db: DbOrTx, config: Config, auth: AuthContext, board: Bo
   const oppIds = [...new Set(snap.items.map((i) => i.opportunityId).filter((x): x is string => !!x))];
   const opps = oppIds.length ? await db.select({ v: s.opportunities.valueCents }).from(s.opportunities)
     .where(and(eq(s.opportunities.tenantId, auth.tenantId), inArray(s.opportunities.id, oppIds), isNull(s.opportunities.deletedAt), sql`${s.opportunities.stage} not in ('ganha','perdida')`)) : [];
-  const recipients = await sprintRecipients(db, auth.tenantId, teamIds, snap, sp.openedBy);
+  const recipients = await sprintRecipients(db, auth.tenantId, teamIds, snap, sp.openedBy, board === 'marketing' ? await usersWithModule(db, auth.tenantId, 'marketing', 'campanhas') : undefined);
   const tpl = template ?? (await activePact(db, auth.tenantId, board)).template;
   // Marketing no motor comum: investimento previsto (orçamento + brindes dos cartões) e entregas de prioridade alta
   let extraVars: Record<string, string> | undefined;

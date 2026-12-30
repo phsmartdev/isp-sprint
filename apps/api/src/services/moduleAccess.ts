@@ -8,6 +8,11 @@ import * as s from '../db/schema';
 import type { DbOrTx } from '../db/client';
 
 export async function usersWithModule(db: DbOrTx, tenantId: string, module: BusinessModule, technical: Module, today = new Date().toISOString().slice(0, 10)): Promise<Set<string>> {
+  return new Set((await usersWithModuleLevel(db, tenantId, module, technical, today)).keys());
+}
+
+/** O mesmo cálculo, com o nível de cada pessoa no módulo técnico (ex.: liderança do Marketing = equipe ou total em Campanhas). */
+export async function usersWithModuleLevel(db: DbOrTx, tenantId: string, module: BusinessModule, technical: Module, today = new Date().toISOString().slice(0, 10)): Promise<Map<string, AccessLevel>> {
   const [users, memberships, tm, grants, roles] = await Promise.all([
     db.select({ id: s.users.id }).from(s.users).where(and(eq(s.users.tenantId, tenantId), eq(s.users.active, true))),
     db.select({ userId: s.teamMemberships.userId, teamId: s.teamMemberships.teamId }).from(s.teamMemberships).innerJoin(s.teams, eq(s.teams.id, s.teamMemberships.teamId)).where(and(eq(s.teams.tenantId, tenantId), isNull(s.teams.deletedAt))),
@@ -18,12 +23,12 @@ export async function usersWithModule(db: DbOrTx, tenantId: string, module: Busi
   ]);
   const t = tm[0] ? { module, enabled: tm[0].enabled, mode: tm[0].mode as ReleaseMode, disabledFeatures: tm[0].disabledFeatures } : defaultTenantModule(module);
   const gs = grants.map((g) => ({ module: g.module as BusinessModule, subjectType: g.subjectType as 'equipe' | 'usuario', subjectId: g.subjectId, effect: g.effect as 'liberar' | 'bloquear', validUntil: g.validUntil }));
-  const out = new Set<string>();
+  const out = new Map<string, AccessLevel>();
   for (const u of users) {
     const mine = roles.filter((r) => r.userId === u.id);
     const lv = mergeLevels(mine.map((r) => (r.level ?? 'nenhum') as AccessLevel));
     const teamIds = memberships.filter((m) => m.userId === u.id).map((m) => m.teamId);
-    if (lv !== 'nenhum' && moduleDecision(t, gs, { id: u.id, teamIds, profiles: mine.map((r) => r.key) }, today).enabled) out.add(u.id);
+    if (lv !== 'nenhum' && moduleDecision(t, gs, { id: u.id, teamIds, profiles: mine.map((r) => r.key) }, today).enabled) out.set(u.id, lv);
   }
   return out;
 }
