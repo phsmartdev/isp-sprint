@@ -61,7 +61,15 @@ test('Central de módulos: filtra, desliga funcionalidade com impacto e motivo, 
   }
   // matriz e detalhe da célula
   await page.getByRole('tab', { name: 'Matriz de acesso' }).click(); await page.getByLabel('Buscar pessoa').fill('lucas');
-  await page.getByRole('button', { name: /^Projetos, Lucas.*Bloqueado/ }).click(); await expect(page.getByRole('dialog').getByText(/Bloqueio da pessoa/)).toBeVisible(); await shot(page, 'matriz-celula'); await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^Projetos, Lucas.*Bloqueado/ }).click(); await expect(page.getByRole('dialog').getByText(/Bloqueio da pessoa/)).toBeVisible(); await shot(page, 'matriz-celula');
+  // dar ou retirar o acesso direto da matriz: abre o mesmo diálogo das regras, já com a pessoa e a regra
+  const mud = page.getByRole('region', { name: 'Mudar acesso' });
+  await expect(mud.getByRole('button', { name: 'Desfazer a regra' })).toBeVisible();
+  await mud.getByRole('button', { name: 'Liberar Projetos' }).click();
+  const gd = page.getByRole('dialog', { name: 'Liberar ou bloquear Projetos' });
+  await expect(gd.getByLabel('Pessoa')).toHaveValue(/[0-9a-f-]{36}/); await expect(gd.getByLabel('Regra')).toHaveValue('liberar');
+  await shot(page, 'matriz-liberar'); await gd.getByRole('button', { name: 'Cancelar' }).click();
+  await page.keyboard.press('Escape');
   for (const v of ['Por perfil', 'Por equipe']) { await page.getByRole('button', { name: v }).click(); await expect(page.getByRole('table').getByRole('button').first()).toBeVisible(); await shot(page, `matriz-${v.slice(4)}`); }
   // prévia
   await page.getByRole('tab', { name: 'Prévia de acesso' }).click(); await page.getByLabel('Usuário').selectOption({ label: 'Lucas Lima' });
