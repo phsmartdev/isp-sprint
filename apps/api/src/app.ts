@@ -5,6 +5,8 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import { randomUUID } from 'node:crypto';
+import type { BuildIdentity } from '@isp/shared';
+declare const __REVOPS_BUILD__: BuildIdentity | undefined;
 import { externalRoute, externalRouteTemplate, portalSecretMatches } from './http/externalPortal';
 import { sql } from 'drizzle-orm';
 import type { Config } from './config';
@@ -285,7 +287,9 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
   // healthchecks fora do prefixo versionado
   app.get('/health/live', async () => ({ status: 'ok' }));
   // versão no ar (commit do deploy da Vercel ou da VM), para conferir se uma mudança já foi publicada
-  app.get('/health/version', async () => ({ commit: (process.env.REVOPS_COMMIT || process.env.VERCEL_GIT_COMMIT_SHA)?.slice(0, 7) ?? null, env: process.env.VERCEL_ENV ?? null }));
+  // commit gravado na compilação (o código que está rodando de fato), antes do informado pelo ambiente
+  const built = typeof __REVOPS_BUILD__ === 'undefined' ? null : __REVOPS_BUILD__.commit;
+  app.get('/health/version', async () => ({ commit: (built || process.env.REVOPS_COMMIT || process.env.VERCEL_GIT_COMMIT_SHA)?.slice(0, 7) ?? null, env: process.env.VERCEL_ENV ?? null }));
   app.get('/health/ready', async (_req, reply) => {
     try {
       await db.execute(sql`select 1`);
