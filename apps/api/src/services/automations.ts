@@ -16,6 +16,7 @@ import { publicLink } from './alerts';
 import { zapiCfg } from './contractNotify';
 import { sendZapiText, waPhone } from './whatsapp';
 import { createHash, randomBytes } from 'node:crypto';
+import { notificationAllowed, SUPPRESSED_TEXT } from './notificationGate';
 
 export type AutomationEvent = { type: 'criada' | 'entrou_na_etapa' | 'ganha' | 'perdida' | 'parada' | 'chamado_retorno' | 'email_lido'; stage?: string; automationId?: string; origem?: 'glpi' | 'ixc' | 'email'; detail?: string };
 type Ctx = { db: DB; config: Config; tenantId: string; actorId: string | null; depth: number };
@@ -131,6 +132,7 @@ async function execute(ctx: Ctx, automationName: string, opportunityId: string, 
     if (action.tipo === 'enviar_whatsapp') {
       const zapi = await zapiCfg(db, tenantId);
       if (!zapi) throw new Error('WhatsApp (Z-API) não configurado');
+      if (!(await notificationAllowed(db, tenantId, 'whatsapp.automacoes'))) throw new Error(SUPPRESSED_TEXT);
       const text = renderTemplate(action.mensagem, vars), sent: string[] = [], missing: string[] = [];
       for (const p of people) {
         const to = waPhone(p.phone);
@@ -154,7 +156,7 @@ async function execute(ctx: Ctx, automationName: string, opportunityId: string, 
         done.push('email');
       }
       if (action.canais.includes('whatsapp')) {
-        const zapi = await zapiCfg(db, tenantId);
+        const zapi = (await notificationAllowed(db, tenantId, 'whatsapp.automacoes')) ? await zapiCfg(db, tenantId) : null;
         if (zapi) { for (const p of users) { const to = waPhone(p.phone); if (to) await sendZapiText(zapi, to, `*${automationName}*\n${text}\n${vars.link}`); } done.push('whatsapp'); }
       }
       return { notified: users.map((p) => p.name), channels: done };
@@ -168,6 +170,7 @@ async function execute(ctx: Ctx, automationName: string, opportunityId: string, 
     const def = sv.definition as { title?: string; intro?: string };
     const zapi = action.canal === 'whatsapp' ? await zapiCfg(db, tenantId) : null;
     if (action.canal === 'whatsapp' && !zapi) throw new Error('WhatsApp (Z-API) não configurado');
+    if (action.canal === 'whatsapp' && !(await notificationAllowed(db, tenantId, 'whatsapp.automacoes'))) throw new Error(SUPPRESSED_TEXT);
     const invited: string[] = [];
     for (const p of people) {
       if (action.canal === 'email' ? !p.email : !waPhone(p.phone)) continue;

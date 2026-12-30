@@ -16,6 +16,7 @@ import { zapiCfg } from './contractNotify';
 import { sendZapiText, waPhone } from './whatsapp';
 import { decidesStages, isFinance } from './budget';
 import { figuresFor } from '../routes/budgetCentral';
+import { notificationAllowed, SUPPRESSED_TEXT } from './notificationGate';
 
 export type Req = typeof s.giftRequests.$inferSelect;
 
@@ -174,6 +175,7 @@ export async function notifyCompliance(db: DbOrTx, config: Config | null, tenant
       else {
         if (zapi === undefined) zapi = await zapiCfg(db, tenantId);
         if (!zapi) await log('whatsapp', 'nao_configurado', 'WhatsApp (Z-API) não configurado.');
+        else if (!(await notificationAllowed(db, tenantId, 'whatsapp.brindes'))) await log('whatsapp', 'desativado', SUPPRESSED_TEXT);
         else try { await sendZapiText(zapi, to, text); await log('whatsapp', 'enviado'); } catch (e) { await log('whatsapp', 'falhou', (e as Error).message); }
       }
     }

@@ -25,6 +25,7 @@ import { getActiveInstruction } from './instructions';
 import { publicLink } from './alerts';
 import { zapiCfg } from './contractNotify';
 import { sendZapiText, waPhone } from './whatsapp';
+import { notificationAllowed, SUPPRESSED_TEXT } from './notificationGate';
 
 type Row = typeof s.glpiQueueTickets.$inferSelect;
 type Ref = { id?: number; name?: string | null; completename?: string | null } | number | null | undefined;
@@ -370,6 +371,7 @@ async function deliver(db: DbOrTx, tenantId: string, key: string, stage: string,
     } else {
       const ph = waPhone(p.phone);
       if (!ph || !zapi) error = !ph ? 'Sem WhatsApp no cadastro do usuário' : 'Z-API não configurada';
+      else if (!(await notificationAllowed(db, tenantId, 'whatsapp.glpi_sla'))) error = SUPPRESSED_TEXT;
       else { await sendZapiText(zapi, ph, msg.wa); ok = true; }
     }
   } catch (e) { error = (e as Error).message.slice(0, 300); }

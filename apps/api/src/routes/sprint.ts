@@ -22,6 +22,7 @@ import { brl, renderEmail, sendEmail, tenantName } from '../services/email';
 import { atLeast } from '@isp/domain';
 import { level } from '../services/scope';
 import { audit } from '../services/audit';
+import { notificationAllowed, SUPPRESSED_TEXT } from '../services/notificationGate';
 
 export const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024;
 const AttachParams = z.object({ id: z.string().uuid(), aid: z.string().uuid() });
@@ -417,6 +418,7 @@ export const sprintRoutes = [
         const useZapi = z.enabled && !!z.config.instanceId && !!zt;
         if (!useZapi && (!integ.enabled || !integ.config.phoneNumberId || !token)) throw unprocessable('O WhatsApp da empresa não está configurado. Use “Abrir no meu WhatsApp” ou configure a Z-API em Configurações → Integrações.');
         const kind = useZapi ? 'zapi' : 'whatsapp';
+        if (!(await notificationAllowed(app.db, auth.tenantId, 'whatsapp.sprint_documentos'))) throw unprocessable(SUPPRESSED_TEXT);
         try {
           if (useZapi) await sendZapiDocument({ instanceId: z.config.instanceId!, instanceToken: zt!, clientToken: z.secrets.clientToken ? decryptSecret(z.secrets.clientToken) : null }, to, file, body.message);
           else await sendWhatsAppDocument({ phoneNumberId: integ.config.phoneNumberId!, accessToken: token! }, to, file, body.message);

@@ -76,6 +76,7 @@ A lista de rotas abaixo é **gerada do próprio servidor** quando o manual é at
 | Histórico | Tabelas de histórico são só de inclusão: corrigir grava um registro novo |
 | Webhooks | /api/v1/hooks/… com endereço por empresa (regenerável) e conferência de assinatura quando o fornecedor oferece |
 | Rotina diária | /api/v1/cron/alerts com Authorization: Bearer CRON_SECRET |
+| Notificações programadas | /api/v1/cron/notifications a cada 5 minutos, com Authorization: Bearer CRON_SECRET |
 
 # Exemplo de erro
 | Campo | Exemplo |

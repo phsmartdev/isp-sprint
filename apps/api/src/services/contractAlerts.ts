@@ -18,6 +18,7 @@ import { runCompanyDocAlerts } from './companyDocs';
 import { adjustmentSuggestion } from './indices';
 import { sendReportMessage } from './contractReports';
 import { addEvent, contractCommOf, contractSettingsOf, contractSummary, createTask, mailTo, openProcess, sectorOwners, setStage, userById, type ContractRow } from './contracts';
+import { notificationAllowed, SUPPRESSED_TEXT } from './notificationGate';
 
 type Settings = Awaited<ReturnType<typeof contractSettingsOf>>;
 const due = (iso: string) => new Date(`${iso}T12:00:00Z`);
@@ -237,6 +238,7 @@ async function deliver(db: DbOrTx, config: Config, c: ContractRow, a: DueAlert, 
       const to = waPhone(p.phone);
       if (!to) { o.emails.push({ to: `WhatsApp ${p.name}`, status: 'sem_contato', error: 'Sem WhatsApp no cadastro do usuário.' }); continue; }
       if (!zapi) { o.emails.push({ to: `WhatsApp ${p.name}`, status: 'nao_configurado', error: 'WhatsApp (Z-API) não configurado.' }); continue; }
+      if (!(await notificationAllowed(db, c.tenantId, 'whatsapp.contratos_alertas'))) { o.emails.push({ to: `WhatsApp ${p.name}`, status: 'nao_configurado', error: SUPPRESSED_TEXT }); continue; }
       try {
         await sendZapiText(zapi, to, `*${label}*\nContrato ${o.number} · ${o.client}\n${o.detail}\n\nAbrir no RevOps: ${publicLink(config, `/contracts/${c.id}`)}`);
         o.emails.push({ to: `WhatsApp ${p.name}`, status: 'enviado', error: null });

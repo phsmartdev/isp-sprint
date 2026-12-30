@@ -24,6 +24,7 @@ import { publicLink } from './alerts';
 import { integrationRow } from './integrations';
 import { sendZapiText, waPhone } from './whatsapp';
 import { level } from './scope';
+import { notificationAllowed, SUPPRESSED_TEXT } from './notificationGate';
 
 type Contract = typeof s.contracts.$inferSelect;
 type Step = typeof s.commRunSteps.$inferSelect;
@@ -364,6 +365,7 @@ export async function decideStep(db: DbOrTx, config: Config, auth: AuthContext, 
         error = res && !res.ok ? res.error ?? null : null;
       } else if (to && channel === 'whatsapp') {
         if (!z) { status = 'nao_configurado'; error = 'WhatsApp (Z-API) não configurado.'; }
+        else if (!(await notificationAllowed(db, auth.tenantId, 'whatsapp.contratos_esteira'))) { status = 'nao_configurado'; error = SUPPRESSED_TEXT; }
         else { try { await sendZapiText(z, to, `${m.whatsapp}\n\nLeia${reply ? ' e responda' : ''} por aqui: ${link}`); status = 'enviado'; } catch (e) { status = 'falhou'; error = (e as Error).message.slice(0, 300); } }
       } else error = channel === 'email' ? 'Sem e-mail cadastrado.' : 'Sem WhatsApp cadastrado.';
       await db.update(s.contractNotifications).set({ status, error }).where(eq(s.contractNotifications.id, n.id));

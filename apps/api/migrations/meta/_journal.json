@@ -2003,6 +2003,13 @@
       "when": 1801173304000,
       "tag": "0286_excluir_contrato",
       "breakpoints": true
+    },
+    {
+      "idx": 286,
+      "version": "7",
+      "when": 1801259704000,
+      "tag": "0287_central_notificacoes",
+      "breakpoints": true
     }
   ]
 }

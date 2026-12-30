@@ -19,6 +19,7 @@ import { addEvent, currentVersion, usersBySector, type ContractRow } from './con
 import { noticeHtml, zapiCfg } from './contractNotify';
 import { glpiConfig, glpiCreateTicket } from './glpi';
 import { sendZapiText, waPhone } from './whatsapp';
+import { notificationAllowed, SUPPRESSED_TEXT } from './notificationGate';
 
 const fmtD = (iso: string | null) => (iso ? new Date(`${iso}T12:00:00Z`).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : null);
 const intOrNull = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
@@ -100,6 +101,7 @@ export async function sendReportMessage(db: DbOrTx, config: Config, c: ContractR
         await record('whatsapp', p, to, async () => {
           if (!to) return { status: 'sem_contato', error: 'Sem WhatsApp no cadastro do usuário.' };
           if (!zapi) return { status: 'nao_configurado', error: 'WhatsApp (Z-API) não configurado.' };
+          if (!(await notificationAllowed(db, c.tenantId, 'whatsapp.contratos_relatorios'))) return { status: 'nao_configurado', error: SUPPRESSED_TEXT };
           await sendZapiText(zapi, to, renderComm(msg.whatsapp || msg.body, vars));
           return { status: 'enviado', error: null };
         });

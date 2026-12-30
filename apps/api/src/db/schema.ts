@@ -9400,3 +9400,58 @@ export const sprintPactTemplates = pgTable('sprint_pact_templates', {
   createdBy: uuid('created_by').references(() => users.id),
   createdAt: createdAt(),
 }, (t) => ({ idx: index('sprint_pact_templates_idx').on(t.tenantId, t.boardKey, t.createdAt) }));
+
+// --------------------------------------------------------------- central de notificações (ADR-145)
+/** Regra da Central para um aviso (chave do catálogo): desligado, pausado até uma data ou só em alguns dias da semana. Sem linha = segue normal. */
+export const notificationRules = pgTable(
+  'notification_rules',
+  {
+    tenantId: tenantId(),
+    key: text('key').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    pausedUntil: ts('paused_until'),
+    /** dias da semana em que pode sair (0 = domingo); null = todos */
+    weekdays: integer('weekdays').array(),
+    updatedBy: uuid('updated_by').references(() => users.id),
+    updatedAt: updatedAt(),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.key] }) }),
+);
+
+/** Quantos avisos a Central barrou, por chave e dia. */
+export const notificationSuppressions = pgTable(
+  'notification_suppressions',
+  { tenantId: tenantId(), key: text('key').notNull(), day: date('day').notNull(), count: integer('count').notNull().default(0) },
+  (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.key, t.day] }) }),
+);
+
+/** Notificações criadas na Central: mensagem, público, canais e programação. */
+export const notificationCustom = pgTable('notification_custom', {
+  id: id(),
+  tenantId: tenantId(),
+  name: text('name').notNull(),
+  title: text('title').notNull(),
+  body: text('body'),
+  link: text('link').notNull().default('/'),
+  channels: text('channels').array().notNull(),
+  everyone: boolean('everyone').notNull().default(false),
+  userIds: uuid('user_ids').array().notNull().default(sql`'{}'::uuid[]`),
+  sectors: text('sectors').array().notNull().default(sql`'{}'::text[]`),
+  schedule: jsonb('schedule').notNull(),
+  active: boolean('active').notNull().default(true),
+  nextRunAt: ts('next_run_at'),
+  lastRunAt: ts('last_run_at'),
+  createdBy: uuid('created_by').references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+export const notificationCustomRuns = pgTable('notification_custom_runs', {
+  id: id(),
+  tenantId: tenantId(),
+  customId: uuid('custom_id').notNull().references(() => notificationCustom.id, { onDelete: 'cascade' }),
+  ranAt: ts('ran_at').notNull().defaultNow(),
+  manual: boolean('manual').notNull().default(false),
+  recipients: integer('recipients').notNull().default(0),
+  result: jsonb('result').notNull().default(sql`'{}'::jsonb`),
+});
