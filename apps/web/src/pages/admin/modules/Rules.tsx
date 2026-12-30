@@ -28,9 +28,10 @@ export function Rules({ items, module }: { items: ModuleRow[]; module?: ModuleRo
     {adding && <GrantDialog items={items} module={module} onClose={() => setAdding(false)} />}{revoking && <RevokeDialog g={revoking} onClose={() => setRevoking(null)} />}</div>;
 }
 
-function GrantDialog({ items, module, onClose }: { items: ModuleRow[]; module?: ModuleRow; onClose: () => void }) {
+/** preset: abre já com a pessoa ou equipe e a regra escolhidas (vindo da matriz de acesso). */
+export function GrantDialog({ items, module, onClose, preset }: { items: ModuleRow[]; module?: ModuleRow; onClose: () => void; preset?: { subjectType: 'equipe' | 'usuario'; subjectId: string; effect: 'liberar' | 'bloquear' } }) {
   const toast = useToast(), refresh = useRefreshPolicies(), lk = useLookups().data;
-  const [v, setV] = useState({ module: (module?.key ?? '') as BusinessModule | '', subjectType: 'equipe' as 'equipe' | 'usuario', subjectId: '', effect: 'liberar' as 'liberar' | 'bloquear', validUntil: '' }), [reason, setReason] = useState(''), [step, setStep] = useState<'regra' | 'impacto'>('regra');
+  const [v, setV] = useState({ module: (module?.key ?? '') as BusinessModule | '', subjectType: (preset?.subjectType ?? 'equipe') as 'equipe' | 'usuario', subjectId: preset?.subjectId ?? '', effect: (preset?.effect ?? 'liberar') as 'liberar' | 'bloquear', validUntil: '' }), [reason, setReason] = useState(''), [step, setStep] = useState<'regra' | 'impacto'>('regra');
   const m = items.find((x) => x.key === v.module), old = m?.grants.find((g) => g.subjectType === v.subjectType && g.subjectId === v.subjectId), options = v.subjectType === 'equipe' ? lk?.teams ?? [] : lk?.users ?? [], change: Change = { type: 'regra', subjectType: v.subjectType, subjectId: v.subjectId, effect: v.effect, validUntil: v.validUntil || null };
   const impact = useImpact(v.module, step === 'impacto' ? change : null), ready = !!v.module && !!v.subjectId && reason.trim().length >= MIN_NOTE;
   const add = useMutation({ mutationFn: () => api(`/admin/modules/${v.module}/grants`, { method: 'POST', body: { subjectType: v.subjectType, subjectId: v.subjectId, effect: v.effect, reason, validUntil: v.validUntil || null } }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Regra registrada' }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
@@ -46,7 +47,7 @@ function GrantDialog({ items, module, onClose }: { items: ModuleRow[]; module?: 
   </Modal>;
 }
 
-function RevokeDialog({ g, onClose }: { g: Row; onClose: () => void }) {
+export function RevokeDialog({ g, onClose }: { g: Row; onClose: () => void }) {
   const toast = useToast(), refresh = useRefreshPolicies(), [note, setNote] = useState(''), impact = useImpact(g.module.key, { type: 'retirar', grantId: g.id });
   const r = useMutation({ mutationFn: () => api(`/admin/module-grants/${g.id}/revoke`, { method: 'POST', body: { note } }), onSuccess: () => { refresh(); toast({ tone: 'success', message: 'Regra retirada' }); onClose(); }, onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
   return <Modal open size="lg" onClose={onClose} title="Retirar regra" footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" disabled={note.trim().length < MIN_NOTE || !impact.data} loading={r.isPending} onClick={() => r.mutate()}>Retirar regra</Button></>}>

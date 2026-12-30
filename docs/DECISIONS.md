@@ -1131,3 +1131,12 @@ Regras:
 - Migração 0284 (`task_boards.member_ids`, não destrutiva). Reverter: `ALTER TABLE task_boards DROP COLUMN member_ids;`
 
 **Testes:** `apps/api/test/marketingMotor.test.ts` (escolher, recusar quem não é liberado, voltar ao automático), `tests/e2e/marketingMotor.spec.ts`.
+
+## ADR-141 — Matriz de acesso permite dar ou retirar o acesso
+
+**Decisão (Paulo, 30/12/2026):** "Essa matriz de acesso deve me permitir dar ou retirar permissão."
+- Em Módulos e liberação → Matriz de acesso (por pessoa ou por equipe), clicar numa célula abre o detalhe com **Mudar acesso**: "Liberar <módulo>", "Retirar acesso (bloquear)" e "Desfazer a regra".
+- Usa os mesmos diálogos e a mesma API da aba Liberações e bloqueios: impacto antes de gravar, motivo obrigatório (mínimo de 10 caracteres), validade opcional e auditoria. Nenhuma concessão automática.
+- Integral ou parcial continua vindo do nível do perfil (Perfis e permissões) e das funcionalidades ligadas no módulo; a célula explica isso quando está parcial.
+
+**Testes:** `tests/e2e/modules.spec.ts` (da célula ao diálogo, já com a pessoa e a regra).
