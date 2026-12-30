@@ -7955,6 +7955,8 @@ export const mktCards = pgTable('mkt_cards', {
   createdBy: uuid('created_by').references(() => users.id),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
+  /** a tarefa do motor comum dos quadros (sincronizada nos dois sentidos por gatilho, migração 0283) */
+  activityId: uuid('activity_id'),
   rowVersion: integer('row_version').notNull().default(1),
 }, (t) => ({ idx: index('mkt_cards_idx').on(t.tenantId, t.column, t.position), code: uniqueIndex('mkt_cards_code_uq').on(t.tenantId, t.code) }));
 

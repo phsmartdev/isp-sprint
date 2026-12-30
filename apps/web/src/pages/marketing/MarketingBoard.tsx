@@ -7,7 +7,7 @@ import { SprintMailModal } from '../../features/boards/SprintMail';
 import { SprintPactEditor } from '../../features/boards/SprintPactEditor';
 import { RichTextEditor } from '../../components/ui/RichText';
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DndContext, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import clsx from 'clsx';
@@ -64,6 +64,7 @@ const KEY = ['marketing', 'board'];
 export function MarketingBoardPage() {
   const { feature } = useAuth();
   const [search, setSearch] = useSearchParams();
+  const nav = useNavigate();
   const [sprintId, setSprintId] = useState<string>('');
   const q = useQuery({ queryKey: [...KEY, sprintId], queryFn: () => api<Board>(`/marketing/quadro${qs({ sprintId: sprintId || undefined })}`) });
   const qc = useQueryClient();
@@ -96,13 +97,13 @@ export function MarketingBoardPage() {
   const tagOf = (id: string) => d.tags.find((t) => t.id === id);
   return (
     <div className="space-y-4">
-      <MarketingPageHeader title="Quadro de Marketing" subtitle={`Planejamento e execução da sprint. No máximo ${d.wipLimit} tarefas em execução por pessoa.`} actions={<>
+      <MarketingPageHeader title="Cartões do Marketing" subtitle="Orçamento, brindes, verticais, quem pediu e estúdio de cada tarefa. A Sprint (capacidade, 70/20/10, fura-fila e pacto) é planejada no quadro de tarefas." actions={<>
           <Select aria-label="Sprint" value={sprintId || d.sprint?.id || ''} onChange={(e) => setSprintId(e.target.value)} className="w-64">
             {!d.sprints.length && <option value="">Sem Sprint planejada</option>}
             {d.sprints.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.status === 'aberta' ? 'aberta' : s.status === 'planejamento' ? 'em planejamento' : 'encerrada'}</option>)}
           </Select>
           <Button icon={<Tag className="h-4 w-4" />} onClick={() => setTagsOpen(true)}>Etiquetas</Button>
-          {d.canLead && <Button icon={<CalendarRange className="h-4 w-4" />} onClick={() => setSprintModal('nova')}>Planejar Sprint</Button>}
+          <Button icon={<CalendarRange className="h-4 w-4" />} onClick={() => nav('/quadro/marketing')}>Planejar no quadro de tarefas</Button>
           {d.canLead && d.sprint?.status === 'planejamento' && <Button variant="primary" onClick={() => setSprintModal('abrir')}>Abrir Sprint</Button>}
           {d.canLead && d.sprint?.status === 'aberta' && <Button icon={<Mail className="h-4 w-4" />} onClick={() => setPactSprint({ id: d.sprint!.id, justOpened: false })}>Enviar o pacto</Button>}
           {d.canLead && d.sprint?.status === 'aberta' && <Button onClick={() => setSprintModal('encerrar')}>Encerrar Sprint</Button>}

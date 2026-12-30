@@ -10,7 +10,7 @@ import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from 'dr
 import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import {
-  BOARD_FEATURE, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, DEFAULT_CAPACITY_POLICY, boardColumn, boardOfTask, taskCategory, taskOrigin, weekStart, addDaysIso, periodStart, DEFAULT_SPRINT_ANCHOR, MKT_SPRINT_DAYS, FRONT_KIND_LABELS, FRONT_LABELS, frontClusters, taskFront,
+  BOARD_FEATURE, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, DEFAULT_CAPACITY_POLICY, boardColumn, boardOfTask, taskCategory, taskOrigin, weekStart, addDaysIso, periodStart, DEFAULT_SPRINT_ANCHOR, MKT_SPRINT_DAYS, atLeast, FRONT_KIND_LABELS, FRONT_LABELS, frontClusters, taskFront,
   type BoardKey, type CapacityCategory, type SprintLength, type Front,
 } from '@isp/domain';
 import { assertModuleOpen, defineRoute } from '../http/route';
@@ -67,7 +67,12 @@ export async function capacityPolicy(db: DbOrTx, tenantId: string, board: BoardK
  * gestão = gerente ou diretor de uma equipe do quadro; liderança = líder de uma equipe do quadro; senão colaborador.
  * Quem gere os dois times (a mesma gestão) faz nos dois. Perfil de administrador só configura o quadro.
  */
-export async function boardRole(db: DbOrTx, auth: AuthContext, teamIds: string[]): Promise<'gestao' | 'lideranca' | 'colaborador'> {
+export async function boardRole(db: DbOrTx, auth: AuthContext, teamIds: string[], board?: BoardKey): Promise<'gestao' | 'lideranca' | 'colaborador'> {
+  const r = await teamRole(db, auth, teamIds);
+  // Marketing no motor comum: quem lidera o Marketing (acesso de equipe ou mais em Campanhas) continua liderando o quadro
+  return r === 'colaborador' && board === 'marketing' && atLeast(level(auth, 'campanhas'), 'equipe') ? 'lideranca' : r;
+}
+async function teamRole(db: DbOrTx, auth: AuthContext, teamIds: string[]): Promise<'gestao' | 'lideranca' | 'colaborador'> {
   if (!teamIds.length) return 'colaborador';
   const [mgr] = await db.select({ n: sql<number>`count(*)::int` }).from(s.teams).where(and(inArray(s.teams.id, teamIds), isNull(s.teams.deletedAt), sql`(${auth.userId}::uuid = any(${s.teams.managerIds}) or ${auth.userId}::uuid = any(${s.teams.directorIds}))`));
   if ((mgr?.n ?? 0) > 0) return 'gestao';
@@ -90,7 +95,7 @@ export async function assertBoardManagement(db: DbOrTx, auth: AuthContext, t: { 
   if (!t.originBoard) return; // tarefa do próprio time: valem as regras de sempre da tarefa
   const { board, boards } = await currentBoardOf(db, auth.tenantId, t);
   if (!board || board === t.originBoard) return;
-  const role = await boardRole(db, auth, boards.find((b) => b.key === board)!.teamIds);
+  const role = await boardRole(db, auth, boards.find((b) => b.key === board)!.teamIds, board);
   if (role === 'colaborador') throw forbidden(`Esta tarefa foi enviada para ${BOARD_LABELS[board]}: quem planeja, distribui e muda o prazo é a liderança desse time.`);
 }
 
@@ -112,7 +117,7 @@ export async function loadBoardTask(db: DbOrTx, auth: AuthContext, id: string) {
     const { board, boards } = await currentBoardOf(db, auth.tenantId, t);
     if (!board) throw e;
     try { assertBoardOpen(auth, board); } catch { throw e; }
-    if ((await boardRole(db, auth, boards.find((b) => b.key === board)!.teamIds)) === 'colaborador') throw e;
+    if ((await boardRole(db, auth, boards.find((b) => b.key === board)!.teamIds, board)) === 'colaborador') throw e;
     return { t, can: { edit: false, assign: false, approve: false, comment: true } };
   }
 }
@@ -145,7 +150,7 @@ export const workBoardRoutes = [
     handler: async ({ app, auth }) => {
       const all = await boardsConfig(app.db, auth.tenantId);
       const open = all.filter((b) => { try { assertBoardOpen(auth, b.key); return true; } catch { return false; } });
-      return { items: await Promise.all(open.map(async (b) => ({ ...b, role: await boardRole(app.db, auth, b.teamIds) }))) };
+      return { items: await Promise.all(open.map(async (b) => ({ ...b, role: await boardRole(app.db, auth, b.teamIds, b.key) }))) };
     },
   }),
 
@@ -153,7 +158,7 @@ export const workBoardRoutes = [
     method: 'GET', url: '/quadros/configuracao', summary: 'Os quatro quadros (Comercial, Sucesso do Cliente, Produto e Marketing) para configurar, com o submenu ligado ou não', tag: 'Quadro de Tarefas', anyAuthenticated: true,
     handler: async ({ app, auth }) => {
       const all = await boardsConfig(app.db, auth.tenantId);
-      const items = await Promise.all(all.map(async (b) => ({ ...b, role: await boardRole(app.db, auth, b.teamIds), open: boardOpen(auth, b.key), canConfigure: await canConfigureBoard(app.db, auth, b.teamIds) })));
+      const items = await Promise.all(all.map(async (b) => ({ ...b, role: await boardRole(app.db, auth, b.teamIds, b.key), open: boardOpen(auth, b.key), canConfigure: await canConfigureBoard(app.db, auth, b.teamIds) })));
       return { items: items.filter((b) => b.open || b.canConfigure) };
     },
   }),
@@ -173,7 +178,7 @@ export const workBoardRoutes = [
       assertBoardOpen(auth, board);
       const boards = await boardsConfig(app.db, auth.tenantId);
       const cfg = boards.find((b) => b.key === board)!;
-      const role = await boardRole(app.db, auth, cfg.teamIds);
+      const role = await boardRole(app.db, auth, cfg.teamIds, board);
       const byUser = await teamsByUser(app.db, auth.tenantId);
       const members = [...byUser.entries()].filter(([, ts]) => ts.some((t) => cfg.teamIds.includes(t))).map(([u]) => u);
       const today = ymd(new Date(), auth.timezone);
@@ -224,21 +229,6 @@ export const workBoardRoutes = [
             readOnly: false, completedAt: a.completedAt, createdAt: a.createdAt, front: front as Front | null,
           };
         });
-      // Marketing: os cartões do quadro do Marketing aparecem espelhados (editar é lá)
-      if (board === 'marketing') {
-        const cards = await app.db.select({ c: s.mktCards, ownerName: owner.name }).from(s.mktCards).leftJoin(owner, eq(owner.id, s.mktCards.ownerId))
-          .where(and(eq(s.mktCards.tenantId, auth.tenantId), isNull(s.mktCards.archivedAt), query.includeDone ? undefined : sql`(${s.mktCards.column} <> 'concluido' or ${s.mktCards.completedAt} >= ${week}::date)`));
-        const visible = level(auth, 'atividades') === 'total' || role !== 'colaborador' ? cards : cards.filter((x) => x.c.ownerId === auth.userId || x.c.observerIds.includes(auth.userId));
-        items = items.concat(visible.map(({ c, ownerName }) => ({
-          id: `mkt:${c.id}`, ref: `MKT-${c.code}`, title: c.title, type: 'tarefa', status: c.column === 'concluido' ? 'concluida' : c.column === 'em_execucao' ? 'em_andamento' : c.column === 'revisao' ? 'em_aprovacao' : 'a_fazer',
-          column: (c.column === 'revisao' ? 'em_revisao' : c.column) as ReturnType<typeof boardColumn>, rowVersion: c.rowVersion, ownerId: c.ownerId, ownerName, priority: c.priority,
-          dueAt: c.dueOn ? new Date(`${c.dueOn}T12:00:00Z`) : null, dueDay: c.dueOn, agreedDueAt: null, category: null, categoryAuto: false, estimateMinutes: null, remainingMinutes: null,
-          origin: 'marketing' as const, commercial: false, plannedWeek: null, planned: !!c.sprintId, planOrder: c.position, blocked: false, waitingOn: null, protectedCommitment: false,
-          observer: c.observerIds.includes(auth.userId), observers: c.observerIds.length, depOpen: 0, depRisk: false, overdue: c.column !== 'concluido' && !!c.dueOn && c.dueOn < today, dueToday: c.column !== 'concluido' && c.dueOn === today,
-          link: { kind: 'marketing', label: c.furaFila ? 'Quadro do Marketing · fura-fila' : 'Quadro do Marketing', to: `/marketing/quadro?card=${c.id}`, valueCents: null, stage: null },
-          readOnly: true, completedAt: c.completedAt, createdAt: c.createdAt, front: null as Front | null,
-        })));
-      }
       // enviadas para outros times: acompanha a execução (só leitura) — quem é do quadro de origem
       let sent: typeof items = [];
       if (query.view === 'enviadas') {
@@ -431,7 +421,7 @@ export const workBoardRoutes = [
         // pode planejar: quem pode alterar a tarefa ou a liderança/gestão do quadro em que ela está
         if (!can.edit) {
           const { board, boards } = await currentBoardOf(tx, auth.tenantId, t);
-          if (!board || (await boardRole(tx, auth, boards.find((b) => b.key === board)!.teamIds)) === 'colaborador') throw forbidden('Você pode comentar, mas não alterar esta tarefa.');
+          if (!board || (await boardRole(tx, auth, boards.find((b) => b.key === board)!.teamIds, board)) === 'colaborador') throw forbidden('Você pode comentar, mas não alterar esta tarefa.');
         }
         if (body.boardKey !== undefined && body.boardKey !== t.boardKey) throw unprocessable('Para passar a tarefa a outro time, use "Enviar para outro time".');
         // o responsável estima o próprio esforço; o resto do planejamento é da liderança do quadro em que a tarefa está

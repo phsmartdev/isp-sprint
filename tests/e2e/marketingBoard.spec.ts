@@ -16,17 +16,17 @@ async function login(page: Page, email: string) {
 test('quadro do Marketing: Sprint, tarefa, prazo e fura-fila', async ({ page }) => {
   test.setTimeout(120_000);
   const tid = psql(`select tenant_id from users where email = 'carlos@yepnet.test'`);
-  psql(`delete from mkt_cards where tenant_id = '${tid}'; delete from mkt_sprints where tenant_id = '${tid}'; delete from mkt_tags where tenant_id = '${tid}'`);
+  const hadMod = !!psql(`select 1 from tenant_modules where module = 'marketing' and tenant_id = '${tid}'`);
+  if (!hadMod) psql(`insert into tenant_modules (tenant_id, module, enabled, mode, disabled_features) values ('${tid}', 'marketing', true, 'todos', '{}')`);
+  psql(`delete from work_files where mkt_card_id in (select id from mkt_cards where tenant_id = '${tid}'); update activities set deleted_at = now() where id in (select activity_id from mkt_cards where tenant_id = '${tid}'); delete from mkt_cards where tenant_id = '${tid}'; delete from mkt_sprints where tenant_id = '${tid}'; delete from mkt_tags where tenant_id = '${tid}'`);
   await login(page, 'carlos@yepnet.test');
   await page.goto('/marketing/quadro');
-  await expect(page.getByRole('heading', { name: 'Quadro do Marketing' })).toBeVisible();
-
-  // planejar a Sprint
-  await page.getByRole('button', { name: 'Planejar Sprint' }).click();
-  const sp = page.getByRole('dialog', { name: 'Planejar Sprint' });
-  await sp.getByLabel('Objetivo da Sprint').fill('Lançar a campanha de fim de ano (fictícia)');
-  await sp.getByRole('button', { name: 'Planejar' }).click();
-  await expect(page.getByText('Sprint planejada').last()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cartões do Marketing' })).toBeVisible();
+  // a Sprint nova é planejada no quadro de tarefas (motor comum); a quinzenal antiga segue até ser encerrada
+  await expect(page.getByRole('button', { name: 'Planejar no quadro de tarefas' })).toBeVisible();
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  expect((await page.request.post('/api/v1/marketing/quadro/sprints', { headers: { origin: new URL(page.url()).origin }, data: { startOn: today, objective: 'Lançar a campanha de fim de ano (fictícia)' } })).status()).toBe(201);
+  await page.reload();
 
   // etiqueta
   await page.getByRole('button', { name: 'Etiquetas' }).click();
@@ -61,9 +61,9 @@ test('quadro do Marketing: Sprint, tarefa, prazo e fura-fila', async ({ page }) 
   await page.getByRole('button', { name: 'Abrir Sprint' }).click();
   const ab = page.getByRole('dialog', { name: 'Abrir Sprint' });
   await ab.getByRole('button', { name: 'Abrir Sprint' }).click();
-  const em = page.getByRole('dialog', { name: /Comunicação oficial/ });
-  await expect(em.getByLabel('Assunto')).toHaveValue('Abertura da Sprint de Marketing | Planejamento Quinzenal');
-  await expect(em.getByLabel('Texto')).toHaveValue(/Peças da campanha de fim de ano/);
+  // abrir leva ao pacto de compromisso (detalhado em mktPacto.spec.ts)
+  const em = page.getByRole('dialog', { name: /pacto de compromisso/i });
+  await expect(em).toBeVisible();
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: 'Nova tarefa', exact: true }).click();
@@ -75,4 +75,5 @@ test('quadro do Marketing: Sprint, tarefa, prazo e fura-fila', async ({ page }) 
   await d2.getByRole('button', { name: 'Pedir fura-fila' }).click();
   await expect(page.getByText('Fura-fila enviado para a liderança').last()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Backlog' }).getByRole('button', { name: /MKT-\d+ Material urgente/ })).toContainText('Fura-fila aguardando liderança');
+  if (!hadMod) psql(`delete from tenant_modules where module = 'marketing' and tenant_id = '${tid}'`);
 });

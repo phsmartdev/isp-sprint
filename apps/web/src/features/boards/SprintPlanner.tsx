@@ -136,7 +136,7 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
       <div className="grid gap-4 lg:grid-cols-[1fr_300px]">
         <div className="min-w-0 space-y-4">
           {locked && <p className="border-l-4 border-l-primary bg-surface-2 px-3 py-2 text-sm">A Sprint está aberta: o plano original está registrado. Para tirar uma tarefa, use Retirar (com motivo). Para incluir, aguarde o fura-fila.</p>}
-          <FormField label="Objetivo da Sprint" htmlFor="sp-obj"><Input id="sp-obj" disabled={locked} value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="O que o time precisa entregar nesta semana" /></FormField>
+          <FormField label="Objetivo da Sprint" htmlFor="sp-obj"><Input id="sp-obj" disabled={locked} value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="O que o time precisa entregar nesta Sprint" /></FormField>
           <section aria-label="Capacidade e frentes" className="bg-[#2D3339] px-4 py-4 text-white">
             <div className="flex flex-wrap items-end justify-between gap-4">
               <div>
@@ -165,7 +165,7 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
             </div>
             {fresh && rows.some((r) => byId.get(r.id)?.suggested) && <p className="px-3 pt-2 text-xs text-muted">As tarefas de {plan.front.label} com prazo dentro da Sprint já entraram. Tire o que não couber antes de abrir.</p>}
             <div className="pt-3" />
-            {!groups.length ? <p className="px-3 pb-3 text-sm text-muted">Nenhuma tarefa de {plan.front.label} nesta Sprint.</p> : (
+            {!groups.length ? <p className="px-3 pb-3 text-sm text-muted">Nenhuma tarefa da frente principal ({plan.front.label}) nesta Sprint.</p> : (
               <div className="grid gap-3 px-3 pb-3 md:grid-cols-2">
                 {groups.map((g) => (
                   <article key={g.front.key} aria-label={`${FRONT_KIND_LABELS[g.front.kind]}: ${g.front.label}`} className="min-w-0 border border-line">
@@ -232,7 +232,7 @@ export function PlannerModal({ board, plan, onClose, onOpened, onCommunicate }: 
             <h3 className="text-sm font-bold text-ink">Diretriz {plan.policy.comercial / 100}/{plan.policy.interno / 100}/{plan.policy.hipotese / 100}</h3>
             <div className="mt-2 flex h-2 w-full overflow-hidden bg-surface-2" aria-hidden>{CAPACITY_CATEGORIES.map((c) => <div key={c} className={CAT_BAR[c]} style={{ width: `${total ? (dist[c] / total) * 100 : 0}%` }} />)}</div>
             <table className="mt-2 w-full text-xs"><thead><tr className="text-left text-muted"><th className="font-normal">Categoria</th><th className="font-normal">Planejado</th><th className="font-normal">Meta</th></tr></thead><tbody>
-              {CAPACITY_CATEGORIES.map((c) => <tr key={c}><td>{CAPACITY_CATEGORY_LABELS[c]}</td><td className="num">{h(dist[c])}{total ? ` (${Math.round((dist[c] / total) * 100)}%)` : ''}</td><td className="num">{h(plan.capacity.targets[c])}</td></tr>)}
+              {CAPACITY_CATEGORIES.map((c) => <tr key={c}><td>{c === 'comercial' ? plan.front.label : CAPACITY_CATEGORY_LABELS[c]}</td><td className="num">{h(dist[c])}{total ? ` (${Math.round((dist[c] / total) * 100)}%)` : ''}</td><td className="num">{h(plan.capacity.targets[c])}</td></tr>)}
             </tbody></table>
             {deviation > plan.capacity.tolerancePp && <p className="mt-2 text-xs font-semibold text-[#7A4B00]">Distribuição {Math.round(deviation)} p.p. fora da diretriz.</p>}
           </div>

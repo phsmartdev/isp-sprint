@@ -183,6 +183,8 @@ export function sprintPlanEmail(o: {
   /** negociações abertas ligadas às entregas: quanto do funil a semana destrava */
   pipeline?: { count: number; valueCents: number } | null;
   template?: SprintPactTemplate;
+  /** variáveis próprias do quadro (Marketing: investimento, prioridade alta) */
+  extraVars?: Record<string, string>;
 }) {
   const tpl = o.template ?? DEFAULT_SPRINT_PACT;
   const sn = o.snapshot;
@@ -196,6 +198,7 @@ export function sprintPlanEmail(o: {
     quadro: label, inicio: start, fim: end, objetivo: o.objective ?? 'sem objetivo registrado', entregas: String(sn.items.length), horas: hours(total),
     capacidade: sn.totalNetMinutes ? hours(sn.totalNetMinutes) : 'não cadastrada', ocupacao: occupancy === null ? 'sem capacidade cadastrada' : `${occupancy}%`,
     valor_negociacoes: o.pipeline?.count ? money(o.pipeline.valueCents) : 'nenhuma negociação ligada', abriu: o.openedByName, remetente: o.senderName,
+    ...o.extraVars,
   };
   const subject = renderTemplate(tpl.assunto, vars).replace(/\s+/g, ' ').trim() || `Sprint ${label}`;
 
