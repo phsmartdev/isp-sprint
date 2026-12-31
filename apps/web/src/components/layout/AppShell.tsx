@@ -51,7 +51,6 @@ export const NAV: NavEntry[] = [
     { to: '/aprovacoes', label: 'Aprovações', module: 'oportunidades', feature: 'crm.oportunidades', badge: 'approvals' },
     { to: '/activities', label: 'Atividades', module: 'atividades', feature: 'crm.atividades' },
     { to: '/quadro/comercial', label: 'Quadro de Tarefas', module: 'atividades', feature: 'crm.quadro_tarefas' },
-    { to: '/brindes?t=compliance', label: 'Solicitar brindes e apoios', module: 'oportunidades', feature: 'crm.oportunidades' },
   ] },
   { key: 'contratos', label: 'Gestão de Contratos', icon: <FileSignature className={ICON} />, children: [
     { to: '/contracts?t=painel', label: 'Painel', module: 'contratos', contractTab: 'painel', feature: 'contratos.contratos' },
@@ -84,6 +83,8 @@ export const NAV: NavEntry[] = [
     { to: '/quadro/marketing', label: 'Quadro de tarefas', module: 'campanhas', feature: 'marketing.quadro' },
     { to: '/campaigns', label: 'Plays/Campanhas', module: 'campanhas', feature: 'marketing.campanhas' },
     { to: '/brindes', label: 'Brindes', module: 'campanhas', feature: 'marketing.campanhas' },
+    // solicitação de brindes, kits, apoios e patrocínios saiu do Comercial (30/12/2026); quem vende continua solicitando por aqui
+    { to: '/brindes?t=compliance', label: 'Solicitar brindes e apoios', module: 'oportunidades', feature: 'crm.oportunidades' },
   ] },
   { key: 'produto', label: 'Produto', icon: <Package className={ICON} />, children: [
     { to: '/produto', label: 'Catálogo', module: 'inicio', feature: 'produto.catalogo' },
@@ -173,6 +174,8 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     if (c.to === '/contracts?t=painel' && loc.pathname === '/contracts' && !(CONTRACT_MENU_TABS as readonly string[]).includes(currentTab ?? '')) return true;
     if(c.to==='/marketing/digital'&&loc.pathname==='/marketing/studio'&&['metrics','competitors','bio'].includes(new URLSearchParams(loc.search).get('tab')??''))return true;
     if(path==='/marketing/studio'&&query)return loc.pathname===path&&(new URLSearchParams(loc.search).get('tab')??'editorial')===new URLSearchParams(query).get('tab');
+    // Brindes e Solicitar brindes ficam no mesmo grupo: a aba de solicitação acende só o segundo
+    if (c.to === '/brindes' && currentTab === 'compliance') return false;
     if (query) return loc.pathname === path && currentTab === new URLSearchParams(query).get('t');
     return loc.pathname === c.to || loc.pathname.startsWith(`${c.to}/`);
   };
