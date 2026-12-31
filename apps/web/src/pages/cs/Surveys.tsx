@@ -6,16 +6,16 @@ import clsx from 'clsx';
 import { ArrowDown, ArrowUp, ClipboardList, Copy, Plus, Send, Trash2 } from 'lucide-react';
 import {
   DEST_VALUES, INVITE_STATUS_LABELS, INTEREST_LABELS, QUESTION_TYPES, QUESTION_TYPE_LABELS, REVIEW_ONLY, STANCE_LABELS, SURVEY_DESTINATIONS, SURVEY_DESTINATION_LABELS, SURVEY_STARTER, validateSurvey,
-  type InviteStatus, type QuestionType, type SurveyDefinition, type SurveyDestination, type SurveyQuestion,
+  type InviteStatus, type QuestionType, type SurveyDefinition, type SurveyDestination, type SurveyLanding, type SurveyQuestion,
 } from '@isp/domain';
 import { api, ApiError } from '../../lib/api';
 import { fmtDate, fmtDateTime } from '../../lib/format';
 import { useDebounced } from '../../lib/hooks';
 import { Breadcrumb, Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, Notice, Select, Tabs, Textarea, type Tone } from '../../components/ui/primitives';
-import { PublicShell } from '../../components/layout/PublicShell';
 import { Drawer, Modal, useToast } from '../../components/ui/overlay';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { errMsg } from '../../features/contracts/shared';
+import { LandingEditor, SurveyLinksPanel, waLink } from './SurveyLinks';
 
 const VALUE_LABELS: Record<string, string> = { ...INTEREST_LABELS, ...STANCE_LABELS };
 const DEST_TYPES: Record<SurveyDestination, QuestionType[]> = { nenhum: [...QUESTION_TYPES], cs_nps: ['nps'], cs_csat: ['csat'], stakeholder_interesse: ['escolha'], stakeholder_posicionamento: ['escolha'], pessoa_email: ['texto'], pessoa_telefone: ['texto'] };
@@ -166,9 +166,10 @@ function SurveyEditor({ survey, onClose }: { survey?: { id: string; name: string
 
 // ---------------------------------------------------------------- página da pesquisa
 type Detail = {
+  landing: SurveyLanding; linkResponses?: number;
   id: string; name: string; active: boolean; currentVersion: number; rowVersion: number; definition: SurveyDefinition; canManage: boolean;
   versions: { id: string; version: number; note: string; createdByName: string | null; createdAt: string }[];
-  invites: { id: string; version: number; account: string; contactId: string; person: string | null; respondentName: string | null; respondentEmail: string | null; status: InviteStatus; expiresAt: string; respondedAt: string | null; emailedAt: string | null; cancelReason: string | null; createdByName: string; createdAt: string }[];
+  invites: { via: string | null; whatsappedAt: string | null; id: string; version: number; account: string; contactId: string; person: string | null; respondentName: string | null; respondentEmail: string | null; status: InviteStatus; expiresAt: string; respondedAt: string | null; emailedAt: string | null; cancelReason: string | null; createdByName: string; createdAt: string }[];
   responses: { id: string; version: number; answers: Record<string, unknown>; npsScore: number | null; createdAt: string; account?: string; person: string | null }[];
   stats: { invites: number; responses: number; responseRate: number | null; nps: number | null; csatAvg: number | null; perQuestion: { key: string; text: string; type: QuestionType; answered: number; distribution: Record<string, number>; texts: string[]; options?: { key: string; label: string }[] }[] };
 };
@@ -178,7 +179,7 @@ export function SurveyPage() {
   const toast = useToast();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['survey', id], queryFn: () => api<Detail>(`/surveys/${id}`) });
-  const [tab, setTab] = useState<'resultados' | 'convites' | 'respostas' | 'perguntas'>('resultados');
+  const [tab, setTab] = useState<'resultados' | 'convites' | 'links' | 'respostas' | 'pagina' | 'perguntas'>('resultados');
   const [editing, setEditing] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [cancel, setCancel] = useState<string | null>(null);
@@ -196,7 +197,9 @@ export function SurveyPage() {
       <PageHeader icon={<ClipboardList className="h-9 w-9" strokeWidth={2.2} />} title={d.name} subtitle={`${d.definition.title} · versão ${d.currentVersion}${d.active ? '' : ' · desativada'}`}
         actions={<>{d.active && <Button variant="primary" icon={<Send className="h-4 w-4" />} onClick={() => setInviting(true)}>Novo convite</Button>}{d.canManage && <Button variant="secondary" onClick={() => setEditing(true)}>Editar pesquisa</Button>}{d.canManage && <Button variant="ghost" loading={act.isPending} onClick={() => act.mutate(!d.active)}>{d.active ? 'Desativar' : 'Ativar'}</Button>}</>} />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5"><Kpi l="Convites" v={s.invites} /><Kpi l="Respostas" v={s.responses} /><Kpi l="Taxa de resposta" v={s.responseRate === null ? '—' : `${s.responseRate}%`} /><Kpi l="NPS" v={s.nps ?? '—'} /><Kpi l="Satisfação média" v={s.csatAvg === null ? '—' : `${s.csatAvg} de 5`} /></div>
-      <Tabs label="Pesquisa" className="mb-4" value={tab} onChange={setTab} tabs={[{ key: 'resultados', label: 'Resultados' }, { key: 'convites', label: 'Convites', count: d.invites.length }, { key: 'respostas', label: 'Respostas', count: d.responses.length }, { key: 'perguntas', label: 'Perguntas e versões' }]} />
+      <Tabs label="Pesquisa" className="mb-4" value={tab} onChange={setTab} tabs={[{ key: 'resultados', label: 'Resultados' }, { key: 'convites', label: 'Convites pessoais', count: d.invites.filter((i) => !i.via).length }, { key: 'links', label: 'Links universais' }, { key: 'respostas', label: 'Respostas', count: d.responses.length }, { key: 'pagina', label: 'Página' }, { key: 'perguntas', label: 'Perguntas e versões' }]} />
+      {tab === 'links' && <SurveyLinksPanel surveyId={d.id} active={d.active} />}
+      {tab === 'pagina' && <LandingEditor surveyId={d.id} landing={d.landing} canManage={d.canManage} title={d.definition.title} intro={d.definition.intro} />}
       {tab === 'resultados' && (
         <div className="grid gap-4 lg:grid-cols-2">{s.perQuestion.map((p) => {
           const total = Object.values(p.distribution).reduce((a, b) => a + b, 0);
@@ -216,8 +219,8 @@ export function SurveyPage() {
       )}
       {tab === 'convites' && (
         <section className="card overflow-hidden" aria-label="Convites">
-          {!d.invites.length ? <EmptyState title="Nenhum convite" description="Crie um convite pessoal para alguém de uma conta responder." /> : (
-            <ul className="divide-y divide-line">{d.invites.map((i) => (
+          {!d.invites.filter((i) => !i.via).length ? <EmptyState title="Nenhum convite" description="Crie um convite pessoal para alguém de uma conta responder." /> : (
+            <ul className="divide-y divide-line">{d.invites.filter((i) => !i.via).map((i) => (
               <li key={i.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
                 <div className="min-w-[220px] flex-1"><p><b className="text-ink">{i.person ?? i.respondentName ?? 'Sem nome'}</b> · {i.account} <Chip tone={INV_TONE[i.status]}>{INVITE_STATUS_LABELS[i.status]}</Chip></p><p className="text-xs text-muted">Enviado por {i.createdByName} em {fmtDateTime(i.createdAt)}{i.emailedAt && ' · por e-mail'} · {i.respondedAt ? `respondido em ${fmtDateTime(i.respondedAt)}` : `vale até ${fmtDate(i.expiresAt)}`} · v{i.version}{i.cancelReason && ` · cancelado: ${i.cancelReason}`}</p></div>
                 {(i.status === 'enviado' || i.status === 'aberto') && <Button size="sm" variant="ghost" onClick={() => setCancel(i.id)}>Cancelar</Button>}
@@ -260,12 +263,12 @@ export function InviteDialog({ surveyId, needsPerson, onClose, preset }: { surve
   const found = useQuery({ queryKey: ['contacts-search', term], enabled: !preset && term.trim().length >= 2, queryFn: () => api<{ items: { id: string; name: string }[] }>(`/contacts?q=${encodeURIComponent(term)}`) });
   const [acc, setAcc] = useState<{ id: string; name: string } | null>(preset ? { id: preset.contactId, name: preset.account } : null);
   const people = useQuery({ queryKey: ['survey-recipients', acc?.id], enabled: !!acc, queryFn: () => api<{ items: { id: string; name: string; email: string | null; active: boolean }[] }>(`/accounts/${acc!.id}/surveys/recipients`) });
-  const [f, setF] = useState({ stakeholderId: preset?.stakeholderId ?? '', respondentName: '', respondentEmail: '', days: 15, sendEmail: false });
-  const [made, setMade] = useState<{ url: string; emailed: { ok: boolean; error?: string } | null } | null>(null);
+  const [f, setF] = useState({ stakeholderId: preset?.stakeholderId ?? '', respondentName: '', respondentEmail: '', respondentPhone: '', days: 15, sendEmail: false, sendWhatsApp: false });
+  const [made, setMade] = useState<{ url: string; emailed: { ok: boolean; error?: string } | null; whatsapped: { ok: boolean; error?: string } | null; whatsappText: string } | null>(null);
   useEffect(() => { if (!surveyId && list.data && !sid) setSid(list.data.items.find((x) => x.active)?.id ?? ''); }, [list.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const person = people.data?.items.find((p) => p.id === f.stakeholderId);
   const m = useMutation({
-    mutationFn: () => api<{ url: string; emailed: { ok: boolean; error?: string } | null }>(`/surveys/${sid}/invites`, { method: 'POST', body: { contactId: acc!.id, stakeholderId: f.stakeholderId || null, respondentName: f.stakeholderId ? null : f.respondentName || null, respondentEmail: f.stakeholderId ? null : f.respondentEmail || null, days: f.days, sendEmail: f.sendEmail } }),
+    mutationFn: () => api<{ url: string; emailed: { ok: boolean; error?: string } | null; whatsapped: { ok: boolean; error?: string } | null; whatsappText: string }>(`/surveys/${sid}/invites`, { method: 'POST', body: { contactId: acc!.id, stakeholderId: f.stakeholderId || null, respondentName: f.stakeholderId ? null : f.respondentName || null, respondentEmail: f.stakeholderId ? null : f.respondentEmail || null, respondentPhone: f.respondentPhone || null, days: f.days, sendEmail: f.sendEmail, sendWhatsApp: f.sendWhatsApp } }),
     onSuccess: (r) => { setMade({ ...r, url: new URL(r.url, window.location.origin).href }); void qc.invalidateQueries({ queryKey: ['survey'] }); void qc.invalidateQueries({ queryKey: ['surveys'] }); void qc.invalidateQueries({queryKey:['account-surveys']}); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
@@ -274,6 +277,11 @@ export function InviteDialog({ surveyId, needsPerson, onClose, preset }: { surve
       {made ? (
         <div className="space-y-3">
           <FormField label="Link pessoal" htmlFor="iv-url"><div className="flex gap-2"><Input id="iv-url" readOnly value={made.url} /><Button variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => void navigator.clipboard.writeText(made.url).then(() => toast({ tone: 'success', message: 'Link copiado' }))}>Copiar</Button></div></FormField>
+          <div className="flex flex-wrap gap-2">
+            <a className="inline-flex h-10 items-center border border-success px-4 text-sm font-semibold text-success-text hover:bg-success-soft" href={waLink(f.respondentPhone, made.whatsappText)} target="_blank" rel="noreferrer">Abrir no WhatsApp</a>
+            <Button variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => void navigator.clipboard.writeText(made.whatsappText).then(() => toast({ tone: 'success', message: 'Mensagem copiada' }))}>Copiar mensagem</Button>
+          </div>
+          {made.whatsapped && (made.whatsapped.ok ? <Notice tone="info">Mensagem entregue à Z-API para envio pelo WhatsApp da empresa.</Notice> : <Notice tone="warning">Não foi possível enviar pelo WhatsApp da empresa: {made.whatsapped.error} Use “Abrir no WhatsApp”.</Notice>)}
           {made.emailed && (made.emailed.ok ? <Notice tone="info">Convite aceito pelo servidor SMTP. Isso não comprova entrega na caixa de entrada.</Notice> : <Notice tone="warning">Não foi possível enviar por e-mail: {made.emailed.error} Copie o link e envie por outro canal.</Notice>)}
           <p className="text-sm text-muted">O link é pessoal e vale para uma resposta. Não é uma pesquisa anônima.</p>
         </div>
@@ -295,53 +303,14 @@ export function InviteDialog({ surveyId, needsPerson, onClose, preset }: { surve
           {acc && f.stakeholderId && <p className="text-xs text-muted">E-mail cadastrado: {person?.email ?? 'nenhum'}</p>}
           <div className="grid gap-3 sm:grid-cols-2">
             <FormField label="Válido por" htmlFor="iv-d"><Select id="iv-d" value={f.days} onChange={(e) => setF({ ...f, days: Number(e.target.value) })}>{[7, 15, 30, 60].map((d) => <option key={d} value={d}>{d} dias</option>)}</Select></FormField>
-            <label className="flex items-end gap-2 pb-2 text-sm"><input type="checkbox" checked={f.sendEmail} onChange={(e) => setF({ ...f, sendEmail: e.target.checked })} />Enviar por e-mail agora</label>
+            <FormField label="WhatsApp de quem responde" htmlFor="iv-w" hint="Com DDD. Opcional."><Input id="iv-w" inputMode="tel" value={f.respondentPhone} onChange={(e) => setF({ ...f, respondentPhone: e.target.value })} placeholder="(79) 99999-0000" /></FormField>
+          </div>
+          <div className="flex flex-wrap gap-x-6 gap-y-2">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.sendEmail} onChange={(e) => setF({ ...f, sendEmail: e.target.checked })} />Enviar por e-mail agora</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.sendWhatsApp} disabled={!f.respondentPhone.trim()} onChange={(e) => setF({ ...f, sendWhatsApp: e.target.checked })} />Enviar pelo WhatsApp da empresa agora</label>
           </div>
         </div>
       )}
     </Modal>
-  );
-}
-
-// ---------------------------------------------------------------- página de resposta (sem login)
-type PublicSurvey = { title: string; intro: string; questions: { key: string; type: QuestionType; text: string; required: boolean; options?: { key: string; label: string }[] }[]; account: string | null; respondentName: string | null; expiresAt: string };
-export function PublicSurveyPage() {
-  const { token = '' } = useParams();
-  const q = useQuery({ queryKey: ['public-survey', token], retry: false, queryFn: () => api<PublicSurvey>(`/public/survey/${token}`) });
-  const [a, setA] = useState<Record<string, unknown>>({});
-  const [errs, setErrs] = useState<Record<string, string>>({});
-  const [thanks, setThanks] = useState<string | null>(null);
-  const m = useMutation({
-    mutationFn: () => api<{ thanks: string }>(`/public/survey/${token}`, { method: 'POST', body: { answers: a } }),
-    onSuccess: (r) => setThanks(r.thanks),
-    onError: (e) => { if (e instanceof ApiError) setErrs({ ...e.fieldErrors(), _: e.problem.detail ?? e.problem.title }); },
-  });
-  const shell = (body: React.ReactNode) => <PublicShell kicker="Pesquisa de satisfação">{body}</PublicShell>;
-  if (q.isLoading) return shell(<LoadingRows rows={4} />);
-  if (q.isError) return shell(<ErrorState error={q.error} />);
-  if (thanks) return shell(<div className="card p-8 text-center" role="status"><h1 className="font-display text-2xl font-bold text-ink">{thanks}</h1><p className="mt-2 text-sm text-muted">Pode fechar esta página.</p></div>);
-  const d = q.data!;
-  const scale = (key: string, from: number, to: number, lo: string, hi: string) => (
-    <div><div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Nota">{Array.from({ length: to - from + 1 }, (_, i) => from + i).map((n) => <button key={n} type="button" role="radio" aria-checked={a[key] === n} onClick={() => setA({ ...a, [key]: n })} className={clsx('num h-11 min-w-11 rounded-md border px-2 text-base font-bold transition-colors', a[key] === n ? 'border-navy bg-navy text-white ring-2 ring-lime ring-offset-1' : 'border-line bg-surface text-ink hover:border-primary hover:bg-primary-soft')}>{n}</button>)}</div><p className="mt-1 flex justify-between text-xs text-muted"><span>{lo}</span><span>{hi}</span></p></div>
-  );
-  return shell(
-    <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); setErrs({}); m.mutate(); }} noValidate>
-      <div><h1 className="font-display text-2xl font-bold text-ink sm:text-3xl">{d.title}</h1>{d.respondentName && <p className="mt-1 text-sm text-muted">Olá, {d.respondentName.split(' ')[0]}{d.account ? ` · ${d.account}` : ''}</p>}{d.intro && <p className="mt-2 text-text">{d.intro}</p>}</div>
-      {d.questions.map((qq, i) => (
-        <fieldset key={qq.key} className={clsx('card space-y-3 border-l-4 border-l-primary p-4', errs[qq.key] && 'border-danger border-l-danger')}>
-          <legend className="sr-only">{qq.text}</legend>
-          <p className="font-semibold text-ink" aria-hidden><span className="num text-primary">{i + 1}.</span> {qq.text}{qq.required && <span className="text-danger"> *</span>}</p>
-          {qq.type === 'nps' ? scale(qq.key, 0, 10, 'Nada provável', 'Muito provável') : qq.type === 'csat' ? scale(qq.key, 1, 5, 'Muito insatisfeito', 'Muito satisfeito') : qq.type === 'escala' ? scale(qq.key, 1, 5, 'Pouco', 'Muito')
-            : qq.type === 'sim_nao' ? <div className="flex gap-4">{[true, false].map((v) => <label key={String(v)} className="flex items-center gap-2"><input type="radio" name={qq.key} checked={a[qq.key] === v} onChange={() => setA({ ...a, [qq.key]: v })} />{v ? 'Sim' : 'Não'}</label>)}</div>
-            : qq.type === 'escolha' ? <div className="space-y-1.5">{qq.options?.map((o) => <label key={o.key} className="flex items-center gap-2"><input type="radio" name={qq.key} checked={a[qq.key] === o.key} onChange={() => setA({ ...a, [qq.key]: o.key })} />{o.label}</label>)}</div>
-            : qq.type === 'multipla' ? <div className="space-y-1.5">{qq.options?.map((o) => { const cur = (a[qq.key] as string[] | undefined) ?? []; return <label key={o.key} className="flex items-center gap-2"><input type="checkbox" checked={cur.includes(o.key)} onChange={(e) => setA({ ...a, [qq.key]: e.target.checked ? [...cur, o.key] : cur.filter((x) => x !== o.key) })} />{o.label}</label>; })}</div>
-            : <Textarea aria-label={qq.text} rows={3} value={(a[qq.key] as string) ?? ''} onChange={(e) => setA({ ...a, [qq.key]: e.target.value })} />}
-          {errs[qq.key] && <p role="alert" className="text-sm font-semibold text-danger">{errs[qq.key]}</p>}
-        </fieldset>
-      ))}
-      {errs._ && <p role="alert" className="text-sm font-semibold text-danger">{errs._}</p>}
-      <Button type="submit" variant="primary" className="w-full sm:w-auto" loading={m.isPending}>Enviar respostas</Button>
-      <p className="text-xs text-muted">Link pessoal, válido até {fmtDate(d.expiresAt)}.</p>
-    </form>,
   );
 }

@@ -99,6 +99,49 @@ export const contactRoutes = [
 
   defineRoute({
     method: 'GET',
+    url: '/contacts/:id/exclusao',
+    summary: 'O que sai junto se a conta for excluída de forma definitiva (e o que impede)',
+    tag: 'Clientes',
+    module: 'clientes',
+    params: IdParams,
+    handler: async ({ app, auth, params }) => {
+      const [c] = await app.db.select({ id: s.contacts.id, name: s.contacts.name }).from(s.contacts).where(and(eq(s.contacts.id, params.id), scope(auth))).limit(1);
+      if (!c) throw notFound('Cliente não encontrado.');
+      return { name: c.name, canDelete: auth.actions.arquivar, ...(await accountImpact(app.db, c.id)) };
+    },
+  }),
+
+  defineRoute({
+    method: 'POST',
+    url: '/contacts/:id/excluir',
+    summary: 'Exclui a conta de forma definitiva com o que pertence a ela (oportunidades, pessoas, pesquisas, Sucesso do Cliente, ABM). Contratos precisam ser excluídos antes. Exige digitar o nome e o motivo; fica um retrato na auditoria.',
+    tag: 'Clientes',
+    module: 'clientes',
+    params: IdParams,
+    rateLimit: () => ({ max: 10, timeWindow: '10 minutes' }),
+    body: z.object({ confirm: z.string().trim().max(300), reason: z.string().trim().min(10, 'Explique o motivo (pelo menos 10 caracteres).').max(500) }),
+    handler: async ({ app, auth, req, params, body }) => {
+      if (!auth.actions.arquivar) throw forbidden('Seu perfil não pode arquivar nem excluir registros.');
+      const [c] = await app.db.select().from(s.contacts).where(and(eq(s.contacts.id, params.id), scope(auth))).limit(1);
+      if (!c) throw notFound('Cliente não encontrado.');
+      if (level(auth, 'clientes') === 'proprio' && c.ownerId !== auth.userId) throw forbidden('Só o responsável pela conta (ou quem tem nível maior em Clientes) exclui a conta.');
+      const norm = (v: string) => v.trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+      if (norm(body.confirm) !== norm(c.name)) throw unprocessable(`Digite exatamente o nome da conta (${c.name}) para confirmar.`, [{ path: 'confirm', message: 'Nome diferente da conta' }]);
+      const impact = await accountImpact(app.db, c.id);
+      if (impact.contracts.length) throw unprocessable(`A conta tem ${impact.contracts.length} contrato(s) (${impact.contracts.map((k) => k.code).join(', ')}). Exclua os contratos antes, pelo detalhe de cada um.`);
+      await app.db.transaction(async (tx) => {
+        await tx.execute(sql`select set_config('isp.allow_purge', 'on', true)`);
+        // ligações sem chave estrangeira obrigatória: tarefas só da conta vão para a lixeira; as que têm outra ligação ficam sem o vínculo
+        await tx.execute(sql`update activities set deleted_at = now() where contact_id = ${c.id} and opportunity_id is null and contract_id is null and project_id is null and deleted_at is null`);
+        await tx.execute(sql`select isp_purge_where('contacts'::regclass, ${`id = '${c.id}'`})`);
+        await audit(tx, req, { action: 'contact.deleted', entityType: 'contact', entityId: c.id, metadata: { name: c.name, document: c.document, reason: body.reason, ownerId: c.ownerId, segment: c.segment, sourceSystem: c.sourceSystem, removed: impact.counts } });
+      });
+      return { ok: true, name: c.name };
+    },
+  }),
+
+  defineRoute({
+    method: 'GET',
     url: '/contacts',
     summary: 'Busca de contatos da carteira (combobox da nova oportunidade)',
     tag: 'Clientes',
@@ -359,3 +402,16 @@ export const contactRoutes = [
     },
   }),
 ];
+
+/** O que pertence à conta (para mostrar antes de excluir) e os contratos que impedem. */
+async function accountImpact(db: import('../db/client').DbOrTx, contactId: string) {
+  const r = await db.execute<Record<string, number>>(sql`select
+    (select count(*)::int from opportunities where contact_id = ${contactId}) as "oportunidades",
+    (select count(*)::int from activities where contact_id = ${contactId} and deleted_at is null) as "atividades",
+    (select count(*)::int from account_stakeholders where contact_id = ${contactId}) as "pessoas",
+    (select count(*)::int from survey_invites where contact_id = ${contactId}) as "pesquisas",
+    (select count(*)::int from leads where contact_id = ${contactId}) as "leads",
+    (select count(*)::int from customers where contact_id = ${contactId}) as "erp"`);
+  const contracts = await db.select({ id: s.contracts.id, code: sql<string>`'CT-' || ${s.contracts.code}` }).from(s.contracts).where(eq(s.contracts.contactId, contactId));
+  return { counts: r.rows[0] as Record<string, number>, contracts };
+}

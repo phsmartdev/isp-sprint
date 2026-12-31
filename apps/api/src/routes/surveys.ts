@@ -3,11 +3,11 @@
  * destino de cada resposta (automático ou com revisão). Influência nunca é destino (ADR-056). NPS/CSAT entram no
  * registro de pesquisas do Sucesso do Cliente, que já alimenta a saúde da conta; a jornada é atualizada.
  */
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
-  QUESTION_TYPES, SURVEY_DESTINATION_LABELS, answerErrors, atLeast, inviteStatus, npsOf, updatesFrom, validateSurvey,
+  QUESTION_TYPES, SURVEY_DESTINATION_LABELS, landingOf, answerErrors, atLeast, inviteStatus, npsOf, updatesFrom, validateSurvey,
   type AnswerValue, type SurveyDefinition,
 } from '@isp/domain';
 import { customerLink } from '../http/externalPortal';
@@ -20,17 +20,22 @@ import { level } from '../services/scope';
 import { audit } from '../services/audit';
 import { sendEmail } from '../services/email';
 import { recomputeAccounts } from '../services/cs';
-import { createSatisfactionFollowup, isNegativeRating, satisfactionOf } from '../services/satisfaction';
+import { satisfactionOf } from '../services/satisfaction';
+import { applyUpdate, hashToken, previousOf } from '../services/surveyResponses';
+import { zapiCfg } from '../services/contractNotify';
+import { sendZapiText, waPhone } from '../services/whatsapp';
+import { notificationAllowed, SUPPRESSED_TEXT } from '../services/notificationGate';
+import { absoluteLink, linkPath, whatsappText } from '../services/surveyLinkText';
 
-const canManage = (auth: AuthContext) => atLeast(level(auth, 'clientes'), 'equipe') && auth.profiles.some(p => ['administrador','diretoria','gerencia','supervisor'].includes(p));
-const hash = (t: string) => createHash('sha256').update(t).digest('hex');
+export const canManage = (auth: AuthContext) => atLeast(level(auth, 'clientes'), 'equipe') && auth.profiles.some(p => ['administrador','diretoria','gerencia','supervisor'].includes(p));
+const hash = hashToken;
 const canonical = (v: unknown): string => (Array.isArray(v) ? `[${v.map(canonical).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter((k) => (v as Record<string, unknown>)[k] !== undefined).map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(',')}}` : JSON.stringify(v));
-const contactVisible = (auth: AuthContext) => {
+export const contactVisible = (auth: AuthContext) => {
   const l = level(auth, 'clientes');
   const ids = l === 'equipe' ? [...new Set([auth.userId,...auth.teamMemberIds])] : [auth.userId];
   return and(eq(s.contacts.tenantId,auth.tenantId),isNull(s.contacts.deletedAt),l === 'total' ? undefined : l === 'nenhum' ? sql`false` : or(inArray(s.contacts.ownerId,ids),sql`exists (select 1 from cs_accounts ca where ca.tenant_id = ${auth.tenantId} and ca.contact_id = ${s.contacts.id} and ca.csm_id in (${sql.join(ids.map(id=>sql`${id}`),sql`,`)}))`));
 };
-async function assertAccount(db: DbOrTx, auth: AuthContext, contactId: string, _edit = true) {
+export async function assertAccount(db: DbOrTx, auth: AuthContext, contactId: string, _edit = true) {
   const [a] = await db.select({id:s.contacts.id,name:s.contacts.name,csmId:s.csAccounts.csmId}).from(s.contacts).leftJoin(s.csAccounts,and(eq(s.csAccounts.contactId,s.contacts.id),eq(s.csAccounts.tenantId,auth.tenantId))).where(and(eq(s.contacts.id,contactId),contactVisible(auth))).limit(1);
   if (!a) throw notFound('Conta não encontrada na sua carteira.');
   return a;
@@ -44,53 +49,11 @@ function checkDef(d: z.infer<typeof DefinitionBody>) {
   const errs = validateSurvey(d as SurveyDefinition);
   if (errs.length) throw unprocessable(errs[0]!, errs.map((m) => ({ path: 'definition', message: m })));
 }
-async function current(db: DbOrTx, tenantId: string, id: string) {
+export async function current(db: DbOrTx, tenantId: string, id: string) {
   const [r] = await db.select({ s: s.surveys, def: s.surveyVersions.definition }).from(s.surveys).innerJoin(s.surveyVersions, and(eq(s.surveyVersions.surveyId, s.surveys.id), eq(s.surveyVersions.version, s.surveys.currentVersion))).where(and(eq(s.surveys.id, id), eq(s.surveys.tenantId, tenantId))).limit(1);
   if (!r) throw notFound('Pesquisa não encontrada.');
   return { ...r.s, definition: r.def };
 }
-
-/** Aplica o que a resposta muda no cadastro. Nunca toca na influência. */
-async function applyUpdate(db: DbOrTx, u: typeof s.surveyUpdates.$inferSelect, respondent: string | null, actorId: string | null) {
-  const v = u.value as string | number;
-  if (u.destination === 'cs_nps' || u.destination === 'cs_csat') {
-    const [response] = await db.select().from(s.surveyResponses).where(and(eq(s.surveyResponses.id,u.responseId),eq(s.surveyResponses.tenantId,u.tenantId))).limit(1);
-    if (!response) return 'sem_alvo' as const;
-    await db.insert(s.csSurveys).values({ tenantId: u.tenantId, contactId: u.contactId, kind: u.destination === 'cs_nps' ? 'nps' : 'csat', score: Number(v), scale: u.destination === 'cs_nps' ? 10 : 5, respondent, stakeholderId:u.stakeholderId, surveyResponseId: response.id, followupActivityId: response.followupActivityId, comment: null, respondedAt: response.createdAt.toISOString().slice(0,10), actorId });
-    // A conta pode ter vários contratos. Não concluir uma jornada sem associação explícita.
-    return null;
-  }
-  if (!u.stakeholderId) return 'sem_alvo' as const;
-  const [st] = await db.select().from(s.accountStakeholders).where(eq(s.accountStakeholders.id, u.stakeholderId)).limit(1);
-  if (!st) return 'sem_alvo' as const;
-  if (u.destination === 'stakeholder_interesse' || u.destination === 'stakeholder_posicionamento') {
-    const field = u.destination === 'stakeholder_interesse' ? 'interest' : 'stance';
-    await db.update(s.accountStakeholders).set({ [field]: String(v), rowVersion: st.rowVersion + 1, updatedAt: new Date() }).where(eq(s.accountStakeholders.id, st.id));
-    await db.insert(s.stakeholderEvents).values({ tenantId: u.tenantId, stakeholderId: st.id, type: 'alterado', payload: { fields: [field], from: st[field], to: v, via: 'pesquisa', surveyUpdateId: u.id }, actorId });
-  } else {
-    const field = u.destination === 'pessoa_email' ? 'email' : 'phone';
-    await db.update(s.people).set({ [field]: field === 'email' ? String(v).toLowerCase() : String(v), updatedAt: new Date(), rowVersion: sql`${s.people.rowVersion} + 1` }).where(eq(s.people.id, st.personId));
-    await db.insert(s.stakeholderEvents).values({ tenantId: u.tenantId, stakeholderId: st.id, type: 'alterado', payload: { fields: [field], to: v, via: 'pesquisa', surveyUpdateId: u.id }, actorId });
-  }
-  return null;
-}
-async function previousOf(db: DbOrTx, destination: string, stakeholderId: string | null) {
-  if (!stakeholderId || destination.startsWith('cs_')) return null;
-  const [r] = await db.select({ interest: s.accountStakeholders.interest, stance: s.accountStakeholders.stance, email: s.people.email, phone: s.people.phone }).from(s.accountStakeholders).innerJoin(s.people, eq(s.people.id, s.accountStakeholders.personId)).where(eq(s.accountStakeholders.id, stakeholderId)).limit(1);
-  if (!r) return null;
-  return destination === 'stakeholder_interesse' ? r.interest : destination === 'stakeholder_posicionamento' ? r.stance : destination === 'pessoa_email' ? r.email : r.phone;
-}
-
-async function inviteByToken(db: DbOrTx, token: string, lock = false) {
-  const q = db.select().from(s.surveyInvites).where(eq(s.surveyInvites.tokenHash, hash(token))).limit(1);
-  const [i] = lock ? await q.for('update') : await q;
-  const st = i ? inviteStatus(i) : null;
-  if (!i || st === 'cancelado' || st === 'expirado') throw new AppError(404, 'Link expirado ou cancelado', 'Este convite não está mais disponível. Peça um novo link a quem enviou.');
-  if (st === 'respondido') throw new AppError(409, 'Pesquisa já respondida', 'Este convite já foi respondido. Obrigado!');
-  return i;
-}
-/** Versão pública da pergunta: sem destino, modo ou valores internos. */
-const publicQuestions = (d: SurveyDefinition) => d.questions.map((q) => ({ key: q.key, type: q.type, text: q.text, required: q.required, options: q.options?.map((o) => ({ key: o.key, label: o.label })) }));
 
 function statsOf(def: SurveyDefinition, responses: { answers: Record<string, unknown>; npsScore: number | null }[]) {
   const nps = npsOf(responses.map((r) => r.npsScore).filter((x): x is number => x !== null));
@@ -129,13 +92,15 @@ export const surveyRoutes = [
         .leftJoin(s.accountStakeholders, eq(s.accountStakeholders.id, s.surveyInvites.stakeholderId)).leftJoin(s.people, eq(s.people.id, s.accountStakeholders.personId))
         .where(and(eq(s.surveyInvites.surveyId, sv.id), contactVisible(auth))).orderBy(desc(s.surveyInvites.createdAt));
       const responses = await app.db.select().from(s.surveyResponses).where(and(eq(s.surveyResponses.surveyId, sv.id), eq(s.surveyResponses.tenantId,auth.tenantId), sql`exists(select 1 from survey_invites si join contacts on contacts.id=si.contact_id where si.id=${s.surveyResponses.inviteId} and ${contactVisible(auth)})`)).orderBy(desc(s.surveyResponses.createdAt));
-      const active = invites.filter((x) => !x.i.canceledAt);
+      // convites pessoais (as respostas do link universal viram convites já respondidos e não entram na taxa)
+      const active = invites.filter((x) => !x.i.canceledAt && !x.i.linkId);
+      const linkNames = new Map((await app.db.select({ id: s.surveyLinks.id, name: s.surveyLinks.name }).from(s.surveyLinks).where(eq(s.surveyLinks.surveyId, sv.id))).map((l) => [l.id, l.name]));
       return {
-        ...sv, canManage: canManage(auth),
+        ...sv, landing: landingOf(sv.landing), canManage: canManage(auth),
         versions: versions.map((x) => ({ ...x.v, createdByName: x.by })),
-        invites: invites.slice(0,300).map(({ i, account, person, by }) => ({ id: i.id, version: i.version, contactId: i.contactId, account, stakeholderId: i.stakeholderId, person, respondentName: i.respondentName, respondentEmail: i.respondentEmail, status: inviteStatus(i), expiresAt: i.expiresAt, openedAt: i.openedAt, respondedAt: i.respondedAt, emailedAt: i.emailedAt, cancelReason: i.cancelReason, createdByName: by, createdAt: i.createdAt })),
+        invites: invites.slice(0,300).map(({ i, account, person, by }) => ({ via: i.linkId ? linkNames.get(i.linkId) ?? 'Link universal' : null, respondentPhone: i.respondentPhone, whatsappStatus: i.whatsappStatus, whatsappedAt: i.whatsappedAt, id: i.id, version: i.version, contactId: i.contactId, account, stakeholderId: i.stakeholderId, person, respondentName: i.respondentName, respondentEmail: i.respondentEmail, status: inviteStatus(i), expiresAt: i.expiresAt, openedAt: i.openedAt, respondedAt: i.respondedAt, emailedAt: i.emailedAt, cancelReason: i.cancelReason, createdByName: by, createdAt: i.createdAt })),
         responses: responses.slice(0,300).map((r) => ({ id: r.id, inviteId: r.inviteId, version: r.version, answers: r.answers, npsScore: r.npsScore, createdAt: r.createdAt, account: invites.find((x) => x.i.id === r.inviteId)?.account, person: invites.find((x) => x.i.id === r.inviteId)?.person ?? invites.find((x) => x.i.id === r.inviteId)?.i.respondentName ?? null })),
-        stats: { invites: active.length, responses: responses.length, responseRate: active.length ? Math.round((active.filter((x) => x.i.respondedAt).length / active.length) * 100) : null, ...statsOf(sv.definition, responses.filter(r=>r.version===sv.currentVersion)) },
+        stats: { invites: active.length, responses: responses.length, linkResponses: invites.filter((x) => x.i.linkId).length, responseRate: active.length ? Math.round((active.filter((x) => x.i.respondedAt).length / active.length) * 100) : null, ...statsOf(sv.definition, responses.filter(r=>r.version===sv.currentVersion)) },
       };
     },
   }),
@@ -188,7 +153,7 @@ export const surveyRoutes = [
   // ------------------------------------------------------------ convites
   defineRoute({
     method: 'POST', url: '/surveys/:id/invites', summary: 'Cria convite individual (conta e, opcionalmente, pessoa da conta); pode enviar por e-mail pelo SMTP da empresa', tag: 'Sucesso do Cliente', module: 'clientes', params: IdParams,
-    body: z.object({ contactId: z.string().uuid(), stakeholderId: z.string().uuid().nullable().default(null), respondentName: z.string().trim().max(160).nullable().default(null), respondentEmail: z.string().trim().toLowerCase().email().max(200).nullable().default(null), days: z.number().int().min(1).max(90).default(15), sendEmail: z.boolean().default(false) }),
+    body: z.object({ contactId: z.string().uuid(), stakeholderId: z.string().uuid().nullable().default(null), respondentName: z.string().trim().max(160).nullable().default(null), respondentEmail: z.string().trim().toLowerCase().email().max(200).nullable().default(null), respondentPhone: z.string().trim().max(30).nullable().default(null), days: z.number().int().min(1).max(90).default(15), sendEmail: z.boolean().default(false), sendWhatsApp: z.boolean().default(false) }),
     handler: async ({ app, auth, params, body, req, reply }) => {
       const sv = await current(app.db, auth.tenantId, params.id);
       if (!sv.active) throw unprocessable('Esta pesquisa está desativada.');
@@ -202,9 +167,11 @@ export const surveyRoutes = [
         throw unprocessable('Esta pesquisa atualiza dados de uma pessoa: escolha a pessoa da conta que vai responder.', [{ path: 'stakeholderId', message: 'Escolha a pessoa' }]);
       }
       if (body.sendEmail && !email) throw unprocessable('Informe o e-mail de quem vai responder para enviar por e-mail.', [{ path: 'respondentEmail', message: 'Informe o e-mail' }]);
+      const phone = waPhone(body.respondentPhone);
+      if (body.sendWhatsApp && !phone) throw unprocessable('Informe o WhatsApp de quem vai responder, com DDD.', [{ path: 'respondentPhone', message: 'Informe o WhatsApp' }]);
       const token = randomBytes(24).toString('base64url');
       const expiresAt = new Date(Date.now() + body.days * 86_400_000);
-      const [i] = await app.db.insert(s.surveyInvites).values({ tenantId: auth.tenantId, surveyId: sv.id, version: sv.currentVersion, contactId: body.contactId, stakeholderId: body.stakeholderId, respondentName: name, respondentEmail: email, tokenHash: hash(token), expiresAt, deliveryStatus: body.sendEmail ? 'enviando' : 'nao_enviado', lastSendAttemptAt: body.sendEmail ? new Date() : null, sendAttempts: body.sendEmail ? 1 : 0, createdBy: auth.userId }).returning({ id: s.surveyInvites.id });
+      const [i] = await app.db.insert(s.surveyInvites).values({ tenantId: auth.tenantId, surveyId: sv.id, version: sv.currentVersion, contactId: body.contactId, stakeholderId: body.stakeholderId, respondentName: name, respondentEmail: email, respondentPhone: phone, tokenHash: hash(token), expiresAt, deliveryStatus: body.sendEmail ? 'enviando' : 'nao_enviado', lastSendAttemptAt: body.sendEmail ? new Date() : null, sendAttempts: body.sendEmail ? 1 : 0, createdBy: auth.userId }).returning({ id: s.surveyInvites.id });
       const url = customerLink(app.config, `/p/${token}`);
       let emailed: { ok: boolean; error?: string } | null = null;
       if (body.sendEmail && email) {
@@ -212,9 +179,18 @@ export const surveyRoutes = [
         emailed = r.ok ? { ok: true } : { ok: false, error: r.error };
         await app.db.update(s.surveyInvites).set({ deliveryStatus:r.ok?'aceito':'falhou', ...(r.ok?{emailedAt:new Date()}:{}) }).where(and(eq(s.surveyInvites.id, i!.id),eq(s.surveyInvites.tokenHash,hash(token))));
       }
-      await audit(app.db, req, { action: 'survey.invite.created', tenantId: auth.tenantId, actorId: auth.userId, entityType: 'survey', entityId: sv.id, metadata: { inviteId: i!.id, contactId: body.contactId, account: acc.name, emailed: emailed?.ok ?? false } });
+      const full = absoluteLink(app.config, `/p/${token}`);
+      let whatsapped: { ok: boolean; error?: string } | null = null;
+      if (body.sendWhatsApp && phone) {
+        const zapi = await zapiCfg(app.db, auth.tenantId);
+        if (!zapi) whatsapped = { ok: false, error: 'WhatsApp (Z-API) não configurado em Integrações.' };
+        else if (!(await notificationAllowed(app.db, auth.tenantId, 'whatsapp.pesquisa'))) whatsapped = { ok: false, error: SUPPRESSED_TEXT };
+        else { try { await sendZapiText(zapi, phone, whatsappText(sv.definition.title, full, name, acc.name)); whatsapped = { ok: true }; } catch (e) { whatsapped = { ok: false, error: (e as Error).message }; } }
+        await app.db.update(s.surveyInvites).set({ whatsappStatus: whatsapped.ok ? 'enviado' : 'falhou', ...(whatsapped.ok ? { whatsappedAt: new Date() } : {}), sendAttempts: sql`${s.surveyInvites.sendAttempts} + 1`, lastSendAttemptAt: new Date() }).where(eq(s.surveyInvites.id, i!.id));
+      }
+      await audit(app.db, req, { action: 'survey.invite.created', tenantId: auth.tenantId, actorId: auth.userId, entityType: 'survey', entityId: sv.id, metadata: { inviteId: i!.id, contactId: body.contactId, account: acc.name, emailed: emailed?.ok ?? false, whatsapp: whatsapped?.ok ?? false } });
       reply.code(201);
-      return { id: i!.id, url, expiresAt, emailed };
+      return { id: i!.id, url, expiresAt, emailed, whatsapped, whatsappText: whatsappText(sv.definition.title, full, name, acc.name) };
     },
   }),
   defineRoute({
@@ -239,7 +215,11 @@ export const surveyRoutes = [
         .leftJoin(s.accountStakeholders, eq(s.accountStakeholders.id, s.surveyInvites.stakeholderId)).leftJoin(s.people, eq(s.people.id, s.accountStakeholders.personId)).leftJoin(s.surveyResponses, eq(s.surveyResponses.inviteId, s.surveyInvites.id))
         .innerJoin(s.surveyVersions,and(eq(s.surveyVersions.surveyId,s.surveyInvites.surveyId),eq(s.surveyVersions.version,s.surveyInvites.version))).leftJoin(s.activities,eq(s.activities.id,s.surveyResponses.followupActivityId)).where(and(eq(s.surveyInvites.contactId, params.id),eq(s.surveyInvites.tenantId,auth.tenantId))).orderBy(desc(s.surveyInvites.createdAt)).limit(100);
       const ratings=await app.db.select().from(s.csSurveys).where(and(eq(s.csSurveys.tenantId,auth.tenantId),eq(s.csSurveys.contactId,params.id)));
-      return { summary:satisfactionOf(ratings,new Date().toISOString().slice(0,10)), items: rows.map(({ i, survey, person, nps, response, definition, followup }) => ({ id: i.id, surveyId: i.surveyId, survey, person: person ?? i.respondentName, status: inviteStatus(i), createdAt: i.createdAt, respondedAt: i.respondedAt, expiresAt: i.expiresAt, npsScore: nps, csatScore: response?.answers[definition.questions.find(q=>q.type==='csat')?.key ?? ''] ?? null, delivery:deliveryOf(i), emailedAt:i.emailedAt, openedAt:i.openedAt, sendAttempts:i.sendAttempts, followup:response?.followupActivityId ? (followup?.csResult && followup.completedAt ? 'tratado' : 'pendente') : response && ((nps !== null && nps <= 6) || definition.questions.some(q=>q.type==='csat' && typeof response.answers[q.key]==='number' && Number(response.answers[q.key])<=2)) ? 'sem_responsavel' : null })) };
+      const linkRows = await app.db.select({ la: s.surveyLinkAccounts, link: s.surveyLinks, survey: s.surveys.name }).from(s.surveyLinkAccounts).innerJoin(s.surveyLinks, eq(s.surveyLinks.id, s.surveyLinkAccounts.linkId)).innerJoin(s.surveys, eq(s.surveys.id, s.surveyLinks.surveyId))
+        .where(and(eq(s.surveyLinkAccounts.tenantId, auth.tenantId), eq(s.surveyLinkAccounts.contactId, params.id), isNull(s.surveyLinkAccounts.removedAt))).orderBy(desc(s.surveyLinkAccounts.createdAt));
+      const linkName = new Map(linkRows.map((r) => [r.link.id, r.link.name]));
+      const links = linkRows.map(({ la, link, survey }) => ({ id: la.id, survey, surveyId: link.surveyId, name: link.name, active: link.active && (!link.expiresAt || link.expiresAt > new Date()), url: absoluteLink(app.config, linkPath(link.slug, la.key)), openedAt: la.openedAt, openedCount: la.openedCount, responses: rows.filter((r) => r.i.linkId === link.id).length }));
+      return { summary:satisfactionOf(ratings,new Date().toISOString().slice(0,10)), links, items: rows.map(({ i, survey, person, nps, response, definition, followup }) => ({ via: i.linkId ? linkName.get(i.linkId) ?? 'Link universal' : null, whatsappedAt: i.whatsappedAt, id: i.id, surveyId: i.surveyId, survey, person: person ?? i.respondentName, status: inviteStatus(i), createdAt: i.createdAt, respondedAt: i.respondedAt, expiresAt: i.expiresAt, npsScore: nps, csatScore: response?.answers[definition.questions.find(q=>q.type==='csat')?.key ?? ''] ?? null, delivery:deliveryOf(i), emailedAt:i.emailedAt, openedAt:i.openedAt, sendAttempts:i.sendAttempts, followup:response?.followupActivityId ? (followup?.csResult && followup.completedAt ? 'tratado' : 'pendente') : response && ((nps !== null && nps <= 6) || definition.questions.some(q=>q.type==='csat' && typeof response.answers[q.key]==='number' && Number(response.answers[q.key])<=2)) ? 'sem_responsavel' : null })) };
     },
   }),
 
@@ -308,51 +288,4 @@ export const surveyRoutes = [
     }),
   }),
 
-  // ------------------------------------------------------------ resposta pelo link (sem login)
-  defineRoute({
-    method: 'GET', url: '/public/survey/:token', summary: 'Pesquisa pelo link pessoal (marca como aberta)', tag: 'Sucesso do Cliente', public: true,
-    params: z.object({ token: z.string().min(20).max(100) }),
-    rateLimit: (c) => ({ max: c.loginRateLimitPerMinute * 4, timeWindow: '1 minute' }),
-    handler: async ({ app, params }) => {
-      const i = await inviteByToken(app.db, params.token);
-      const [v] = await app.db.select({ d: s.surveyVersions.definition }).from(s.surveyVersions).where(and(eq(s.surveyVersions.surveyId, i.surveyId), eq(s.surveyVersions.version, i.version))).limit(1);
-      const [c] = await app.db.select({ name: s.contacts.name }).from(s.contacts).where(eq(s.contacts.id, i.contactId)).limit(1);
-      if (!i.openedAt) await app.db.update(s.surveyInvites).set({ openedAt: new Date() }).where(and(eq(s.surveyInvites.id, i.id),eq(s.surveyInvites.tokenHash,hash(params.token)),isNull(s.surveyInvites.canceledAt)));
-      return { title: v!.d.title, intro: v!.d.intro, questions: publicQuestions(v!.d), account: c?.name ?? null, respondentName: i.respondentName, expiresAt: i.expiresAt };
-    },
-  }),
-  defineRoute({
-    method: 'POST', url: '/public/survey/:token', summary: 'Envia as respostas (uma vez por link); aplica ou deixa para revisão o que muda no cadastro', tag: 'Sucesso do Cliente', public: true,
-    params: z.object({ token: z.string().min(20).max(100) }), body: z.object({ answers: z.record(z.string().max(40), z.union([z.number(), z.string().max(4000), z.array(z.string().max(40)).max(20), z.boolean(), z.null()])) }),
-    rateLimit: (c) => ({ max: c.loginRateLimitPerMinute, timeWindow: '1 minute' }),
-    handler: async ({ app, params, body }) => {
-      const out = await app.db.transaction(async (tx) => {
-        const i = await inviteByToken(tx, params.token, true);
-        const [v] = await tx.select({ d: s.surveyVersions.definition }).from(s.surveyVersions).where(and(eq(s.surveyVersions.surveyId, i.surveyId), eq(s.surveyVersions.version, i.version))).limit(1);
-        const def = v!.d;
-        const answers = Object.fromEntries(def.questions.map((q) => [q.key, (body.answers[q.key] ?? null) as AnswerValue]));
-        const errs = answerErrors(def, answers);
-        for (const q of def.questions) { const val=answers[q.key]; if (typeof val !== 'string' || !val.trim()) continue; if(q.destination==='pessoa_email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim())) errs[q.key]='Informe um e-mail válido.'; if(q.destination==='pessoa_telefone' && !/^\d{8,15}$/.test(val.replace(/\D/g,''))) errs[q.key]='Informe um telefone válido.'; }
-        if (Object.keys(errs).length) throw unprocessable('Confira as respostas destacadas.', Object.entries(errs).map(([path, message]) => ({ path, message })));
-        const npsQ = def.questions.find((q) => q.type === 'nps');
-        const npsScore = npsQ && typeof answers[npsQ.key] === 'number' ? (answers[npsQ.key] as number) : null;
-        const [r] = await tx.insert(s.surveyResponses).values({ tenantId: i.tenantId, inviteId: i.id, surveyId: i.surveyId, version: i.version, contactId: i.contactId, stakeholderId: i.stakeholderId, answers, npsScore }).returning();
-        await tx.update(s.surveyInvites).set({ respondedAt: new Date(), openedAt: i.openedAt ?? new Date() }).where(eq(s.surveyInvites.id, i.id));
-        const updates = updatesFrom(def, answers);
-        const negative = def.questions.filter(q => (q.type === 'nps' || q.type === 'csat') && typeof answers[q.key]==='number' && isNegativeRating(q.type,Number(answers[q.key])));
-        if (negative.length) {
-          const activityId = await createSatisfactionFollowup(tx,i.tenantId,i.contactId,null,'Resposta de pesquisa com insatisfação. Avalie o retorno e registre a tratativa na conta.');
-          if(activityId) await tx.update(s.surveyResponses).set({followupActivityId:activityId}).where(eq(s.surveyResponses.id,r!.id));
-        }
-        for (const up of updates) {
-          const previous = await previousOf(tx, up.destination, i.stakeholderId);
-          const [row] = await tx.insert(s.surveyUpdates).values({ tenantId: i.tenantId, responseId: r!.id, contactId: i.contactId, stakeholderId: i.stakeholderId, destination: up.destination, value: up.value, previous, status: 'pendente' }).returning();
-          if (up.mode === 'automatica') { const st = await applyUpdate(tx, row!, i.respondentName, null); await tx.update(s.surveyUpdates).set({ status: st ?? 'aplicada', decidedAt: new Date() }).where(eq(s.surveyUpdates.id, row!.id)); }
-        }
-        return { tenantId: i.tenantId, contactId: i.contactId, thanks: def.thanks };
-      });
-      await recomputeAccounts(app.db, out.tenantId, [out.contactId]);
-      return { ok: true, thanks: out.thanks };
-    },
-  }),
 ];

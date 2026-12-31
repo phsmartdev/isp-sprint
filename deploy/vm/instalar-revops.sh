@@ -173,6 +173,13 @@ construir() {
     chown -R root:root /var/www/revops-portal
     install -m 644 deploy/vm/portal-gateway.mjs /opt/revops-portal/gateway.mjs
     systemctl restart revops-portal
+    # página da pesquisa com vídeo de convite (ADR-146): o portal libera só os players do YouTube (sem cookies) e do Vimeo
+    PORTAL_NGINX=/etc/nginx/sites-available/revops-portal
+    if [ -f "$PORTAL_NGINX" ] && ! grep -q "frame-src" "$PORTAL_NGINX"; then
+      cp -a "$PORTAL_NGINX" "/root/revops-portal.nginx.$(date +%Y%m%d%H%M%S).bak"
+      sed -i "s#frame-ancestors 'none';#frame-src https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none';#" "$PORTAL_NGINX"
+      if nginx -t >/dev/null 2>&1; then systemctl reload nginx; else echo "Aviso: nginx recusou o vídeo no portal; configuração anterior mantida."; cp -a "$(ls -t /root/revops-portal.nginx.*.bak | head -1)" "$PORTAL_NGINX"; fi
+    fi
   fi
   ok "Versão construída e banco atualizado"
 }

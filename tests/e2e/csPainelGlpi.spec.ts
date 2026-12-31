@@ -67,12 +67,9 @@ test('CS: entidade do GLPI na conta e no contrato, chamados na carteira e o novo
   await page.goto('/sucesso');
   await expect(page.getByRole('region', { name: 'Resumo da carteira' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'O que fazer agora' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Cobertura do período' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cobertura do período' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Situação da carteira' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: /trabalho (do time )?no período/i })).toBeVisible();
-  // as duas caixas do topo com a mesma altura
-  const [a, b] = await Promise.all([page.locator('section[aria-labelledby="todo-title"]').boundingBox(), page.locator('section[aria-labelledby="cov-title"]').boundingBox()]);
-  expect(Math.abs(a!.height - b!.height)).toBeLessThan(2);
+  await expect(page.getByRole('heading', { name: /trabalho (do time )?no mês/i })).toBeVisible();
   // a coluna de chamados da conta vinculada
   const table = page.locator('#cs-contas');
   await table.getByLabel('Filtrar contas').selectOption('chamados');

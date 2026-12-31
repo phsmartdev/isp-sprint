@@ -97,7 +97,7 @@ const JourneyViewDemoPage = lazy(() => import('./features/cs/journeyView').then(
 const KickoffPrintPage = lazy(() => import('./pages/cs/Journey').then((m) => ({ default: m.KickoffPrintPage })));
 const PublicKickoffPage = lazy(() => import('./pages/cs/Journey').then((m) => ({ default: m.PublicKickoffPage })));
 const PublicJourneyPage = lazy(() => import('./pages/cs/JourneyTrailTab').then((m) => ({ default: m.PublicJourneyPage })));
-const PublicSurveyPage = lazy(() => import('./pages/cs/Surveys').then((m) => ({ default: m.PublicSurveyPage })));
+const PublicSurveyPage = lazy(() => import('./survey-portal/SurveyLanding').then((m) => ({ default: m.SurveyLandingPage })));
 const SurveyPage = lazy(() => import('./pages/cs/Surveys').then((m) => ({ default: m.SurveyPage })));
 const PublicNoticePage = lazy(() => import('./pages/PublicNotice').then((m) => ({ default: m.PublicNoticePage })));
 const AbmBasics = lazy(() => import('./pages/playbooks/AbmBasics'));
@@ -205,6 +205,8 @@ export function App() {
       <Route path="/k/:token" element={<PublicKickoffPage />} />
       <Route path="/j/:token" element={<PublicJourneyPage />} />
       <Route path="/p/:token" element={<PublicSurveyPage />} />
+      <Route path="/u/:slug" element={<PublicSurveyPage />} />
+      <Route path="/u/:slug/:key" element={<PublicSurveyPage />} />
       <Route path="/r/:token" element={<PublicNoticePage />} />
       <Route path="/a/:token" element={<Suspense fallback={null}><PublicPresentation /></Suspense>} />
       <Route path="/kickoff/:id/pdf" element={<Gate module="clientes"><KickoffPrintPage /></Gate>} />

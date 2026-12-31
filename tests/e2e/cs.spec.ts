@@ -90,15 +90,13 @@ test('Sucesso do Cliente: jornada automática, kickoff editável, conta 360°, c
   await expect(page.getByText(/Total: \d+/)).toBeVisible();
   await shot(page, 'cs-360');
 
-  // carteira, atenção e gestão
+  // carteira e atenção (sem as abas Cobertura e Gestão; carteira vitalícia, sem período)
   await page.goto('/sucesso?t=atencao');
   await expect(page.getByRole('button', { name: 'Clínica Fictícia CS E2E' })).toBeVisible();
   await shot(page, 'cs-atencao');
-  await page.getByRole('tab', { name: 'Gestão' }).click();
-  await expect(page.getByRole('heading', { name: 'Scorecard dos CSMs' })).toBeVisible();
-  await shot(page, 'cs-gestao');
-  await page.getByRole('tab', { name: 'Cobertura' }).click();
-  await expect(page.getByText(/resultado registrado/)).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Gestão' })).toHaveCount(0);
+  await expect(page.getByRole('tab', { name: 'Cobertura' })).toHaveCount(0);
+  await expect(page.getByLabel('Cobertura de')).toHaveCount(0);
 
   // configuração versionada
   await page.goto('/settings/customer-success');

@@ -96,6 +96,8 @@ import { abmPlayRoutes } from './routes/abmPlays';
 import { journeyTrailRoutes } from './routes/journeyTrail';
 import { abmLinkRoutes } from './routes/abmLinks';
 import { surveyRoutes } from './routes/surveys';
+import { surveyLinkRoutes } from './routes/surveyLinks';
+import { surveyPortalRoutes } from './routes/surveyPortal';
 import { mailRoutes } from './routes/mail';
 import { moduleRoutes } from './routes/modules';
 import { roomRoutes } from './routes/rooms';
@@ -386,6 +388,8 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...journeyTrailRoutes,
     ...abmLinkRoutes,
     ...surveyRoutes,
+    ...surveyLinkRoutes,
+    ...surveyPortalRoutes,
     ...mailRoutes,
     ...syncsCostCenters(moduleRoutes),
     ...roomRoutes,
