@@ -326,6 +326,9 @@ server {
     proxy_read_timeout 60s;
   }
   location /assets/ { expires 1y; add_header Cache-Control "public, immutable"; try_files \$uri =404; }
+  # RevOps Gestão no celular (ADR-148): o service worker e o manifest nunca ficam presos em cache
+  location = /gestao-mobile/sw.js { add_header Cache-Control "no-cache"; add_header Service-Worker-Allowed "/gestao-mobile/"; try_files \$uri =404; }
+  location = /gestao-mobile/manifest.webmanifest { default_type application/manifest+json; add_header Cache-Control "no-cache"; try_files \$uri =404; }
   location / { add_header Cache-Control "no-cache"; try_files \$uri /index.html; }
 }
 EOF

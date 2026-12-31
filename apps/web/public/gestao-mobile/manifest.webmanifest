@@ -1,0 +1,20 @@
+{
+  "id": "/gestao-mobile/",
+  "name": "RevOps Gestão",
+  "short_name": "RevOps Gestão",
+  "description": "Visão de gestão do RevOps da BKT: resultados, setores, chamados e decisões.",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "start_url": "/gestao-mobile/",
+  "scope": "/gestao-mobile/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#072039",
+  "background_color": "#072039",
+  "categories": ["business", "productivity"],
+  "icons": [
+    { "src": "/gestao-mobile/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/gestao-mobile/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/gestao-mobile/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

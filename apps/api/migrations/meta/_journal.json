@@ -2024,6 +2024,13 @@
       "when": 1801432504000,
       "tag": "0289_assinatura_pacto",
       "breakpoints": true
+    },
+    {
+      "idx": 289,
+      "version": "7",
+      "when": 1801518904000,
+      "tag": "0290_gestao_mobile",
+      "breakpoints": true
     }
   ]
 }

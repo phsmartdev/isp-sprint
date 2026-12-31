@@ -9519,3 +9519,21 @@ export const notificationCustomRuns = pgTable('notification_custom_runs', {
   recipients: integer('recipients').notNull().default(0),
   result: jsonb('result').notNull().default(sql`'{}'::jsonb`),
 });
+
+// --------------------------------------------------------------- RevOps Gestão no celular (ADR-148)
+/** Trava de duplo envio das respostas a chamados do GLPI feitas pelo celular (sem o texto). */
+export const mobileGlpiActions = pgTable('mobile_glpi_actions', {
+  id: id(),
+  tenantId: tenantId(),
+  idempotencyKey: uuid('idempotency_key').notNull(),
+  queueTicketId: uuid('queue_ticket_id').notNull().references(() => glpiQueueTickets.id),
+  glpiId: integer('glpi_id').notNull(),
+  kind: text('kind').notNull(),
+  isPrivate: boolean('is_private').notNull().default(false),
+  status: text('status').notNull().default('enviando'),
+  externalId: text('external_id'),
+  error: text('error'),
+  createdBy: uuid('created_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});

@@ -1,3 +1,4 @@
+import { mobileEligible } from '@isp/domain';
 import { canViewOrgChart } from './modules';
 import { ipCheck } from '../services/ipAccess';
 import { and, eq, sql } from 'drizzle-orm';
@@ -119,6 +120,6 @@ export const authRoutes = [
     summary: 'Usuário, empresa, papéis e permissões da sessão',
     tag: 'Auth',
     anyAuthenticated: true,
-    handler: async ({ app, auth }) => ({ ...meDto(auth, await hasAvatar(app, auth.userId)), orgChart: await canViewOrgChart(app.db, auth) }),
+    handler: async ({ app, auth }) => ({ ...meDto(auth, await hasAvatar(app, auth.userId)), orgChart: await canViewOrgChart(app.db, auth), mobile: { eligible: mobileEligible(auth) } }),
   }),
 ];

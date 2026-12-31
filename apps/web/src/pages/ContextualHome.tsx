@@ -3,11 +3,12 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { HOME_LABELS, type HomeModel } from '@isp/domain';
-import { ArrowRight, CalendarDays, ClipboardList, HeartPulse, Users, AlertTriangle, BarChart3, Mail, Globe, Target, Wallet } from 'lucide-react';
+import { ArrowRight, CalendarDays, ClipboardList, HeartPulse, Users, AlertTriangle, BarChart3, Mail, Globe, Target, Wallet, Smartphone } from 'lucide-react';
 import { useAuth } from '../auth/AuthProvider';
 import { api, qs } from '../lib/api';
 import { fmtBRL, fmtLongDate } from '../lib/format';
-import { ErrorState, LoadingRows, Chip } from '../components/ui/primitives';
+import { Button, ErrorState, LoadingRows, Chip } from '../components/ui/primitives';
+import { InstallDialog } from '../gestao-mobile/InstallDialog';
 
 type Context = { primary: HomeModel; available: HomeModel[]; isCsm: boolean; finance: boolean };
 type Summary = { accounts: number; contracts: number; health: number | null; critical: number; renewals: number; late: number; acvCents: number | null };
@@ -121,5 +122,21 @@ export function ContextualHome({ commercial }: { commercial: ReactNode }) {
   const ctx=q.data;
   if (!ctx.available.length) return <p className="card p-5 text-sm text-muted">Seu perfil não possui acesso ao Início.</p>;
   const model=selected && ctx.available.includes(selected) ? selected : ctx.primary;
-  return <>{ctx.available.length>1 && <div className="mb-4 flex justify-end"><label className="flex items-center gap-2 text-sm text-muted">Home<select value={model} onChange={e=>setSelected(e.target.value as HomeModel)} className="rounded-md border border-line bg-surface px-3 py-2 text-ink">{ctx.available.map(x=><option key={x} value={x}>{HOME_LABELS[x]}</option>)}</select></label></div>}{model==='comercial'?commercial:<Area key={model} model={model} context={ctx}/>}</>;
+  return <>{me?.mobile?.eligible && <MobileCard />}{ctx.available.length>1 && <div className="mb-4 flex justify-end"><label className="flex items-center gap-2 text-sm text-muted">Home<select value={model} onChange={e=>setSelected(e.target.value as HomeModel)} className="rounded-md border border-line bg-surface px-3 py-2 text-ink">{ctx.available.map(x=><option key={x} value={x}>{HOME_LABELS[x]}</option>)}</select></label></div>}{model==='comercial'?commercial:<Area key={model} model={model} context={ctx}/>}</>;
+}
+
+/** "Acessar no celular" (ADR-148): só para Gestão, Direção e Administrador; dispensável neste navegador. */
+function MobileCard() {
+  const [open, setOpen] = useState(false);
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem('gm.homeCard') === '0'; } catch { return false; } });
+  if (hidden) return null;
+  return (
+    <div className="card mb-4 flex flex-wrap items-center gap-3 p-4">
+      <Smartphone className="h-5 w-5 shrink-0 text-primary" aria-hidden />
+      <div className="min-w-0 flex-1"><p className="font-semibold text-ink">RevOps Gestão no celular</p><p className="text-sm text-muted">Exceções, resultados, setores, chamados e decisões em uma tela de bolso.</p></div>
+      <Button onClick={() => setOpen(true)}>Acessar no celular</Button>
+      <button type="button" className="text-sm text-muted underline" onClick={() => { try { localStorage.setItem('gm.homeCard', '0'); } catch { /* sem armazenamento */ } setHidden(true); }}>Agora não</button>
+      {open && <InstallDialog onClose={() => setOpen(false)} />}
+    </div>
+  );
 }

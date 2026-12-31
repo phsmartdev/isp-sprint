@@ -49,6 +49,7 @@ const PerformancePage = lazy(() => import('./pages/results/Performance').then((m
 const MeetingPage = lazy(() => import('./pages/results/Meeting').then((m) => ({ default: m.MeetingPage })));
 const DecisionsPage = lazy(() => import('./pages/results/Decisions').then((m) => ({ default: m.DecisionsPage })));
 const GoalsPage = lazy(() => import('./pages/performance/Goals').then((m) => ({ default: m.GoalsPage })));
+const GestaoMobile = lazy(() => import('./gestao-mobile/MobileApp'));
 const ApprovalPage = lazy(() => import('./pages/Approval').then((m) => ({ default: m.ApprovalPage })));
 const ApprovalsPage = lazy(() => import('./pages/Approvals').then((m) => ({ default: m.ApprovalsPage })));
 const HomePage = lazy(() => import('./pages/Home').then((m) => ({ default: m.HomePage })));
@@ -214,6 +215,7 @@ export function App() {
       <Route path="/mcp/autorizar" element={<RequireAuth><McpAuthorizePage /></RequireAuth>} />
       <Route path="/playbooks/abm-sem-complicacao" element={<RequireAuth><Suspense fallback={null}><AbmBasics /></Suspense></RequireAuth>} />
       <Route path="/playbooks/apresentacao-institucional" element={<RequireAuth><Suspense fallback={null}><InstitutionalPresentation /></Suspense></RequireAuth>} />
+      <Route path="/gestao-mobile/*" element={<RequireAuth><Suspense fallback={null}><GestaoMobile /></Suspense></RequireAuth>} />
       <Route path="/tour" element={<RequireAuth><Suspense fallback={null}><TourPage /></Suspense></RequireAuth>} />
       <Route path="/painel/indicadores" element={<RequireAuth><Gate module="inteligencia"><KpiBoardPage /></Gate></RequireAuth>} />
       <Route element={<RequireAuth><Shell /></RequireAuth>}>
