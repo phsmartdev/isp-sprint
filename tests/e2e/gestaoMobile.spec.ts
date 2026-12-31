@@ -1,5 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+
+const DB = process.env.TEST_DATABASE_URL ?? 'postgres://isp:isp@localhost:5432/isp_sprint_test';
+const psql = (q: string) => execFileSync('psql', [DB, '-Atc', q]).toString().trim();
 
 /** RevOps Gestão no celular (ADR-148): casca, abas, larguras de telefone sem rolagem lateral, perfis fora barrados, PWA servida. */
 async function login(page: Page, email: string) {
@@ -79,4 +83,33 @@ test('Gestão: Supervisor vê "Acesso restrito" e não tem o botão de instalar;
   const dlg = page.getByRole('dialog', { name: 'RevOps Gestão no celular' });
   await expect(dlg).toBeVisible();
   await expect(dlg.getByRole('img', { name: /QR Code do endereço .*\/gestao-mobile\/$/ })).toBeVisible();
+});
+
+test('Gestão: vincula o chamado a uma oportunidade e vê quanto ele vale para a BK (ADR-149)', async ({ page }) => {
+  mkdirSync(SHOTS, { recursive: true });
+  const tid = psql(`select tenant_id from users where email = 'carlos@yepnet.test'`);
+  const glpiId = 880000 + Math.floor(Math.random() * 9000);
+  const qid = psql(`insert into glpi_queue_tickets (tenant_id, glpi_id, title, entity_name, status, status_name, opened_at, group_names) values ('${tid}', ${glpiId}, 'Queda no link da clínica', 'Clínica Fictícia', 2, 'Em atendimento', now(), '{NOC}') returning id`).split('\n')[0];
+  const opp = psql(`select o.code || '|' || o.id from opportunities o where o.tenant_id = '${tid}' and o.deleted_at is null and o.value_cents > 0 and o.stage not in ('ganha','perdida') order by o.code limit 1`).split('|');
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await login(page, 'carlos@yepnet.test');
+    await page.goto(`/gestao-mobile/chamados/${qid}`);
+    const card = page.getByRole('region', { name: 'Quanto vale para a BK' });
+    await expect(card.getByText(/Nenhuma oportunidade vinculada/)).toBeVisible();
+    await card.getByRole('button', { name: 'Vincular oportunidade' }).click();
+    await card.getByPlaceholder(/Buscar por cliente/).fill(`OP-${opp[0]}`);
+    await card.getByRole('button', { name: new RegExp(`^OP-${opp[0]} `) }).click();
+    await expect(card.getByText(/Em jogo/)).toBeVisible();
+    await expect(card.getByRole('link', { name: new RegExp(`OP-${opp[0]}`) })).toBeVisible();
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(over).toBeLessThanOrEqual(0);
+    await card.screenshot({ path: `${SHOTS}/chamado-valor-390.png` });
+    expect(psql(`select count(*) from glpi_ticket_opportunities where glpi_id = ${glpiId} and opportunity_id = '${opp[1]}'`)).toBe('1');
+    await card.getByRole('button', { name: `Desvincular OP-${opp[0]}` }).click();
+    await expect(card.getByText(/Nenhuma oportunidade vinculada/)).toBeVisible();
+  } finally {
+    psql(`delete from glpi_ticket_opportunities where glpi_id = ${glpiId}`);
+    psql(`delete from glpi_queue_tickets where id = '${qid}'`);
+  }
 });

@@ -14,6 +14,7 @@ import { GlpiError, glpiConfig, glpiGroups, glpiUsers } from '../services/glpi';
 import { glpiPeople, isMonitored, isWatched, runGlpiSla, runGlpiSlaAll, settingsOf, slaSettingsRow } from '../services/glpiSla';
 import { syncLinkedEntitiesAll } from '../services/glpiEntity';
 import { runApprovalEscalations } from './approvals';
+import { ticketDeals } from '../services/dealLinks';
 
 const ADMIN = { module: 'configuracoes' as const, min: 'total' as const };
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -114,11 +115,14 @@ export const plannedDataRoutes = [
       }
       const order: Record<string, number> = { atrasado: 0, a_vencer: 1, no_prazo: 2, sem_prazo: 3 };
       const cfg = await glpiConfig(app.db, auth.tenantId).catch(() => null);
+      // quanto cada chamado vale para a BK (ADR-149): oportunidades vinculadas que a pessoa vê
+      const deals = await ticketDeals(app.db, auth, open.map((x) => x.r.glpiId));
       const pending = open.sort((a, b) => (order[a.sit]! - order[b.sit]!) || ((a.due?.getTime() ?? Infinity) - (b.due?.getTime() ?? Infinity))).map((x) => ({
         id: x.r.id, glpiId: x.r.glpiId, title: x.r.title, client: x.r.entityName, groups: x.r.groupNames, situation: x.sit, situationLabel: SITUATION_LABELS[x.sit],
         assignees: x.r.glpiUserNames, unassigned: !x.r.glpiUserIds.length, statusName: x.r.statusName, openedAt: x.r.openedAt, due: x.due, dueText: dueText(x.due, now),
         todo: x.r.takenAt ? 'solucionar' : 'assumir e solucionar', glpiUrl: cfg ? `${cfg.baseUrl}/front/ticket.form.php?id=${x.r.glpiId}` : null,
         lastAlert: lastAlert.get(x.r.id) ?? null, firstResponse: x.r.firstResponseAt ? { at: x.r.firstResponseAt, by: x.r.firstResponseBy } : null,
+        deal: (() => { const d = deals.get(x.r.glpiId); return d ? { count: d.count, valueCents: d.valueCents, hidden: d.hidden } : null; })(),
       }));
       // menções às pessoas do Comercial (chamados abertos) e pedidos de aprovação aguardando
       const link = (glpiId: number) => (cfg ? `${cfg.baseUrl}/front/ticket.form.php?id=${glpiId}` : null);

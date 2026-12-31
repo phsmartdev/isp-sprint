@@ -9537,3 +9537,14 @@ export const mobileGlpiActions = pgTable('mobile_glpi_actions', {
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });
+
+/** Chamado do GLPI vinculado a oportunidades (ADR-149): quanto o chamado vale para a BK. */
+export const glpiTicketOpportunities = pgTable('glpi_ticket_opportunities', {
+  id: id(),
+  tenantId: tenantId(),
+  glpiId: integer('glpi_id').notNull(),
+  opportunityId: uuid('opportunity_id').notNull().references(() => opportunities.id),
+  note: text('note'),
+  createdBy: uuid('created_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+}, (t) => ({ uq: uniqueIndex('glpi_ticket_opportunities_uq').on(t.tenantId, t.glpiId, t.opportunityId) }));

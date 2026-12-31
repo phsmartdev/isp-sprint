@@ -638,6 +638,20 @@ function LinkedContracts({ opportunityId }: { opportunityId: string }) {
   );
 }
 
+/** Chamados do GLPI vinculados a esta oportunidade (ADR-149). Título só de chamado que a pessoa vê na fila. */
+function LinkedTickets({ opportunityId }: { opportunityId: string }) {
+  const q = useQuery({ queryKey: ['opportunity-tickets', opportunityId], retry: false, queryFn: () => api<{ items: { glpiId: number; queueId: string | null; title: string | null; statusName: string | null; linkedBy: string | null }[] }>(`/opportunities/${opportunityId}/chamados`) });
+  if (!q.data?.items.length) return null;
+  return (
+    <section className="card mb-4 p-3" aria-label="Chamados vinculados">
+      <h2 className="mb-2 text-sm font-semibold text-ink">Chamados do GLPI vinculados</h2>
+      <ul className="space-y-1 text-sm">
+        {q.data.items.map((c) => <li key={c.glpiId}>{c.queueId ? <Link className="link" to="/dados-planejados">#{c.glpiId} · {c.title}</Link> : <span className="text-muted">#{c.glpiId} · fora do seu acesso</span>}{c.statusName ? <span className="text-muted"> · {c.statusName}</span> : null}{c.linkedBy ? <span className="text-xs text-muted"> · vinculado por {c.linkedBy}</span> : null}</li>)}
+      </ul>
+    </section>
+  );
+}
+
 export function OpportunityWorkspacePage() {
   const { id = '' } = useParams();
   const { can, feature, level } = useAuth();
@@ -919,6 +933,7 @@ export function OpportunityWorkspacePage() {
         </div>
       </div>
       {can('contratos') && <LinkedContracts opportunityId={opp.id} />}
+      <LinkedTickets opportunityId={opp.id} />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         {can('atividades') && <Button icon={<CalendarPlus className="h-4 w-4" />} onClick={() => setScheduling(true)}>Agendar retorno</Button>}
