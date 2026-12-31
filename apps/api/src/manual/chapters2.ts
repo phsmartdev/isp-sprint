@@ -92,7 +92,7 @@ Itens com estoque, custo médio e fornecedor; kits com categoria e custo; entrad
 
 ## Compliance de brindes, apoios e patrocínios
 @ /brindes?t=compliance Abrir o Compliance
-Uma tela só em Brindes → Compliance (a Operação Comercial chega por Comercial → Solicitar brindes e apoios).
+Uma tela só em Brindes → Compliance (a Operação Comercial chega por Marketing → Solicitar brindes e apoios).
 1) Solicite :: Tipo (brinde, kit, material, apoio a evento, patrocínio financeiro ou com produtos), finalidade, contas beneficiadas (com rateio, sem dupla contagem) ou ação institucional classificada, destinatários (stakeholders com a classificação IA/INA/NIA/NINA) ou entrega coletiva, categoria do kit (A–D), valor, data e justificativa.
 2) Avaliação automática :: As diretrizes vigentes são conferidas na hora (valor por kit da categoria, matriz da classificação, agente público, situações de atenção, limites que a empresa cadastrar) com o histórico da conta. O sistema identifica e informa; a autoridade competente decide.
 3) Decisão :: Aprovar, aprovar excepcionalmente (com fundamentação expressa), pedir ajustes ou rejeitar, pela alçada; quem solicitou não decide. Restrição obrigatória não é aprovável. Mudança de valor, contas, finalidade ou itens depois da aprovação volta para autorização.
