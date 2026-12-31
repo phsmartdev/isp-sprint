@@ -38,7 +38,18 @@ export default function MobileApp() {
 
   if (boot.isLoading) return <Frame><div className="p-6 text-sm text-muted" aria-busy="true">Conferindo acesso…</div></Frame>;
   if (boot.isError) {
-    const restricted = boot.error instanceof ApiError && boot.error.status === 403;
+    const ipBlocked = boot.error instanceof ApiError && boot.error.problem.type === 'urn:isp:ip-bloqueado';
+    const restricted = !ipBlocked && boot.error instanceof ApiError && boot.error.status === 403;
+    if (ipBlocked) return (
+      <Frame>
+        <main className="mx-auto flex max-w-md flex-col gap-4 p-6" role="alert">
+          <h1 className="text-xl font-bold text-ink">Fora da rede autorizada</h1>
+          <p className="text-sm text-text">{(boot.error as ApiError).problem.detail}</p>
+          <p className="text-sm text-text">A empresa liga o acesso por IP. Fora da rede da BK (no 4G, por exemplo), só entra quem tem a exceção "Pode entrar de qualquer IP" no cadastro de usuários.</p>
+          <button type="button" onClick={() => void boot.refetch()} className="min-h-11 border border-line px-4 font-semibold text-ink">Tentar de novo</button>
+        </main>
+      </Frame>
+    );
     return (
       <Frame>
         <main className="mx-auto flex max-w-md flex-col gap-4 p-6" role="alert">
