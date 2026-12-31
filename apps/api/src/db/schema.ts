@@ -4814,6 +4814,8 @@ export const surveys = pgTable(
     name: text('name').notNull(),
     active: boolean('active').notNull().default(true),
     currentVersion: integer('current_version').notNull().default(1),
+    /** página da pesquisa (landing): versão, chamada, vídeo de convite (ADR-146) */
+    landing: jsonb('landing').notNull().default(sql`'{}'::jsonb`),
     createdBy: uuid('created_by').references(() => users.id),
     rowVersion: integer('row_version').notNull().default(1),
     createdAt: createdAt(),
@@ -4859,6 +4861,11 @@ export const surveyInvites = pgTable(
     canceledAt: ts('canceled_at'),
     canceledBy: uuid('canceled_by').references(() => users.id),
     cancelReason: text('cancel_reason'),
+    /** resposta que veio por um link universal (ADR-146) */
+    linkId: uuid('link_id').references((): AnyPgColumn => surveyLinks.id),
+    respondentPhone: text('respondent_phone'),
+    whatsappStatus: text('whatsapp_status'),
+    whatsappedAt: ts('whatsapped_at'),
     createdBy: uuid('created_by').notNull().references(() => users.id),
     createdAt: createdAt(),
   },
@@ -4906,6 +4913,52 @@ export const surveyUpdates = pgTable(
     destCk: check('survey_updates_dest_ck', inList('destination', ['cs_nps', 'cs_csat', 'stakeholder_interesse', 'stakeholder_posicionamento', 'pessoa_email', 'pessoa_telefone'])),
   }),
 );
+
+/** Link universal da pesquisa: um endereço para várias contas; cada conta vinculada tem a própria variação rastreada. */
+export const surveyLinks = pgTable('survey_links', {
+  id: id(),
+  tenantId: tenantId(),
+  surveyId: uuid('survey_id').notNull().references(() => surveys.id),
+  name: text('name').notNull(),
+  slug: text('slug').notNull(),
+  active: boolean('active').notNull().default(true),
+  allowUnidentified: boolean('allow_unidentified').notNull().default(true),
+  expiresAt: ts('expires_at'),
+  openedCount: integer('opened_count').notNull().default(0),
+  createdBy: uuid('created_by').notNull().references(() => users.id),
+  createdAt: createdAt(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+}, (t) => ({ slugUq: uniqueIndex('survey_links_slug_uq').on(t.slug) }));
+export const surveyLinkAccounts = pgTable('survey_link_accounts', {
+  id: id(),
+  tenantId: tenantId(),
+  linkId: uuid('link_id').notNull().references(() => surveyLinks.id, { onDelete: 'cascade' }),
+  contactId: uuid('contact_id').notNull().references(() => contacts.id),
+  key: text('key').notNull(),
+  openedAt: ts('opened_at'),
+  openedCount: integer('opened_count').notNull().default(0),
+  addedBy: uuid('added_by').references(() => users.id),
+  createdAt: createdAt(),
+  removedAt: ts('removed_at'),
+});
+export const surveyLinkUnmatched = pgTable('survey_link_unmatched', {
+  id: id(),
+  tenantId: tenantId(),
+  linkId: uuid('link_id').notNull().references(() => surveyLinks.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  respondentName: text('respondent_name'),
+  respondentEmail: text('respondent_email'),
+  company: text('company'),
+  document: text('document'),
+  answers: jsonb('answers').$type<Record<string, unknown>>().notNull(),
+  npsScore: integer('nps_score'),
+  createdAt: createdAt(),
+  resolvedContactId: uuid('resolved_contact_id').references(() => contacts.id),
+  resolvedInviteId: uuid('resolved_invite_id').references(() => surveyInvites.id),
+  resolvedBy: uuid('resolved_by').references(() => users.id),
+  resolvedAt: ts('resolved_at'),
+  discardedReason: text('discarded_reason'),
+});
 
 // ---------------------------------------------------------------- ABM — Fase 6: sinais, cadências e interações
 /** Sinal: situação que pede ação numa conta do ABM (detectada pelos dados ou registrada pela equipe). */

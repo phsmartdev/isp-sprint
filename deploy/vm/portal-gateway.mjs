@@ -3,8 +3,9 @@ import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 
 const token = '[A-Za-z0-9_-]{20,100}';
-const get = new RegExp('^/api/v1/public/(?:survey|kickoff|journey|notices|apresentacao|open|mail-open)/'+token+'$|^/api/v1/public/apresentacao/'+token+'/selos/[0-9a-fA-F-]{36}/imagem(?:\\?v=[0-9a-fA-F]{1,64})?$|^/api/v1/public/files/[A-Za-z0-9_-]{20,160}\\.[A-Za-z0-9_-]{20,40}$');
-const post = new RegExp('^/api/v1/public/(?:survey/'+token+'|journey/'+token+'/unlock|notices/'+token+'/confirm)$');
+const link = '^/api/v1/public/survey-link/'+token+'(?:/[A-Za-z0-9_-]{10,40})?$';
+const get = new RegExp(link+'|^/api/v1/public/(?:survey|kickoff|journey|notices|apresentacao|open|mail-open)/'+token+'$|^/api/v1/public/apresentacao/'+token+'/selos/[0-9a-fA-F-]{36}/imagem(?:\\?v=[0-9a-fA-F]{1,64})?$|^/api/v1/public/files/[A-Za-z0-9_-]{20,160}\\.[A-Za-z0-9_-]{20,40}$');
+const post = new RegExp(link+'|^/api/v1/public/(?:survey/'+token+'|journey/'+token+'/unlock|notices/'+token+'/confirm)$');
 export function allowed(method, raw) {
   return typeof raw === 'string' && raw.length <= 512 && (method === 'GET' ? get.test(raw) : method === 'POST' ? post.test(raw) : false);
 }

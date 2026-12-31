@@ -75,6 +75,7 @@ export const NOTIFICATION_CATALOG: NotificationDef[] = [
   ...wa('Gestão de Contratos', [['contratos_alertas', 'Alertas do contrato', { kind: 'rotina', schedule: DAILY }], ['contratos_tarefas', 'Atividades do roteiro do contrato'], ['contratos_escalonamento', 'Escalonamento de atividade vencida', { kind: 'rotina', schedule: DAILY }], ['contratos_esteira', 'Esteira de comunicação do contrato'], ['contratos_relatorios', 'Relatórios do contrato ao cliente']]),
   ...wa('Comercial', [['negociacao', 'Mensagens da negociação'], ['automacoes', 'Automações'], ['aprovacoes', 'Pedidos de aprovação'], ['sprint_documentos', 'Documentos enviados pela Sprint comercial']]),
   ...wa('Pessoas & Cultura', [['pessoas', 'Avisos de Pessoas & Cultura']]),
+  ...wa('Sucesso do Cliente', [['pesquisa', 'Convites de pesquisa']]),
   ...wa('Brindes e compliance', [['brindes', 'Compliance de brindes']]),
   ...wa('Dados e integrações', [['glpi_sla', 'SLA dos chamados (GLPI)', { kind: 'rotina', schedule: 'A cada 5 minutos' }]]),
   ...wa('Acesso e segurança', [['teste', 'Envio de teste (modelos de WhatsApp)', { mandatory: true, kind: 'transacional' }]]),

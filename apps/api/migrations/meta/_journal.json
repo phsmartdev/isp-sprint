@@ -2010,6 +2010,13 @@
       "when": 1801259704000,
       "tag": "0287_central_notificacoes",
       "breakpoints": true
+    },
+    {
+      "idx": 287,
+      "version": "7",
+      "when": 1801346104000,
+      "tag": "0288_pesquisa_pagina_link_universal",
+      "breakpoints": true
     }
   ]
 }

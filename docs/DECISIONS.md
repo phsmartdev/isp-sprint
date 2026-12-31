@@ -1184,3 +1184,17 @@ Regras:
 - Acesso: Configurações (Total). Toda mudança vai para a auditoria (`notification.*`).
 
 **Testes:** `apps/api/test/notificationCenter.test.ts`, `tests/e2e/notificationCenter.spec.ts`.
+
+## ADR-146 — Pesquisa como página isolada, link universal por conta, exclusão de conta e carteira vitalícia
+
+**Pedido (Paulo, 30/12/2026):** excluir contas; carteira do Sucesso do Cliente sem período (vitalícia) e sem as seções Cobertura e Gestão; pesquisa de satisfação como página no estilo do grupobkt.com.br, com versão de vídeo de convite e botão "Responder pesquisa", enviada por WhatsApp ou e-mail, isolada do resto do sistema; pesquisa rastreada na conta com link único; link universal com contas vinculadas, também rastreado.
+
+**Exclusão de conta.** `POST /contacts/:id/excluir` (perfil com "arquivar"), digitando o nome da conta e o motivo. Antes, `GET /contacts/:id/exclusao` mostra o que sai junto. Usa `isp_purge_where` (ADR-143): oportunidades, pessoas, pesquisas, Sucesso do Cliente e ABM da conta saem; atividades só da conta vão para a lixeira; e-mails enviados ficam. Contratos impedem: excluir antes, pelo detalhe de cada um. Retrato na auditoria (`contact.deleted`). Ensaio em todas as 599 contas sem contrato da base de teste, desfeito.
+
+**Sucesso do Cliente.** Abas Cobertura e Gestão retiradas; a carteira não tem mais filtro de período nem o quadro "Cobertura do período". "Meu trabalho" mostra o mês corrente.
+
+**Página da pesquisa.** `surveys.landing` (migração 0288): versão "formulário" ou "vídeo de convite" (YouTube ou Vimeo, incorporados sem cookies), chamada, texto, botão e até 3 reforços. A página (`apps/web/src/survey-portal/SurveyLanding.tsx`) é um módulo próprio: não importa a camada de API, a sessão nem componentes internos; só chama as rotas públicas da pesquisa, sem cookie. No portal externo, o gateway libera só `/public/survey/:token` e `/public/survey-link/:slug(/:key)`; o CSP do portal ganha `frame-src` apenas para `www.youtube-nocookie.com` e `player.vimeo.com` (aplicado pelo `instalar-revops.sh atualizar`, com cópia de segurança e volta se o nginx recusar).
+
+**Rastreio por conta.** Convite pessoal continua com link único por conta (e pessoa, se houver), agora também por WhatsApp (Z-API da empresa, item `whatsapp.pesquisa` na Central de notificações) ou pelo botão "Abrir no WhatsApp" com a mensagem pronta. **Link universal** (`survey_links`): um endereço para várias contas; cada conta vinculada (`survey_link_accounts`) tem a própria variação `/u/<link>/<conta>`, com aberturas e respostas contadas na conta; cada resposta vira um convite já respondido da conta (`survey_invites.link_id`), então NPS, satisfação e acompanhamento seguem o fluxo de sempre. O endereço geral `/u/<link>` (pode ser desligado) pede nome, empresa e CNPJ: casa pelo CNPJ ou pelo nome com as contas vinculadas; sem casamento, fica em `survey_link_unmatched` para vincular a uma conta (que entra no link) ou descartar com motivo. A resposta pública é a mesma com ou sem casamento, para não revelar quais empresas estão vinculadas. Taxa de resposta conta só os convites pessoais.
+
+**Testes:** `apps/api/test/surveyLinks.test.ts`, `packages/domain/src/surveyLanding.test.ts`, `deploy/vm/portal-gateway.test.mjs`, `tests/e2e/surveyLanding.spec.ts`, ajustes em `tests/e2e/cs.spec.ts` e `csPainelGlpi.spec.ts`.

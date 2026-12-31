@@ -1,4 +1,4 @@
-/** Sucesso do Cliente: Minha Carteira, Contas que precisam de atenção, Cobertura, Gestão (capacidade e scorecards) e Jornadas. */
+/** Sucesso do Cliente: Minha Carteira (vitalícia, sem período), Contas que precisam de atenção, Jornadas e Pesquisas. */
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -32,7 +32,6 @@ type Portfolio = {
   priorities: { id: string; title: string; dueAt: string | null; contactId: string | null; kind: string | null; plannedAt: string | null; account: string; level: CsLevel; why: string; late: boolean }[];
   canManage: boolean;
 };
-const monthStart = () => `${new Date().toISOString().slice(0, 7)}-01`;
 const Kpi = ({ label, value, hint, tone, title }: { label: string; value: string | number; hint?: string; tone?: 'danger'; title?: string }) => <li className="card p-4"><p className="text-sm text-muted">{label}</p><span title={title} className="block"><FitText className={clsx('num mt-1 text-xl font-bold', tone === 'danger' ? 'text-danger' : 'text-ink')}>{value}</FitText></span>{hint && <p className="text-xs text-muted">{hint}</p>}</li>;
 const Dist = ({ title, data, label }: { title: string; data: Record<string, number>; label?: (k: string) => string }) => (
   <div className="card p-4"><p className="mb-2 text-sm font-semibold text-ink">{title}</p><ul className="space-y-1 text-sm">{Object.entries(data).sort().map(([k, v]) => <li key={k} className="flex justify-between gap-3"><span>{label ? label(k) : k === 'sem' ? 'Não definido' : k}</span><span className="num font-semibold">{v}</span></li>)}</ul></div>
@@ -115,7 +114,7 @@ function Carteira({ p, onAct, setTab, params }: { p: Portfolio; onAct: (a: { kin
       {/* resumo da carteira */}
       <section aria-label="Resumo da carteira" className="grid gap-6 bg-navy px-6 py-5 text-white lg:grid-cols-[minmax(240px,1fr)_3fr]">
         <div className="flex min-w-0 flex-col justify-center gap-1">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-lime">Carteira · {fmtDate(p.period.from)} a {fmtDate(p.period.to)}</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-lime">Carteira</p>
           <p className="num font-display text-3xl font-bold">{t.accounts} conta{t.accounts === 1 ? '' : 's'}</p>
           <p className="text-sm text-white/80">{fmtBRL(t.acvCents)} de ACV administrado{t.openExpansion ? ` · expansão em aberto de ${fmtBRL(t.openExpansion)}/mês` : ''}</p>
         </div>
@@ -132,7 +131,7 @@ function Carteira({ p, onAct, setTab, params }: { p: Portfolio; onAct: (a: { kin
         <section aria-label="Dados da carteira" className="grid items-center gap-5 border border-warning bg-warning-soft px-5 py-4 lg:grid-cols-[1fr_2fr]">
           <div className="min-w-0">
             <p className="font-bold text-warning-text">A carteira ainda não dá para priorizar por completo</p>
-            <p className="mt-1 text-sm text-warning-text">Sem Tier, score IPC e cadência, o painel não sabe o que é urgente. Complete os três para a cobertura e as prioridades funcionarem.</p>
+            <p className="mt-1 text-sm text-warning-text">Sem Tier, score IPC e cadência, o painel não sabe o que é urgente. Complete os três para as prioridades funcionarem.</p>
           </div>
           <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-3">
             {[
@@ -154,7 +153,7 @@ function Carteira({ p, onAct, setTab, params }: { p: Portfolio; onAct: (a: { kin
         </section>
       )}
 
-      {/* o que fazer agora + cobertura, mesma altura */}
+      {/* o que fazer agora */}
       <div className="flex flex-wrap items-stretch gap-5">
         <section aria-labelledby="todo-title" className="card min-w-0 flex-[999_1_560px] p-0">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
@@ -181,24 +180,6 @@ function Carteira({ p, onAct, setTab, params }: { p: Portfolio; onAct: (a: { kin
           {shown.length > 6 && <div className="border-t border-line px-5 py-3"><button type="button" className="text-sm font-semibold text-primary hover:underline" onClick={() => setTab('atencao')}>Ver todas as contas que precisam de atenção →</button></div>}
         </section>
 
-        <section aria-labelledby="cov-title" className="card flex min-w-0 flex-[1_1_320px] flex-col p-5">
-          <h2 id="cov-title" className="text-lg font-bold text-ink">Cobertura do período</h2>
-          <p className="mb-3 text-sm text-muted">Acompanhamentos feitos no prazo sobre os previstos pela cadência.</p>
-          {p.coverage.planned === 0 ? (
-            <div className="flex flex-col gap-3 border border-dashed border-line-strong bg-surface-2 p-4">
-              <p className="text-sm text-ink"><b>Sem cadência prevista no período.</b> Sem ela não há o que medir: defina de quanto em quanto tempo cada criticidade recebe contato.</p>
-              <Link to="/settings/customer-success" className="inline-flex h-10 items-center self-start bg-primary px-4 text-sm font-semibold text-on-primary hover:bg-primary-hover">Definir cadência</Link>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-3">
-              {([['Simples', 'simple'], ['Ponderada pela criticidade', 'weighted']] as const).map(([l, k]) => (
-                <div key={k} className="bg-surface-2 p-3"><p className="text-xs text-muted">{l}</p><p className="num font-display text-2xl font-bold text-ink">{covText(p.coverage, k)}</p>
-                  <div className="mt-2 h-1.5 bg-line" aria-hidden><div className="h-1.5 bg-primary" style={{ width: `${Math.round((p.coverage[k] ?? 0) * 100)}%` }} /></div></div>
-              ))}
-            </div>
-          )}
-          <p className="mt-auto pt-3 text-xs text-muted">{p.coverage.planned ? `${p.coverage.onTime} de ${p.coverage.planned} no prazo${p.coverage.extra ? ` · ${p.coverage.extra} extras` : ''}. Detalhe por CSM, Tier e classe na aba Cobertura.` : 'Depois de definida, a cobertura simples e a ponderada aparecem aqui, lado a lado.'}</p>
-        </section>
       </div>
 
       {/* situação da carteira */}
@@ -220,10 +201,10 @@ function Carteira({ p, onAct, setTab, params }: { p: Portfolio; onAct: (a: { kin
         </div>
       </section>
 
-      {/* trabalho do CSM no período */}
+      {/* trabalho do CSM no mês */}
       <section aria-labelledby="work-title" className="card p-0">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-4">
-          <div><h2 id="work-title" className="text-lg font-bold text-ink">{w?.scope === 'time' ? 'Trabalho do time no período' : 'Meu trabalho no período'}</h2>
+          <div><h2 id="work-title" className="text-lg font-bold text-ink">{w?.scope === 'time' ? 'Trabalho do time no mês' : 'Meu trabalho no mês'}</h2>
             <p className="text-sm text-muted">{w ? `De ${fmtDate(w.period.from)} a ${fmtDate(w.period.to)}, comparado ao período anterior de mesmo tamanho.` : 'Carregando…'}</p></div>
         </div>
         {work.isError ? <div className="p-5"><ErrorState error={work.error} onRetry={() => work.refetch()} /></div> : !w ? <div className="p-5"><LoadingRows rows={3} /></div> : (
@@ -339,33 +320,6 @@ function Atencao({ p, onAct }: { p: Portfolio; onAct: (a: { kind: 'followup' | '
   );
 }
 
-function Cobertura({ csmId }: { csmId: string }) {
-  const [f, setF] = useState({ groupBy: 'csm', from: new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10) });
-  const q = useQuery({ queryKey: ['cs-coverage', f, csmId], placeholderData: keepPreviousData, queryFn: () => api<{ overall: Coverage; groups: ({ key: string } & Coverage)[]; withoutFollowUp: { contactId: string; name: string; csmName: string | null; level: CsLevel }[]; weights: Record<CsLevel, number>; tolerance: number }>(`/cs/coverage${qs({ ...f, csmId: csmId || undefined })}`) });
-  const G: Record<string, string> = { csm: 'CSM', equipe: 'Equipe', tier: 'Tier', classe: 'Classe estratégica', criticidade: 'Criticidade', conta: 'Conta', mes: 'Mês' };
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-3">
-        <FormField label="Agrupar por" htmlFor="cv-g"><Select id="cv-g" value={f.groupBy} onChange={(e) => setF({ ...f, groupBy: e.target.value })}>{Object.entries(G).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></FormField>
-        <FormField label="De" htmlFor="cv-from"><Input id="cv-from" type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></FormField>
-        <FormField label="Até" htmlFor="cv-to"><Input id="cv-to" type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></FormField>
-      </div>
-      {q.isLoading ? <div className="card"><LoadingRows /></div> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : (<>
-        <p className="text-sm text-muted">Cobertura = acompanhamentos realizados <strong>com resultado registrado</strong> até a data prevista (+{q.data!.tolerance} dia(s)) ÷ previstos. Reagendar não conta como execução; ações além da cadência aparecem como extras e não passam de 100%. Ponderada: pesos {CS_LEVELS.map((l) => `${CS_LEVEL_LABELS[l]} ${q.data!.weights[l]}`).join(', ')} (o peso da época fica gravado).</p>
-        <div className="card overflow-hidden"><div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="bg-surface-2 text-xs text-muted"><tr>{[G[f.groupBy], 'Previstos', 'No prazo', 'Extras', 'Cobertura simples', 'Cobertura ponderada'].map((h) => <th key={h} className="px-3 py-2.5 font-medium">{h}</th>)}</tr></thead>
-            <tbody>
-              {q.data!.groups.map((g) => <tr key={g.key} className="border-t border-line"><td className="px-3 py-2.5 font-semibold text-ink">{f.groupBy === 'criticidade' ? CS_LEVEL_LABELS[g.key as CsLevel] ?? g.key : g.key}</td><td className="num px-3 py-2.5">{g.planned}</td><td className="num px-3 py-2.5">{g.onTime}</td><td className="num px-3 py-2.5">{g.extra}</td><td className="num px-3 py-2.5">{covText(g)}</td><td className="num px-3 py-2.5 font-semibold">{covText(g, 'weighted')}</td></tr>)}
-              <tr className="border-t-2 border-line font-semibold"><td className="px-3 py-2.5">Total</td><td className="num px-3 py-2.5">{q.data!.overall.planned}</td><td className="num px-3 py-2.5">{q.data!.overall.onTime}</td><td className="num px-3 py-2.5">{q.data!.overall.extra}</td><td className="num px-3 py-2.5">{covText(q.data!.overall)}</td><td className="num px-3 py-2.5">{covText(q.data!.overall, 'weighted')}</td></tr>
-            </tbody>
-          </table>
-        </div></div>
-        {!!q.data!.withoutFollowUp.length && <section className="card p-5"><h3 className="mb-2 font-bold text-ink">Contas sem acompanhamento realizado no período ({q.data!.withoutFollowUp.length})</h3><ul className="grid grid-cols-1 gap-1 text-sm md:grid-cols-2">{q.data!.withoutFollowUp.map((a) => <li key={a.contactId} className="flex items-center gap-2"><LevelChip level={a.level} /><Link className="text-primary hover:underline" to={`/sucesso/contas/${a.contactId}`}>{a.name}</Link><span className="text-muted">· {a.csmName ?? 'sem CSM'}</span></li>)}</ul></section>}
-      </>)}
-    </div>
-  );
-}
 
 type TeamRow = {
   csmId: string | null; name: string; accounts: number; acvCents: number; byLevel: Record<CsLevel, number>; coverage: Coverage; criticalCoverage: Coverage; visits: { planned: number; done: number; late: number }; contacts: number; withoutContact: number;
@@ -421,49 +375,6 @@ function DistributeDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function Gestao() {
-  const [distributing, setDistributing] = useState(false);
-  const [f, setF] = useState({ from: monthStart(), to: new Date().toISOString().slice(0, 10) });
-  const q = useQuery({ queryKey: ['cs-team', f], placeholderData: keepPreviousData, queryFn: () => api<{ csms: TeamRow[]; note: string }>(`/cs/team${qs(f)}`) });
-  const pct = (v: number | null) => (v === null ? '—' : fmtPct(v));
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-end gap-3">
-        <FormField label="De" htmlFor="tm-from"><Input id="tm-from" type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></FormField>
-        <FormField label="Até" htmlFor="tm-to"><Input id="tm-to" type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></FormField>
-        <Button variant="primary" className="ml-auto" onClick={() => setDistributing(true)}>Distribuir carteira</Button>
-      </div>
-      {distributing && <DistributeDialog onClose={() => setDistributing(false)} />}
-      {q.isLoading ? <div className="card"><LoadingRows /></div> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : (<>
-        <section className="card overflow-hidden" aria-labelledby="cap-title">
-          <h2 id="cap-title" className="px-5 pt-4 text-lg font-bold text-ink">Carteiras e capacidade</h2>
-          <p className="px-5 pb-3 text-sm text-muted">{q.data!.note}</p>
-          <div className="overflow-x-auto"><table className="w-full min-w-[1100px] text-left text-sm">
-            <thead className="bg-surface-2 text-xs text-muted"><tr>{['CSM', 'Contas', 'ACV', 'Críticas/altas', 'Carga mensal', 'Cobertura', 'Ponderada', 'Críticas no prazo', 'Visitas', 'Sem contato', 'Satisfação'].map((h) => <th key={h} className="px-3 py-2.5 font-medium">{h}</th>)}</tr></thead>
-            <tbody>{q.data!.csms.map((c) => (
-              <tr key={c.csmId ?? 'none'} className="border-t border-line">
-                <td className="px-3 py-2.5 font-semibold text-ink">{c.name}</td><td className="num px-3 py-2.5">{c.accounts}</td><td className="num px-3 py-2.5">{fmtBRL(c.acvCents)}</td>
-                <td className="num px-3 py-2.5">{c.byLevel.critica} / {c.byLevel.alta}</td>
-                <td className="px-3 py-2.5"><div className="flex items-center gap-2"><div className="h-2 w-24 rounded-full bg-surface-2"><div className={clsx('h-2 rounded-full', (c.capacity.load ?? 0) > 1 ? 'bg-danger' : (c.capacity.load ?? 0) > 0.85 ? 'bg-[#F59E0B]' : 'bg-success')} style={{ width: `${Math.min(100, (c.capacity.load ?? 0) * 100)}%` }} /></div><span className="num text-xs">{c.capacity.demandHours}h / {c.capacity.capacityHours}h</span></div>{(c.capacity.load ?? 0) > 1 && <span className="text-xs font-semibold text-danger">sobrecarga</span>}</td>
-                <td className="num px-3 py-2.5">{covText(c.coverage)}</td><td className="num px-3 py-2.5 font-semibold">{covText(c.coverage, 'weighted')}</td><td className="num px-3 py-2.5">{covText(c.criticalCoverage, 'weighted')}</td>
-                <td className="num px-3 py-2.5">{c.visits.done}/{c.visits.planned}{c.visits.late ? <span className="text-danger"> ({c.visits.late} atrasada)</span> : ''}</td>
-                <td className="num px-3 py-2.5">{c.withoutContact}</td><td className="num px-3 py-2.5">{c.satisfaction ?? '—'}</td>
-              </tr>
-            ))}</tbody>
-          </table></div>
-        </section>
-        <section className="card overflow-hidden" aria-labelledby="sc-title">
-          <h2 id="sc-title" className="px-5 pt-4 text-lg font-bold text-ink">Scorecard dos CSMs</h2>
-          <p className="px-5 pb-3 text-sm text-muted">Resultado operacional (cobertura ponderada), comercial (contas com expansão ou novo negócio), qualidade (registros com resultado detalhado) e gestão de risco (contas críticas no prazo). Componente sem dado fica fora da média. A gamificação só pontua o que foi realizado e comprovado.</p>
-          <div className="overflow-x-auto"><table className="w-full min-w-[1000px] text-left text-sm">
-            <thead className="bg-surface-2 text-xs text-muted"><tr>{['CSM', 'Operacional', 'Comercial', 'Qualidade', 'Risco', 'Scorecard', 'Renovações', 'Novos negócios', 'Receita adicional', 'Pontos'].map((h) => <th key={h} className="px-3 py-2.5 font-medium">{h}</th>)}</tr></thead>
-            <tbody>{q.data!.csms.map((c) => <tr key={c.csmId ?? 'none'} className="border-t border-line"><td className="px-3 py-2.5 font-semibold text-ink">{c.name}</td><td className="num px-3 py-2.5">{pct(c.scorecard.operacional)}</td><td className="num px-3 py-2.5">{pct(c.scorecard.comercial)}</td><td className="num px-3 py-2.5">{pct(c.scorecard.qualidade)}</td><td className="num px-3 py-2.5">{pct(c.scorecard.risco)}</td><td className="num px-3 py-2.5 font-bold">{pct(c.scorecard.total)}</td><td className="num px-3 py-2.5">{c.renewals}</td><td className="num px-3 py-2.5">{c.newBusiness}</td><td className="num px-3 py-2.5">{fmtBRL(c.additionalCents)}</td><td className="num px-3 py-2.5" title={c.gamification.rule}>{c.gamification.points}</td></tr>)}</tbody>
-          </table></div>
-        </section>
-      </>)}
-    </div>
-  );
-}
 
 function Jornadas() {
   const q = useQuery({ queryKey: ['cs-journeys'], queryFn: () => api<{ items: { id: string; client: string; csmName: string | null; templateName: string; status: string; startedAt: string; progress: number; done: number; total: number; late: number; next: { title: string; plannedAt: string | null } | null }[] }>('/cs/journeys') });
@@ -478,29 +389,28 @@ function Jornadas() {
   );
 }
 
-type Tab = 'carteira' | 'atencao' | 'cobertura' | 'gestao' | 'jornadas' | 'pesquisas';
+type Tab = 'carteira' | 'atencao' | 'jornadas' | 'pesquisas';
 export function CustomerSuccessPage() {
   const { me } = useAuth();
   const csms = useCsms();
-  const [f, setF] = useUrlState({ t: 'carteira', csm: '', tier: '', level: '', from: '', to: '' });
-  const params = { csmId: f.csm || undefined, tier: f.tier || undefined, level: f.level || undefined, from: f.from || undefined, to: f.to || undefined };
+  const [f, setF] = useUrlState({ t: 'carteira', csm: '', tier: '', level: '' });
+  const params = { csmId: f.csm || undefined, tier: f.tier || undefined, level: f.level || undefined };
   const q = useQuery({ queryKey: ['cs-portfolio', params], placeholderData: keepPreviousData, queryFn: () => api<Portfolio>(`/cs/portfolio${qs(params)}`) });
   const cfg = useQuery({ queryKey: ['cs-config'], queryFn: () => api<{ config: { visitTypes: string[] } }>('/cs/config') });
   const [act, setAct] = useState<null | { kind: 'followup' | 'visit' | 'plan'; contactId: string; activity?: Portfolio['priorities'][number] }>(null);
   const manage = q.data?.canManage;
-  const tabs: { key: Tab; label: string }[] = [{ key: 'carteira', label: 'Minha carteira' }, { key: 'atencao', label: 'Contas que precisam de atenção' }, { key: 'cobertura', label: 'Cobertura' }, ...(manage ? [{ key: 'gestao' as Tab, label: 'Gestão' }] : []), { key: 'jornadas', label: 'Jornadas' }, { key: 'pesquisas', label: 'Pesquisas' }];
+  const tabs: { key: Tab; label: string }[] = [{ key: 'carteira', label: 'Minha carteira' }, { key: 'atencao', label: 'Contas que precisam de atenção' }, { key: 'jornadas', label: 'Jornadas' }, { key: 'pesquisas', label: 'Pesquisas' }];
   const tab = (tabs.some((t) => t.key === f.t) ? f.t : 'carteira') as Tab;
   return (
     <div className="w-full">
-      <PageHeader icon={<HeartHandshake className="h-9 w-9" strokeWidth={2.2} />} title="Sucesso do Cliente" subtitle={`Carteira, prioridades e cobertura${me ? ` · ${me.user.name}` : ''}`} actions={<Link to="/sucesso/jornada/teste" className="inline-flex items-center gap-2 border border-line bg-white px-3 py-2 text-sm font-semibold text-ink hover:bg-surface-2">Testar jornada do cliente</Link>} />
+      <PageHeader icon={<HeartHandshake className="h-9 w-9" strokeWidth={2.2} />} title="Sucesso do Cliente" subtitle={`Carteira, prioridades e jornadas${me ? ` · ${me.user.name}` : ''}`} actions={<Link to="/sucesso/jornada/teste" className="inline-flex items-center gap-2 border border-line bg-white px-3 py-2 text-sm font-semibold text-ink hover:bg-surface-2">Testar jornada do cliente</Link>} />
       <div className="mb-4 flex flex-wrap items-end gap-3">
         {manage && <FormField label="CSM" htmlFor="cs-f-csm"><Select id="cs-f-csm" value={f.csm} onChange={(e) => setF({ csm: e.target.value })}><option value="">Todos</option>{csms.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>}
         <FormField label="Tier" htmlFor="cs-f-tier"><Select id="cs-f-tier" value={f.tier} onChange={(e) => setF({ tier: e.target.value })}><option value="">Todos</option>{(['small', 'middle', 'large'] as Tier[]).map((t) => <option key={t} value={t}>{TIER_LABELS[t]}</option>)}</Select></FormField>
         <FormField label="Criticidade" htmlFor="cs-f-level"><Select id="cs-f-level" value={f.level} onChange={(e) => setF({ level: e.target.value })}><option value="">Todas</option>{CS_LEVELS.map((l) => <option key={l} value={l}>{CS_LEVEL_LABELS[l]}</option>)}</Select></FormField>
-        {tab === 'carteira' && <><FormField label="Cobertura de" htmlFor="cs-f-from"><Input id="cs-f-from" type="date" value={f.from || monthStart()} onChange={(e) => setF({ from: e.target.value })} /></FormField><FormField label="até" htmlFor="cs-f-to"><Input id="cs-f-to" type="date" value={f.to || new Date().toISOString().slice(0, 10)} onChange={(e) => setF({ to: e.target.value })} /></FormField></>}
       </div>
       <Tabs<Tab> label="Sucesso do Cliente" className="mb-5" value={tab} onChange={(t) => setF({ t })} tabs={tabs} />
-      {tab === 'cobertura' ? <Cobertura csmId={f.csm} /> : tab === 'gestao' ? <Gestao /> : tab === 'jornadas' ? <Jornadas /> : tab === 'pesquisas' ? <SurveysTab /> : q.isLoading ? <div className="card"><LoadingRows /></div> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : tab === 'carteira' ? <Carteira p={q.data!} onAct={setAct} setTab={(t) => setF({ t })} params={params} /> : <Atencao p={q.data!} onAct={setAct} />}
+      {tab === 'jornadas' ? <Jornadas /> : tab === 'pesquisas' ? <SurveysTab /> : q.isLoading ? <div className="card"><LoadingRows /></div> : q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : tab === 'carteira' ? <Carteira p={q.data!} onAct={setAct} setTab={(t) => setF({ t })} params={params} /> : <Atencao p={q.data!} onAct={setAct} />}
       {act?.kind === 'followup' && <FollowUpDialog contactId={act.contactId} activity={act.activity ? { id: act.activity.id, title: act.activity.title, kind: act.activity.kind, dueAt: act.activity.dueAt, plannedAt: act.activity.plannedAt, completedAt: null, result: null, cadence: null, ownerName: null } : null} open onClose={() => setAct(null)} />}
       {act?.kind === 'visit' && <VisitDialog contactId={act.contactId} types={cfg.data?.config.visitTypes ?? ['Relacionamento']} open onClose={() => setAct(null)} />}
       {act?.kind === 'plan' && <PlanDialog contactId={act.contactId} open onClose={() => setAct(null)} />}

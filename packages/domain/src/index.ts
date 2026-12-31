@@ -65,6 +65,7 @@ export * from './commitmentReport';
 export * from './commitmentPlanning';
 export * from './playbook';
 export * from './notificationCenter';
+export * from './surveyLanding';
 export * from './contractErp';
 export * from './contractPortfolio';
 export * from './comms';

@@ -9,6 +9,9 @@ test('lista fechada de rotas, métodos e caracteres',()=>{
  assert.equal(allowed('POST','/api/v1/public/journey/'+t+'/unlock'),true);
  for(const p of ['/','/api/v1/auth/login','/api/v1/me','/api/v1/budget','/api/mcp','/health/live','/api/v1/openapi.json','/api/v1/public/brand/logo','/api/v1/public/survey/'+t+'/../../me','/api/v1/public/survey/%2F'+t,'//evil.example/api/v1/public/survey/'+t,'/api/v1/public/survey/'+t+'?redirect=https://evil.example']) assert.equal(allowed('GET',p),false,p);
  for(const m of ['DELETE','PUT','PATCH','OPTIONS','HEAD']) assert.equal(allowed(m,'/api/v1/public/survey/'+t),false);
+ // link universal da pesquisa (ADR-146): só /survey-link/<slug> e /survey-link/<slug>/<conta>
+ assert.equal(allowed('GET','/api/v1/public/survey-link/'+t),true); assert.equal(allowed('GET','/api/v1/public/survey-link/'+t+'/AbCdEf123456'),true); assert.equal(allowed('POST','/api/v1/public/survey-link/'+t+'/AbCdEf123456'),true);
+ assert.equal(allowed('GET','/api/v1/public/survey-link/'+t+'/curta'),false); assert.equal(allowed('GET','/api/v1/public/survey-link/'+t+'/AbCdEf123456/x'),false); assert.equal(allowed('PUT','/api/v1/public/survey-link/'+t),false);
 });
 test('gateway não transmite credenciais, não segue redirecionamentos e bloqueia origens',async()=>{
  let seen;
