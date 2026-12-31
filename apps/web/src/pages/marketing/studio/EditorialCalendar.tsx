@@ -74,7 +74,7 @@ export function EditorialCalendar({ rows, loaded, owners = [], tasks = [], canTa
       </div>
       <div className="card flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3"><ListChecks size={25} aria-hidden className="text-ink" /><h2 className="mr-auto text-lg font-bold text-ink">Sem vínculo com sprint</h2>
         <button type="button" disabled={!loaded || !noSprint.length} onClick={() => { setView('list'); setUnlinked(true); }} className="bg-primary-soft px-3 py-1 text-sm text-ink enabled:hover:underline"><span className="num">{loaded ? noSprint.length : '—'}</span> {noSprint.length === 1 ? 'conteúdo' : 'conteúdos'}</button>
-        {canTasks && <><span aria-hidden className="h-5 w-px bg-line-strong" /><Link to="/marketing/quadro" className="flex items-center gap-3 text-[15px] text-primary-text hover:underline">Ver tarefas<ExternalLink size={19} /></Link></>}</div>
+        {canTasks && <><span aria-hidden className="h-5 w-px bg-line-strong" /><Link to="/quadro/marketing" className="flex items-center gap-3 text-[15px] text-primary-text hover:underline">Ver tarefas<ExternalLink size={19} /></Link></>}</div>
     </div>
   );
 }

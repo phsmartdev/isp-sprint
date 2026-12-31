@@ -186,6 +186,8 @@ export function sprintPlanEmail(o: {
   template?: SprintPactTemplate;
   /** variáveis próprias do quadro (Marketing: investimento, prioridade alta) */
   extraVars?: Record<string, string>;
+  /** imagem da assinatura no rodapé (ADR-147), já como HTML */
+  signatureHtml?: string;
 }) {
   const tpl = o.template ?? DEFAULT_SPRINT_PACT;
   const sn = o.snapshot;
@@ -250,6 +252,7 @@ ${sentence ? `<p style="margin:0 0 10px;font-size:14px;font-style:italic;color:$
     tpl.secoes.capacidade && vis.peopleTable ? h2('Capacidade por pessoa na Sprint') + vis.peopleTable : '',
     h2('Compromissos individuais'), pledges || `<p style="margin:0 0 8px">Nenhuma entrega comprometida.</p>`,
     `<div style="margin-top:24px">${textBlock(renderTemplate(tpl.encerramento, vars))}</div>`,
+    o.signatureHtml ?? '',
     `<p style="margin:8px 0 14px;font-size:12px;color:${C.muted}">O plano original fica registrado no RevOps. Mudanças durante a Sprint (fura-fila, retiradas) e o resultado no encerramento ficam no histórico da Sprint.</p>`,
   ].join('');
 
@@ -285,7 +288,7 @@ export function mktPactEmail(o: {
 }) {
   const tpl = o.template ?? DEFAULT_MKT_SPRINT_PACT;
   const start = br(o.startOn), end = br(o.endOn);
-  const link = publicLink(o.config, '/marketing/quadro');
+  const link = publicLink(o.config, '/quadro/marketing');
   const money = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
   const invest = o.cards.reduce((t, c) => t + (c.budgetCents ?? 0) + c.giftCents, 0);
   const high = o.cards.filter((c) => c.priority === 'alta').length;

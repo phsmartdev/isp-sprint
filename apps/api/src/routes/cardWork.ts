@@ -27,7 +27,7 @@ const cents = z.number().int().min(0).max(100_000_000_00);
 const MAX_ITEMS = 60;
 
 const cardUrl = (c: { type: CardType; id: string }) => (c.type === 'tarefa' ? `/tarefas?task=${c.id}` : `/marketing/quadro?tarefa=${c.id}`);
-const boardUrl = (b: BoardKey) => (b === 'marketing' ? '/marketing/quadro' : `/quadro/${b}`);
+const boardUrl = (b: BoardKey) => `/quadro/${b}`;
 
 async function cardEvent(db: DbOrTx, auth: AuthContext, c: CardCtx, type: string, text: string, payload: Record<string, unknown> = {}) {
   if (c.type === 'tarefa') await taskEvent(db, auth, c.id, type, { ...payload, text });

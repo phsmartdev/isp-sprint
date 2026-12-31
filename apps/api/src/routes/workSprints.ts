@@ -9,6 +9,8 @@
 import { usersWithModule } from '../services/moduleAccess';
 import { activePact, samplePactSnapshot, sprintPlanEmail, sprintRecipients } from '../services/sprintPlanMail';
 import { sendEmail } from '../services/email';
+import { decodeImage } from '../services/images';
+import { pactSignature, pactSignatureMail } from '../services/pactSignature';
 import type { Config } from '../config';
 import { and, asc, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
@@ -17,7 +19,7 @@ import {
   ABSENCE_KINDS, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, boardOfTask, categoryTargets, commitIssues, frontClusters, taskCategory, FRONT_LABELS, FRONT_KIND_LABELS, taskOrigin, periodCapacity, periodLastWorkday, weekStart,
   type BoardKey, type CapacityCategory, type WeekSchedule, type SprintPactTemplate, SPRINT_PACT_LIMITS, SPRINT_PACT_VARIABLES, DEFAULT_SPRINT_PACT, unknownPactVariables,
 } from '@isp/domain';
-import { defineRoute } from '../http/route';
+import { defineRoute, type RouteDef } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
@@ -146,9 +148,10 @@ async function planMail(db: DbOrTx, config: Config, auth: AuthContext, board: Bo
     const cents = cards.reduce((t, c) => t + (c.budget ?? 0) + (c.gifts ?? []).reduce((g, x) => g + x.qty * x.unitCostCents, 0), 0);
     extraVars = { investimento: cents ? (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }) : 'sem investimento previsto', prioridade_alta: String(cards.filter((c) => c.priority === 'alta').length) };
   }
-  const mail = sprintPlanEmail({ extraVars, config, board, weekStart: sp.weekStart, periodDays: sp.periodDays, objective: sp.objective, openedByName: opener?.name ?? '—', snapshot: snap, policy, note, senderName: auth.name, inline,
+  const sig = pactSignatureMail(await pactSignature(db, auth.tenantId, board, auth.userId), inline);
+  const mail = sprintPlanEmail({ signatureHtml: sig.html, extraVars, config, board, weekStart: sp.weekStart, periodDays: sp.periodDays, objective: sp.objective, openedByName: opener?.name ?? '—', snapshot: snap, policy, note, senderName: auth.name, inline,
     pipeline: { count: opps.length, valueCents: opps.reduce((t, o) => t + (o.v ?? 0), 0) }, template: tpl });
-  return { sp, recipients, mail };
+  return { sp, recipients, mail, attachments: sig.attachments };
 }
 
 /** Variáveis desconhecidas no modelo; o Marketing (no motor comum) aceita as do departamento e as do Marketing. */
@@ -159,7 +162,7 @@ const pactUnknown = (board: BoardKey, tpl: Parameters<typeof unknownPactVariable
   return dep.filter((v) => mkt.has(v));
 };
 
-export const workSprintRoutes = [
+export const workSprintRoutes: RouteDef<any, any, any>[] = [
   // ------------------------------------------------------------------ Planejar Semana
   defineRoute({
     method: 'GET', url: '/quadros/:board/planejamento', summary: 'Planejar Semana: tarefas pendentes do departamento, capacidade de cada pessoa, distribuição 70/20/10 e alertas comerciais', tag: 'Quadro de Tarefas', anyAuthenticated: true,
@@ -455,6 +458,42 @@ export const workSprintRoutes = [
       return activePact(app.db, auth.tenantId, board);
     },
   }),
+  // assinatura no rodapé do pacto (ADR-147): imagem por quadro; sem ela, vale a da assinatura de e-mail de quem envia
+  defineRoute({
+    method: 'GET', url: '/quadros/:board/pacto/assinatura', summary: 'Assinatura do rodapé do pacto: imagem do quadro (ou a de quem envia, se o quadro não tiver)', tag: 'Quadro de Tarefas', anyAuthenticated: true,
+    params: Board,
+    handler: async ({ app, auth, params }) => {
+      const board = params.board as BoardKey;
+      assertLeads((await context(app.db, auth, board)).role);
+      const sig = await pactSignature(app.db, auth.tenantId, board, auth.userId);
+      return { source: sig?.source ?? null, width: sig?.width ?? null, image: sig ? `data:${sig.mime};base64,${sig.data.toString('base64')}` : null };
+    },
+  }),
+  defineRoute({
+    method: 'PUT', url: '/quadros/:board/pacto/assinatura', summary: 'Envia a imagem da assinatura do rodapé do pacto (PNG ou JPG até 1 MB) e a largura em pixels', tag: 'Quadro de Tarefas', anyAuthenticated: true,
+    params: Board, body: z.object({ data: z.string().min(10), width: z.number().int().min(80).max(600) }), bodyLimit: 1_600_000,
+    handler: async ({ app, auth, params, body, req }) => {
+      const board = params.board as BoardKey;
+      assertLeads((await context(app.db, auth, board)).role);
+      const img = decodeImage(body.data, 1024 * 1024);
+      if (img.mime === 'image/webp') throw unprocessable('Use PNG ou JPG: muitos programas de e-mail (como o Outlook) não mostram WebP.', [{ path: 'data', message: 'WebP não é aceito na assinatura' }]);
+      const set = { mime: img.mime, data: img.data, width: body.width, updatedBy: auth.userId, updatedAt: new Date() };
+      await app.db.insert(s.sprintPactSignatures).values({ tenantId: auth.tenantId, boardKey: board, ...set }).onConflictDoUpdate({ target: [s.sprintPactSignatures.tenantId, s.sprintPactSignatures.boardKey], set });
+      await audit(app.db, req, { action: 'work_sprint.pact_signature', entityType: 'sprint_pact_template', entityId: undefined, metadata: { board, width: body.width } });
+      return { ok: true };
+    },
+  }),
+  defineRoute({
+    method: 'DELETE', url: '/quadros/:board/pacto/assinatura', summary: 'Tira a imagem da assinatura do quadro (volta a valer a assinatura de e-mail de quem envia)', tag: 'Quadro de Tarefas', anyAuthenticated: true,
+    params: Board,
+    handler: async ({ app, auth, params, req }) => {
+      const board = params.board as BoardKey;
+      assertLeads((await context(app.db, auth, board)).role);
+      await app.db.delete(s.sprintPactSignatures).where(and(eq(s.sprintPactSignatures.tenantId, auth.tenantId), eq(s.sprintPactSignatures.boardKey, board)));
+      await audit(app.db, req, { action: 'work_sprint.pact_signature_removed', entityType: 'sprint_pact_template', entityId: undefined, metadata: { board } });
+      return { ok: true };
+    },
+  }),
   defineRoute({
     method: 'POST', url: '/quadros/:board/pacto/previa', summary: 'Prévia do pacto com o modelo em edição: usa a Sprint aberta (se houver) ou dados de exemplo', tag: 'Quadro de Tarefas', anyAuthenticated: true,
     params: Board, body: z.object({ template: PactBody, sprintId: z.string().uuid().optional() }),
@@ -470,7 +509,8 @@ export const workSprintRoutes = [
       const policy = await capacityPolicy(app.db, auth.tenantId, board);
       const sample = await periodFor(app.db, auth.tenantId, ctx.cfg, ymd(new Date(), auth.timezone));
       const week = sample.start;
-      const mail = sprintPlanEmail({ extraVars: board === 'marketing' ? { investimento: 'R$ 1.800 (exemplo)', prioridade_alta: '1' } : undefined, config: app.config, board, weekStart: week, periodDays: sample.days, objective: 'Objetivo de exemplo da Sprint', openedByName: auth.name, snapshot: samplePactSnapshot(board), policy, note: null, senderName: auth.name, inline: true, template: body.template });
+      const sigSample = pactSignatureMail(await pactSignature(app.db, auth.tenantId, board, auth.userId), true);
+      const mail = sprintPlanEmail({ signatureHtml: sigSample.html, extraVars: board === 'marketing' ? { investimento: 'R$ 1.800 (exemplo)', prioridade_alta: '1' } : undefined, config: app.config, board, weekStart: week, periodDays: sample.days, objective: 'Objetivo de exemplo da Sprint', openedByName: auth.name, snapshot: samplePactSnapshot(board), policy, note: null, senderName: auth.name, inline: true, template: body.template });
       return { subject: mail.subject, html: mail.html, sample: true, unknown };
     },
   }),
@@ -500,7 +540,7 @@ export const workSprintRoutes = [
       const valid = people.filter((p) => p.email);
       if (valid.length !== ids.length) throw unprocessable('Há pessoa inativa ou sem e-mail entre os destinatários.', [{ path: 'userIds', message: 'Destinatário inválido' }]);
       const m = await planMail(app.db, app.config, auth, board, params.id, ctx.cfg.teamIds, body.note ?? null, false);
-      const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'sprint_planejamento', channel: 'sistema', to: valid.map((p) => p.email).join(', '), subject: m.mail.subject, text: m.mail.text, html: m.mail.html, createdBy: auth.userId, replyTo: auth.email ?? null });
+      const r = await sendEmail(app.db, { tenantId: auth.tenantId, kind: 'sprint_planejamento', channel: 'sistema', to: valid.map((p) => p.email).join(', '), subject: m.mail.subject, text: m.mail.text, html: m.mail.html, attachments: m.attachments, createdBy: auth.userId, replyTo: auth.email ?? null });
       await audit(app.db, req, { action: 'work_sprint.plan_email', entityType: 'work_sprint', entityId: params.id, metadata: { to: valid.length, ok: r.ok } });
       if (!r.ok) throw unprocessable('notConfigured' in r && r.notConfigured ? 'O e-mail da empresa (SMTP do sistema) não está configurado. Quem administra configura em Configurações → E-mail e alertas.' : `O envio falhou: ${'error' in r ? r.error : ''}`);
       await sprintEvent(app.db, auth, params.id, 'planejamento_enviado', { count: valid.length, names: valid.map((p) => p.name).slice(0, 80) }, body.note ?? null);

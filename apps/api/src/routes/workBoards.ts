@@ -316,7 +316,7 @@ export const workBoardRoutes = [
         frontMinutes: fc.frontMinutes,
       };
       const owners = [...new Map(all.map((i) => [i.ownerId, i.ownerName ?? ''])).entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-      return { board: { ...cfg, role }, week, period, today, policy, kpis, fronts, owners, items, total: all.length };
+      return { board: { ...cfg, role, memberCount: members.length }, week, period, today, policy, kpis, fronts, owners, items, total: all.length };
     },
   }),
 

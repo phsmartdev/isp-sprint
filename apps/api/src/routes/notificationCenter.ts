@@ -4,7 +4,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { NOTIFICATION_CHANNELS, notificationDefOf, type CustomSchedule } from '@isp/domain';
 import * as s from '../db/schema';
-import { defineRoute, IdParams } from '../http/route';
+import { defineRoute, IdParams, type RouteDef } from '../http/route';
 import { AppError, notFound, unauthorized, unprocessable } from '../http/errors';
 import { audit } from '../services/audit';
 import { isMandatoryKey } from '../services/notificationGate';
@@ -36,7 +36,7 @@ const view = (c: typeof s.notificationCustom.$inferSelect, runs: number) => ({
   schedule: c.schedule, active: c.active, nextRunAt: c.nextRunAt?.toISOString() ?? null, lastRunAt: c.lastRunAt?.toISOString() ?? null, runs, createdAt: c.createdAt.toISOString(),
 });
 
-export const notificationCenterRoutes = [
+export const notificationCenterRoutes: RouteDef<any, any, any>[] = [
   defineRoute({
     method: 'GET', url: '/admin/notificacoes', summary: 'Tudo o que o sistema avisa, em todos os canais, com o estado de cada aviso e o que saiu no período.', ...ADMIN,
     query: z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }),
