@@ -159,6 +159,7 @@ import { sprintRoutes } from './routes/sprint';
 import { settingsRoutes } from './routes/settings';
 import { notificationCenterRoutes } from './routes/notificationCenter';
 import { gestaoMobileRoutes } from './routes/gestaoMobile';
+import { ticketDealRoutes } from './routes/ticketDeals';
 import { businessRoutes } from './routes/business';
 import { objectJourneyRoutes } from './routes/objectJourneys';
 import { waTemplateRoutes } from './routes/waTemplates';
@@ -311,6 +312,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
     ...settingsRoutes,
     ...notificationCenterRoutes,
     ...gestaoMobileRoutes,
+    ...ticketDealRoutes,
     ...businessRoutes,
     ...objectJourneyRoutes,
     ...waTemplateRoutes,

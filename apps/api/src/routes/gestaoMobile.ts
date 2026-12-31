@@ -4,7 +4,7 @@
  * tela usa as rotas que o RevOps já tem, cada uma com o próprio RBAC e escopo; aqui ficam só o arranque e o chamado do
  * GLPI aberto fora do RevOps (Dados Planejados), que a rota de acompanhamento atual não cobre.
  */
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { isOpenStatus, mobileEligible, parseTimeline, ticketDue, ticketSituation, SITUATION_LABELS } from '@isp/domain';
 import { defineRoute, type RouteDef } from '../http/route';
@@ -12,7 +12,7 @@ import { AppError, forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
-import { level } from '../services/scope';
+import { ticketDeals, visibleQueueTicket } from '../services/dealLinks';
 import { audit } from '../services/audit';
 import { GlpiError, glpiCall, glpiConfig, glpiFollowup } from '../services/glpi';
 import { settingsOf, slaSettingsRow } from '../services/glpiSla';
@@ -24,18 +24,9 @@ export function assertMobile(auth: AuthContext) {
 
 const OPEN = (st: number | null) => isOpenStatus(st);
 
-/** Mesma regra de visibilidade da fila dos Dados Planejados: quem vê tudo, o executor, os grupos dele ou quem abriu. */
+/** Mesma regra de visibilidade da fila dos Dados Planejados; nota privada só para a equipe que executa (perfil, sozinho, não abre). */
 async function visibleTicket(db: DbOrTx, auth: AuthContext, id: string) {
-  const [r] = await db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.id, id), eq(s.glpiQueueTickets.tenantId, auth.tenantId), isNull(s.glpiQueueTickets.removedAt))).limit(1);
-  // mesmo 404 para "não existe" e "não é seu": um id adivinhado não revela nada
-  if (!r) throw notFound('Chamado não encontrado.');
-  const [me] = await db.select({ glpiGroupIds: s.users.glpiGroupIds, glpiUserId: s.users.glpiUserId, name: s.users.name }).from(s.users).where(eq(s.users.id, auth.userId)).limit(1);
-  const myGroups = me?.glpiGroupIds ?? [];
-  const team = r.userIds.includes(auth.userId) || r.groupIds.some((g) => myGroups.includes(g));
-  const requester = r.requesterUserIds.includes(auth.userId) || r.relatedUserIds.includes(auth.userId);
-  const all = level(auth, 'inicio') === 'total';
-  if (!all && !team && !requester) throw notFound('Chamado não encontrado.');
-  // nota privada: só quem é da equipe que executa (pessoa ou grupo do GLPI); perfil, sozinho, não abre nota privada
+  const { r, me, team } = await visibleQueueTicket(db, auth, id);
   return { r, me, canPrivate: team };
 }
 
@@ -86,6 +77,7 @@ export const gestaoMobileRoutes: RouteDef<any, any, any>[] = [
         groups: r.groupNames, assignees: r.glpiUserNames, unassigned: !r.glpiUserIds.length, openedAt: r.openedAt, due, situation, situationLabel: situation ? SITUATION_LABELS[situation] : null,
         firstResponse: r.firstResponseAt ? { at: r.firstResponseAt, by: r.firstResponseBy } : null, lastSyncAt: r.glpiUpdatedAt,
         approvalsPending: r.approvals.filter((a) => a.status === 2).length,
+        deal: (await ticketDeals(app.db, auth, [r.glpiId])).get(r.glpiId) ?? { deals: [], hidden: 0, count: 0, valueCents: 0 },
         timeline, canReply: !!cfg && r.entityId != null && OPEN(r.status), canPrivate,
         glpiUrl: cfg ? `${cfg.baseUrl}/front/ticket.form.php?id=${r.glpiId}` : null,
       };

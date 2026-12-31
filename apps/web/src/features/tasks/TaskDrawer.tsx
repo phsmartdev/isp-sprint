@@ -20,11 +20,13 @@ import { Avatar, Button, Chip, FormField, Input, LoadingRows, Notice, Select, Te
 import { Drawer, useToast } from '../../components/ui/overlay';
 import { MentionInput, mentionsIn, type Participant } from '../MentionInput';
 import { errMsg } from '../contracts/shared';
+import { DealList, DealSearch, type DealSummary } from '../deals/Deals';
 import { TaskPlanning, useBoards, type TaskPlanningData } from './TaskPlanning';
 import { NewTaskDialog, PRIO_LABEL, TaskStatusChip, useInvalidateTasks, type TaskItem, type TaskList } from './shared';
 
 type Dep = { id: string; title: string; status: TaskStatus; ownerName: string; ref?: string; dueDay?: string | null; boardLabel?: string | null; stateLabel?: string; atRisk?: boolean; state?: string };
 type Detail = TaskItem & {
+  deal?: DealSummary | null;
   subtasks: TaskItem[]; blockedBy: Dep[]; blocking: Dep[]; blockers: string[];
   comments: { id: string; body: string; createdAt: string; authorId: string | null; authorName: string | null }[];
   time: { id: string; minutes: number; workedOn: string; note: string | null; reversesId: string | null; userId: string; userName: string }[];
@@ -260,6 +262,7 @@ function ApprovalBox({ t }: { t: Detail }) {
 }
 
 function Links({ t, ro, patch }: { t: Detail; ro: boolean; patch: (b: Record<string, unknown>) => void }) {
+  const [picking, setPicking] = useState(false);
   const items = [
     t.links.contact && { k: 'contactId', label: 'Cliente', name: t.links.contact.name, to: `/customers/${t.links.contact.id}` },
     t.links.opportunity && { k: 'opportunityId', label: 'Oportunidade', name: t.links.opportunity.name, to: `/opportunities/${t.links.opportunity.id}` },
@@ -269,9 +272,19 @@ function Links({ t, ro, patch }: { t: Detail; ro: boolean; patch: (b: Record<str
   return (
     <section>
       <h3 className="mb-2 text-base font-bold text-ink">Vínculos</h3>
-      {!items.length ? <p className="text-sm text-muted">Tarefa avulsa. Para vincular, use "Vincular existente" na ficha do cliente, da oportunidade, do contrato ou da ata.</p> : (
+      {!items.length ? <p className="text-sm text-muted">Tarefa avulsa. Vincule uma oportunidade abaixo, ou use "Vincular existente" na ficha do cliente, do contrato ou da ata.</p> : (
         <ul className="flex flex-wrap gap-2">{items.map((i) => <li key={i.k} className="inline-flex items-center gap-1.5 rounded-sm bg-surface-2 px-2 py-1 text-sm"><span className="text-muted">{i.label}:</span><Link to={i.to} className="font-semibold text-primary hover:underline">{i.name}</Link>{!ro && <button type="button" aria-label={`Desvincular ${i.label}`} onClick={() => patch({ [i.k]: null })} className="text-muted hover:text-danger"><X className="h-3.5 w-3.5" /></button>}</li>)}</ul>
       )}
+      {/* quanto a tarefa vale para a BK (ADR-149) */}
+      <div className="mt-3 rounded-md border border-line p-3" aria-label="Valor para a BK">
+        <p className="mb-1 text-sm font-semibold text-ink">Quanto vale para a BK</p>
+        {t.deal ? (t.deal.deals.length ? <DealList s={t.deal} /> : <p className="text-sm text-muted">A oportunidade vinculada está fora do seu acesso.</p>) : <p className="text-sm text-muted">Sem oportunidade vinculada.</p>}
+        {!ro && t.can.edit && !t.deal?.hidden && (picking
+          ? <div className="mt-2 space-y-2"><DealSearch onPick={(o) => { patch({ opportunityId: o.id }); setPicking(false); }} exclude={t.links.opportunity ? [t.links.opportunity.id] : []} /><Button size="sm" variant="ghost" onClick={() => setPicking(false)}>Cancelar</Button></div>
+          : <div className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setPicking(true)}>{t.links.opportunity ? 'Trocar oportunidade' : 'Vincular oportunidade'}</Button>
+            </div>)}
+      </div>
     </section>
   );
 }

@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { AlertTriangle, ExternalLink, RefreshCw, Settings } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Link2, RefreshCw, Settings } from 'lucide-react';
+import { DealChip, TicketDeals } from '../features/deals/Deals';
+import { Modal } from '../components/ui/overlay';
 import { api, qs } from '../lib/api';
 import { fmtDateTime } from '../lib/format';
 import { Button, ErrorState, FormField, Input, LoadingRows, Notice, Select } from '../components/ui/primitives';
@@ -18,7 +20,7 @@ type Data = {
   configured: { enabled: boolean; glpi: boolean; people: number; groups: number }; lastSyncAt: string | null; lastError: string | null;
   period: { from: string; to: string }; sla: { source: 'universal' | 'glpi'; solveHours: number; ownHours: number; businessHoursOnly: boolean; goalPct: number };
   kpi: { open: number; ok: number; soon: number; soon4h: number; late: number; unassigned: number; serviceLevel: number | null; solved: number; solvedLate: number; firstResponseMin: number | null; firstResponseCount: number; mentionsOpen: number; mentions: number; approvalsPending: number; oldestLate: { glpiId: number; dueText: string; unassigned: boolean; group: string } | null };
-  pending: { id: string; glpiId: number; title: string; client: string | null; groups: string[]; situation: Sit; situationLabel: string; assignees: string[]; unassigned: boolean; statusName: string | null; due: string | null; dueText: string; todo: string; glpiUrl: string | null; lastAlert: { stage: string; channels: string[]; names: string[]; sentAt: string } | null; firstResponse: { at: string; by: string | null } | null }[];
+  pending: { deal?: { count: number; valueCents: number | null; hidden: number } | null; id: string; glpiId: number; title: string; client: string | null; groups: string[]; situation: Sit; situationLabel: string; assignees: string[]; unassigned: boolean; statusName: string | null; due: string | null; dueText: string; todo: string; glpiUrl: string | null; lastAlert: { stage: string; channels: string[]; names: string[]; sentAt: string } | null; firstResponse: { at: string; by: string | null } | null }[];
   mentions: { id: string; glpiId: number; title: string; client: string | null; person: string; by: string | null; at: string | null; answeredAt: string | null; statusName: string | null; glpiUrl: string | null }[];
   approvals: { id: string; glpiId: number; title: string; client: string | null; approver: string; isGroup: boolean; requester: string | null; at: string | null; waiting: string | null; statusName: string | null; glpiUrl: string | null }[];
   days: { date: string; opened: number; solved: number; solvedLate: number }[];
@@ -48,6 +50,7 @@ export function PlannedDataPage() {
   const [group, setGroup] = useState<number | null>(null);
   const [sector, setSector] = useState<string | null>(null);
   const [person, setPerson] = useState('');
+  const [dealOf, setDealOf] = useState<{ id: string; glpiId: number; title: string } | null>(null);
   const [period, setPeriod] = useState<string>('30d');
   // a visão pode vir no endereço (?v=requisitados): é assim que a TV da sala abre cada uma
   const [view, setView] = useState<'atribuidos' | 'requisitados'>(() => (new URLSearchParams(window.location.search).get('v') === 'requisitados' ? 'requisitados' : 'atribuidos'));
@@ -178,6 +181,9 @@ export function PlannedDataPage() {
           <ApprovalsList items={d.approvals} />
           <MentionsList items={d.mentions} />
 
+          <Modal open={!!dealOf} onClose={() => setDealOf(null)} title={dealOf ? `Chamado #${dealOf.glpiId}: quanto vale para a BK` : ''}>
+            {dealOf && <><p className="mb-3 text-sm text-text">{dealOf.title}</p><TicketDeals queueId={dealOf.id} /></>}
+          </Modal>
           <section id="pendencias" aria-label="Pendências" className="card">
             <div className="flex flex-wrap items-end justify-between gap-2 p-4 pb-2">
               <div><h2 className="text-lg font-bold text-ink">{view === 'requisitados' ? 'Requisitados pelo Comercial' : 'Pendências'}</h2><p className="text-sm text-muted">{view === 'requisitados' ? 'Chamados que o Comercial abriu no GLPI: quem está atendendo e até quando. Atrasados primeiro.' : 'Quem precisa agir, em qual chamado e até quando. Atrasados primeiro.'}</p></div>
@@ -190,11 +196,11 @@ export function PlannedDataPage() {
                   <tbody>{d.pending.map((p) => (
                     <tr key={p.id} className={clsx('border-b border-line align-top', p.situation === 'atrasado' && 'bg-[#FFF7F7]')} data-testid="pending-row">
                       <td className="whitespace-nowrap px-3 py-3"><span className={clsx('inline-block px-2 py-0.5 text-xs font-bold', SIT_CHIP[p.situation])}>{p.situationLabel}</span></td>
-                      <td className="min-w-[260px] px-3 py-3"><p className="font-semibold text-ink">#{p.glpiId} · {p.title}</p><p className="text-xs text-muted">{p.client ?? '—'} · {p.groups.join(', ')}</p></td>
+                      <td className="min-w-[260px] px-3 py-3"><p className="font-semibold text-ink">#{p.glpiId} · {p.title}</p><p className="text-xs text-muted">{p.client ?? '—'} · {p.groups.join(', ')}</p>{p.deal && <DealChip d={p.deal} className="mt-1" />}</td>
                       <td className="min-w-[170px] px-3 py-3">{p.unassigned ? <p className="font-bold text-danger">Sem responsável</p> : <p className="font-semibold text-ink">Com responsável</p>}<p className="text-xs text-muted">{view === 'requisitados' ? '' : p.firstResponse ? `1ª resposta em ${fmtDateTime(p.firstResponse.at)} · ` : 'sem resposta do Comercial · '}falta {p.todo}</p></td>
                       <td className="num min-w-[150px] px-3 py-3"><p className={clsx('font-bold', p.situation === 'atrasado' ? 'text-danger' : p.situation === 'a_vencer' ? 'text-[#8A5A00]' : 'text-ink')}>{p.dueText}</p><p className="text-xs text-muted">{p.due ? fmtDateTime(p.due) : '—'}</p></td>
                       <td className="num min-w-[160px] px-3 py-3 text-xs text-muted">{p.lastAlert ? `${p.lastAlert.channels.map((c) => (c === 'email' ? 'E-mail' : 'WhatsApp')).join(' e ')} (${STAGE[p.lastAlert.stage] ?? p.lastAlert.stage}) · ${fmtDateTime(p.lastAlert.sentAt)}` : 'sem aviso ainda'}</td>
-                      <td className="whitespace-nowrap px-3 py-3">{p.glpiUrl && <a href={p.glpiUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1 border border-primary px-3 text-sm font-semibold text-primary hover:bg-primary-soft">Abrir no GLPI<ExternalLink className="h-3.5 w-3.5" aria-hidden /></a>}</td>
+                      <td className="whitespace-nowrap px-3 py-3"><button type="button" onClick={() => setDealOf({ id: p.id, glpiId: p.glpiId, title: p.title })} className="mb-1 mr-1 inline-flex min-h-9 items-center gap-1 border border-line px-3 text-sm font-semibold text-primary hover:bg-primary-soft"><Link2 className="h-3.5 w-3.5" aria-hidden />{p.deal?.count ? 'Oportunidades' : 'Vincular oportunidade'}</button>{p.glpiUrl && <a href={p.glpiUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-1 border border-primary px-3 text-sm font-semibold text-primary hover:bg-primary-soft">Abrir no GLPI<ExternalLink className="h-3.5 w-3.5" aria-hidden /></a>}</td>
                     </tr>
                   ))}</tbody>
                 </table>

@@ -17,7 +17,7 @@ type Planned = {
   configured: { enabled: boolean; glpi: boolean }; lastSyncAt: string | null; lastError: string | null;
   sla: { goalPct: number | null } | null;
   kpi: { open: number; ok: number; soon: number; late: number; unassigned: number; serviceLevel: number | null; approvalsPending?: number };
-  pending: { id: string; glpiId: number; title: string; client: string | null; situation: string; situationLabel: string; assignees: string[]; unassigned: boolean; due: string | null; dueText: string; glpiUrl: string | null }[];
+  pending: { deal?: { count: number; valueCents: number | null } | null; id: string; glpiId: number; title: string; client: string | null; situation: string; situationLabel: string; assignees: string[]; unassigned: boolean; due: string | null; dueText: string; glpiUrl: string | null }[];
   bySector?: { key?: string; label?: string; name?: string; open?: number; late?: number; serviceLevel?: number | null }[];
 };
 type Approval = { id: string; oppId: string; code: number; title: string; contactName: string; requesterName: string; requiredLabel: string; exceptional: boolean; createdAt: string; status: string; canDecide: boolean; proposedMonthlyCents: number; discountBp: number };
@@ -53,7 +53,7 @@ export function HojeScreen({ boot }: { boot: Boot }) {
   // Exceções: no máximo três, sem repetir o mesmo registro, pela ordem de gravidade.
   const ex: Exception[] = [];
   for (const a of (appr.data?.items ?? []).filter((x) => x.canDecide)) ex.push({ key: `ap:${a.id}`, origin: 'Aprovação', ref: `#${a.code}`, reason: `${a.title} aguarda sua decisão`, owner: a.requesterName, due: null, impact: a.exceptional ? 'pedido excepcional' : null, next: 'Abrir e decidir', to: `/opportunities/${a.oppId}/aprovacao`, weight: a.exceptional ? 90 : 70 });
-  for (const t of (planned.data?.pending ?? []).filter((x) => x.situation === 'atrasado')) ex.push({ key: `gl:${t.glpiId}`, origin: 'Chamado', ref: `#${t.glpiId}`, reason: `${t.title} — ${t.dueText}`, owner: t.assignees[0] ?? null, due: t.due ? fmtDate(t.due) : null, impact: t.client, next: t.unassigned ? 'Definir responsável' : 'Cobrar retorno', to: `/gestao-mobile/chamados/${t.id}`, weight: t.unassigned ? 85 : 60 });
+  for (const t of (planned.data?.pending ?? []).filter((x) => x.situation === 'atrasado')) ex.push({ key: `gl:${t.glpiId}`, origin: 'Chamado', ref: `#${t.glpiId}`, reason: `${t.title} — ${t.dueText}`, owner: t.assignees[0] ?? null, due: t.due ? fmtDate(t.due) : null, impact: [t.client, t.deal?.count ? (t.deal.valueCents == null ? 'oportunidade vinculada' : `${fmtBRL(t.deal.valueCents)} em jogo`) : null].filter(Boolean).join(' · ') || null, next: t.unassigned ? 'Definir responsável' : 'Cobrar retorno', to: `/gestao-mobile/chamados/${t.id}`, weight: (t.unassigned ? 85 : 60) + (t.deal?.valueCents ? 5 : 0) });
   for (const i of (iv.data?.items ?? []).filter((x) => x.overdue)) ex.push({ key: `iv:${i.id}`, origin: 'Intervenção', ref: i.goalTitle, reason: `${INTERVENTION_STATUS_LABELS[i.status]} com prazo vencido`, owner: i.ownerName, due: fmtDate(i.dueOn), impact: i.subjectName ?? i.teamName, next: 'Cobrar o plano', to: '/gestao-mobile/decisoes', weight: 50 + Math.min(20, i.escalationLevel * 10) });
   const top = [...new Map(ex.map((x) => [x.key, x])).values()].sort((a, b) => b.weight - a.weight).slice(0, 3);
   const missing = [

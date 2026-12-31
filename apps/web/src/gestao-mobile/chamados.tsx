@@ -12,8 +12,9 @@ import { api, ApiError } from '../lib/api';
 import { fmtDateTime, fmtRelative } from '../lib/format';
 import type { Boot } from './MobileApp';
 import { BlockView, Card, blockOf } from './ui';
+import { DealChip, TicketDeals, type DealSummary } from '../features/deals/Deals';
 
-type Row = { id: string; glpiId: number; title: string; client: string | null; groups: string[]; situation: string; situationLabel: string; assignees: string[]; unassigned: boolean; due: string | null; dueText: string };
+type Row = { deal?: { count: number; valueCents: number | null; hidden: number } | null; id: string; glpiId: number; title: string; client: string | null; groups: string[]; situation: string; situationLabel: string; assignees: string[]; unassigned: boolean; due: string | null; dueText: string };
 type Queue = { configured: { enabled: boolean; glpi: boolean }; lastSyncAt: string | null; lastError: string | null; pending: Row[]; kpi: { open: number; late: number; unassigned: number } };
 type Detail = {
   id: string; glpiId: number; title: string; entity: string | null; category: string | null; requester: string | null; statusName: string | null; priority: number | null;
@@ -21,6 +22,7 @@ type Detail = {
   firstResponse: { at: string; by: string | null } | null; lastSyncAt: string | null; approvalsPending: number;
   timeline: { state: 'available' | 'unavailable'; items: { id: string; kind: string; author: string | null; text: string; isPrivate: boolean; at: string | null }[]; error?: string };
   canReply: boolean; canPrivate: boolean; glpiUrl: string | null;
+  deal: DealSummary;
 };
 type SendResult = { status: 'enviando' | 'confirmado' | 'falhou' | 'incerto'; duplicate: boolean; externalId: string | null };
 
@@ -62,6 +64,7 @@ export function ChamadosScreen({ boot }: { boot: Boot }) {
                         <span className={clsx('shrink-0 px-1.5 py-0.5 text-[11px] font-bold', SIT_TONE[r.situation] ?? 'bg-surface-2 text-text')}>{r.situationLabel}</span>
                       </div>
                       <p className="text-xs text-text">{r.client ?? 'sem cliente'} · {r.dueText}</p>
+                      {r.deal && <DealChip d={r.deal} className="mt-1" />}
                       <p className="text-xs text-muted">{r.unassigned ? <b className="text-danger-text">sem executor</b> : r.assignees.join(', ')}{r.groups.length ? ` · ${r.groups.join(', ')}` : ''}</p>
                     </Link>
                   </li>
@@ -98,6 +101,7 @@ export function ChamadoScreen() {
               {d.approvalsPending > 0 && <p className="mt-2 border-l-4 border-warning bg-warning-soft px-2 py-1 text-xs font-semibold text-warning-text">{d.approvalsPending} aprovação(ões) pendente(s) no GLPI: aprove no GLPI, onde a sua identidade é conferida.</p>}
               {d.glpiUrl && <a href={d.glpiUrl} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex min-h-11 items-center gap-1 text-sm font-semibold text-primary">Abrir no GLPI (assumir, encaminhar, status)<ExternalLink className="h-4 w-4" aria-hidden /></a>}
             </Card>
+            <Card title="Quanto vale para a BK" source="Oportunidades vinculadas no RevOps"><TicketDeals queueId={d.id} initial={d.deal} /></Card>
             {d.canReply ? <Reply d={d} /> : <Card title="Responder"><p className="text-sm text-muted">{d.timeline.state === 'unavailable' && d.timeline.error ? d.timeline.error : 'Este chamado não aceita resposta por aqui (fechado ou sem integração).'}</p></Card>}
             <Card title="Histórico" source="GLPI, lido agora">
               {d.timeline.state === 'unavailable'

@@ -1226,3 +1226,14 @@ Regras:
 - **Fora deste lançamento:** push, offline pleno, IA.
 
 **Testes:** `packages/domain/src/gestaoMobile.test.ts`, `apps/api/test/gestaoMobile.test.ts` (GLPI simulado), `tests/e2e/gestaoMobile.spec.ts` (320/375/390/430 px, manifest e SW, perfil barrado). **Não verificado:** iPhone e Android reais, VM, GLPI real. Detalhes em `docs/GESTAO_MOBILE.md`.
+
+## ADR-149 — Quanto um chamado ou uma tarefa vale para a BK (vínculo com oportunidade)
+
+**Pedido (Paulo, 31/12/2026):** vincular um chamado a uma oportunidade para ver, internamente, quanto um chamado ou uma atividade está valendo para a BK, na web e no celular.
+
+- **Chamado do GLPI (fila dos Dados Planejados).** `glpi_ticket_opportunities` (0291), chave = número do chamado no GLPI (estável na sincronização), várias oportunidades por chamado (até 20). Rotas `GET/POST /chamados-fila/:id/oportunidades` e `DELETE …/:opportunityId`. Pode vincular e desvincular quem vê o chamado (mesma regra da fila) **e** a oportunidade (mesma regra da lista de oportunidades). Interno: nada vai ao GLPI. Auditoria `glpi.ticket_opportunity_link/unlink`.
+- **Tarefa.** Já tinha `opportunity_id`; o detalhe ganhou `deal` e a seção "Quanto vale para a BK" com "Vincular/Trocar oportunidade". Vincular oportunidade que a pessoa não vê é recusado (422); manter o vínculo atual não pede nada.
+- **Valor.** "Em jogo" = soma do valor das oportunidades vinculadas que não foram perdidas; etapa pelo nome do funil. Oportunidades fora do acesso viram só "+N fora do seu acesso" (sem título nem valor) e não somam. Sem "ver financeiro", o valor sai oculto pela redação global (nunca vira zero).
+- **Onde aparece.** Dados Planejados: etiqueta "vale R$ …" na linha e botão "Vincular oportunidade". Tarefa: seção no detalhe. Oportunidade: "Chamados do GLPI vinculados". Celular: etiqueta na lista de chamados, card "Quanto vale para a BK" no chamado e o valor no impacto das exceções do Hoje.
+
+**Testes:** `apps/api/test/ticketDeals.test.ts`, `tests/e2e/taskDeal.spec.ts`, caso novo em `tests/e2e/gestaoMobile.spec.ts`.

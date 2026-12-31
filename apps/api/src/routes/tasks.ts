@@ -1,4 +1,5 @@
 /** Tarefas (Etapa 4): avulsas ou vinculadas, com subtarefas, checklist, dependências, recorrência, tempo, aprovação, comentários e arquivos. */
+import { summarize, visibleDeals } from '../services/dealLinks';
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { randomUUID } from 'node:crypto';
@@ -121,8 +122,10 @@ function normalizeChecklist(items: { id?: string; text: string; done: boolean }[
   });
 }
 
-async function assertLinks(db: DbOrTx, auth: AuthContext, b: { contactId?: string | null; opportunityId?: string | null; contractId?: string | null; arpId?: string | null }) {
+async function assertLinks(db: DbOrTx, auth: AuthContext, b: { contactId?: string | null; opportunityId?: string | null; contractId?: string | null; arpId?: string | null }, current?: string | null) {
   await assertProjectLinks(db, auth, b);
+  // vincular a uma oportunidade (ADR-149) só a quem enxerga a oportunidade; manter o vínculo que já existe não pede nada
+  if (b.opportunityId && b.opportunityId !== current && !(await visibleDeals(db, auth, [b.opportunityId])).size) throw unprocessable('Oportunidade fora do seu acesso.', [{ path: 'opportunityId', message: 'Você não vê esta oportunidade' }]);
 }
 
 async function checkApprover(db: DbOrTx, auth: AuthContext, requires: boolean, approverId: string | null | undefined, ownerId: string) {
@@ -220,8 +223,12 @@ export const taskRoutes = [
       const blockers = await blockersOf(app.db, t);
       // tarefa do Marketing: o cartão do Marketing guarda orçamento, brindes, verticais, quem pediu, estúdio e SEO
       const [mkt] = t.boardKey === 'marketing' ? await app.db.select({ id: s.mktCards.id, code: s.mktCards.code }).from(s.mktCards).where(eq(s.mktCards.activityId, t.id)).limit(1) : [];
+      // quanto a tarefa vale para a BK (ADR-149): a oportunidade vinculada, se a pessoa a enxerga
+      const dealMap = t.opportunityId ? await visibleDeals(app.db, auth, [t.opportunityId]) : new Map();
+      const deal = t.opportunityId ? summarize(dealMap.has(t.opportunityId) ? [dealMap.get(t.opportunityId)!] : [], dealMap.has(t.opportunityId) ? 0 : 1) : null;
       return {
         ...dto(row!, auth, today),
+        deal,
         subtasks: subtasks.map((r) => dto(r, auth, today)), ...(await dependencyLinks(app.db, auth, t.id)), comments, time, files, events, parent: parent ?? null,
         people: users, stages, milestones, blockers, can,
         // Quadro de Tarefas: planejamento da tarefa (departamento, 70/20/10, esforço, semana, envio entre times)
@@ -328,7 +335,7 @@ export const taskRoutes = [
           ? { acceptStatus: 'pendente', handoffFrom: auth.userId, acceptedAt: null, acceptedBy: null, returnReason: null }
           : body.requireAccept === true && t.acceptStatus === null && ownerId !== auth.userId ? { acceptStatus: 'pendente', handoffFrom: auth.userId }
           : body.requireAccept === false ? { acceptStatus: null, handoffFrom: null } : {};
-        await assertLinks(tx, auth, body);
+        await assertLinks(tx, auth, body, t.opportunityId);
         if (body.ownerId && body.ownerId !== t.ownerId) await assertMarketingOwner(tx, auth.tenantId, t.boardKey, body.ownerId);
         if (body.participants) {
           await assertUsersActive(tx, auth, body.participants, 'participants');
