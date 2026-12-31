@@ -5,7 +5,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
 import {
-  BarChart3, Bell, UsersRound, HandHelping, Eye, EyeOff, Briefcase, FileSignature, ChevronDown, CircleHelp, Home, Lightbulb, LogOut, Megaphone, Menu, Monitor, Moon, Package, Settings, Sun, UserRound, X, HeartHandshake, FolderKanban, Gauge, Mail, Wallet, Star, BookOpen, Presentation, Plug } from 'lucide-react';
+  BarChart3, Smartphone, Bell, UsersRound, HandHelping, Eye, EyeOff, Briefcase, FileSignature, ChevronDown, CircleHelp, Home, Lightbulb, LogOut, Megaphone, Menu, Monitor, Moon, Package, Settings, Sun, UserRound, X, HeartHandshake, FolderKanban, Gauge, Mail, Wallet, Star, BookOpen, Presentation, Plug } from 'lucide-react';
 import { MyMindButton } from '../../features/mymind/MyMindButton';
 import { APP_VERSION } from '@isp/shared';
 import { CONTRACT_MENU_TABS, type ContractTab, type FeatureKey, type Module } from '@isp/domain';
@@ -19,6 +19,7 @@ import { useHotkey } from '../../lib/hooks';
 import { useTheme, type ThemeChoice } from '../../lib/theme';
 import { Avatar, LoadingRows } from '../ui/primitives';
 import { Modal } from '../ui/overlay';
+import { InstallDialog } from '../../gestao-mobile/InstallDialog';
 import { BrandArt, BrandSymbol, Logo } from '../brand';
 import { GlobalSearch } from './GlobalSearch';
 import { AppErrorBoundary } from '../AppErrorBoundary';
@@ -286,6 +287,7 @@ function UserMenu() {
   const [theme, setTheme] = useTheme();
   const [open, setOpen] = useState(false);
   const [help, setHelp] = useState(false);
+  const [mobile, setMobile] = useState(false);
   const moneyHidden = useMoneyHidden();
   const nav = useNavigate();
   const ref = useRef<HTMLDivElement>(null);
@@ -336,6 +338,11 @@ function UserMenu() {
               ))}
             </div>
           </div>
+          {me.mobile?.eligible && (
+            <button role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-surface-2" onClick={() => { setOpen(false); setMobile(true); }}>
+              <Smartphone className="h-4 w-4" /> Instalar RevOps Gestão
+            </button>
+          )}
           <button role="menuitem" className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-sm hover:bg-surface-2" onClick={() => { setOpen(false); nav('/versoes'); }}>
             <BookOpen className="h-4 w-4" /> Histórico de versões <span className="num ml-auto text-xs text-muted">v{APP_VERSION}</span>
           </button>
@@ -345,6 +352,7 @@ function UserMenu() {
         </div>
       )}
       <Modal open={help} onClose={() => setHelp(false)} title="Ajuda" size="sm"><HelpContent /></Modal>
+      {mobile && <InstallDialog onClose={() => setMobile(false)} />}
     </div>
   );
 }

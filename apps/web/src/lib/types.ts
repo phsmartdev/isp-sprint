@@ -2,6 +2,8 @@ import type { BudgetAccessRole, BusinessModule, Sector, SensitiveAction, Viabili
 import type { AccessLevel, ActivityPriority, ActivityType, CoverageStatus, ContractRequestStatus, CustomerLifecycle, LeadStatus, Module, OpportunityReason, OpportunityStage, ProposalStatus, Segment } from '@isp/domain';
 
 export type Me = {
+  /** RevOps Gestão no celular: o servidor confere perfil (Gestão, Direção, Administrador) e funcionalidade (ADR-148) */
+  mobile?: { eligible: boolean };
   user: { id: string; name: string; email: string; jobTitle: string | null; hasAvatar: boolean };
   tenant: { id: string; name: string; timezone: string };
   profiles: string[];
