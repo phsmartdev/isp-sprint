@@ -73,7 +73,7 @@ Prospecção, stakeholders, relacionamento, plays, comercial e NPS do período, 
 Campanha com concepção, orçamento, gastos lançados, leads, vendas atreladas e **ROI**.
 
 # Quadro de tarefas do Marketing
-@ /marketing/quadro Abrir o Quadro de tarefas
+@ /quadro/marketing Abrir o Quadro de tarefas
 Funcionalidade **Quadro de tarefas do Marketing**. Segue os ritos de Sprint quinzenal:
 - **Colunas:** Backlog, A fazer, Em execução, Em revisão e Concluído.
 - **Cartão:** um responsável e observadores, briefing, prazo, prioridade, vertical (Arte, Ciência, Disciplina, Interno, Tráfego) e alocação (70% estratégia comercial, 20% apoio interdepartamental, 10% testes).

@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { companyKey, docDigits, inviteStatus, landingOf, videoEmbedOf, type SurveyDefinition } from '@isp/domain';
-import { defineRoute } from '../http/route';
+import { defineRoute, type RouteDef } from '../http/route';
 import { AppError } from '../http/errors';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
@@ -74,7 +74,7 @@ async function answerForAccount(tx: DbOrTx, r: Awaited<ReturnType<typeof linkByS
 
 const Respondent = z.object({ name: z.string().trim().max(160).nullish(), email: z.string().trim().toLowerCase().email().max(200).nullish().or(z.literal('')) });
 
-export const surveyPortalRoutes = [
+export const surveyPortalRoutes: RouteDef<any, any, any>[] = [
   defineRoute({
     method: 'GET', url: '/public/survey/:token', summary: 'Pesquisa pelo link pessoal (marca como aberta)', tag: 'Portal da pesquisa', public: true,
     params: z.object({ token: Token }),

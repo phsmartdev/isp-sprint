@@ -27,12 +27,9 @@ test('quadro do Marketing no motor comum: tarefa nova, cartão MKT e Planejar Sp
     const nt = page.getByRole('dialog', { name: 'Nova tarefa' });
     await nt.locator('#nt-title').fill(`Post do motor ${st}`);
     await nt.getByRole('button', { name: 'Criar tarefa' }).click();
-    // a gaveta da tarefa abre com o vínculo ao cartão do Marketing
+    // a gaveta da tarefa abre com a parte do Marketing (cartão MKT) na própria tarefa (ADR-147)
     const td = page.getByRole('dialog', { name: 'Tarefa' });
-    const link = td.getByRole('link', { name: /Cartão MKT-\d+/ });
-    await expect(link).toBeVisible();
-    await link.click();
-    await expect(page.getByRole('dialog', { name: new RegExp(`MKT-\\d+`) })).toContainText(`Post do motor ${st}`);
+    await expect(td.getByRole('region', { name: 'Marketing' })).toContainText(/MKT-\d+/);
     // planejamento da Sprint pelo motor comum: frente principal = lançadas no quadro
     await page.goto('/quadro/marketing');
     await page.getByRole('button', { name: 'Planejar Sprint' }).click();

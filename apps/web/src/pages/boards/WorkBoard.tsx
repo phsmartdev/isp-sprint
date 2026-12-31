@@ -6,12 +6,12 @@
 import { MarkedLane } from '../../features/cards/CardWork';
 import { SprintMailModal } from '../../features/boards/SprintMail';
 import { SprintPactEditor } from '../../features/boards/SprintPactEditor';
-import { useMemo, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Suspense, lazy, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { DndContext, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import clsx from 'clsx';
-import { AlarmClock, BarChart3, Briefcase, Building2, CalendarRange, Eye, KanbanSquare, Link2, Lock, Mail, Plus, Search, ShieldCheck, Users, Zap } from 'lucide-react';
+import { AlarmClock, BarChart3, Briefcase, Building2, CalendarRange, Clock3, Eye, KanbanSquare, Link2, Lock, Mail, Plus, Search, ShieldCheck, Users, Zap } from 'lucide-react';
 import {
   BOARD_COLUMNS, BOARD_COLUMN_LABELS, BOARD_KEYS, BOARD_LABELS, CAPACITY_CATEGORIES, CAPACITY_CATEGORY_LABELS, CAPACITY_CATEGORY_SHORT, COLUMN_STATUS, TASK_ORIGINS, TASK_ORIGIN_LABELS,
   SPRINT_STATUS_LABELS, fmtMinutes, type BoardColumn, type BoardKey, type CapacityCategory, type TaskOrigin,
@@ -29,6 +29,7 @@ import { NewTaskDialog } from '../../features/tasks/shared';
 import { FuraFilaAnalysisModal, FuraFilaListModal, RequestForm } from '../../features/boards/FuraFila';
 import { IndicatorsModal } from '../../features/boards/Indicators';
 import { useAuth } from '../../auth/AuthProvider';
+const MarketingTagsButton = lazy(() => import('../marketing/MarketingBoard').then((m) => ({ default: m.MarketingTagsButton })));
 
 type Item = {
   id: string; ref: string; title: string; type: string; status: string; column: BoardColumn; rowVersion: number; ownerId: string; ownerName: string | null; priority: string;
@@ -37,7 +38,7 @@ type Item = {
   link: { kind: string; label: string; to: string; valueCents?: number | null; stage?: string | null } | null; readOnly: boolean;
 };
 type Data = {
-  board: { key: BoardKey; label: string; teamIds: string[]; wipLimit: number; role: 'gestao' | 'lideranca' | 'colaborador' };
+  board: { key: BoardKey; label: string; teamIds: string[]; memberIds?: string[] | null; memberCount?: number; wipLimit: number; role: 'gestao' | 'lideranca' | 'colaborador' };
   week: string; today: string; period: { start: string; days: number; end: string }; policy: Record<CapacityCategory, number> & { version: number };
   kpis: { overdue: number; dueToday: number; dueSoon: number; blocked: number; uncategorized: number; withoutEstimate: number; commercialUnplanned: number; inExecution: { name: string; n: number }[];
     week: { plannedMinutes: number; doneMinutes: number; plannedCount: number; doneCount: number; distribution: Record<CapacityCategory, number> }; openDistribution: Record<CapacityCategory, number> };
@@ -57,8 +58,11 @@ export function WorkBoardPage() {
   const board = useLocation().pathname.split('/')[2] ?? 'comercial';
   const key = (BOARD_KEYS as readonly string[]).includes(board) ? (board as BoardKey) : 'comercial';
   const [u, setU] = useUrlState({ view: 'todas', week: '', q: '', owner: '', origin: '', cat: '', prio: '', blocked: '', furafila: '' });
-  const { me } = useAuth();
-  const [open, setOpen] = useState<string | null>(null);
+  const { me, feature } = useAuth();
+  const [search, setSearch] = useSearchParams();
+  const [open, setOpenState] = useState<string | null>(search.get('tarefa'));
+  // ?tarefa=<id> abre a tarefa (links antigos dos cartões do Marketing chegam assim)
+  const setOpen = (id: string | null) => { setOpenState(id); if (!id && search.has('tarefa')) { const n = new URLSearchParams(search); n.delete('tarefa'); setSearch(n, { replace: true }); } };
   const [asking, setAsking] = useState<string | null>(null);
   const [modal, setModal] = useState<'planejar' | 'encerrar' | 'capacidade' | 'furafilas' | 'indicadores' | null>(null);
   const [mail, setMail] = useState<{ sprintId: string; justOpened: boolean } | null>(null);
@@ -87,6 +91,7 @@ export function WorkBoardPage() {
             <Select aria-label="Sprint" className="w-80" value={d.week} onChange={(e) => setU({ week: e.target.value === d.today ? '' : e.target.value })}>
               {(p?.weeks ?? [{ week: d.week, end: d.period.end, days: d.period.days, status: null }]).map((w) => <option key={w.week} value={w.week}>Sprint {fmtDayMonth(w.week)} a {fmtDayMonth(lastWorkday(w.week, w.end))} · {w.status ? SPRINT_STATUS_LABELS[w.status].toLowerCase() : 'não planejada'}</option>)}
             </Select>
+            {key === 'marketing' && <Suspense fallback={null}><MarketingTagsButton /></Suspense>}
             <Button icon={<Users className="h-4 w-4" />} onClick={() => setModal('capacidade')}>Capacidade</Button>
             <Button icon={<BarChart3 className="h-4 w-4" />} onClick={() => setModal('indicadores')}>Indicadores</Button>
             {d.board.role === 'gestao' && <Button icon={<Building2 className="h-4 w-4" />} onClick={() => nav('/quadro/gestao')}>Visão da gerência</Button>}
@@ -101,9 +106,16 @@ export function WorkBoardPage() {
           </div>
         )}
       </div>
+      {key === 'marketing' && feature('marketing.studio') && (
+        <nav aria-label="Marketing" className="flex flex-wrap gap-1 border-b border-line text-sm">
+          <span className="border-b-2 border-primary px-3 py-2 font-semibold text-primary" aria-current="page">Quadro</span>
+          <Link to="/marketing/studio?tab=review" className="px-3 py-2 text-muted hover:text-ink">Aprovações</Link>
+          <Link to="/marketing/studio?tab=editorial" className="px-3 py-2 text-muted hover:text-ink">Calendário</Link>
+        </nav>
+      )}
       {q.isError ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : !d ? <div className="card"><LoadingRows rows={8} /></div> : (
         <>
-          {d.board.teamIds.length === 0 && <p className="border-l-4 border-l-[#B45309] bg-[#FFF7E6] px-3 py-2 text-sm text-ink">Este quadro ainda não tem equipes. A gestão do departamento ou o administrador define as equipes em Configurações → Quadros de Tarefas; até lá aparecem só as tarefas enviadas para cá.</p>}
+          {d.board.teamIds.length === 0 && !d.board.memberCount && <p className="border-l-4 border-l-[#B45309] bg-[#FFF7E6] px-3 py-2 text-sm text-ink">Este quadro ainda não tem pessoas. A gestão do departamento ou o administrador define as pessoas (ou equipes) em Configurações → Quadros de Tarefas; até lá aparecem só as tarefas enviadas para cá.</p>}
           <Summary d={d} p={p} onFuraFilas={p?.sprint?.status === 'andamento' ? () => setModal('furafilas') : undefined} />
           <FrontClusters d={d} onOpen={setOpen} onFuraFila={p?.sprint?.status === 'andamento' ? setAsking : undefined} />
           <MarkedLane board={key} />
@@ -214,7 +226,7 @@ function Kanban({ d, onOpen, onAdd }: { d: Data; onOpen: (i: Item) => void; onAd
     <DndContext sensors={sensors} onDragEnd={end}>
       <div className="scroll-thin flex gap-3 overflow-x-auto pb-2">
         {BOARD_COLUMNS.map((c) => (
-          <Column key={c} col={c} count={by[c].length} onAdd={c === 'backlog' ? onAdd : undefined}>
+          <Column key={c} col={c} count={by[c].length} minutes={c === 'concluido' ? null : by[c].reduce((s, x) => s + (x.remainingMinutes ?? x.estimateMinutes ?? 0), 0)} onAdd={c === 'backlog' ? onAdd : undefined}>
             {by[c].map((i) => <CardView key={i.id} i={i} onOpen={() => onOpen(i)} />)}
             {!by[c].length && <p className="px-1 py-4 text-center text-xs text-muted">{c === 'backlog' ? 'Nada pendente fora da Sprint' : c === 'a_fazer' ? 'Entra pelo Planejar Sprint' : 'Arraste tarefas para cá'}</p>}
           </Column>
@@ -224,12 +236,12 @@ function Kanban({ d, onOpen, onAdd }: { d: Data; onOpen: (i: Item) => void; onAd
   );
 }
 
-function Column({ col, count, onAdd, children }: { col: BoardColumn; count: number; onAdd?: () => void; children: React.ReactNode }) {
+function Column({ col, count, minutes, onAdd, children }: { col: BoardColumn; count: number; minutes?: number | null; onAdd?: () => void; children: React.ReactNode }) {
   const { setNodeRef, isOver } = useDroppable({ id: col });
   return (
     <section ref={setNodeRef} aria-label={BOARD_COLUMN_LABELS[col]} className={clsx('flex w-72 shrink-0 flex-col border border-line bg-surface-2/60', isOver && 'ring-2 ring-primary/40')}>
       <header className="flex items-center justify-between border-b border-line bg-surface px-3 py-2">
-        <h2 className="text-sm font-bold text-ink">{BOARD_COLUMN_LABELS[col]} <span className="num font-normal text-muted">{count}</span></h2>
+        <h2 className="text-sm font-bold text-ink">{BOARD_COLUMN_LABELS[col]} <span className="num font-normal text-muted">{count}</span>{minutes ? <span className="num ml-1.5 text-xs font-normal text-muted" title="Esforço restante somado da coluna">· {fmtMinutes(minutes)} restantes</span> : null}</h2>
         {onAdd && <button type="button" aria-label={`Nova tarefa em ${BOARD_COLUMN_LABELS[col]}`} className="text-muted hover:text-primary" onClick={onAdd}><Plus className="h-4 w-4" /></button>}
       </header>
       <div className="flex min-h-[120px] flex-1 flex-col gap-2 p-2">{children}</div>
@@ -258,7 +270,9 @@ function CardView({ i, onOpen }: { i: Item; onOpen: () => void }) {
       <div className="mt-2 flex items-center gap-2 whitespace-nowrap text-2xs text-muted">
         <span className="num font-semibold">{i.ref}</span>
         <span className="min-w-0 truncate">{TASK_ORIGIN_LABELS[i.origin]}</span>
-        {i.estimateMinutes ? <span className="num">{fmtMinutes(i.remainingMinutes ?? i.estimateMinutes)}</span> : null}
+        {(i.remainingMinutes ?? i.estimateMinutes) != null
+          ? <span className="num inline-flex items-center gap-0.5 font-semibold text-ink" title={`Esforço restante${i.estimateMinutes ? ` · estimado ${fmtMinutes(i.estimateMinutes)}` : ''}`}><Clock3 className="h-3 w-3" aria-hidden />{i.column === 'concluido' ? fmtMinutes(i.estimateMinutes ?? 0) : `Restam ${fmtMinutes(i.remainingMinutes ?? i.estimateMinutes ?? 0)}`}</span>
+          : i.column !== 'concluido' ? <span className="inline-flex items-center gap-0.5 italic" title="Informe o esforço restante no Planejamento da tarefa"><Clock3 className="h-3 w-3" aria-hidden />Sem esforço</span> : null}
         <span className={clsx('px-1.5 py-0.5 font-semibold', i.overdue ? 'bg-danger-soft text-danger' : i.dueToday ? 'bg-[#FFF7E6] text-[#92400E]' : 'bg-surface-2')}>{i.dueDay ? (i.overdue ? `Atrasada · ${fmtDate(i.dueDay)}` : i.dueToday ? 'Vence hoje' : fmtDate(i.dueDay)) : 'Sem prazo'}</span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {i.observers ? <span className="flex items-center gap-0.5" title="Observadores"><Eye className="h-3.5 w-3.5" aria-hidden />{i.observers}</span> : null}

@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { SURVEY_LAYOUTS, landingErrors, landingOf, npsOf, type SurveyDefinition } from '@isp/domain';
-import { defineRoute, IdParams } from '../http/route';
+import { defineRoute, IdParams, type RouteDef } from '../http/route';
 import { forbidden, notFound, unprocessable } from '../http/errors';
 import type { AuthContext } from '../http/context';
 import type { DbOrTx } from '../db/client';
@@ -48,7 +48,7 @@ const LandingBody = z.object({
   videoUrl: z.string().trim().max(500).default(''), buttonLabel: z.string().trim().max(40).default('Responder pesquisa'), highlights: z.array(z.string().trim().max(80)).max(3).default([]),
 });
 
-export const surveyLinkRoutes = [
+export const surveyLinkRoutes: RouteDef<any, any, any>[] = [
   // ------------------------------------------------------------ página da pesquisa
   defineRoute({
     method: 'PUT', url: '/surveys/:id/landing', summary: 'Página da pesquisa: versão (formulário ou vídeo de convite com botão), chamada, texto, vídeo e botão', tag: TAG, module: 'clientes', params: IdParams,

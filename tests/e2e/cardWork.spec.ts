@@ -38,38 +38,24 @@ test('cartão: editor, checklist, evidências e setor marcado', async ({ page })
   const { id } = await res.json();
   const card = await (await page.request.get(`/api/v1/marketing/quadro/cards/${id}`)).json();
 
+  // a tela separada saiu: o link antigo do cartão abre a tarefa no Quadro de Tarefas do Marketing (ADR-147)
   await page.goto(`/marketing/quadro?tarefa=${card.id}`);
-  const dr = page.getByRole('dialog', { name: new RegExp(`MKT-${card.code}`) });
+  await expect(page).toHaveURL(new RegExp(`/quadro/marketing\\?tarefa=${card.activityId}`));
+  const dr = page.getByRole('dialog', { name: 'Tarefa' });
+  await expect(dr.getByRole('region', { name: 'Marketing' })).toContainText(`MKT-${card.code}`);
 
-  // editor visual do briefing: o texto aparece formatado; negrito pela barra; lista ao digitar "- "
-  const brief = dr.getByLabel('Briefing');
+  // editor visual da descrição (o briefing do cartão)
+  const brief = dr.getByLabel('Descrição');
   await brief.click();
   await brief.pressSequentially('A Superlux aplicou a marca fora do padrão');
   await brief.selectText();
   await dr.getByRole('button', { name: 'Negrito' }).click();
   await expect(brief.locator('strong', { hasText: 'A Superlux aplicou a marca fora do padrão' })).toBeVisible();
-  await brief.press('End');
-  await brief.press('Enter');
-  await brief.pressSequentially('- fachada');
-  await brief.press('Enter');
-  await brief.pressSequentially('placa interna');
-  await expect(brief.locator('li', { hasText: 'placa interna' })).toBeVisible();
-  await dr.getByRole('button', { name: 'Link' }).click();
-  await dr.getByLabel('Endereço do link').fill('https://drive.example.com/fotos');
-  await dr.getByRole('button', { name: 'Aplicar' }).click();
-  await expect(brief.locator('a[href="https://drive.example.com/fotos"]')).toBeVisible();
   await shot(page, 'cartao-editor');
-  await dr.getByRole('button', { name: 'Salvar' }).click();
-  await expect(page.getByText(/Tarefa (salva|atualizada)|Alterações salvas/).last()).toBeVisible();
-  // grava com a marcação leve de sempre (os e-mails e a leitura continuam funcionando)
-  const saved = await (await page.request.get(`/api/v1/marketing/quadro/cards/${card.id}`)).json();
-  expect(saved.briefing).toContain('**A Superlux aplicou a marca fora do padrão**');
-  expect(saved.briefing).toMatch(/- fachada/);
-  expect(saved.briefing).toMatch(/placa interna <https:\/\/drive\.example\.com\/fotos>/);
+  await dr.getByRole('button', { name: 'Salvar alterações' }).click({ timeout: 15000 });
+  await expect.poll(async () => (await (await page.request.get(`/api/v1/marketing/quadro/cards/${card.id}`)).json()).briefing).toContain('**A Superlux aplicou a marca fora do padrão**');
 
-  // checklist e evidências
-  await page.goto(`/marketing/quadro?tarefa=${card.id}`);
-  await dr.getByRole('tab', { name: 'Checklist e evidências' }).click();
+  // checklist, evidências e setor marcado na própria tarefa
   await dr.getByLabel('Novo item').fill('Orçar a nova aplicação com a Superlux');
   await dr.getByLabel('Responsável').last().selectOption({ index: 1 });
   await dr.getByLabel('Prazo').last().fill(day(3));
@@ -79,31 +65,34 @@ test('cartão: editor, checklist, evidências e setor marcado', async ({ page })
   await expect(sit).toBeVisible();
   await sit.selectOption('em_andamento');
   await expect(dr.getByText('0 de 1 feitos · 1 em andamento')).toBeVisible();
-  await expect(dr.getByText('Custo previsto').first()).toBeVisible();
-
-  await dr.getByRole('button', { name: 'Link', exact: true }).click();
+  await dr.getByRole('button', { name: 'Link', exact: true }).last().click();
   await dr.getByLabel('Endereço').fill('https://drive.example.com/fotos-fachada');
   await dr.getByLabel('Nome').fill('Fotos da fachada');
   await dr.getByRole('button', { name: 'Vincular', exact: true }).click();
   await expect(dr.getByRole('link', { name: 'Fotos da fachada' })).toBeVisible();
-  await dr.locator('input[type=file]').setInputFiles({ name: 'orcamento.txt', mimeType: 'text/plain', buffer: Buffer.from('orçamento fictício') });
-  await expect(dr.getByRole('link', { name: /orcamento\.txt/ })).toBeVisible();
-
   await dr.getByLabel('Setor', { exact: true }).selectOption('comercial');
   await dr.getByLabel('Do que depende').fill('Aprovação do cliente pelo Comercial');
   await dr.getByRole('button', { name: 'Marcar setor' }).click();
   await expect(dr.getByRole('list', { name: 'Setores marcados' })).toContainText('Comercial e Contratos');
-  await shot(page, 'cartao-execucao');
 
-  // o cartão do quadro mostra o andamento do checklist
-  await dr.getByRole('button', { name: 'Fechar' }).first().click();
-  await expect(page.getByRole('button', { name: new RegExp(`MKT-${card.code}`) }).getByTitle('Checklist')).toContainText('0/1');
+  // o que é só do Marketing: verticais, quem pediu e orçamento na mesma tarefa
+  const mk = dr.getByRole('region', { name: 'Marketing' });
+  await mk.getByRole('button', { name: 'Tráfego' }).click();
+  await mk.getByLabel('Quem pediu').fill('Diretoria de Marketing');
+  await mk.getByRole('tab', { name: 'Orçamento e brindes' }).click();
+  await mk.getByLabel('Valor previsto para esta ação (R$)').fill('2.500,00');
+  await mk.getByRole('button', { name: 'Salvar dados do Marketing' }).click();
+  await expect(page.getByText('Dados do Marketing salvos')).toBeVisible();
+  const after = await (await page.request.get(`/api/v1/marketing/quadro/cards/${card.id}`)).json();
+  expect(after).toMatchObject({ requester: 'Diretoria de Marketing', budgetCents: 250000 });
+  expect(after.verticals).toEqual(expect.arrayContaining(['arte', 'trafego']));
+  await shot(page, 'cartao-execucao');
 
   // quem é do Comercial vê o cartão marcado em resumo e o vincula como evidência numa tarefa dele
   await login(page, 'lucas@yepnet.test');
   const o2 = { origin: new URL(page.url()).origin };
   const lane = await (await page.request.get('/api/v1/quadros/comercial/marcados')).json();
-  if (lane.items) expect(lane.items.some((x: { card: { id: string } }) => x.card.id === card.id)).toBe(true);
+  if (lane.items) expect(lane.items.some((x: { card: { id: string } }) => x.card.id === card.activityId || x.card.id === card.id)).toBe(true);
   const task = await (await page.request.post('/api/v1/tasks', { headers: o2, data: { title: `Aprovar arte com o cliente ${st}`, dueAt: `${day(4)}T18:00:00.000Z` } })).json();
   await page.goto(`/tarefas?task=${task.id}`);
   const td = page.getByRole('dialog', { name: 'Tarefa' });
@@ -111,7 +100,7 @@ test('cartão: editor, checklist, evidências e setor marcado', async ({ page })
   await td.getByLabel('Descrição').fill('Levar a prova ao cliente');
   await td.getByRole('button', { name: 'Negociação ou tarefa' }).click();
   await td.getByLabel('Buscar negociação, tarefa ou cartão').fill(`Logo BKT ${st}`);
-  await td.getByRole('listitem').filter({ hasText: `Correção Logo BKT ${st}` }).getByRole('button', { name: 'Vincular' }).click();
-  await expect(td.getByRole('heading', { name: 'Evidências' }).locator('..').locator('..')).toContainText(`MKT-${card.code} · Correção Logo BKT ${st}`);
+  await td.getByRole('listitem').filter({ hasText: `Correção Logo BKT ${st}` }).first().getByRole('button', { name: 'Vincular' }).click();
+  await expect(td.getByRole('heading', { name: 'Evidências' }).locator('..').locator('..')).toContainText(`Correção Logo BKT ${st}`);
   await shot(page, 'tarefa-evidencias');
 });

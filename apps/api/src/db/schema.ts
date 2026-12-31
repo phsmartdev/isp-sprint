@@ -9454,6 +9454,17 @@ export const sprintPactTemplates = pgTable('sprint_pact_templates', {
   createdAt: createdAt(),
 }, (t) => ({ idx: index('sprint_pact_templates_idx').on(t.tenantId, t.boardKey, t.createdAt) }));
 
+/** Imagem da assinatura no rodapé do e-mail do pacto, por quadro (ADR-147). Sem ela, vale a imagem da assinatura de e-mail de quem envia. */
+export const sprintPactSignatures = pgTable('sprint_pact_signatures', {
+  tenantId: tenantId(),
+  boardKey: text('board_key').notNull(),
+  mime: text('mime').notNull(),
+  data: bytea('data').notNull(),
+  width: integer('width').notNull().default(400),
+  updatedBy: uuid('updated_by').references(() => users.id),
+  updatedAt: updatedAt(),
+}, (t) => ({ pk: primaryKey({ columns: [t.tenantId, t.boardKey] }) }));
+
 // --------------------------------------------------------------- central de notificações (ADR-145)
 /** Regra da Central para um aviso (chave do catálogo): desligado, pausado até uma data ou só em alguns dias da semana. Sem linha = segue normal. */
 export const notificationRules = pgTable(

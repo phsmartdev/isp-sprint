@@ -2017,6 +2017,13 @@
       "when": 1801346104000,
       "tag": "0288_pesquisa_pagina_link_universal",
       "breakpoints": true
+    },
+    {
+      "idx": 288,
+      "version": "7",
+      "when": 1801432504000,
+      "tag": "0289_assinatura_pacto",
+      "breakpoints": true
     }
   ]
 }

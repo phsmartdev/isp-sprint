@@ -73,7 +73,7 @@ const ReputationPage = lazy(() => import('./pages/marketing/reputation/RepHub').
 const SeoHubPage = lazy(() => import('./pages/marketing/seo/SeoHub').then(m => ({default:m.SeoHubPage})));
 const DigitalMarketingPage = lazy(() => import('./pages/marketing/MarketingDigital').then(m => ({default:m.DigitalMarketingPage})));
 const EditorialCalendarPage = lazy(() => import('./pages/marketing/MarketingDigital').then(m => ({default:m.EditorialCalendarPage})));
-const MarketingBoardPage = lazy(() => import('./pages/marketing/MarketingBoard').then((m) => ({ default: m.MarketingBoardPage })));
+const MarketingBoardRedirect = lazy(() => import('./pages/marketing/MarketingBoard').then((m) => ({ default: m.MarketingBoardRedirect })));
 const BidPlanningPage = lazy(() => import('./pages/bids/BidPlanning').then((m) => ({ default: m.BidPlanningPage })));
 const MyMindPage = lazy(() => import('./pages/MyMind').then((m) => ({ default: m.MyMindPage })));
 const ProjectDetailPage = lazy(() => import('./pages/projects/ProjectDetail').then((m) => ({ default: m.ProjectDetailPage })));
@@ -304,7 +304,7 @@ export function App() {
         <Route path="marketing/digital/seo" element={<Gate module="campanhas" feature="marketing.seo"><SeoHubPage /></Gate>} />
         <Route path="marketing/digital" element={<Gate module="campanhas" feature="marketing.digital"><DigitalMarketingPage /></Gate>} />
         <Route path="marketing/calendario" element={<Gate module="campanhas" feature="marketing.quadro"><EditorialCalendarPage /></Gate>} />
-        <Route path="marketing/quadro" element={<Gate module="campanhas" feature="marketing.quadro"><MarketingBoardPage /></Gate>} />
+        <Route path="marketing/quadro" element={<Gate module="campanhas" feature="marketing.quadro"><MarketingBoardRedirect /></Gate>} />
         <Route path="times/ferias" element={<GoTo to="/times/pessoas" aba="ferias" />} />
         <Route path="times/gamificacao" element={<GoTo to="/times/pessoas" aba="gamificacao" />} />
         <Route path="meus-pontos" element={<MyPointsPage />} />

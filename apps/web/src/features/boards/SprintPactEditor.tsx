@@ -94,6 +94,7 @@ export function SprintPactEditor({ board, sprintId, onClose, base }: { board: Bo
               </div>
             </div>
             {unknown.length > 0 && <Notice tone="warning">Variável que não existe aqui: {unknown.map((u) => `{{${u}}}`).join(', ')}. As de pessoa só valem no compromisso de cada pessoa.</Notice>}
+            {!base && <PactSignature board={board} />}
             <fieldset>
               <legend className="mb-1 text-sm font-semibold text-ink">O que mais entra no e-mail</legend>
               <div className="space-y-1.5">
@@ -115,5 +116,40 @@ export function SprintPactEditor({ board, sprintId, onClose, base }: { board: Bo
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Imagem da assinatura no rodapé do pacto (ADR-147): por quadro; sem ela, vai a da assinatura de e-mail de quem envia. */
+function PactSignature({ board }: { board: BoardKey }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const root = `/quadros/${board}/pacto/assinatura`;
+  const q = useQuery({ queryKey: ['sprint-pact-signature', board], queryFn: () => api<{ source: 'quadro' | 'remetente' | null; width: number | null; image: string | null }>(root) });
+  const [width, setWidth] = useState(400);
+  useEffect(() => { if (q.data?.width) setWidth(q.data.width); }, [q.data?.width]);
+  const done = (msg: string) => { void qc.invalidateQueries({ queryKey: ['sprint-pact-signature', board] }); void qc.invalidateQueries({ queryKey: ['sprint-pact-preview', board] }); void qc.invalidateQueries({ queryKey: ['sprint-mail', board] }); toast({ tone: 'success', message: msg }); };
+  const up = useMutation({ mutationFn: (b: { data: string; width: number }) => api(root, { method: 'PUT', body: b }), onSuccess: () => done('Assinatura do pacto salva'), onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
+  const del = useMutation({ mutationFn: () => api(root, { method: 'DELETE' }), onSuccess: () => done('Imagem da assinatura retirada'), onError: (e) => toast({ tone: 'error', message: errMsg(e) }) });
+  const pick = (file: File | undefined) => {
+    if (!file) return;
+    if (!['image/png', 'image/jpeg'].includes(file.type)) { toast({ tone: 'error', message: 'Use PNG ou JPG.' }); return; }
+    if (file.size > 1024 * 1024) { toast({ tone: 'error', message: 'Imagem maior que 1 MB.' }); return; }
+    const r = new FileReader();
+    r.onload = () => up.mutate({ data: String(r.result), width });
+    r.readAsDataURL(file);
+  };
+  const d = q.data;
+  return (
+    <fieldset className="space-y-2 border border-line p-3" aria-label="Assinatura no rodapé">
+      <legend className="px-1 text-sm font-semibold text-ink">Assinatura no rodapé</legend>
+      <p className="text-xs text-muted">Imagem da assinatura de e-mail (PNG ou JPG, até 1 MB), logo depois do encerramento. {d?.source === 'remetente' ? 'Agora vai a imagem da sua assinatura de e-mail; suba uma aqui para usar a mesma em todos os envios deste quadro.' : !d?.source ? 'Sem imagem: o pacto sai só com o texto do encerramento.' : ''}</p>
+      {d?.image && <img src={d.image} alt="Assinatura do pacto" className="max-w-full border border-line bg-white p-2" style={{ width: Math.min(width, 600) }} />}
+      <div className="flex flex-wrap items-end gap-3">
+        <FormField label="Imagem da assinatura" htmlFor="pact-sig-file"><input id="pact-sig-file" type="file" accept="image/png,image/jpeg" className="block text-sm" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} /></FormField>
+        <FormField label="Largura (px)" htmlFor="pact-sig-w"><Input id="pact-sig-w" type="number" min={80} max={600} className="w-24" value={width} onChange={(e) => setWidth(Math.max(80, Math.min(600, Number(e.target.value) || 400)))} /></FormField>
+        {d?.source === 'quadro' && d.image && width !== d.width && <Button size="sm" variant="secondary" loading={up.isPending} onClick={() => up.mutate({ data: d.image!, width })}>Aplicar largura</Button>}
+        {d?.source === 'quadro' && <Button size="sm" variant="ghost" className="text-danger" loading={del.isPending} onClick={() => del.mutate()}>Tirar imagem</Button>}
+      </div>
+    </fieldset>
   );
 }
