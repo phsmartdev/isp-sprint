@@ -26,9 +26,28 @@ test('modelo pronto e corpo da proposta em blocos', async ({ page }) => {
   await items.filter({ hasText: 'CONDIÇÃO DA PROPOSTA' }).getByRole('button', { name: 'Subir bloco' }).click();
   await expect(list.getByText('2. CONDIÇÃO DA PROPOSTA')).toBeVisible();
   await page.screenshot({ path: `${process.env.E2E_SHOTS ?? '/tmp'}/corpo-proposta.png`, animations: 'disabled' });
+  // um só alinhamento para toda a proposta; os blocos de texto não têm alinhamento próprio
+  await ed.getByLabel('Alinhamento de toda a proposta').selectOption('justify');
+  await list.getByRole('button', { name: /CONDIÇÃO DA PROPOSTA/ }).click();
+  await expect(ed.getByLabel('Alinhamento', { exact: true })).toHaveCount(0);
+  // dados da empresa, bancários e assinatura no próprio modelo
+  const cd = ed.getByRole('group', { name: 'Dados da empresa e assinatura' });
+  await cd.getByLabel('Conta corrente').fill('13006722-5'); await cd.getByLabel('Agência').fill('4505'); await cd.getByLabel('Banco').fill('Banco Santander (033)');
+  await cd.getByRole('button', { name: 'Salvar dados' }).click(); await expect(page.getByText('Dados da proposta salvos').first()).toBeVisible();
+  await cd.getByLabel('Arquivo da assinatura').setInputFiles('tests/e2e/fixtures/fundo-proposta.png');
+  await expect(cd.getByRole('img', { name: 'Assinatura da proposta' })).toBeVisible();
   await ed.getByRole('button', { name: 'Salvar modelo' }).click(); await expect(ed.getByText('Modelo salvo').first()).toBeVisible();
   const saved = (await (await page.request.get('/api/v1/admin/proposal-templates?purpose=proposta')).json()).items.find((x: { id: string }) => x.id === id);
+  expect(saved.sections.look.justify).toBe(true);
+  expect(saved.companyData).toMatchObject({ bankAccount: '13006722-5', bankAgency: '4505' });
+  expect(saved.hasSignature).toBe(true);
   expect(saved.sections.blocks.map((b: { kind: string; title?: string }) => b.title ?? b.kind).slice(2, 5)).toEqual(['SERVIÇOS PROPOSTOS', 'CONDIÇÃO DA PROPOSTA', 'COMPOSIÇÃO DO INVESTIMENTO']);
+  // excluir o modelo incorreto
+  await page.goto('/settings/modelos?aba=propostas');
+  await page.getByRole('button', { name: `Excluir o modelo ${saved.name}` }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Excluir modelo' }).click();
+  await expect(page.getByText('Modelo excluído.')).toBeVisible();
+  await expect(page.getByRole('button', { name: `Excluir o modelo ${saved.name}` })).toHaveCount(0);
   // dados da filial
   await page.goto('/settings/filiais');
   const pd = page.getByRole('region', { name: 'Dados na proposta' });

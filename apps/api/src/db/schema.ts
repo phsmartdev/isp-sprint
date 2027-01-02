@@ -1592,6 +1592,11 @@ export const proposalTemplates = pgTable('proposal_templates', {
   seqLast: integer('seq_last'),
   seqPrefix: text('seq_prefix'),
   seqDigits: integer('seq_digits').notNull().default(0),
+  /** Dados da empresa e bancários que saem na proposta (ADR-153); cada campo preenchido sobrepõe o da filial */
+  companyData: jsonb('company_data').$type<BranchProposalData & { cnpj?: string }>().notNull().default(sql`'{}'::jsonb`),
+  /** Assinatura que sai na proposta (PNG sem fundo); sem ela, vale a do assinante da filial */
+  signatureData: bytea('signature_data'),
+  signatureMime: text('signature_mime'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

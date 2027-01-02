@@ -1279,3 +1279,14 @@ Regras:
 - Trilha obrigatória: a inscrição automática só acontece ao publicar uma nova versão; nessa hora quem é do público volta a receber a trilha.
 
 **Testes:** `apps/api/test/academy.test.ts`, `tests/e2e/academia.spec.ts`.
+
+## ADR-153 — Modelos de proposta: excluir, alinhamento único, cidade Aracaju, dados bancários e assinatura no modelo (pedido do Paulo, 02/01/2027)
+
+**Decisão:**
+- **Excluir modelo** (Configurações → Modelos de proposta, lixeira no cartão, com confirmação). Páginas e numeração vão junto; propostas já geradas ficam nas oportunidades; filial que usava como padrão fica sem padrão. `DELETE /admin/proposal-templates/:id`.
+- **Alinhamento único:** um só controle "Alinhamento de toda a proposta" (Justificado ou À esquerda) vale para serviços, textos, colunas e notas; o alinhamento por bloco saiu. Títulos, textos, colunas e tabela começam na mesma margem (o recuo sob o título numerado saiu). O bloco de local, data e assinatura continua centralizado.
+- **Cidade sempre Aracaju** (`PROPOSAL_CITY`): `{{cidade}}`, `{{data_local}}` e local da assinatura, qualquer que seja a filial.
+- **Dados da empresa e bancários no modelo** (`proposal_templates.company_data`): cada campo preenchido sobrepõe o da filial. **Assinatura no modelo** (`signature_data`, PNG sem fundo) vale antes da do assinante da filial. Modelo novo herda os dados e a assinatura do último configurado.
+- Migração `0294_proposal_company_signature`: para a BKT (tenant BKT* ou filial com CNPJ 18.929.415/0001-00) preenche os modelos de proposta ainda sem dados com razão social, CNPJ, IE, endereço, CEP, telefone, e-mail, Banco Santander (033), agência 4505, conta corrente 13006722-5, e a assinatura do Diretor Executivo com o fundo removido. Nada configurado é sobrescrito.
+
+**Testes:** `apps/api/test/proposalTemplateCompany.test.ts`, `tests/e2e/proposalBody.spec.ts`.

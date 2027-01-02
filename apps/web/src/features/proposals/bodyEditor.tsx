@@ -7,12 +7,11 @@ import clsx from 'clsx';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import {
   BODY_BLOCK_LABELS, TABLE_COLUMN_KEYS, TABLE_COLUMN_LABELS, bodyId, numberTitles, standardBody,
-  type BodyBlock, type BodyBlockKind, type BodyLook, type TableColumn, type TableColumnKey, type TextAlign,
+  type BodyBlock, type BodyBlockKind, type BodyLook, type TableColumn, type TableColumnKey,
 } from '@isp/domain';
 import { Button, FormField, Input, Select } from '../../components/ui/primitives';
 import { RichTextEditor } from './richText';
 
-const ALIGN_LABELS: Record<TextAlign, string> = { left: 'Esquerda', center: 'Centro', right: 'Direita', justify: 'Justificado' };
 const newBlock = (k: BodyBlockKind): BodyBlock => {
   const id = bodyId();
   switch (k) {
@@ -41,7 +40,9 @@ export function BodyEditor({ blocks, look, onChange, onLook, vars }: { blocks: B
         <FormField label="Texto (pt)" htmlFor="bl-f"><Input id="bl-f" type="number" min={7} max={16} step={0.5} value={look.fontSize} onChange={(e) => onLook({ ...look, fontSize: Number(e.target.value) || 11 })} /></FormField>
         <FormField label="Títulos (pt)" htmlFor="bl-hs"><Input id="bl-hs" type="number" min={8} max={30} value={look.headingSize} onChange={(e) => onLook({ ...look, headingSize: Number(e.target.value) || 16 })} /></FormField>
       </div>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={look.justify} onChange={(e) => onLook({ ...look, justify: e.target.checked })} />Justificar o texto dos serviços</label>
+      <FormField label="Alinhamento de toda a proposta" hint="vale para todos os textos, colunas e notas; títulos, textos e tabelas começam na mesma margem" htmlFor="bl-al">
+        <Select id="bl-al" value={look.justify ? 'justify' : 'left'} onChange={(e) => onLook({ ...look, justify: e.target.value === 'justify' })}><option value="justify">Justificado</option><option value="left">À esquerda</option></Select>
+      </FormField>
 
       <ol className="space-y-2" aria-label="Blocos do corpo">
         {blocks.map((b, i) => {
@@ -85,7 +86,6 @@ function BlockForm({ b, set, vars }: { b: BodyBlock; set: (b: BodyBlock) => void
         <RichTextEditor key={`${b.id}-txt`} label="Texto do bloco" value={b.text} onChange={(v) => set({ ...b, text: v })} minHeight={110} />
         <VarPicker vars={vars} label="Inserir variável no texto" onPick={(k) => set({ ...b, text: `${b.text}{{${k}}}` })} />
         <div className="grid grid-cols-2 gap-2">
-          <FormField label="Alinhamento" htmlFor={`a-${b.id}`}><Select id={`a-${b.id}`} value={b.align} onChange={(e) => set({ ...b, align: e.target.value as TextAlign })}>{(Object.keys(ALIGN_LABELS) as TextAlign[]).map((a) => <option key={a} value={a}>{ALIGN_LABELS[a]}</option>)}</Select></FormField>
           <FormField label="Tamanho (pt)" htmlFor={`s-${b.id}`}><Input id={`s-${b.id}`} type="number" min={6} max={30} step={0.5} value={b.size} onChange={(e) => set({ ...b, size: Number(e.target.value) || 11 })} /></FormField>
         </div>
       </>

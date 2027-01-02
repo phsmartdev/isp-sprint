@@ -7,8 +7,7 @@ import { bodyTable, columnFractions, fillRich, justifyLine, legacyBody, normaliz
 import { and, asc, eq } from 'drizzle-orm';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
-import { DATE_TEMPLATE_VARIABLES } from '@isp/domain';
-import { todayVars } from './dateVars';
+import { DATE_TEMPLATE_VARIABLES, PROPOSAL_CITY, dateValues, isoToday } from '@isp/domain';
 
 export const SYSTEM_VARIABLES = [
   ['cliente.nome', 'Nome / razão social do cliente'],
@@ -35,7 +34,7 @@ export const SYSTEM_VARIABLES = [
   ['cliente.nome_maiusculo', 'Nome do cliente em maiúsculas'],
   ['oportunidade.titulo_maiusculo', 'Nome do deal em maiúsculas'],
   ['proposta.validade_extenso', 'Prazo da proposta por extenso (ex.: sessenta)'],
-  ['cidade', 'Cidade da filial'],
+  ['cidade', 'Cidade (sempre Aracaju)'],
   ['empresa.razao_social', 'Razão social da filial'],
   ['empresa.cnpj', 'CNPJ da filial'],
   ['empresa.ie', 'Inscrição estadual da filial'],
@@ -60,7 +59,15 @@ export async function branchOf(db: DbOrTx, tenantId: string, branchId: string | 
   return f ?? null;
 }
 
-export async function systemValues(db: DbOrTx, tenantId: string, oppId: string, timezone: string) {
+/** Dados da empresa no próprio modelo (ADR-153): só os campos preenchidos sobrepõem os da filial. */
+export type TemplateCompanyData = { legalName?: string; cnpj?: string; ie?: string; address?: string; postalCode?: string; phone?: string; email?: string; bankName?: string; bankAgency?: string; bankAccount?: string };
+export function companyVars(cd: TemplateCompanyData | null | undefined): Record<string, string> {
+  const m: [keyof TemplateCompanyData, string][] = [['legalName', 'empresa.razao_social'], ['cnpj', 'empresa.cnpj'], ['ie', 'empresa.ie'], ['address', 'empresa.endereco'], ['postalCode', 'empresa.cep'],
+    ['phone', 'empresa.telefone'], ['email', 'empresa.email'], ['bankName', 'banco.nome'], ['bankAgency', 'banco.agencia'], ['bankAccount', 'banco.conta']];
+  return Object.fromEntries(m.filter(([k]) => cd?.[k]?.trim()).map(([k, v]) => [v, cd![k]!.trim()]));
+}
+
+export async function systemValues(db: DbOrTx, tenantId: string, oppId: string, timezone: string, company?: TemplateCompanyData | null) {
   const [o] = await db
     .select({
       title: s.opportunities.title, proposalNumber: s.opportunities.proposalNumber, valueCents: s.opportunities.valueCents, fee: s.opportunities.activationFeeCents,
@@ -78,7 +85,7 @@ export async function systemValues(db: DbOrTx, tenantId: string, oppId: string, 
     .where(and(eq(s.opportunities.id, oppId), eq(s.opportunities.tenantId, tenantId)))
     .limit(1);
   if (!o) return {};
-  const dates = await todayVars(db, tenantId, timezone, o.branchId);
+  const dates = dateValues(isoToday(timezone || 'America/Sao_Paulo'), PROPOSAL_CITY);
   const br = await branchOf(db, tenantId, o.branchId);
   const pd = br?.proposalData ?? {};
   const cnpj = (br?.cnpj ?? '').replace(/\D/g, '');
@@ -92,10 +99,11 @@ export async function systemValues(db: DbOrTx, tenantId: string, oppId: string, 
     'vendedor.nome': o.ownerName, 'vendedor.email': o.ownerEmail, 'empresa.nome': o.tenantName,
     'data.hoje': dates.data_hoje, ...dates,
     'cliente.nome_maiusculo': o.contactName.toLocaleUpperCase('pt-BR'), 'oportunidade.titulo_maiusculo': o.title.toLocaleUpperCase('pt-BR'),
-    cidade: br?.city ?? '', 'empresa.razao_social': pd.legalName || br?.name || o.tenantName,
+    cidade: PROPOSAL_CITY, 'empresa.razao_social': pd.legalName || br?.name || o.tenantName,
     'empresa.cnpj': cnpj.length === 14 ? cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : br?.cnpj ?? '',
     'empresa.ie': pd.ie ?? '', 'empresa.endereco': pd.address ?? '', 'empresa.cep': pd.postalCode ?? '', 'empresa.cidade_uf': [br?.city, br?.state].filter(Boolean).join('/'),
     'empresa.telefone': pd.phone ?? '', 'empresa.email': pd.email ?? '', 'banco.nome': pd.bankName ?? '', 'banco.agencia': pd.bankAgency ?? '', 'banco.conta': pd.bankAccount ?? '',
+    ...companyVars(company),
   } as Record<string, string>;
 }
 
@@ -172,8 +180,10 @@ async function drawSections(doc: PDFDocument, cfg: ProposalSectionsConfig, bg: {
     if (o.paginate !== false) y = yy;
     return yy;
   };
-  const TI = look.heading === 'numerado' ? CW * 0.045 : 0, HI = look.heading === 'numerado' ? CW * 0.022 : 0;
-  const rich = (text: string, size: number, align: TextAlign = look.justify ? 'justify' : 'left', x = L + TI, width = CW - TI * 1.4) => { if (text.trim()) drawLines(lay(text, size, width), { x, width, size, align, color: ink, lead: 1.32 }); };
+  // um só alinhamento e uma só margem para toda a proposta (ADR-153): títulos, textos, colunas e tabela começam no mesmo ponto
+  const A: TextAlign = look.justify ? 'justify' : 'left';
+  const TI = 0, HI = 0;
+  const rich = (text: string, size: number, align: TextAlign = A, x = L + TI, width = CW - TI) => { if (text.trim()) drawLines(lay(text, size, width), { x, width, size, align, color: ink, lead: 1.32 }); };
 
   const heading = (title: string) => {
     if (!title) return;
@@ -261,11 +271,11 @@ async function drawSections(doc: PDFDocument, cfg: ProposalSectionsConfig, bg: {
         page.drawText(tl, { x: R - pad - tw, y: y - 15, size: 10, font: fonts.bold, color: ink });
       }
       y -= th + 4;
-      if (b.note.trim()) drawLines(lay(b.note, 7.6, CW), { x: L, width: CW, size: 7.6, align: 'left', color: ink, lead: 1.2 });
+      if (b.note.trim()) drawLines(lay(b.note, 7.6, CW), { x: L, width: CW, size: 7.6, align: A, color: ink, lead: 1.2 });
       y -= 4;
     } else if (b.kind === 'texto') {
       heading(title);
-      if (!title && b.align === 'center') rich(b.text, b.size, b.align, L, CW); else rich(b.text, b.size, b.align);
+      rich(b.text, b.size);
       y -= b.size * 0.6;
     } else if (b.kind === 'colunas') {
       heading(title);
@@ -274,12 +284,12 @@ async function drawSections(doc: PDFDocument, cfg: ProposalSectionsConfig, bg: {
       const h = Math.max(left.length, right.length) * b.size * 1.3;
       need(Math.min(h, TOP - BOT));
       const top = y;
-      const yl = drawLines(left, { x: L + TI, width: cw, size: b.size, align: 'left', color: ink, top, paginate: false, lead: 1.3 });
-      const yr = drawLines(right, { x: L + TI + cw + gap, width: cw, size: b.size, align: 'left', color: ink, top, paginate: false, lead: 1.3 });
+      const yl = drawLines(left, { x: L + TI, width: cw, size: b.size, align: A, color: ink, top, paginate: false, lead: 1.3 });
+      const yr = drawLines(right, { x: L + TI + cw + gap, width: cw, size: b.size, align: A, color: ink, top, paginate: false, lead: 1.3 });
       y = Math.min(yl, yr) - b.size * 0.6;
     } else if (b.kind === 'assinatura') {
       const sg = content.signer;
-      const imgH = 58;
+      const imgH = 70;
       // a assinatura pode ocupar parte da margem de baixo (como no papel timbrado, entre os ícones do rodapé)
       if (y - (24 + (b.signature ? imgH + 6 : 0)) < BOT * 0.35) newPage();
       if (b.place.trim()) y = drawLines(lay(b.place, 12.5, CW), { x: L, width: CW, size: 12.5, align: 'center', color: ink, paginate: false }) - 4;

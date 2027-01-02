@@ -8,17 +8,17 @@ import { BILLING_TYPES, BILLING_TYPE_LABELS, SEGMENTS, SEGMENT_LABELS, type Bill
 import { api, ApiError } from '../../lib/api';
 import { compressImage, fileToBase64 } from '../../lib/files';
 import { Button, Chip, EmptyState, ErrorState, FormField, Input, LoadingRows, Select, Textarea } from '../../components/ui/primitives';
-import { Modal, useToast } from '../../components/ui/overlay';
+import { ConfirmDialog, Modal, useToast } from '../../components/ui/overlay';
 import { ProposalCanvas, type PField, type PPage } from '../../features/ProposalCanvas';
 import { RichTextEditor, type RichEditorHandle } from '../../features/proposals/richText';
 
 type Variable = { key: string; label: string; type: 'texto' | 'texto_longo' | 'moeda'; default: string };
 type Purpose = 'proposta' | 'contrato';
-type Template = { id: string; name: string; segments: Segment[]; fields: PField[]; variables: Variable[]; active: boolean; pages: PPage[]; purpose: Purpose; billingType: BillingType | null; sections?: Partial<ProposalSectionsConfig> | null; defaultBranchIds?: string[] };
+type Template = { id: string; name: string; segments: Segment[]; fields: PField[]; variables: Variable[]; active: boolean; pages: PPage[]; purpose: Purpose; billingType: BillingType | null; sections?: Partial<ProposalSectionsConfig> | null; defaultBranchIds?: string[]; companyData?: CompanyData; hasSignature?: boolean };
 type Data = { items: Template[]; systemVariables: { key: string; label: string }[]; branches?: { id: string; name: string }[] };
 
 const SAMPLE: Record<string, string> = {
-  'cliente.nome': 'EMPRESA EXEMPLO LTDA', 'cliente.documento': '00.000.000/0001-00', 'cliente.telefone': '(79) 99999-0000', 'cliente.email': 'contato@exemplo.com', 'cliente.endereco': 'Rua Exemplo, 100 · Centro · Aracaju',
+  cidade: 'Aracaju', 'cliente.nome': 'EMPRESA EXEMPLO LTDA', 'cliente.documento': '00.000.000/0001-00', 'cliente.telefone': '(79) 99999-0000', 'cliente.email': 'contato@exemplo.com', 'cliente.endereco': 'Rua Exemplo, 100 · Centro · Aracaju',
   'plano.nome': 'Link Dedicado 300Mbps', 'plano.servico_fatura': 'Link Dedicado 300Mbps', 'plano.velocidade': '300 Mbps', 'plano.valor': 'R$ 729,90', 'plano.valor_numero': '729,90', 'plano.produtos': '• Link Dedicado 300Mbps',
   'contrato.numero': '045/2025', 'contrato.codigo': 'CT-12', 'contrato.objeto': 'Link dedicado 300 Mbps com IP fixo', 'contrato.tipo': 'Recorrente', 'contrato.assinatura': '10/01/2026', 'contrato.inicio': '15/01/2026', 'contrato.termino': '14/01/2027',
   'contrato.prazo_meses': '12', 'contrato.valor_mensal': 'R$ 1.890,00', 'contrato.valor_global': 'R$ 22.680,00', 'contrato.saldo': 'R$ 120.000,00', 'contrato.dia_faturamento': '10', 'contrato.condicoes_faturamento': 'Fatura mensal, vencimento no dia 10',
@@ -136,6 +136,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
             </fieldset>
           ) : <p className="rounded-md bg-surface-2 p-3 text-sm text-muted">Selecione um campo na arte para editar, ou use “Adicionar campo”.</p>}
 
+          {t.purpose === 'proposta' && <CompanyAndSignature templateId={t.id} initial={t.companyData ?? {}} hasSignature={!!t.hasSignature} />}
           {t.purpose === 'proposta' && <ProposalNumbering templateId={t.id} />}
           {t.purpose === 'proposta' && <BranchDefaults templateId={t.id} branches={branches} current={t.defaultBranchIds ?? []} />}
           {t.purpose === 'proposta' && <SectionsPanel s={normalizeSections(t.sections)} pages={t.pages.length} vars={allVars} set={(sections) => update({ sections })} />}
@@ -201,6 +202,12 @@ function TemplatesAdmin({ purpose }: { purpose: Purpose }) {
   const q = useQuery({ queryKey: ['admin', 'proposal-templates', purpose], queryFn: () => api<Data>(`/admin/proposal-templates?purpose=${purpose}`) });
   const copy = COPY[purpose];
   const [editing, setEditing] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<Template | null>(null);
+  const remove = useMutation({
+    mutationFn: (id: string) => api(`/admin/proposal-templates/${id}`, { method: 'DELETE' }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin', 'proposal-templates'] }); toast({ tone: 'success', message: 'Modelo excluído.' }); setRemoving(null); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
   const create = useMutation({
     mutationFn: () => api<{ id: string }>('/admin/proposal-templates', { method: 'POST', body: copy.first }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['admin', 'proposal-templates'] }).then(() => setEditing(r.id)); toast({ tone: 'success', message: 'Modelo criado. Envie as páginas da arte.' }); },
@@ -235,11 +242,17 @@ function TemplatesAdmin({ purpose }: { purpose: Purpose }) {
                 <p className="text-sm text-muted">{purpose === 'contrato' ? (t.billingType ? BILLING_TYPE_LABELS[t.billingType] : 'Todos os tipos') : t.segments.length ? t.segments.map((s) => SEGMENT_LABELS[s]).join(', ') : 'Todos os tipos'} · {t.pages.length} página(s) · {t.fields.length} campo(s)</p>
                 {!t.pages.length && <Chip tone="yellow" className="mt-1">Falta enviar a arte</Chip>}
               </div>
-              <Button size="sm" onClick={() => setEditing(t.id)}>Editar</Button>
+              <div className="flex shrink-0 gap-1">
+                <Button size="sm" onClick={() => setEditing(t.id)}>Editar</Button>
+                <Button size="sm" variant="ghost" aria-label={`Excluir o modelo ${t.name}`} title="Excluir modelo" icon={<Trash2 className="h-4 w-4 text-danger" />} onClick={() => setRemoving(t)} />
+              </div>
             </li>
           ))}
         </ul>
       )}
+      <ConfirmDialog open={!!removing} title={`Excluir o modelo "${removing?.name ?? ''}"?`} tone="danger" confirmLabel="Excluir modelo" loading={remove.isPending} onConfirm={() => removing && remove.mutate(removing.id)} onCancel={() => setRemoving(null)}>
+        <p className="text-sm text-text">O modelo, a arte e a numeração dele são apagados. As propostas já geradas continuam nas oportunidades.{removing?.defaultBranchIds?.length ? ' As filiais que usavam este modelo como padrão ficam sem modelo padrão.' : ''}</p>
+      </ConfirmDialog>
       {current && <Editor key={current.id} template={current} systemVariables={q.data!.systemVariables} branches={q.data!.branches ?? []} onClose={() => setEditing(null)} />}
     </section>
   );
@@ -345,6 +358,64 @@ function ProposalNumbering({ templateId }: { templateId: string }) {
         {d.queue.length > 0 && <Chip tone="yellow">Na fila: {d.queue.join(', ')}</Chip>}
         {d.reserved.map((r) => <Chip key={r.number} tone="neutral">{r.number} aguardando aprovação{r.opportunityCode ? ` (OP-${r.opportunityCode})` : ''}</Chip>)}
         <Button size="sm" className="ml-auto" loading={m.isPending} disabled={!form} onClick={() => m.mutate()}>Salvar numeração</Button>
+      </div>
+    </fieldset>
+  );
+}
+
+type CompanyData = Partial<Record<'legalName' | 'cnpj' | 'ie' | 'address' | 'postalCode' | 'phone' | 'email' | 'bankName' | 'bankAgency' | 'bankAccount', string>>;
+const COMPANY_FIELDS: [keyof CompanyData, string, string][] = [
+  ['legalName', 'Razão social', 'BKT Soluções e Tecnologia LTDA'], ['cnpj', 'CNPJ', '18.929.415/0001-00'], ['ie', 'Inscrição estadual', ''], ['address', 'Endereço', ''], ['postalCode', 'CEP', ''],
+  ['phone', 'Telefone', ''], ['email', 'E-mail', ''], ['bankName', 'Banco', 'Banco Santander (033)'], ['bankAgency', 'Agência', ''], ['bankAccount', 'Conta corrente', ''],
+];
+/** Dados da empresa, bancários e assinatura que saem nesta proposta (ADR-153). Campo vazio usa o da filial. */
+function CompanyAndSignature({ templateId, initial, hasSignature }: { templateId: string; initial: CompanyData; hasSignature: boolean }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [d, setD] = useState<CompanyData>(initial);
+  const [dirty, setDirty] = useState(false);
+  const [sig, setSig] = useState(hasSignature);
+  const [ver, setVer] = useState(0);
+  const file = useRef<HTMLInputElement>(null);
+  const done = () => qc.invalidateQueries({ queryKey: ['admin', 'proposal-templates'] });
+  const save = useMutation({
+    mutationFn: () => api(`/admin/proposal-templates/${templateId}/empresa`, { method: 'PUT', body: d }),
+    onSuccess: () => { setDirty(false); void done(); toast({ tone: 'success', message: 'Dados da proposta salvos' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  const putSig = useMutation({
+    mutationFn: (data: string | null) => api<{ hasSignature: boolean }>(`/admin/proposal-templates/${templateId}/assinatura`, { method: 'PUT', body: { data } }),
+    onSuccess: (r) => { setSig(r.hasSignature); setVer((v) => v + 1); void done(); toast({ tone: 'success', message: r.hasSignature ? 'Assinatura salva' : 'Assinatura removida' }); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  const pick = (f: File | undefined) => {
+    if (!f) return;
+    if (!['image/png', 'image/jpeg'].includes(f.type)) { toast({ tone: 'error', message: 'Envie PNG (sem fundo) ou JPG.' }); return; }
+    const r = new FileReader(); r.onload = () => putSig.mutate(String(r.result)); r.readAsDataURL(f);
+  };
+  return (
+    <fieldset className="space-y-3 border border-line p-3" aria-label="Dados da empresa e assinatura">
+      <legend className="px-1 text-sm font-semibold text-ink">Dados da empresa, bancários e assinatura</legend>
+      <p className="text-xs text-muted">Saem em “Dados da proposta” e nas variáveis {'{{empresa.*}}'} e {'{{banco.*}}'}. Campo vazio usa o da filial. A cidade da proposta é sempre Aracaju.</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {COMPANY_FIELDS.map(([k, label, ph]) => (
+          <FormField key={k} label={label} htmlFor={`cd-${k}`}><Input id={`cd-${k}`} value={d[k] ?? ''} placeholder={ph} onChange={(e) => { setD({ ...d, [k]: e.target.value }); setDirty(true); }} /></FormField>
+        ))}
+      </div>
+      <div className="flex justify-end"><Button size="sm" loading={save.isPending} disabled={!dirty} onClick={() => save.mutate()}>Salvar dados</Button></div>
+      <div className="border-t border-line pt-3">
+        <p className="text-sm font-semibold text-ink">Assinatura na proposta</p>
+        <p className="text-xs text-muted">Use PNG sem fundo. Sem assinatura aqui, vale a do assinante da filial.</p>
+        {sig ? (
+          <div className="mt-2 flex items-center justify-center border border-line p-3" style={{ backgroundImage: 'linear-gradient(45deg,#eef1f4 25%,transparent 25%),linear-gradient(-45deg,#eef1f4 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#eef1f4 75%),linear-gradient(-45deg,transparent 75%,#eef1f4 75%)', backgroundSize: '16px 16px', backgroundPosition: '0 0,0 8px,8px -8px,-8px 0' }}>
+            <img src={`/api/v1/admin/proposal-templates/${templateId}/assinatura?v=${ver}`} alt="Assinatura da proposta" className="max-h-28 w-auto" />
+          </div>
+        ) : <p className="mt-2 text-sm text-muted">Nenhuma assinatura neste modelo.</p>}
+        <input ref={file} type="file" accept="image/png,image/jpeg" className="hidden" aria-label="Arquivo da assinatura" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" icon={<Upload className="h-4 w-4" />} loading={putSig.isPending} onClick={() => file.current?.click()}>{sig ? 'Trocar assinatura' : 'Enviar assinatura'}</Button>
+          {sig && <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4 text-danger" />} onClick={() => putSig.mutate(null)}>Remover</Button>}
+        </div>
       </div>
     </fieldset>
   );
