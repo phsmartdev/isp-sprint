@@ -15,7 +15,7 @@ type Line = { id: string; itemNumber: string | null; description: string; unit: 
 type Ctr = { id: string; code: number; number: string; object: string; lines: Line[] };
 type Res = { contracts: Ctr[]; reserved: { contractId: string; lineId: string; qty4: number; status: string; commitmentItemId?: string | null }[]; locked: boolean };
 
-type Product = { id: string; description: string; qtyMilli: number };
+type Product = { id: string; description: string; qtyMilli: number; /** nº do item lançado na proposta: casa com o nº do item do contrato (ADR-150) */ itemCode?: string | null };
 /** especificação comparável: sem acento, caixa, pontuação e o nº do item na frente ("13 · …") */
 const key = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/^\s*\d+\s*[·.\-–:)]\s*/, '').replace(/[^a-z0-9]+/g, '');
 /** sem o que vem entre parênteses ((7,5), (12,5)…): o mesmo item com e sem a observação */
@@ -97,7 +97,10 @@ export function ContractItemsBox({ opp, always = false }: { opp: Opportunity; /*
     const k = key(p.description), b = bare(p.description);
     const lead = /^\s*(\d+)\s*[·.\-–:)]/.exec(p.description)?.[1];
     const one = (xs: Line[]) => (xs.length === 1 ? xs[0] : undefined);
-    return ls.find((l) => key(l.description) === k) ?? one(ls.filter((l) => bare(l.description) === b)) ?? (lead ? ls.find((x) => x.itemNumber === lead) : undefined)
+    // o nº do item digitado na proposta vem primeiro: é ele que baixa do saldo empenhado do mesmo item do contrato
+    const code = p.itemCode?.trim().replace(/^0+(?=\d)/, '');
+    const byCode = code ? ls.find((x) => (x.itemNumber ?? '').trim().replace(/^0+(?=\d)/, '') === code) : undefined;
+    return byCode ?? ls.find((l) => key(l.description) === k) ?? one(ls.filter((l) => bare(l.description) === b)) ?? (lead ? ls.find((x) => x.itemNumber === lead) : undefined)
       ?? (b.length >= 12 ? one(ls.filter((l) => { const lb = bare(l.description); return lb.length >= 12 && (lb.includes(b) || b.includes(lb)); })) : undefined);
   };
   const linkPairs = (hits: { p: Product; l: Line }[]) => {

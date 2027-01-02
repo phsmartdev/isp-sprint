@@ -6,7 +6,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2, Workflow, Zap } from 'lucide-react';
 import { SEGMENTS, SEGMENT_LABELS, type Segment } from '@isp/domain';
 import {
   ACTION_LABELS, ACTION_TYPES, AUTOMATION_EMAIL_VARIABLES, AUTOMATION_RECIPIENTS, AUTOMATION_RECIPIENT_LABELS, NOTIFY_CHANNELS_AUTOMATION, FIELD_TYPES, FIELD_TYPE_LABELS, TRIGGER_LABELS, TRIGGER_TYPES,
-  EXCEPTION_FIELDS, EXCEPTION_FIELD_LABELS, SALE_TYPE_KEYS, SALE_TYPE_LABELS, TICKET_ORIGINS, TICKET_ORIGIN_LABELS, type AutomationException,
+  EXCEPTION_FIELDS, EXCEPTION_FIELD_LABELS, SALE_TYPE_KEYS, SALE_TYPE_LABELS, defaultStageSaleKinds, TICKET_ORIGINS, TICKET_ORIGIN_LABELS, type AutomationException,
   type Automation, type AutomationAction,
 } from '@isp/shared';
 import { api, ApiError } from '../../lib/api';
@@ -19,7 +19,7 @@ import { FieldDefsEditor, type FieldDef } from '../../features/FieldDefsEditor';
 import { ObjectJourneysAdmin } from './ObjectJourneys';
 
 type Req = { proposta?: boolean; plano?: boolean; proximaAcao?: boolean; respostasObrigatorias?: boolean };
-type JStage = { id?: string; key?: string; name: string; kind: 'open' | 'won' | 'lost'; color: string | null; requirements: Req; count?: number };
+type JStage = { id?: string; key?: string; name: string; kind: 'open' | 'won' | 'lost'; color: string | null; requirements: Req; count?: number; saleKinds?: string[] };
 type JField = { chave?: string; rotulo: string; tipo: (typeof FIELD_TYPES)[number]; opcoes: string[]; obrigatorio: boolean };
 type JAutomation = Automation & { id: string; runs: { n: number; errors: number; last: string } | null };
 export type Journey = {
@@ -250,7 +250,7 @@ function StagesTab({ journey }: { journey: Journey }) {
   const upd = (i: number, v: Partial<JStage>) => setStages((x) => x.map((s, j) => (j === i ? { ...s, ...v } : s)));
   const moveBy = (i: number, d: number) => setStages((x) => { const y = [...x]; const [it] = y.splice(i, 1); y.splice(i + d, 0, it!); return y; });
   const save = useMutation({
-    mutationFn: () => api(`/admin/journeys/${journey.id}/stages`, { method: 'PUT', body: { stages: stages.map((s) => ({ key: s.key, name: s.name, kind: s.kind, color: s.color || null, requirements: { proposta: !!s.requirements.proposta, plano: !!s.requirements.plano, proximaAcao: !!s.requirements.proximaAcao, respostasObrigatorias: !!s.requirements.respostasObrigatorias } })) } }),
+    mutationFn: () => api(`/admin/journeys/${journey.id}/stages`, { method: 'PUT', body: { stages: stages.map((s) => ({ key: s.key, name: s.name, kind: s.kind, color: s.color || null, requirements: { proposta: !!s.requirements.proposta, plano: !!s.requirements.plano, proximaAcao: !!s.requirements.proximaAcao, respostasObrigatorias: !!s.requirements.respostasObrigatorias }, saleKinds: s.kind === 'open' ? s.saleKinds ?? [] : [] })) } }),
     onSuccess: () => { invalidate(); toast({ tone: 'success', message: 'Etapas salvas' }); },
     onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
   });
@@ -282,6 +282,22 @@ function StagesTab({ journey }: { journey: Journey }) {
               ))}
               {!!s.count && <span className="text-xs text-muted">{s.count} oportunidade(s)</span>}
             </div>
+            {s.kind === 'open' && (
+              <fieldset className="mt-2 pl-9">
+                <legend className="text-xs font-semibold text-muted">Aparece nos tipos de venda <span className="font-normal">(nenhum marcado = todos)</span></legend>
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                  {SALE_TYPE_KEYS.map((k) => (
+                    <label key={k} className="flex items-center gap-1.5 text-xs text-text">
+                      <input type="checkbox" checked={(s.saleKinds ?? []).includes(k)} onChange={(e) => upd(i, { saleKinds: e.target.checked ? [...(s.saleKinds ?? []), k] : (s.saleKinds ?? []).filter((x) => x !== k) })} />
+                      {SALE_TYPE_LABELS[k]}
+                    </label>
+                  ))}
+                  {!(s.saleKinds ?? []).length && defaultStageSaleKinds({ key: s.key ?? '', name: s.name }).length > 0 && (
+                    <button type="button" className="text-xs font-semibold text-primary hover:underline" onClick={() => upd(i, { saleKinds: defaultStageSaleKinds({ key: s.key ?? '', name: s.name }) })}>Usar a sugestão para {s.name}</button>
+                  )}
+                </div>
+              </fieldset>
+            )}
           </li>
         ))}
       </ol>

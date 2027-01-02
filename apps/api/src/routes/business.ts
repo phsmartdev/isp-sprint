@@ -60,7 +60,7 @@ export const businessRoutes = [
         items: pipes.map((p) => ({
           id: p.id, key: p.key, name: p.name, description: p.description, segments: p.segments, isDefault: p.isDefault,
           members: p.members.map((m) => ({ userId: m.userId, name: m.name, email: m.email })),
-          stages: p.stages.map((st) => ({ id: st.id, key: st.key, name: st.name, kind: st.kind, color: st.color, requirements: st.requirements, count: counts.find((c) => c.pipelineId === p.id && c.stage === st.key)?.n ?? 0 })),
+          stages: p.stages.map((st) => ({ id: st.id, key: st.key, name: st.name, kind: st.kind, color: st.color, requirements: st.requirements, saleKinds: st.saleKinds ?? [], count: counts.find((c) => c.pipelineId === p.id && c.stage === st.key)?.n ?? 0 })),
           fields: p.fields.map((f) => ({ chave: f.key, rotulo: f.label, tipo: f.type, opcoes: f.options, obrigatorio: f.required })),
           automations: p.automations.map((a) => ({ id: a.id, nome: a.name, ativo: a.active, gatilho: a.trigger, acoes: a.actions, runs: runs.find((r) => r.automationId === a.id) ?? null })),
           open: counts.filter((c) => c.pipelineId === p.id && !['ganha', 'perdida'].includes(c.stage)).reduce((a, c) => a + c.n, 0),
@@ -197,7 +197,7 @@ export const businessRoutes = [
       if (mine.length) throw unprocessable('Há oportunidades abertas em etapas removidas.', mine.map((m) => ({ path: 'stages', message: m })));
       await app.db.transaction(async (tx) => {
         for (const [i, st] of stages.entries()) {
-          const values = { name: st.name, kind: st.kind, color: st.color ?? null, requirements: st.requirements, position: i, isTerminal: st.kind !== 'open', active: true };
+          const values = { name: st.name, kind: st.kind, color: st.color ?? null, requirements: st.requirements, position: i, isTerminal: st.kind !== 'open', active: true, saleKinds: st.kind === 'open' ? st.saleKinds : [] };
           await tx.insert(s.pipelineStages).values({ tenantId: auth.tenantId, pipelineId: p.id, key: st.key, ...values }).onConflictDoUpdate({ target: [s.pipelineStages.pipelineId, s.pipelineStages.key], set: values });
         }
         await tx.update(s.pipelineStages).set({ active: false }).where(and(eq(s.pipelineStages.pipelineId, p.id), notInArray(s.pipelineStages.key, stages.map((x) => x.key))));

@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { SALE_TYPE_KEYS } from './instruction';
 import {
-  LEAD_STATUSES, OPPORTUNITY_REASONS, LOSS_REASONS, ACTIVITY_TYPES, ACTIVITY_PRIORITIES, SEGMENTS, CUSTOMER_LIFECYCLES,
+  LEAD_STATUSES, OPPORTUNITY_REASONS, ACTIVITY_TYPES, ACTIVITY_PRIORITIES, SEGMENTS, CUSTOMER_LIFECYCLES,
   ROOM_SCREEN_KEYS, ROOM_ALERTS, ROOM_SECONDS, MODULES, ACCESS_LEVELS, PROFILE_KEYS, SECTOR_KEY, PLAYBOOK_INTERNAL_ROLES,
 } from '@isp/domain';
 
@@ -180,7 +181,7 @@ export const OpportunityCreate = z
     /** Filial que vende (BKT Soluções, UPNET…). */
     branchId: uuid.optional().nullable(),
     /** Tipo de venda: opção de formulário do funil (licitacao, adesao_ata, consumo_contrato, venda_consultiva). */
-    saleKind: z.enum(['licitacao', 'adesao_ata', 'consumo_contrato', 'venda_consultiva']).optional().nullable(),
+    saleKind: z.enum(SALE_TYPE_KEYS).optional().nullable(),
     referencePricing: z.boolean().optional(),
     /** Etapa inicial do funil (aberta). Em branco: a primeira. */
     stage: stageKey.optional().nullable(),
@@ -208,7 +209,7 @@ export const OpportunityUpdate = z.object({
   /** Trocar de jornada: a etapa passa para a de mesma chave na nova jornada, ou a primeira. */
   pipelineId: uuid.optional(),
   branchId: uuid.optional().nullable(),
-  saleKind: z.enum(['licitacao', 'adesao_ata', 'consumo_contrato', 'venda_consultiva']).optional().nullable(),
+  saleKind: z.enum(SALE_TYPE_KEYS).optional().nullable(),
   nextAction: optText(200),
   nextActionAt: isoDate.optional().nullable(),
   notes: optText(4000),
@@ -219,7 +220,8 @@ export type OpportunityUpdate = z.infer<typeof OpportunityUpdate>;
 export const OpportunityTransition = z.object({
   toStage: stageKey,
   reason: optText(500),
-  lossReason: z.enum(LOSS_REASONS).optional().nullable(),
+  /** chave do motivo de perda cadastrado pela empresa (ADR-150); o servidor confere se existe e está ativo */
+  lossReason: z.string().trim().regex(/^[a-z0-9_]{2,40}$/).optional().nullable(),
   confirm: z.boolean().optional(),
   rowVersion,
 });
@@ -566,6 +568,8 @@ export const StageItem = z.object({
   kind: z.enum(['open', 'won', 'lost']),
   color: z.string().regex(/^#[0-9A-Fa-f]{6}$/).optional().nullable(),
   requirements: z.object({ proposta: z.boolean().default(false), plano: z.boolean().default(false), proximaAcao: z.boolean().default(false), respostasObrigatorias: z.boolean().default(false) }).default({}),
+  /** tipos de venda em que a etapa aparece (vazio = todos) — ADR-150 */
+  saleKinds: z.array(z.enum(SALE_TYPE_KEYS)).max(SALE_TYPE_KEYS.length).default([]),
 });
 export const StagesPut = z.object({ stages: z.array(StageItem).min(3).max(15) });
 

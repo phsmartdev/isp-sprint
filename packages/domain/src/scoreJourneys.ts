@@ -5,11 +5,23 @@
  *   na proporção dos pontos de cada um (sem tarefa concluída, não há pontos individuais). Tudo soma na métrica do time.
  * - Bônus sobre a tarefa: pontualidade (concluída até o prazo) e aderência (qualificada como aprovada pela gerência, não obrigatória).
  * - Alçada: tarefa de nível acima do de quem concluiu vira crédito extra, com bônus por nível acima (teto aplicado na nota).
+ * - Tipo de venda (ADR-150): o ganho pode valer diferente por tipo (consumo de contrato é manutenção, não venda
+ *   consultiva) e pode ter divisão fixa: a parte do vendedor (dono da oportunidade) e o resto, por igual, entre quem
+ *   participou (concluiu tarefa da jornada). Ex.: 30 pts com 70% do vendedor → 21 para ele, 9 divididos pelos demais.
  * Pesos vêm da regra de pontuação aprovada; nada fixo no código.
  */
 
 export type ScoreComponent = { key: string; name: string; stageKey: string | null; points: number; dueDays: number; /** alçada: chave do nível de competência responsável (null = qualquer nível) */ level?: string | null };
-export type ScoreJourney = { key: string; name: string; pipelineId: string; wonPoints: number; components: ScoreComponent[] };
+export type ScoreJourney = {
+  key: string; name: string; pipelineId: string; wonPoints: number; components: ScoreComponent[];
+  /** pontos do ganho por tipo de venda (chave do tipo); sem o tipo, vale wonPoints. 0 = não pontua como venda */
+  wonBySaleKind?: Record<string, number>;
+  /** parte do vendedor no ganho, em bp (7000 = 70%); o resto vai por igual a quem participou. Ausente: divisão pelos pontos das tarefas */
+  winOwnerShareBp?: number | null;
+};
+/** Pontos do ganho para o tipo de venda da oportunidade. */
+export const wonPointsFor = (j: Pick<ScoreJourney, 'wonPoints' | 'wonBySaleKind'>, saleKind: string | null | undefined) =>
+  saleKind != null && j.wonBySaleKind && j.wonBySaleKind[saleKind] != null ? j.wonBySaleKind[saleKind]! : j.wonPoints;
 
 export const componentRef = (journeyKey: string, componentKey: string) => `${journeyKey}:${componentKey}`;
 export const parseComponentRef = (ref: string) => { const [j, c] = ref.split(':'); return j && c ? { journeyKey: j, componentKey: c } : null; };
@@ -26,6 +38,8 @@ export function scoreJourneyErrors(js: ScoreJourney[]): string[] {
     pipes.add(j.pipelineId);
     if (!j.name.trim()) e.push('Toda jornada precisa de nome.');
     if (!Number.isInteger(j.wonPoints) || j.wonPoints < 0 || j.wonPoints > 10_000) e.push(`Jornada "${j.name}": pontos do ganho inválidos.`);
+    for (const [k, v] of Object.entries(j.wonBySaleKind ?? {})) if (!Number.isInteger(v) || v < 0 || v > 10_000) e.push(`Jornada "${j.name}": pontos do ganho inválidos para ${k}.`);
+    if (j.winOwnerShareBp != null && (!Number.isInteger(j.winOwnerShareBp) || j.winOwnerShareBp < 0 || j.winOwnerShareBp > 10_000)) e.push(`Jornada "${j.name}": parte do vendedor inválida.`);
     if (!j.components.length) e.push(`Jornada "${j.name}": inclua pelo menos uma tarefa.`);
     const ck = new Set<string>();
     for (const c of j.components) {
@@ -43,7 +57,7 @@ export function scoreJourneyErrors(js: ScoreJourney[]): string[] {
 export const slugKey = (name: string) => name.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'item';
 
 export type JourneyTaskDone = { opportunityId: string; ref: string; userId: string; inPeriod: boolean; onTime?: boolean; approved?: boolean; taskId?: string };
-export type JourneyWin = { opportunityId: string; pipelineId: string; ownerId: string };
+export type JourneyWin = { opportunityId: string; pipelineId: string; ownerId: string; /** tipo de venda da oportunidade (ADR-150) */ saleKind?: string | null };
 export type JourneyCredit = {
   userId: string; points: number; source: 'tarefa' | 'ganho'; journeyKey: string; opportunityId: string;
   /** crédito extra: tarefa acima da alçada de quem concluiu */
@@ -82,7 +96,18 @@ export function journeyCredits(journeys: ScoreJourney[], tasks: JourneyTaskDone[
   }
   for (const w of wins) {
     const j = journeys.find((x) => x.pipelineId === w.pipelineId);
-    if (!j || !j.wonPoints) continue;
+    if (!j) continue;
+    const wonPts = wonPointsFor(j, w.saleKind);
+    if (!wonPts) continue;
+    if (j.winOwnerShareBp != null) {
+      // divisão fixa: vendedor com a parte dele; quem participou (concluiu tarefa da jornada nesta oportunidade) divide o resto por igual
+      const others = [...new Set(tasks.filter((t) => t.opportunityId === w.opportunityId && pointsOf(t.ref)?.journey.key === j.key).map((t) => t.userId))].filter((u) => u !== w.ownerId);
+      const r1 = (n: number) => Math.round(n * 10) / 10;
+      const ownerPts = others.length ? (wonPts * j.winOwnerShareBp) / 10_000 : wonPts;
+      out.push({ userId: w.ownerId, points: r1(ownerPts), source: 'ganho', journeyKey: j.key, opportunityId: w.opportunityId, extra: false });
+      for (const u of others) out.push({ userId: u, points: r1((wonPts - ownerPts) / others.length), source: 'ganho', journeyKey: j.key, opportunityId: w.opportunityId, extra: false });
+      continue;
+    }
     const by = new Map<string, number>();
     for (const t of tasks) {
       if (t.opportunityId !== w.opportunityId) continue;
@@ -92,7 +117,7 @@ export function journeyCredits(journeys: ScoreJourney[], tasks: JourneyTaskDone[
     const total = [...by.values()].reduce((a, b) => a + b, 0);
     // sem tarefa da jornada concluída (ex.: negócio de antes da regra), o ganho não gera pontos individuais
     if (!total) continue;
-    for (const [u, pts] of by) out.push({ userId: u, points: Math.round((j.wonPoints * pts * 10) / total) / 10, source: 'ganho', journeyKey: j.key, opportunityId: w.opportunityId, extra: false });
+    for (const [u, pts] of by) out.push({ userId: u, points: Math.round((wonPts * pts * 10) / total) / 10, source: 'ganho', journeyKey: j.key, opportunityId: w.opportunityId, extra: false });
   }
   return out;
 }

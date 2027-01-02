@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { CheckCircle2, CircleAlert, Paperclip } from 'lucide-react';
-import { LOSS_REASONS, LOSS_REASON_LABELS, type LossReason } from '@isp/domain';
+import { LOSS_REASONS, LOSS_REASON_LABELS } from '@isp/domain';
+import { useLookups } from '../lib/hooks';
 import { api } from '../lib/api';
 import { ATTACHMENT_ACCEPT } from '../lib/files';
 import { uploadOppAttachment } from '../lib/attachmentTransfer';
@@ -20,7 +21,7 @@ export type TransitionRequest = {
   requirements: StageRequirements;
   title: string;
 };
-export type TransitionPayload = { toStage: string; reason?: string | null; lossReason?: LossReason | null; confirm?: boolean };
+export type TransitionPayload = { toStage: string; reason?: string | null; lossReason?: string | null; confirm?: boolean };
 
 export const isClosed = (stage: string) => stage === 'ganha' || stage === 'perdida';
 
@@ -43,7 +44,9 @@ export function TransitionDialog({ request, onCancel, onConfirm, loading }: { re
   const toast = useToast();
   const file = useRef<HTMLInputElement>(null);
   const [reason, setReason] = useState('');
-  const [loss, setLoss] = useState<LossReason | ''>('');
+  const [loss, setLoss] = useState('');
+  // motivos cadastrados pela empresa (Configurações → Motivos de perda); sem a lista ainda, os de sempre
+  const reasons = useLookups().data?.lossReasons?.filter((r) => r.active) ?? LOSS_REASONS.map((k) => ({ key: k, label: LOSS_REASON_LABELS[k], active: true }));
   const [uploaded, setUploaded] = useState(0);
   const [uploading, setUploading] = useState(false);
   useEffect(() => { setReason(''); setLoss(''); setUploaded(0); }, [request]);
@@ -85,7 +88,7 @@ export function TransitionDialog({ request, onCancel, onConfirm, loading }: { re
       loading={loading}
       confirmDisabled={(isProposal && auto.isLoading && !!request.requirements.proposta && !opp.proposalCount) || (to === 'perdida' && !loss) || (reopening && !reason.trim()) || unmet.length > 0}
       onCancel={onCancel}
-      onConfirm={() => onConfirm({ toStage: to, confirm: true, reason: reason.trim() || null, lossReason: to === 'perdida' ? (loss as LossReason) : null })}
+      onConfirm={() => onConfirm({ toStage: to, confirm: true, reason: reason.trim() || null, lossReason: to === 'perdida' ? loss : null })}
     >
       <p><strong>{request.title}</strong>: {request.fromName} → {request.toName}</p>
       {to === 'ganha' && <Notice tone="warning">Venda fechada é ganho comercial. O contrato só conta como confirmado após validação no IXC.</Notice>}
@@ -113,9 +116,9 @@ export function TransitionDialog({ request, onCancel, onConfirm, loading }: { re
       )}
       {to === 'perdida' && (
         <FormField label="Motivo da perda" htmlFor="td-loss" required>
-          <Select id="td-loss" value={loss} onChange={(e) => setLoss(e.target.value as LossReason)} data-autofocus>
+          <Select id="td-loss" value={loss} onChange={(e) => setLoss(e.target.value)} data-autofocus>
             <option value="">Selecione</option>
-            {LOSS_REASONS.map((r) => <option key={r} value={r}>{LOSS_REASON_LABELS[r]}</option>)}
+            {reasons.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
           </Select>
         </FormField>
       )}

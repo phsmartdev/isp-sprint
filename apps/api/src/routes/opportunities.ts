@@ -10,7 +10,8 @@ import { onArpOpportunityWon, releaseOpportunity } from '../services/arpOpportun
 import { onContractItemsLost, onContractItemsReopened, onContractItemsWon } from './commitmentControl';
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { OpportunityCreate, OpportunityListQuery, OpportunityTransition, OpportunityUpdate } from '@isp/shared';
+import { OpportunityCreate, OpportunityListQuery, OpportunityTransition, OpportunityUpdate, SALE_TYPE_LABELS, stageAppliesTo, type SaleTypeKey } from '@isp/shared';
+import { assertLossReason } from '../services/lossReasons';
 import { pipelinesOf, resolvePipeline, getActiveInstruction } from '../services/instructions';
 import { checkStageRequirements } from '../services/requirements';
 import { notifyDealWon } from '../services/alerts';
@@ -465,8 +466,11 @@ export const opportunityRoutes = [
         const pipe = pipes.find((p) => p.id === cur.pipelineId);
         const target = pipe?.stages.find((st) => st.key === body.toStage);
         if (!pipe || !target) throw unprocessable('Etapa não existe nesta jornada.', [{ path: 'toStage', message: 'Etapa inválida para a jornada da oportunidade' }]);
+        // etapa marcada para alguns tipos de venda (ex.: Licitação só para licitação) — ADR-150
+        if (target.kind === 'open' && !stageAppliesTo(target, cur.saleKind)) throw unprocessable(`A etapa ${target.name} não vale para ${cur.saleKind ? SALE_TYPE_LABELS[cur.saleKind as SaleTypeKey] ?? cur.saleKind : 'oportunidade sem tipo de venda'}.`, [{ path: 'toStage', message: 'Etapa fora do tipo de venda' }]);
         const v = validateTransition({ from, to: body.toStage as OpportunityStage, reason: body.reason, lossReason: body.lossReason, confirm: body.confirm, canReopen: atLeast(level(auth, 'oportunidades'), 'equipe') });
         if (!v.ok) throw unprocessable(v.message, [{ path: v.code, message: v.message }]);
+        if (body.toStage === 'perdida' && body.lossReason) await assertLossReason(tx, auth.tenantId, body.lossReason);
         // entrou na etapa Proposta sem proposta anexada: gera no modelo padrão da filial (com as últimas escolhas, se houver)
         if (target.kind === 'open' && isProposalStage(target) && !(await hasProposal(tx, auth.tenantId, cur.id))) {
           const tpl = await branchDefaultTemplate(tx, auth.tenantId, cur.branchId ?? null);

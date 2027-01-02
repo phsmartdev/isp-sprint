@@ -21,7 +21,7 @@ export type FieldType = 'text' | 'longtext' | 'number' | 'cents' | 'percent' | '
 export type TargetField = { key: string; label: string; type: FieldType; required?: boolean; values?: readonly string[]; ref?: RefKind; hint?: string };
 
 export const OPP_STATUSES = ['aberta', 'ganha', 'perdida'] as const;
-export const SALE_KINDS_IMPORT = ['licitacao', 'adesao_ata', 'consumo_contrato', 'venda_consultiva'] as const;
+export const SALE_KINDS_IMPORT = ['licitacao', 'adesao_ata', 'consumo_contrato', 'venda_consultiva', 'cortesia', 'permuta', 'upgrade', 'downgrade'] as const;
 
 const S = (key: string, label: string, type: FieldType, extra: Partial<TargetField> = {}): TargetField => ({ key, label, type, ...extra });
 /** Campos de destino fixos (os personalizados de cada empresa entram como custom.<chave>). */

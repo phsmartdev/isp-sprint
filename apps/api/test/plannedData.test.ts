@@ -164,8 +164,10 @@ describe('Dados Planejados', () => {
     glpi.tickets.get(ids.H!)!.date_mod = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date(NOW.getTime() + 45 * 60_000));
     await runGlpiSla(ctx.db, ctx.app.config, tenantId, { force: true, now: new Date(NOW.getTime() + 50 * 60_000) });
     const d2 = ok(await carlos.get('/dados-planejados?from=2026-11-01&to=2026-11-30')).json();
-    expect(d2.mentions.find((m: { glpiId: number }) => m.glpiId === ids.H).answeredAt).not.toBeNull();
+    // respondida sai da lista (pedido do Paulo, 01/01/2027) e continua na contagem do período
+    expect(d2.mentions.find((m: { glpiId: number; person: string }) => m.glpiId === ids.H && m.person === 'Ana Souza')).toBeUndefined();
     expect(d2.kpi.mentionsOpen).toBe(1);
+    expect(d2.kpi.mentions).toBe(2);
     // filtro por pessoa e escopo: o Lucas vê a aprovação dele; o Rafael (sem grupo) não vê nada
     expect(ok(await carlos.get(`/dados-planejados?from=2026-11-01&to=2026-11-30&userId=${ana.me.user.id}`)).json().approvals).toEqual([]);
     expect(ok(await lucas.get('/dados-planejados?from=2026-11-01&to=2026-11-30')).json().approvals).toHaveLength(1);
@@ -174,7 +176,7 @@ describe('Dados Planejados', () => {
     expect(rf.approvals).toEqual([]);
   });
 
-  it('visão Requisitados: chamados abertos pelo Comercial e atendidos por outro time; menção a qualquer momento, até em chamado fechado', async () => {
+  it('visão Requisitados: chamados abertos pelo Comercial e atendidos por outro time; menção em chamado fechado sai da lista', async () => {
     const at = (h: string) => `2026-11-25 ${h}:00`;
     // J: o Lucas pediu ao NOC; o técnico do NOC é o responsável
     ids.J = glpi.seed({ name: 'Liberar porta no firewall', date: at('08:30'), team: [{ type: 'User', id: 31, role: 'requester' }, { type: 'Group', id: 11 }, { type: 'User', id: 33 }] });
@@ -193,9 +195,9 @@ describe('Dados Planejados', () => {
     expect(ok(await lucas.get('/dados-planejados?from=2026-11-01&to=2026-11-30&view=requisitados')).json().pending).toHaveLength(1);
     expect(ok(await carlos.get(`/dados-planejados?from=2026-11-01&to=2026-11-30&view=requisitados&userId=${ana.me.user.id}`)).json().pending).toHaveLength(0);
     expect(ok(await rafael.get('/dados-planejados?from=2026-11-01&to=2026-11-30&view=requisitados')).json().pending).toHaveLength(0);
-    // a menção no chamado fechado aparece (sem resposta), mesmo num período que não inclui a abertura
+    // chamado fechado não pede mais ação: a menção nele sai da lista (pedido do Paulo, 01/01/2027)
     const m = ok(await carlos.get('/dados-planejados?from=2026-11-20&to=2026-11-30')).json().mentions;
-    expect(m).toEqual(expect.arrayContaining([expect.objectContaining({ glpiId: ids.K, person: 'Ana Souza', answeredAt: null })]));
+    expect(m.map((x: { glpiId: number }) => x.glpiId)).not.toContain(ids.K);
     // o J não gera aviso de SLA para o Comercial (não está atribuído a ele)
     const sent = await ctx.db.execute(sql`select count(*)::int as n from glpi_sla_alerts a join glpi_queue_tickets t on t.id = a.ticket_id where t.glpi_id = ${ids.J!}`);
     expect((sent as unknown as { rows: { n: number }[] }).rows?.[0]?.n ?? (sent as unknown as { n: number }[])[0]?.n).toBe(0);

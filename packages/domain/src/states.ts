@@ -96,7 +96,7 @@ export type TransitionInput = {
   from: OpportunityStage;
   to: OpportunityStage;
   reason?: string | null;
-  lossReason?: LossReason | null;
+  lossReason?: string | null;
   confirm?: boolean;
   canReopen: boolean;
 };

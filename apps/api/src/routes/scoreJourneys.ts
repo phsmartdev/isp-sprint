@@ -2,7 +2,7 @@
 import { seesAllTeams } from '../services/results';
 import { and, asc, eq, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { componentRef, journeyCredits, parseComponentRef } from '@isp/domain';
+import { componentRef, journeyCredits, parseComponentRef, wonPointsFor } from '@isp/domain';
 import { forbidden } from '../http/errors';
 import { level } from '../services/scope';
 import { gamificationSettingsOf } from '../services/gamification';
@@ -32,12 +32,12 @@ export const scoreJourneyRoutes = [
       const mine = tasks.filter((t) => t.ref && parseComponentRef(t.ref)?.journeyKey === j.key);
       const done = mine.filter((t) => t.completedAt).map((t) => ({ taskId: t.id, opportunityId: opp.id, ref: t.ref!, userId: t.completedBy ?? t.ownerId, inPeriod: true, onTime: !!t.dueAt && t.completedAt! <= t.dueAt, approved: t.qualification === 'aprovada' }));
       const won = opp.stage === 'ganha';
-      const credits = journeyCredits([j], done, won ? [{ opportunityId: opp.id, pipelineId: opp.pipelineId, ownerId: opp.ownerId }] : [], ctx);
+      const credits = journeyCredits([j], done, won ? [{ opportunityId: opp.id, pipelineId: opp.pipelineId, ownerId: opp.ownerId, saleKind: opp.saleKind }] : [], ctx);
       // qualificar (opcional): a gerência e a liderança de quem concluiu; nunca quem concluiu
       const canQualify = (doer: string) => doer !== auth.userId && (seesAllTeams(auth) || leadersOf(org, doer).includes(auth.userId));
       const winShare = credits.filter((c) => c.source === 'ganho').map((c) => ({ userId: c.userId, name: name(c.userId), points: c.points }));
       return {
-        journey: { key: j.key, name: j.name, wonPoints: j.wonPoints },
+        journey: { key: j.key, name: j.name, wonPoints: wonPointsFor(j, opp.saleKind), ownerShareBp: j.winOwnerShareBp ?? null },
         components: j.components.map((c) => {
           const ts = mine.filter((t) => t.ref === componentRef(j.key, c.key));
           const t = ts.find((x) => x.completedAt) ?? ts[0] ?? null;

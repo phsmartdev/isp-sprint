@@ -2038,6 +2038,13 @@
       "when": 1801605304000,
       "tag": "0291_ticket_opportunities",
       "breakpoints": true
+    },
+    {
+      "idx": 291,
+      "version": "7",
+      "when": 1801691704000,
+      "tag": "0292_crm_tipos_motivos_medidas",
+      "breakpoints": true
     }
   ]
 }

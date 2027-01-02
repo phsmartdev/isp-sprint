@@ -42,6 +42,7 @@ test('certificado de curso complementar: envio, validação e pontos', async ({ 
   await dlg.getByLabel('Área').selectOption('Comercial');
   await dlg.getByLabel('Carga horária (h)').fill('8');
   await dlg.getByLabel('Concluído em').fill('2026-10-01');
+  await dlg.getByLabel(/Como este conteúdo soma/).fill('Uso as perguntas de diagnóstico nas reuniões com clientes corporativos.');
   await dlg.getByLabel(/Certificado \(PDF/).setInputFiles('tests/e2e/fixtures/playbook-ficticio.pdf');
   await expect(dlg).toContainText('14 pts');
   await dlg.getByRole('button', { name: 'Enviar para validação' }).click();

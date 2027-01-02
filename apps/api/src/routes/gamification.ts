@@ -209,7 +209,7 @@ export const gamificationRoutes = [
       certificates: z.object({ pointsPerCertificate: z.number().int(), pointsPerHourTenths: z.number().int(), maxHoursCounted: z.number().int(), monthlyCapPoints: z.number().int() }).optional(),
       badges: z.array(z.object({ key: z.enum(BADGE_KEYS), name: z.string().trim().max(40), description: z.string().trim().max(400), sources: z.array(z.string().max(60)).max(60), tiers: z.array(z.object({ name: z.string().trim().max(30), minPoints: z.number().int() })).max(5) })).max(5).optional(),
       journeys: z.array(z.object({
-        key: z.string().trim().max(40), name: z.string().trim().max(80), pipelineId: z.string().uuid(), wonPoints: z.number().int(),
+        key: z.string().trim().max(40), name: z.string().trim().max(80), pipelineId: z.string().uuid(), wonPoints: z.number().int(), wonBySaleKind: z.record(z.string().regex(/^[a-z_]{2,30}$/), z.number().int()).optional(), winOwnerShareBp: z.number().int().nullable().optional(),
         components: z.array(z.object({ key: z.string().trim().max(40), name: z.string().trim().max(120), stageKey: z.string().trim().max(60).nullable(), points: z.number().int(), dueDays: z.number().int(), level: z.string().max(30).nullable().optional() })).max(60),
       })).max(30).default([]),
       performanceWeights: z.record(z.string().max(30), z.object({ activity: z.number().int(), individual: z.number().int(), team: z.number().int(), unit: z.number().int(), company: z.number().int() })),

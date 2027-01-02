@@ -30,6 +30,9 @@ export type Lookups = {
   users: { id: string; name: string; hasAvatar: boolean; sectors: string[] }[];
   sources: { id: string; name: string }[];
   campaigns: { id: string; name: string; sourceId: string | null }[];
+  /** motivos de perda da empresa (ativos e desativados, para o histórico) e medidas próprias (ex.: UST) — ADR-150 */
+  lossReasons?: { key: string; label: string; active: boolean }[];
+  itemUnits?: { id: string; label: string; description: string | null }[];
   pipelines: LookupPipeline[];
   /** Etapas da jornada padrão (compatibilidade). */
   stages: LookupStage[];
@@ -43,7 +46,7 @@ export type Lookups = {
   brand?: Partial<Record<string, string>>;
 };
 export type StageRequirements = { proposta?: boolean; plano?: boolean; proximaAcao?: boolean; respostasObrigatorias?: boolean };
-export type LookupStage = { id: string; key: string; name: string; position: number; kind: 'open' | 'won' | 'lost'; isTerminal: boolean; color: string | null; requirements: StageRequirements };
+export type LookupStage = { id: string; key: string; name: string; position: number; kind: 'open' | 'won' | 'lost'; isTerminal: boolean; color: string | null; requirements: StageRequirements; /** tipos de venda em que a etapa aparece (vazio = todos) */ saleKinds?: string[] };
 export type LookupField = { key: string; label: string; type: 'texto' | 'texto_longo' | 'numero' | 'moeda' | 'data' | 'lista' | 'sim_nao'; options: string[]; required: boolean; saleKinds?: string[] };
 export type LookupPipeline = { id: string; key: string; name: string; description: string | null; segments: Segment[]; isDefault: boolean; allowed: boolean; fields: LookupField[]; stages: LookupStage[] };
 

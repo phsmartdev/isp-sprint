@@ -171,8 +171,8 @@ function Body({ t, onOpen, onRemoved }: { t: Detail; onOpen: (id: string) => voi
           </div>
         </FormField>
         <div className="sm:col-span-2 space-y-2 rounded-md border border-line p-3">
-          <p className="text-sm font-semibold text-ink">Playbook</p>
-          <FormField label="Atividade da matriz RACI" htmlFor="td-raci" hint="Com SLA definido em Contratos → Responsabilidades e sem prazo informado, o prazo vem do SLA."><Select id="td-raci" disabled={ro} value={f.raciKey} onChange={(e) => setF({ ...f, raciKey: e.target.value })}><option value="">Nenhuma</option>{RACI_PHASES.map((ph) => <optgroup key={ph} label={RACI_PHASE_LABELS[ph]}>{RACI_MATRIX.filter((x) => x.phase === ph).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</optgroup>)}</Select></FormField>
+          {/* matriz RACI saiu do cartão (pedido do Paulo, 01/01/2027); o vínculo que já existir continua salvo */}
+          <p className="text-sm font-semibold text-ink">Regras de entrega</p>
           <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-primary" disabled={ro} checked={f.requireAccept} onChange={(e) => setF({ ...f, requireAccept: e.target.checked })} />Transferência com aceite (quem recebe aceita ou devolve)</label>
           <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" className="h-4 w-4 accent-primary" disabled={ro} checked={f.evidenceRequired} onChange={(e) => setF({ ...f, evidenceRequired: e.target.checked })} />Concluir exige evidência anexada</label>
         </div>

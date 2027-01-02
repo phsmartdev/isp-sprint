@@ -585,10 +585,16 @@ export function AdminSources() {
     mutationFn: (s: { id: string; active: boolean }) => api(`/admin/sources/${s.id}`, { method: 'PATCH', body: { active: !s.active } }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin'] }); qc.invalidateQueries({ queryKey: ['lookups'] }); },
   });
+  const remove = useMutation({
+    mutationFn: (id: string) => api(`/admin/sources/${id}`, { method: 'DELETE' }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['admin'] }); qc.invalidateQueries({ queryKey: ['lookups'] }); toast({ tone: 'success', message: 'Canal excluído. As oportunidades antigas guardam a origem.' }); },
+    onError: (e) => toast({ tone: 'error', message: (e as Error).message }),
+  });
+  const [confirmDel, setConfirmDel] = useState<string | null>(null);
   return (
     <section className="card p-5">
       <h2 className="text-lg font-bold text-ink">Canais de entrada</h2>
-      <p className="mb-4 text-sm text-muted">Por onde o cliente chega (WhatsApp, Instagram, telefone…). Canais desativados somem dos formulários, mas os registros antigos continuam com a origem original.</p>
+      <p className="mb-4 text-sm text-muted">Por onde o cliente chega (WhatsApp, Instagram, telefone…). Canais desativados ou excluídos somem dos formulários; os registros antigos continuam com a origem original.</p>
       <form className="mb-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); if (name.trim().length >= 2) create.mutate(); }}>
         <Input aria-label="Novo canal" className="max-w-xs" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Instagram" />
         <Button type="submit" variant="primary" icon={<Plus className="h-4 w-4" />} loading={create.isPending}>Cadastrar</Button>
@@ -598,7 +604,12 @@ export function AdminSources() {
           {q.data?.items.map((s) => (
             <li key={s.id} className="flex items-center justify-between px-4 py-3">
               <span className={clsx('font-medium', s.active ? 'text-ink' : 'text-muted line-through')}>{s.name}</span>
-              <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={s.active} onChange={() => toggle.mutate(s)} />Ativa</label>
+              <span className="flex items-center gap-3">
+                <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={s.active} onChange={() => toggle.mutate(s)} />Ativa</label>
+                {confirmDel === s.id
+                  ? <span className="flex items-center gap-1"><Button size="sm" variant="danger" loading={remove.isPending} onClick={() => remove.mutate(s.id)}>Excluir {s.name}</Button><Button size="sm" variant="ghost" onClick={() => setConfirmDel(null)}>Cancelar</Button></span>
+                  : <button type="button" className="p-1.5 text-danger hover:bg-danger-soft" aria-label={`Excluir ${s.name}`} onClick={() => setConfirmDel(s.id)}><Trash2 className="h-4 w-4" /></button>}
+              </span>
             </li>
           ))}
         </ul>

@@ -1,5 +1,6 @@
 import { APP_VERSION, UNKNOWN_BUILD, type BuildIdentity } from '@isp/shared';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { ensureLossReasons } from './crmLists';
 import { latestActivityScripts } from './activityScripts';
 import { defineRoute } from '../http/route';
 import * as s from '../db/schema';
@@ -35,7 +36,7 @@ export const metaRoutes = [
           .from(s.users)
           .where(and(eq(s.users.tenantId, t), eq(s.users.active, true), sql`not exists (select 1 from user_roles ur join roles r on r.id = ur.role_id where ur.user_id = ${s.users.id} and r.key = 'relatorios')`)) // TV de sala não recebe trabalho
           .orderBy(asc(s.users.name)),
-        app.db.select({ id: s.leadSources.id, name: s.leadSources.name }).from(s.leadSources).where(and(eq(s.leadSources.tenantId, t), eq(s.leadSources.active, true))).orderBy(asc(s.leadSources.name)),
+        app.db.select({ id: s.leadSources.id, name: s.leadSources.name }).from(s.leadSources).where(and(eq(s.leadSources.tenantId, t), eq(s.leadSources.active, true), isNull(s.leadSources.deletedAt))).orderBy(asc(s.leadSources.name)),
         app.db.select({ id: s.campaigns.id, name: s.campaigns.name, sourceId: s.campaigns.sourceId }).from(s.campaigns).where(and(eq(s.campaigns.tenantId, t), eq(s.campaigns.active, true))).orderBy(asc(s.campaigns.name)),
         pipelinesOf(app.db, t),
         app.db.select({ id: s.teams.id, name: s.teams.name }).from(s.teams).where(and(eq(s.teams.tenantId, t), eq(s.teams.active, true))).orderBy(asc(s.teams.name)),
@@ -50,13 +51,19 @@ export const metaRoutes = [
         id: p.id, key: p.key, name: p.name, description: p.description, segments: p.segments, isDefault: p.isDefault,
         allowed: pipelineAllowed(p, auth.userId, total),
         fields: p.fields.map((f) => ({ key: f.key, label: f.label, type: f.type, options: f.options, required: f.required, saleKinds: f.saleKinds })),
-        stages: p.stages.map((st) => ({ id: st.id, key: st.key, name: st.name, position: st.position, kind: st.kind, isTerminal: st.isTerminal, color: st.color, requirements: st.requirements })),
+        stages: p.stages.map((st) => ({ id: st.id, key: st.key, name: st.name, position: st.position, kind: st.kind, isTerminal: st.isTerminal, color: st.color, requirements: st.requirements, saleKinds: (st as { saleKinds?: string[] }).saleKinds ?? [] })),
       }));
       const def = pipelines.find((p) => p.isDefault) ?? pipelines[0];
       const activityScripts = Object.fromEntries(scripts.filter((x) => x.script).map((x) => [x.type, x.script]));
       /** imagens da Personalização já enviadas (espaço → versão), para as telas não pedirem imagem que não existe */
       const brand = Object.fromEntries(brandRows.map((b) => [b.slot, b.sha.slice(0, 12)]));
-      return { users, sources, campaigns, pipelines, stages: def?.stages ?? [], teams, plans, branches, activityScripts, brand };
+      // motivos de perda e medidas próprias da empresa (ADR-150)
+      await ensureLossReasons(app.db, t);
+      const [lossReasons, itemUnits] = await Promise.all([
+        app.db.select({ key: s.lossReasons.key, label: s.lossReasons.label, active: s.lossReasons.active }).from(s.lossReasons).where(eq(s.lossReasons.tenantId, t)).orderBy(asc(s.lossReasons.position), asc(s.lossReasons.label)),
+        app.db.select({ id: s.itemUnits.id, label: s.itemUnits.label, description: s.itemUnits.description }).from(s.itemUnits).where(and(eq(s.itemUnits.tenantId, t), isNull(s.itemUnits.deletedAt))).orderBy(asc(s.itemUnits.label)),
+      ]);
+      return { users, sources, campaigns, pipelines, stages: def?.stages ?? [], teams, plans, branches, activityScripts, brand, lossReasons, itemUnits };
     },
   }),
 ];

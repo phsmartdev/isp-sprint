@@ -1,3 +1,4 @@
+import { stageAppliesTo } from '@isp/shared';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
@@ -12,7 +13,7 @@ export function OppActionDialog({ act, stages, onClose }: { act: { opp: Opportun
   const qc = useQueryClient();
   const toast = useToast();
   const { opp, kind } = act;
-  const open = stages.filter((s) => s.kind === 'open');
+  const open = stages.filter((s) => s.kind === 'open' && stageAppliesTo(s, opp.saleKind));
   const [reason, setReason] = useState('');
   const [until, setUntil] = useState('');
   const [stage, setStage] = useState(open.find((s) => s.key === act.column)?.key ?? open.at(-1)?.key ?? '');

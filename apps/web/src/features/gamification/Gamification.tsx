@@ -25,7 +25,7 @@ export type Member = MemberScore & { name: string; hasPhoto: boolean };
 export type TeamRow = { teamId: string; name: string; points: number; average: number; canManage: boolean; dispersion: { cv: number | null; tone: DispersionTone; min: number; max: number } | null; members: Member[] | null };
 export type Board = { teams: TeamRow[]; me: MemberScore | null };
 export type JourneyComponentDef = { key: string; name: string; stageKey: string | null; points: number; dueDays: number; level?: string | null };
-export type JourneyDef = { key: string; name: string; pipelineId: string; wonPoints: number; components: JourneyComponentDef[] };
+export type JourneyDef = { key: string; name: string; pipelineId: string; wonPoints: number; components: JourneyComponentDef[]; /** pontos do ganho por tipo de venda (ADR-150) */ wonBySaleKind?: Record<string, number>; /** parte do vendedor, em bp; null = divisão pelos pontos das tarefas */ winOwnerShareBp?: number | null };
 export type CompetencyLevel = { key: string; name: string; rank: number; expectedMonthlyPoints: number; scoresTasks: boolean; weights: { ownBp: number; teamBp: number; dispersionBp: number; areaBp: number } };
 export type Bonuses = { onTimeBp: number; adherenceBp: number; extraPerLevelBp: number; extraCapBp: number; scoreCapBp: number };
 export type GamSettings = {
