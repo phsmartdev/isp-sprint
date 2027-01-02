@@ -7,7 +7,7 @@ import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import {
   ALERT_LABELS, APPROVAL_LEVEL_LABELS, DEFAULT_APPROVAL_POLICY, PROCESS_LABELS, type AlertKind, type ProcessKind, DEFAULT_APPROVAL_TEMPLATE, DEFAULT_CLASSIFICATION_OPTIONS, NEGOTIATION_TYPE_LABELS,
   buildOpinion, canDecide, customerKind, discountBp, materialChanges, monthsBetween, negotiationMargin, requiredApproval, userApprovalLevel,
-  type AnalysisFingerprint, type ApprovalLevel, type ApprovalPolicy, type ClassificationOptions, type NegotiationType, type ServiceLine, isApproverSectorRole } from '@isp/domain';
+  itemTotal, isMonthlyKind, type DealKind, type AnalysisFingerprint, type ApprovalLevel, type ApprovalPolicy, type ClassificationOptions, type NegotiationType, type ServiceLine, isApproverSectorRole } from '@isp/domain';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import type { AuthContext } from '../http/context';
@@ -341,7 +341,8 @@ export async function buildAnalysis(db: DbOrTx, auth: AuthContext, opp: Opportun
     margin,
     required,
     paymentsAvailable: false,
-    viability: { complete: !econMissing.length, missing: econMissing },
+    // a pendência de viabilidade saiu do parecer (o painel de viabilidade mostra o que falta) — ADR-151
+    viability: null,
     coverageStatus: opp.coverageStatus,
     justification: pending?.justification ?? latest?.justification ?? null,
     risks: pending?.risks ?? null,
@@ -375,6 +376,30 @@ export async function buildAnalysis(db: DbOrTx, auth: AuthContext, opp: Opportun
     .where(and(eq(s.opportunityAttachments.opportunityId, opp.id), eq(s.opportunityAttachments.tenantId, t), isNull(s.opportunityAttachments.deletedAt)))
     .orderBy(desc(s.opportunityAttachments.createdAt));
 
+  // impacto financeiro separado (ADR-151): venda (valor único), consumo de contrato e recorrente (mensal)
+  const consumo = (opp as { saleKind?: string | null }).saleKind === 'consumo_contrato';
+  const itemRows = await db.select({ dealKind: s.opportunityItems.dealKind, qtyMilli: s.opportunityItems.qtyMilli, unitCents: s.opportunityItems.unitCents, discountCents: s.opportunityItems.discountCents, surchargeCents: s.opportunityItems.surchargeCents })
+    .from(s.opportunityItems).where(and(eq(s.opportunityItems.opportunityId, opp.id), eq(s.opportunityItems.tenantId, t)));
+  const consumedLines = consumo ? [] : await db.execute<{ cents: string | null }>(sql`
+    select coalesce(sum(round(ol.qty4::numeric * l.price4::numeric / 100000000)), 0)::bigint as cents
+      from contract_opportunity_lines ol join contract_lines l on l.id = ol.line_id
+     where ol.opportunity_id = ${opp.id} and ol.tenant_id = ${t} and ol.status <> 'liberada'`).then((r) => r.rows);
+  const split = { saleCents: 0, consumptionCents: 0, recurringMonthlyCents: 0, termMonths: null as number | null, recurringTermCents: null as number | null, activationCents: terms.activationFeeCents ?? 0 };
+  for (const it of itemRows) {
+    const total = itemTotal({ qtyMilli: Number(it.qtyMilli), unitCents: Number(it.unitCents), discountCents: Number(it.discountCents ?? 0), surchargeCents: Number(it.surchargeCents ?? 0) });
+    if (consumo) split.consumptionCents += total;
+    else if (isMonthlyKind(it.dealKind as DealKind)) split.recurringMonthlyCents += total;
+    else split.saleCents += total;
+  }
+  // sem itens cadastrados (plano de varejo), a mensalidade proposta é o recorrente
+  if (!itemRows.length && !consumo) split.recurringMonthlyCents = Math.max(0, (terms.proposedMonthlyCents ?? 0) - (terms.replacesMonthlyCents ?? 0));
+  if (!consumo) split.consumptionCents = Number(consumedLines[0]?.cents ?? 0);
+  split.termMonths = (base?.termMonths ?? (ectx.savedResult && ectx.input.termMonths ? ectx.input.termMonths : null)) as number | null;
+  split.recurringTermCents = split.termMonths ? split.recurringMonthlyCents * split.termMonths : null;
+  const proposalDoc = await db.select({ id: s.opportunityAttachments.id, filename: s.opportunityAttachments.filename, mime: s.opportunityAttachments.mime, createdAt: s.opportunityAttachments.createdAt })
+    .from(s.opportunityAttachments).where(and(eq(s.opportunityAttachments.opportunityId, opp.id), eq(s.opportunityAttachments.tenantId, t), eq(s.opportunityAttachments.kind, 'proposta'), isNull(s.opportunityAttachments.deletedAt)))
+    .orderBy(desc(s.opportunityAttachments.createdAt)).limit(1).then((r) => r[0] ?? null);
+  const proposalNumber = proposalDoc ? await db.select({ n: s.opportunities.proposalNumber }).from(s.opportunities).where(eq(s.opportunities.id, opp.id)).then((r) => r[0]?.n ?? null) : null;
   const proj = (v: number | null, months: number) => (v === null ? null : v * months);
   const waiting = { kind: 'indisponivel' as const, source: 'IXC (leitura de faturas e baixas ainda não integrada)' };
 
@@ -452,6 +477,10 @@ export async function buildAnalysis(db: DbOrTx, auth: AuthContext, opp: Opportun
     materialChanges: changes,
     fingerprint,
     attachments,
+    financialSplit: split,
+    proposal: proposalDoc ? { ...proposalDoc, number: proposalNumber } : null,
+    /** consumo de contrato não tem viabilidade econômica própria (ADR-151) */
+    showViability: !consumo,
     otherOpportunities: see.customer ? otherOpps.map((o) => ({ id: o.id, code: o.code, title: o.title, stage: o.stage, valueCents: o.valueCents, createdAt: o.createdAt, wonAt: o.wonAt, lostAt: o.lostAt, lossReason: o.lossReason, planName: o.planName, ownerName: o.ownerName })) : null,
     contracts,
     dataReference: [

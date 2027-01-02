@@ -2,6 +2,7 @@
  * Análise e aprovação da negociação: análise por perfil (novo × base), pedido vinculado à versão da proposta,
  * decisão por alçada, chat da negociação e avisos por WhatsApp/e-mail com resumo seguro.
  */
+import { confirmProposalNumber, releaseProposalNumber } from '../services/proposalNumber';
 import { and, desc, eq, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -273,6 +274,9 @@ export const approvalRoutes = [
           financialSummary: summary, dataVersion: { fingerprint: a.fingerprint, generatedAt: a.generatedAt, requestVersion: r.version, analysisAt: body.analysisAt ?? null },
           materialChanges: a.materialChanges, approvedConditions: conditions,
         });
+        // numeração da proposta (ADR-151): aprovada vale; reprovada devolve o número para a fila
+        if (body.decision === 'aprovada') await confirmProposalNumber(tx, auth.tenantId, r.opportunityId);
+        else if (body.decision === 'reprovada') await releaseProposalNumber(tx, auth.tenantId, r.opportunityId);
         await tx.insert(s.opportunityEvents).values({ tenantId: auth.tenantId, opportunityId: r.opportunityId, type: 'approval_decided', actorId: auth.userId, fromValue: `v${r.version}`, toValue: label, reason: body.comment || null, payload: { requestId: r.id, decision: body.decision, level: myLevel, materialChanges: a.materialChanges } });
         await tx.insert(s.negotiationMessages).values({ tenantId: auth.tenantId, opportunityId: r.opportunityId, authorId: auth.userId, kind: 'sistema', requestId: r.id, body: `${label} (v${r.version}) por ${auth.name} — alçada ${APPROVAL_LEVEL_LABELS[myLevel]}.${body.comment ? ` Comentário: ${body.comment}` : ''}${a.materialChanges.length ? ` Mudanças consideradas: ${a.materialChanges.join(' ')}` : ''}` });
       });
@@ -371,11 +375,13 @@ export const approvalRoutes = [
     tag: 'Aprovações',
     anyAuthenticated: true,
     params: z.object({ id: z.string().uuid(), aid: z.string().uuid() }),
-    handler: async ({ app, auth, params, reply }) => {
+    /** inline=1: PDF abre na própria tela de aprovação (a proposta ao lado da decisão) — ADR-151 */
+    query: z.object({ inline: z.enum(['1']).optional() }),
+    handler: async ({ app, auth, params, query, reply }) => {
       const { opp } = await loadForAnalysis(app.db, auth, params.id);
       const [a] = await app.db.select().from(s.opportunityAttachments).where(and(eq(s.opportunityAttachments.id, params.aid), eq(s.opportunityAttachments.opportunityId, opp.id), eq(s.opportunityAttachments.tenantId, auth.tenantId), isNull(s.opportunityAttachments.deletedAt))).limit(1);
       if (!a) throw notFound('Documento não encontrado.');
-      reply.header('content-type', a.mime).header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(a.filename)}`).header('x-content-type-options', 'nosniff').header('cache-control', 'private, no-store');
+      reply.header('content-type', a.mime).header('content-disposition', `${query.inline && a.mime === 'application/pdf' ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.filename)}`).header('x-content-type-options', 'nosniff').header('cache-control', 'private, no-store');
       return reply.send(a.data);
     },
   }),

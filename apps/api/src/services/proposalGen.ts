@@ -56,7 +56,7 @@ export async function renderProposal(db: DbOrTx, who: Who, oppId: string, t: Tpl
  * Retorna null quando o modelo não tem páginas.
  */
 export async function generateProposal(tx: DbOrTx, who: Who, opp: { id: string; contactName: string; proposalStatus: string; rowVersion: number }, t: Tpl, body: GenInput, opts: { bump: boolean; automatic?: boolean }) {
-  const number = await ensureProposalNumber(tx, who.tenantId, opp.id, todayIn(who.timezone));
+  const number = await ensureProposalNumber(tx, who.tenantId, opp.id, todayIn(who.timezone), t.id);
   const out = await renderProposal(tx, who, opp.id, t, body);
   if (!out) return null;
   const filename = `${proposalTitle(number, opp.contactName)}.pdf`.replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 150);

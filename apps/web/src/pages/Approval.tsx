@@ -15,6 +15,7 @@ import type { Analysis, RequestStatus } from '../features/approval/types';
 import {
   ClassificationPanel, ContractsPanel, CustomerIntelligence, DataReference, DocumentsPanel, ExecutiveSummary, HistoryPanel, IdentityPanel, MarginPanel, NewCustomerPanel, OpinionPanel, ViabilityStrip, pct,
 } from '../features/approval/Panels';
+import { ApprovalHero, FinancialImpact, ProposalView, SectionNav } from '../features/approval/Hero';
 
 const STATUS: Record<RequestStatus, { label: string; tone: Tone }> = {
   pendente: { label: 'Aguardando decisão', tone: 'yellow' },
@@ -34,47 +35,65 @@ export function ApprovalPage() {
   const latest = a.requests[0] ?? null;
   const base = a.kind.kind === 'base';
   const canNew = a.viewer.canRequest && a.opportunity.stage !== 'perdida';
+  const sections = [
+    { id: 'sec-impacto', label: 'Impacto financeiro' },
+    { id: 'sec-proposta', label: 'Proposta' },
+    { id: 'sec-resumo', label: 'Resumo' },
+    { id: 'sec-parecer', label: 'Parecer' },
+    { id: 'sec-cliente', label: base ? 'Cliente' : 'Novo cliente' },
+    { id: 'sec-margem', label: 'Margem' },
+    ...(base && a.viewer.see.contracts ? [{ id: 'sec-contratos', label: 'Contratos' }] : []),
+    { id: 'sec-historico', label: 'Histórico e documentos' },
+  ];
   return (
     <div className="w-full">
       <Breadcrumb items={[{ label: 'Oportunidades', to: '/opportunities' }, { label: `OP-${a.opportunity.code}`, to: `/opportunities/${a.opportunity.id}` }, { label: 'Análise e aprovação' }]} />
-      <header className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="w-full min-w-0 md:w-auto md:flex-1">
-          <h1 className="text-2xl font-extrabold tracking-tight text-ink">Análise e aprovação</h1>
-          <p className="text-md text-muted">
-            <Link to={`/opportunities/${a.opportunity.id}`} className="font-semibold text-ink hover:underline">{a.opportunity.title}</Link> · {a.opportunity.pipelineName} · responsável {a.opportunity.ownerName}
-          </p>
-        </div>
-        <Chip tone={base ? 'blue' : 'purple'} title={a.kind.reasons.join(' ')}>{a.kind.label}</Chip>
-        {latest && <Chip tone={STATUS[latest.status].tone}>v{latest.version}: {STATUS[latest.status].label}</Chip>}
-        {canNew && <Button variant="primary" icon={<Send className="h-4 w-4" />} onClick={() => setRequestOpen(true)}>{a.pending ? 'Nova versão do pedido' : latest ? 'Pedir nova aprovação' : 'Solicitar aprovação'}</Button>}
-      </header>
+      <ApprovalHero
+        a={a}
+        status={<>
+          <Chip tone={base ? 'blue' : 'purple'} title={a.kind.reasons.join(' ')}>{a.kind.label}</Chip>
+          {latest && <Chip tone={STATUS[latest.status].tone}>v{latest.version}: {STATUS[latest.status].label}</Chip>}
+        </>}
+        action={canNew && <Button variant="primary" icon={<Send className="h-4 w-4" />} onClick={() => setRequestOpen(true)}>{a.pending ? 'Nova versão do pedido' : latest ? 'Pedir nova aprovação' : 'Solicitar aprovação'}</Button>}
+      />
 
       {a.materialChanges.length > 0 && (
-        <div role="alert" className="mb-4 flex gap-3 rounded-md border border-warning bg-warning-soft px-4 py-3 text-sm text-[#7A3E00]">
+        <div role="alert" className="mb-4 flex gap-3 border border-warning bg-warning-soft px-4 py-3 text-sm text-[#7A3E00]">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden />
           <div><p className="font-bold">Os dados mudaram desde o pedido — a análise precisa ser atualizada.</p><ul className="mt-1 list-disc pl-5">{a.materialChanges.map((c) => <li key={c}>{c}</li>)}</ul></div>
         </div>
       )}
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="min-w-0 space-y-4">
-          <ExecutiveSummary a={a} />
-          <OpinionPanel a={a} />
-          {base && a.intelligence && <CustomerIntelligence a={a} />}
-          {!base && <NewCustomerPanel a={a} />}
-          <MarginPanel a={a} />
-          {base && a.viewer.see.contracts && <ContractsPanel a={a} />}
-          {a.classification && a.customer && <ClassificationPanel a={a} />}
-          {base && <section className="card p-5"><h2 className="mb-1 text-md font-bold text-ink">Viabilidade da proposta</h2><ViabilityStrip a={a} /></section>}
-          <IdentityPanel a={a} onDecided={() => q.refetch()} />
-          <HistoryPanel a={a} />
-          <DocumentsPanel a={a} />
-          <DataReference a={a} />
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1fr)_400px]">
+        <div className="min-w-0">
+          <SectionNav items={sections} />
+          <div className="space-y-5">
+            <FinancialImpact a={a} />
+            <ProposalView a={a} />
+            <div id="sec-resumo" className="scroll-mt-16"><ExecutiveSummary a={a} /></div>
+            <div id="sec-parecer" className="scroll-mt-16"><OpinionPanel a={a} /></div>
+            <div id="sec-cliente" className="scroll-mt-16 space-y-5">
+              {base && a.intelligence && <CustomerIntelligence a={a} />}
+              {!base && <NewCustomerPanel a={a} />}
+              {a.classification && a.customer && <ClassificationPanel a={a} />}
+              <IdentityPanel a={a} onDecided={() => q.refetch()} />
+            </div>
+            <div id="sec-margem" className="scroll-mt-16 space-y-5">
+              <MarginPanel a={a} />
+              {base && <section className="card p-5"><h2 className="mb-1 text-md font-bold text-ink">{a.showViability === false ? 'Situação da proposta' : 'Viabilidade da proposta'}</h2><ViabilityStrip a={a} /></section>}
+            </div>
+            {base && a.viewer.see.contracts && <div id="sec-contratos" className="scroll-mt-16"><ContractsPanel a={a} /></div>}
+            <div id="sec-historico" className="scroll-mt-16 space-y-5">
+              <HistoryPanel a={a} />
+              <DocumentsPanel a={a} />
+              <DataReference a={a} />
+            </div>
+          </div>
         </div>
         <aside className="min-w-0 space-y-4 xl:sticky xl:top-4 xl:self-start">
           {a.pending && <DecisionPanel a={a} />}
           {!a.pending && latest && <LastDecision a={a} />}
-          {!latest && <section className="card p-5"><h2 className="text-md font-bold text-ink">Sem pedido de aprovação</h2><p className="mt-1 text-sm text-muted">A análise acima já mostra a situação atual. {canNew ? 'Use “Solicitar aprovação” para enviar as condições à alçada.' : ''}</p></section>}
+          {!latest && <section className="card p-5"><h2 className="text-md font-bold text-ink">Sem pedido de aprovação</h2><p className="mt-1 text-sm text-muted">A análise ao lado já mostra a situação atual. {canNew ? 'Use “Solicitar aprovação” no topo para enviar as condições à alçada responsável.' : ''}</p></section>}
           <ChatPanel a={a} />
         </aside>
       </div>

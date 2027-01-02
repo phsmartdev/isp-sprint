@@ -1588,6 +1588,22 @@ export const proposalTemplates = pgTable('proposal_templates', {
   /** Para modelos de contrato: tipo de contrato que usa o modelo (vazio = todos). */
   billingType: text('billing_type'),
   active: boolean('active').notNull().default(true),
+  /** numeração sequencial (ADR-151): última proposta gerada informada pela administração; null = número por data */
+  seqLast: integer('seq_last'),
+  seqPrefix: text('seq_prefix'),
+  seqDigits: integer('seq_digits').notNull().default(0),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+/** Números de proposta reservados pelo modelo: confirmados na aprovação; reprovada ou perdida, voltam para a fila. */
+export const proposalNumberReservations = pgTable('proposal_number_reservations', {
+  id: id(),
+  tenantId: tenantId(),
+  templateId: uuid('template_id').notNull(),
+  seq: integer('seq').notNull(),
+  number: text('number').notNull(),
+  opportunityId: uuid('opportunity_id'),
+  status: text('status').notNull().default('reservada'),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 });

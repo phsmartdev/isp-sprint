@@ -82,4 +82,10 @@ export type Analysis = {
   dataReference: { label: string; asOf: string | null; source: string }[];
   timelines: { negotiation: TimelineItem[]; relationship: TimelineItem[] };
   chat: ChatMessage[];
+  /** impacto financeiro separado (ADR-151): incremento de venda (itens pontuais), consumo de contrato e recorrente */
+  financialSplit?: { saleCents: number; consumptionCents: number; recurringMonthlyCents: number; termMonths: number | null; recurringTermCents: number | null; activationCents: number };
+  /** última proposta anexada à oportunidade, mostrada na própria tela */
+  proposal?: { id: string; filename: string; mime: string; createdAt: string; number: string | null } | null;
+  /** consumo de contrato não pede viabilidade econômica */
+  showViability?: boolean;
 };

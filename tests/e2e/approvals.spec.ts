@@ -18,19 +18,21 @@ test('aprovação: vendedor pede com desconto, gerência analisa e aprova; fila 
   await seller.getByLabel('Nome do cliente').fill('Cliente Aprovação E2E');
   await seller.getByLabel('Tipo de venda').selectOption({ label: 'Venda Consultiva' });
   await seller.getByLabel('Filial').selectOption({ index: 1 });
+  await seller.getByRole('radio', { name: /^Privado/ }).check({ force: true });
   await seller.getByRole('button', { name: 'Iniciar Negociação' }).click();
   await expect(seller).toHaveURL(/\/opportunities\/[0-9a-f-]{36}$/);
   const oppUrl = seller.url();
   // produtos lançados pela tela: o total vira o valor que vai para a aprovação
   await seller.getByRole('tab', { name: /^Produtos/ }).click();
   const items = seller.getByRole('region', { name: 'Produtos e serviços' });
-  await items.getByRole('button', { name: 'Adicionar produto ou serviço' }).click();
+  await items.getByRole('button', { name: 'Adicionar novo tipo de venda' }).click();
+  await items.getByRole('button', { name: 'Adicionar produto ou serviço' }).first().click();
   await seller.getByRole('dialog').getByRole('button', { name: 'Cadastrar item novo' }).click();
   await items.getByLabel('Produto ou serviço 1.1').fill('Link dedicado 100 Mb');
-  await items.getByRole('button', { name: 'Editar valores' }).click();
-  await items.getByLabel('Valor unitário 1.1').fill('1.200,00');
+  await items.getByRole('button', { name: 'Editar valores' }).first().click();
+  await items.getByLabel('Valor Link dedicado 100 Mb').fill('1.200,00');
   await items.getByRole('button', { name: 'Salvar produtos e custos' }).first().click();
-  await expect(seller.getByText(/^Produtos(, custos e viabilidade| e serviços) salvos$/)).toBeVisible();
+  await expect(seller.getByText(/^Produtos(, custos e viabilidade| e serviços| e custos) salvos$/)).toBeVisible();
 
   await seller.getByRole('button', { name: /Pedir aprovação/ }).click();
   await expect(seller.getByRole('heading', { name: 'Análise e aprovação' })).toBeVisible();
@@ -132,6 +134,16 @@ test('cliente da base: Inteligência do Cliente, contratos e margem antes/depois
   const o2 = await api('post', '/opportunities', { contactId: o.contactId, planId: plan.id, cableMeters: 20, saleType: 'ativa', customerSuccess: false });
   await page.goto(`/opportunities/${o2.id}/aprovacao`);
   await expect(page.getByRole('heading', { name: /Inteligência do Cliente/ })).toBeVisible();
+  // repaginada (ADR-151): impacto financeiro em três partes, a proposta na tela, sem total pago
+  const impact = page.getByRole('region', { name: 'Impacto financeiro' });
+  await expect(impact.getByText('Incremento de venda')).toBeVisible();
+  await expect(impact.getByText('Consumo de contrato')).toBeVisible();
+  await expect(impact.getByText('Recorrente', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Proposta' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Seções da análise' })).toBeVisible();
+  await expect(page.getByText('Total histórico pago')).toHaveCount(0);
+  await expect(page.getByText('Mensalidades pagas')).toHaveCount(0);
+  await page.screenshot({ path: 'test-results/aprovacao-repaginada.png', fullPage: true });
   await expect(page.getByText('Cliente da base', { exact: false }).first()).toBeVisible();
   await expect(page.getByRole('link', { name: 'E2E-BASE-1', exact: true })).toBeVisible();
   await expect(page.getByText('Reputação').first()).toBeVisible();
@@ -147,6 +159,7 @@ test('negociação: comentário com @, chat com @, menções no topo e históric
   await seller.getByLabel('Nome do cliente').fill('Cliente Chat E2E');
   await seller.getByLabel('Tipo de venda').selectOption({ label: 'Venda Consultiva' });
   await seller.getByLabel('Filial').selectOption({ index: 1 });
+  await seller.getByRole('radio', { name: /^Privado/ }).check({ force: true });
   await seller.getByRole('button', { name: 'Iniciar Negociação' }).click();
   await expect(seller).toHaveURL(/\/opportunities\/[0-9a-f-]{36}$/);
   const oppUrl = seller.url();
