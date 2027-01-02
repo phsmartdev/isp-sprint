@@ -26,6 +26,9 @@ export type BodyBlock =
   | { id: string; kind: 'espaco'; height: number }
   | { id: string; kind: 'quebra' };
 
+/** A cidade da proposta é sempre Aracaju (capa, local e data, assinatura), qualquer que seja a filial (ADR-153). */
+export const PROPOSAL_CITY = 'Aracaju';
+
 /** Aparência do corpo: títulos com barra ou numerados, tabela em grade (bordas) ou listrada. */
 export type BodyLook = { heading: 'barra' | 'numerado'; headingSize: number; table: 'grade' | 'listrada'; fontSize: number; justify: boolean };
 export const DEFAULT_BODY_LOOK: BodyLook = { heading: 'numerado', headingSize: 16, table: 'grade', fontSize: 11, justify: false };

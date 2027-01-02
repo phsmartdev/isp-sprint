@@ -40,14 +40,18 @@ export async function renderProposal(db: DbOrTx, who: Who, oppId: string, t: Tpl
   const days = body.validityDays ?? cfg.validityDays;
   const today = todayIn(who.timezone);
   const custom = Object.fromEntries(t.variables.map((v) => [v.key, body.values[v.key] ?? v.default]));
-  const vars = { ...(await systemValues(db, who.tenantId, oppId, who.timezone)), 'proposta.validade_dias': String(days), 'proposta.validade_data': validityDate(today, days).split('-').reverse().join('/'), 'proposta.validade_extenso': numberWords(days), ...custom };
+  const vars = { ...(await systemValues(db, who.tenantId, oppId, who.timezone, t.companyData)), 'proposta.validade_dias': String(days), 'proposta.validade_data': validityDate(today, days).split('-').reverse().join('/'), 'proposta.validade_extenso': numberWords(days), ...custom };
   const items = await db.select().from(s.opportunityItems).where(eq(s.opportunityItems.opportunityId, oppId)).orderBy(asc(s.opportunityItems.position));
   const photos = body.services.photos.map((p) => ({ data: Buffer.from(p.data, 'base64'), mime: p.mime }));
   for (const ph of photos) {
     const ok = ph.mime === 'image/png' ? ph.data.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])) : ph.data[0] === 0xff && ph.data[1] === 0xd8;
     if (!ok) throw unprocessable('Foto inválida: envie JPG ou PNG.');
   }
-  const signer = await signerOf(db, who.tenantId, oppId);
+  const branchSigner = await signerOf(db, who.tenantId, oppId);
+  // assinatura do próprio modelo (PNG sem fundo, com nome e cargo na imagem) vale antes da do assinante da filial
+  const signer = t.signatureData && (t.signatureMime === 'image/png' || t.signatureMime === 'image/jpeg')
+    ? { image: { data: Buffer.from(t.signatureData), mime: t.signatureMime }, name: null, role: null, legalName: null }
+    : branchSigner;
   return buildProposalPdf(db, who.tenantId, t.id, vars, { signer, servicesText: body.services.text, photos, items: items.map((i) => ({ description: i.description, unit: i.unit, itemCode: i.itemCode, unitLabel: i.unitLabel, qtyMilli: Number(i.qtyMilli), unitCents: Number(i.unitCents), discountCents: Number(i.discountCents), surchargeCents: Number(i.surchargeCents) })) });
 }
 

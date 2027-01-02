@@ -6,7 +6,7 @@ import { normalizeSections, proposalTitle, validityDate, normalizeBody, normaliz
 import type { DbOrTx } from '../db/client';
 import type { AuthContext } from '../http/context';
 import { createHash } from 'node:crypto';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { defineRoute, IdParams } from '../http/route';
 import { notFound, unprocessable } from '../http/errors';
@@ -56,6 +56,16 @@ const checkVars = (b: z.infer<typeof TemplateBody>) => {
 
 
 const renderFor = renderProposal;
+/** O modelo sem os bytes da assinatura (só se tem ou não). */
+const pub = <T extends { signatureData?: Buffer | null }>(x: T) => { const { signatureData, ...rest } = x; return { ...rest, hasSignature: !!signatureData }; };
+/** Modelo novo herda os dados da empresa e a assinatura do último modelo de proposta configurado (ficam configurados). */
+async function inheritCompany(db: Parameters<typeof loadOpportunity>[0], tenantId: string) {
+  const [last] = await db.select({ companyData: s.proposalTemplates.companyData, signatureData: s.proposalTemplates.signatureData, signatureMime: s.proposalTemplates.signatureMime }).from(s.proposalTemplates)
+    .where(and(eq(s.proposalTemplates.tenantId, tenantId), eq(s.proposalTemplates.purpose, 'proposta'), sql`(${s.proposalTemplates.companyData} <> '{}'::jsonb or ${s.proposalTemplates.signatureData} is not null)`))
+    .orderBy(desc(s.proposalTemplates.updatedAt)).limit(1);
+  return last ? { companyData: last.companyData, signatureData: last.signatureData, signatureMime: last.signatureMime } : {};
+}
+const CompanyData = z.object(Object.fromEntries(['legalName', 'cnpj', 'ie', 'address', 'postalCode', 'phone', 'email', 'bankName', 'bankAgency', 'bankAccount'].map((k) => [k, z.string().trim().max(200).optional()])) as Record<'legalName' | 'cnpj' | 'ie' | 'address' | 'postalCode' | 'phone' | 'email' | 'bankName' | 'bankAgency' | 'bankAccount', z.ZodOptional<z.ZodString>>);
 
 export const proposalRoutes = [
   defineRoute({
@@ -92,7 +102,7 @@ export const proposalRoutes = [
       const rows = await app.db.select().from(s.proposalTemplates).where(and(eq(s.proposalTemplates.tenantId, auth.tenantId), eq(s.proposalTemplates.purpose, query.purpose))).orderBy(asc(s.proposalTemplates.name));
       const items = [];
       const branches = await app.db.select({ id: s.salesBranches.id, name: s.salesBranches.name, defaultTemplateId: s.salesBranches.defaultProposalTemplateId }).from(s.salesBranches).where(and(eq(s.salesBranches.tenantId, auth.tenantId), eq(s.salesBranches.active, true))).orderBy(asc(s.salesBranches.position), asc(s.salesBranches.name));
-      for (const t of rows) items.push({ ...t, pages: await pagesOf(app.db, auth.tenantId, t.id), defaultBranchIds: branches.filter((b) => b.defaultTemplateId === t.id).map((b) => b.id) });
+      for (const t of rows) items.push({ ...pub(t), pages: await pagesOf(app.db, auth.tenantId, t.id), defaultBranchIds: branches.filter((b) => b.defaultTemplateId === t.id).map((b) => b.id) });
       const systemVariables = query.purpose === 'contrato' ? CONTRACT_TEMPLATE_VARIABLES : SYSTEM_VARIABLES.map(([key, label]) => ({ key, label }));
       return { items, systemVariables, branches: branches.map((b) => ({ id: b.id, name: b.name })) };
     },
@@ -104,10 +114,10 @@ export const proposalRoutes = [
       let name = body.name, n = 1;
       while ((await app.db.select({ id: s.proposalTemplates.id }).from(s.proposalTemplates).where(and(eq(s.proposalTemplates.tenantId, auth.tenantId), eq(s.proposalTemplates.name, name))).limit(1)).length) name = `${body.name} (${++n})`;
       const tpl = standardTemplate(name);
-      const [t] = await app.db.insert(s.proposalTemplates).values({ tenantId: auth.tenantId, ...tpl, segments: [], sections: tpl.sections as never }).returning();
+      const [t] = await app.db.insert(s.proposalTemplates).values({ tenantId: auth.tenantId, ...tpl, segments: [], sections: tpl.sections as never, ...(await inheritCompany(app.db, auth.tenantId)) }).returning();
       await audit(app.db, req, { action: 'proposal_template.create', entityType: 'proposal_template', entityId: t!.id, metadata: { name, standard: true } });
       reply.code(201);
-      return t;
+      return pub(t!);
     },
   }),
   defineRoute({
@@ -119,10 +129,10 @@ export const proposalRoutes = [
     body: TemplateBody,
     handler: async ({ app, auth, body, reply, req }) => {
       checkVars(body);
-      const [t] = await app.db.insert(s.proposalTemplates).values({ tenantId: auth.tenantId, ...body }).returning();
+      const [t] = await app.db.insert(s.proposalTemplates).values({ tenantId: auth.tenantId, ...body, ...(body.purpose === 'contrato' ? {} : await inheritCompany(app.db, auth.tenantId)) }).returning();
       await audit(app.db, req, { action: 'proposal_template.create', entityType: 'proposal_template', entityId: t!.id, metadata: { name: body.name } });
       reply.code(201);
-      return t;
+      return pub(t!);
     },
   }),
   defineRoute({
@@ -138,7 +148,77 @@ export const proposalRoutes = [
       checkVars(body);
       const [t] = await app.db.update(s.proposalTemplates).set({ ...body, updatedAt: new Date() }).where(eq(s.proposalTemplates.id, params.id)).returning();
       await audit(app.db, req, { action: 'proposal_template.update', entityType: 'proposal_template', entityId: params.id, metadata: { name: body.name, fields: body.fields.length } });
-      return t;
+      return pub(t!);
+    },
+  }),
+  defineRoute({
+    method: 'DELETE',
+    url: '/admin/proposal-templates/:id',
+    summary: 'Exclui um modelo incorreto (páginas e numeração vão junto). Propostas já geradas ficam na oportunidade; filiais que usavam como padrão ficam sem padrão',
+    tag: 'Propostas',
+    ...ADMIN,
+    params: IdParams,
+    handler: async ({ app, auth, params, req }) => {
+      const tpl = await templateOr404(app.db, auth.tenantId, params.id);
+      await app.db.transaction(async (tx) => {
+        await tx.update(s.salesBranches).set({ defaultProposalTemplateId: null }).where(and(eq(s.salesBranches.tenantId, auth.tenantId), eq(s.salesBranches.defaultProposalTemplateId, tpl.id)));
+        await tx.delete(s.proposalTemplates).where(eq(s.proposalTemplates.id, tpl.id));
+      });
+      await audit(app.db, req, { action: 'proposal_template.delete', entityType: 'proposal_template', entityId: tpl.id, metadata: { name: tpl.name, purpose: tpl.purpose } });
+      return { ok: true };
+    },
+  }),
+  defineRoute({
+    method: 'PUT',
+    url: '/admin/proposal-templates/:id/empresa',
+    summary: 'Dados da empresa e bancários que saem na proposta deste modelo (cada campo preenchido sobrepõe o da filial)',
+    tag: 'Propostas',
+    ...ADMIN,
+    params: IdParams,
+    body: CompanyData,
+    handler: async ({ app, auth, params, body, req }) => {
+      await templateOr404(app.db, auth.tenantId, params.id);
+      const clean = Object.fromEntries(Object.entries(body).filter(([, v]) => v && v.trim()));
+      await app.db.update(s.proposalTemplates).set({ companyData: clean, updatedAt: new Date() }).where(eq(s.proposalTemplates.id, params.id));
+      await audit(app.db, req, { action: 'proposal_template.company', entityType: 'proposal_template', entityId: params.id, metadata: { fields: Object.keys(clean) } });
+      return { companyData: clean };
+    },
+  }),
+  defineRoute({
+    method: 'PUT',
+    url: '/admin/proposal-templates/:id/assinatura',
+    summary: 'Assinatura que sai na proposta deste modelo: PNG sem fundo (ou JPG), até 2 MB. null remove e volta a valer a do assinante da filial',
+    tag: 'Propostas',
+    ...ADMIN,
+    params: IdParams,
+    body: z.object({ data: z.string().max(3_000_000).nullable() }),
+    handler: async ({ app, auth, params, body, req }) => {
+      await templateOr404(app.db, auth.tenantId, params.id);
+      let data: Buffer | null = null, mime: string | null = null;
+      if (body.data) {
+        const m = /^data:(image\/(?:png|jpeg));base64,(.+)$/.exec(body.data);
+        if (!m) throw unprocessable('Envie a assinatura em PNG (sem fundo) ou JPG.');
+        data = Buffer.from(m[2]!, 'base64'); mime = m[1]!;
+        const ok = mime === 'image/png' ? data.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])) : data[0] === 0xff && data[1] === 0xd8;
+        if (!ok || data.length > 2_000_000) throw unprocessable('Imagem inválida ou maior que 2 MB.');
+      }
+      await app.db.update(s.proposalTemplates).set({ signatureData: data, signatureMime: mime, updatedAt: new Date() }).where(eq(s.proposalTemplates.id, params.id));
+      await audit(app.db, req, { action: 'proposal_template.signature', entityType: 'proposal_template', entityId: params.id, metadata: { removed: !data } });
+      return { hasSignature: !!data };
+    },
+  }),
+  defineRoute({
+    method: 'GET',
+    url: '/admin/proposal-templates/:id/assinatura',
+    summary: 'Imagem da assinatura do modelo',
+    tag: 'Propostas',
+    ...ADMIN,
+    params: IdParams,
+    handler: async ({ app, auth, params, reply }) => {
+      const tpl = await templateOr404(app.db, auth.tenantId, params.id);
+      if (!tpl.signatureData) throw notFound('Modelo sem assinatura.');
+      reply.header('content-type', tpl.signatureMime ?? 'image/png').header('cache-control', 'private, no-store');
+      return reply.send(Buffer.from(tpl.signatureData));
     },
   }),
   defineRoute({

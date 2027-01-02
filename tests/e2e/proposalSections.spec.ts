@@ -28,7 +28,7 @@ test('modelo com seções automáticas: configurar, preencher serviços com foto
   await ed.getByLabel(/Gerar páginas com Serviços propostos/).check();
   await ed.getByLabel('Página de fundo das seções').selectOption({ label: 'Página 2' });
   await ed.getByLabel('Prazo da proposta (dias)').fill('20');
-  await ed.getByRole('button', { name: 'Salvar' }).click();
+  await ed.getByRole('button', { name: 'Salvar modelo' }).click();
   await expect(page.getByText('Modelo salvo').last()).toBeVisible();
 
   const plan = (await (await page.request.get('/api/v1/meta/lookups')).json()).plans[0];
