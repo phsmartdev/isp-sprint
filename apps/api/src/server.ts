@@ -6,6 +6,7 @@ import { importWorkerEnabled, startImportWorker } from './services/importWorker'
 import { startSeoWorker } from './services/seoWorker';
 import { startReputationWorker } from './services/reputationWorker';
 import { startNewsWorker } from './services/newsletterWorker';
+import { internetUrl } from './http/externalPortal';
 import { startSocialWorker } from './services/marketingSocialCron';
 import { startPublicationWorker } from './services/marketingPublicationWorker';
 
@@ -18,7 +19,7 @@ const stopImport = importWorkerEnabled() ? startImportWorker(db, app.log) : () =
 
 const stopSeo = startSeoWorker(db, app.log);
 const stopReputation = startReputationWorker(db, app.log, config.publicUrl);
-const stopNews = startNewsWorker(db, app.log, config.publicUrl);
+const stopNews = startNewsWorker(db, app.log, internetUrl(config));
 const stopSocial = startSocialWorker(db, app.log);
 const stopPublication=startPublicationWorker(db,app.log);
 const stopGlpiEntities = startGlpiEntityWorker(db, app.log);

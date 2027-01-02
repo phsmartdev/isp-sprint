@@ -1,5 +1,7 @@
 import { ensureSites, requestRun } from '../services/seoWorker';
 import { testPageSpeed } from '../services/seoSources';
+import { readForm } from '../services/formFields';
+import { internetUrl } from '../http/externalPortal';
 import { ga4Property, serviceEmail, privateKey, wordpressOrigin, testDigital } from '../services/digitalMarketing';
 /** Integrações: configuração pela gerência e endereços públicos de recebimento (webhooks) por código secreto. */
 import { syncConfiguredYoutube } from '../services/marketingYoutubeSync';
@@ -64,7 +66,7 @@ export const integrationRoutes = [
         items.push({
           kind, ...spec, enabled: r.enabled, config: r.config,
           secretsSet: Object.fromEntries(spec.fields.filter((f) => f.secret).map((f) => [f.key, !!r.secrets[f.key]])),
-          webhookUrl: spec.receivesLeads || spec.webhook ? `${base}/${kind}/${r.webhookToken}` : null,
+          webhookUrl: spec.receivesLeads || spec.webhook ? `${kind === 'site' && app.config.externalPublicUrl ? `${internetUrl(app.config)}/api/v1/hooks` : base}/${kind}/${r.webhookToken}` : null,
           lastEventAt: r.lastEventAt,
         });
       }
@@ -184,27 +186,13 @@ export const integrationRoutes = [
     handler: async ({ app, params, body, req, reply }) => {
       const r = await byToken(app, 'site', params.token);
       if (!r.enabled) { await logEvent(app.db, r.tenantId, 'site', 'ignorado', 'Recebido com a integração desligada.'); return reply.code(202).send({ ok: false, status: 'desligada' }); }
-      // nomes de campo do formulário próprio e dos plugins do WordPress (Contact Form 7, Elementor, WPForms)
-      const F = {
-        name: ['nome', 'name', 'your-name', 'nome_completo', 'seu-nome'],
-        phone: ['telefone', 'phone', 'whatsapp', 'celular', 'your-phone', 'your-tel', 'tel', 'fone'],
-        email: ['email', 'e-mail', 'your-email', 'seu-email'],
-        message: ['mensagem', 'message', 'your-message', 'sua-mensagem', 'comentario', 'comentarios'],
-        interest: ['interesse', 'interest', 'servico', 'serviço', 'solucao', 'solução', 'produto'],
-        company: ['empresa', 'company', 'razao_social', 'razao-social', 'organizacao', 'orgao', 'your-company', 'instituicao', 'instituição', 'instituicao_ou_empresa'],
-        document: ['cnpj', 'cpf_cnpj', 'documento', 'document'],
-        city: ['cidade', 'city', 'municipio', 'município'],
-        sector: ['setor', 'sector', 'natureza', 'tipo_de_cliente', 'tipo-de-cliente'],
-      };
-      const keyOf = (k: string) => k.toLowerCase().trim();
-      const flat = Object.fromEntries(Object.entries(body).map(([k, v]) => [keyOf(k), Array.isArray(v) ? v.filter((x) => typeof x === 'string').join(', ') : v]));
-      const pick = (keys: string[]) => keys.map((x) => flat[x]).find((v) => typeof v === 'string' && v.trim());
-      const known = new Set(Object.values(F).flat());
-      const extra = Object.fromEntries(Object.entries(flat).filter(([k, v]) => !known.has(k) && (typeof v === 'string' || typeof v === 'number') && String(v).trim() && !k.startsWith('_')).slice(0, 15));
-      const out = await ingestLead(app.db, r, { name: pick(F.name), phone: pick(F.phone), email: pick(F.email), message: pick(F.message), interest: pick(F.interest), company: pick(F.company), document: pick(F.document), city: pick(F.city), sector: pick(F.sector), extra });
+      // nomes de campo do formulário próprio e dos plugins do WordPress (Contact Form 7, Elementor, WPForms), pelo nome ou pelo rótulo
+      const f = readForm(body);
+      if (!f.name && !f.email && !f.phone) { await logEvent(app.db, r.tenantId, 'site', 'ignorado', `Formulário sem nome, e-mail ou telefone. Campos recebidos: ${Object.keys(f.flat).slice(0, 20).join(', ') || 'nenhum'}.`); return reply.code(422).send({ ok: false, status: 'sem_contato' }); }
+      const out = await ingestLead(app.db, r, { name: f.name, phone: f.phone, email: f.email, message: f.message, interest: f.interest, company: f.company, document: f.document, city: f.city, sector: f.sector, extra: { ...f.extra, ...(f.page ? { pagina: f.page } : {}) } });
       // lead novo ou lead já aberto do mesmo contato: com etapa configurada, os dois vão para o funil
       const opportunityId = out.status === 'lead_criado' ? await promoteSiteLead(app.db, app.config, req, r, out)
-        : out.status === 'duplicado' ? await promoteOpenLead(app.db, app.config, req, r, out.leadId, (pick(F.message) as string | undefined) ?? null) : null;
+        : out.status === 'duplicado' ? await promoteOpenLead(app.db, app.config, req, r, out.leadId, f.message) : null;
       return reply.code(out.status === 'ignorado' ? 422 : 201).send({ ok: out.status !== 'ignorado', status: opportunityId ? 'oportunidade_criada' : out.status });
     },
   }),

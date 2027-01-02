@@ -36,6 +36,17 @@ describe('newsletter', () => {
     const link = /https:\/\/\S+confirmar\/\S+/.exec(sent[0]!.text)![0], page = await open(link); expect(page.headers['content-security-policy']).toContain("default-src 'none'"); expect((await get('/inscritos')).summary.active).toBe(0);
     expect((await form(/action="([^"]+)"/.exec(page.body)![1]!)).body).toContain('Tudo certo'); expect((await get('/inscritos')).summary).toMatchObject({ active: 1, pending: 0 }); expect((await open(cfg.joinUrl)).body).toContain('Quero receber');
   });
+  it('formulário do WordPress: Elementor pelos rótulos (urlencoded) e multipart entram; sem e-mail válido é recusado', async () => {
+    const cfg = await get('/config'), hook = cfg.siteUrl.replace(URL_, ''); sent = [];
+    const r1 = await ctx.app.inject({ method: 'POST', url: hook, headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://grupobkt.com.br' }, payload: new URLSearchParams({ 'form_fields[name]': 'Bia Fictícia', 'form_fields[email]': 'Bia@WP.test', 'Empresa ou órgão': 'Prefeitura Fictícia' }).toString() });
+    expect(r1.statusCode, r1.body).toBe(202);
+    const b = 'x9', body = `--${b}\r\nContent-Disposition: form-data; name="Seu e-mail"\r\n\r\ncaio@wp.test\r\n--${b}--\r\n`;
+    expect((await ctx.app.inject({ method: 'POST', url: hook, headers: { 'content-type': `multipart/form-data; boundary=${b}` }, payload: body })).statusCode).toBe(202);
+    expect(sent.map(to).sort()).toEqual(['bia@wp.test', 'caio@wp.test']);
+    const l = await get('/inscritos?q=bia@wp.test'); expect(l.items[0]).toMatchObject({ name: 'Bia Fictícia' });
+    const bad = await ctx.app.inject({ method: 'POST', url: hook, payload: { 'E-mail': 'não é e-mail' } });
+    expect(bad.statusCode).toBe(422); expect(bad.json().status).toBe('email_invalido');
+  });
   it('liga ao CRM pelo domínio e separa o público', async () => {
     ok(await add('marina@newsteste.se.gov.br', { name: 'Marina Souza' })); ok(await add('joao@newsteste.se.gov.br', { name: 'João' })); const l = await get('/inscritos?q=marina'); expect(l.items[0]).toMatchObject({ company: 'Prefeitura News Teste', contact_id: contact, audience: 'publico', source: 'equipe' });
     expect((await boss.post(`${B}/inscritos`, { email: 'x@y.com', consent: false })).statusCode).toBe(422);

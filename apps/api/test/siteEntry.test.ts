@@ -82,4 +82,29 @@ describe('Formulário do site → etapa do funil', () => {
     expect(o2).toMatchObject({ stage: stage.key, lead_status: 'convertido' });
     expect(o2!.notes).toContain('Voltei: quero uma proposta');
   });
+
+  it('WordPress: Elementor urlencoded pelos rótulos, formato avançado e multipart do Contact Form 7 entram com os dados certos', async () => {
+    ok(await carlos.put('/admin/integrations/site', { enabled: true, config: { entryStage: null, defaultOwnerId: null, sourceName: 'Site' }, secrets: {} }));
+    const site = (await carlos.get('/admin/integrations')).json().items.find((i: { kind: string }) => i.kind === 'site');
+    const path = new URL(site.webhookUrl).pathname, st = Date.now().toString(36);
+    const lead = async (email: string) => (await ctx.db.execute<{ name: string; phone: string | null; email: string }>(sql`select c.name, c.phone, c.email from leads l join contacts c on c.id = l.contact_id where lower(c.email) = ${email} order by l.created_at desc limit 1`)).rows[0];
+    // Elementor (webhook simples): chaves são os rótulos dos campos, corpo urlencoded
+    const form = new URLSearchParams({ 'Nome completo': 'Maria Fictícia', 'E-mail': `Maria.${st}@Exemplo.test`, 'Telefone / WhatsApp': '(79) 99999-1234', 'Sua mensagem': 'Quero link dedicado', form_id: 'abc123', 'Page URL': 'https://grupobkt.com.br/contato/' });
+    const r1 = await ctx.app.inject({ method: 'POST', url: path, headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://grupobkt.com.br' }, payload: form.toString() });
+    expect(r1.statusCode, r1.body).toBe(201);
+    expect(await lead(`maria.${st}@exemplo.test`)).toMatchObject({ name: 'Maria Fictícia', email: `maria.${st}@exemplo.test`, phone: '(79) 99999-1234' });
+    // Elementor avançado: { fields: { id: { title, value } } }
+    const r2 = await ctx.app.inject({ method: 'POST', url: path, headers: { 'content-type': 'application/json' }, payload: { form: { id: 'f1', name: 'Contato' }, fields: { name: { id: 'name', title: 'Nome', value: 'João Fictício' }, field_a1: { id: 'field_a1', title: 'E-mail corporativo', value: `joao.${st}@exemplo.test` }, message: { id: 'message', title: 'Mensagem', value: 'Preciso de proposta' } } } });
+    expect(r2.statusCode, r2.body).toBe(201);
+    expect(await lead(`joao.${st}@exemplo.test`)).toMatchObject({ name: 'João Fictício' });
+    // Contact Form 7 com multipart/form-data
+    const b = '----bktform', part = (n: string, v: string) => `--${b}\r\nContent-Disposition: form-data; name="${n}"\r\n\r\n${v}\r\n`;
+    const body = part('your-name', 'Ana Fictícia') + part('your-email', `ana.${st}@exemplo.test`) + part('your-message', 'Olá, BKT') + part('_wpcf7', '12') + `--${b}--\r\n`;
+    const r3 = await ctx.app.inject({ method: 'POST', url: path, headers: { 'content-type': `multipart/form-data; boundary=${b}` }, payload: Buffer.from(body, 'utf8') });
+    expect(r3.statusCode, r3.body).toBe(201);
+    expect(await lead(`ana.${st}@exemplo.test`)).toMatchObject({ name: 'Ana Fictícia' });
+    // sem nenhum dado de contato: recusado com o motivo registrado
+    const r4 = await ctx.app.inject({ method: 'POST', url: path, headers: { 'content-type': 'application/json' }, payload: { qualquer: 'coisa' } });
+    expect(r4.statusCode).toBe(422);
+  });
 });

@@ -6,8 +6,17 @@ const token = '[A-Za-z0-9_-]{20,100}';
 const link = '^/api/v1/public/survey-link/'+token+'(?:/[A-Za-z0-9_-]{10,40})?$';
 const get = new RegExp(link+'|^/api/v1/public/(?:survey|kickoff|journey|notices|apresentacao|open|mail-open)/'+token+'$|^/api/v1/public/apresentacao/'+token+'/selos/[0-9a-fA-F-]{36}/imagem(?:\\?v=[0-9a-fA-F]{1,64})?$|^/api/v1/public/files/[A-Za-z0-9_-]{20,160}\\.[A-Za-z0-9_-]{20,40}$');
 const post = new RegExp(link+'|^/api/v1/public/(?:survey/'+token+'|journey/'+token+'/unlock|notices/'+token+'/confirm)$');
+// Newsletter e formulário do site (ADR-154): leitura, clique, confirmação, saída e inscrição vêm da internet;
+// o formulário do WordPress posta de outro domínio (JSON, urlencoded ou multipart, sem arquivos).
+const news = '[A-Za-z0-9_-]{32}', uuid = '[0-9a-fA-F-]{36}';
+const newsGet = new RegExp('^/api/v1/public/news/(?:(?:o|ver|confirmar|sair|inscrever|convite)/'+news+'|(?:c|r)/'+news+'/\\d{1,3}|img/'+uuid+'/'+uuid+')$');
+const newsPost = new RegExp('^/api/v1/hooks/news/(?:confirmar|sair|site|inscrever|convite)/'+news+'$|^/api/v1/hooks/site/[A-Za-z0-9_-]{20,64}$');
+export function isNews(method, raw) {
+  return typeof raw === 'string' && raw.length <= 512 && (method === 'GET' ? newsGet.test(raw) : method === 'POST' ? newsPost.test(raw) : false);
+}
+const FORM = /^(?:application\/json|application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)(?:;|$)/i;
 export function allowed(method, raw) {
-  return typeof raw === 'string' && raw.length <= 512 && (method === 'GET' ? get.test(raw) : method === 'POST' ? post.test(raw) : false);
+  return typeof raw === 'string' && raw.length <= 512 && (method === 'GET' ? get.test(raw) : method === 'POST' ? post.test(raw) : false) || isNews(method, raw);
 }
 const LIMIT = 64 * 1024;
 export function createGateway({ origin, secret, upstreamPort = 3333 }) {
@@ -20,8 +29,14 @@ export function createGateway({ origin, secret, upstreamPort = 3333 }) {
     res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; sandbox");
     const fail = (status) => { if (!res.headersSent) { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify({status,title: status === 404 ? 'Link indisponível' : 'Não foi possível concluir a solicitação'})); } else res.destroy(); };
     if (!allowed(req.method, req.url)) return fail(404);
-    if (req.headers.origin && req.headers.origin !== origin) return fail(403);
-    if (req.method === 'POST' && (req.headers['sec-fetch-site'] === 'cross-site' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? ''))) return fail(403);
+    const newsRoute = isNews(req.method, req.url);
+    if (newsRoute) {
+      // formulário de outro site e botão "cancelar inscrição" do Gmail: qualquer origem, tipos de formulário
+      if (req.method === 'POST' && !FORM.test(req.headers['content-type'] ?? '')) return fail(415);
+    } else {
+      if (req.headers.origin && req.headers.origin !== origin) return fail(403);
+      if (req.method === 'POST' && (req.headers['sec-fetch-site'] === 'cross-site' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'] ?? ''))) return fail(403);
+    }
     const parts = [];
     let size = 0;
     try {
@@ -35,10 +50,17 @@ export function createGateway({ origin, secret, upstreamPort = 3333 }) {
     const ip = req.headers['x-real-ip'];
     const headers = { 'x-revops-external-gateway': secret, 'user-agent': 'BKT-Portal' };
     if (typeof ip === 'string' && isIP(ip)) headers['x-forwarded-for'] = ip;
-    if (req.method === 'POST') { headers['content-type'] = 'application/json'; headers['content-length'] = String(body.length); }
+    if (req.method === 'POST') { headers['content-type'] = newsRoute ? String(req.headers['content-type']).slice(0, 200) : 'application/json'; headers['content-length'] = String(body.length); }
+    if (newsRoute && typeof req.headers['user-agent'] === 'string') headers['user-agent'] = req.headers['user-agent'].slice(0, 300); // leitura por robô de e-mail não conta como abertura
     // Destino local fixo. Não encaminha Host, Cookie, Authorization, Origin, Referer nem cabeçalhos arbitrários.
     const upstream = http.request({ hostname: '127.0.0.1', port: upstreamPort, method: req.method, path: req.url, headers, timeout: 20000 }, (reply) => {
-      if ((reply.statusCode ?? 500) >= 300 && (reply.statusCode ?? 500) < 400 || (reply.statusCode ?? 500) >= 500) { reply.resume(); return fail(502); }
+      const code = reply.statusCode ?? 500, location = String(reply.headers.location ?? '');
+      // clique da newsletter: redireciona para o conteúdo (só https)
+      const redirect = newsRoute && code >= 300 && code < 400 && /^https:\/\/[^\s]+$/.test(location);
+      if ((code >= 300 && code < 400 && !redirect) || code >= 500) { reply.resume(); return fail(502); }
+      if (redirect) res.setHeader('Location', location);
+      // páginas da newsletter trazem a própria política (formulários de confirmar e sair precisam enviar)
+      if (newsRoute && reply.headers['content-security-policy']) res.setHeader('Content-Security-Policy', String(reply.headers['content-security-policy']));
       for (const key of ['content-type', 'content-disposition', 'content-length', 'retry-after']) {
         const value = reply.headers[key]; if (value !== undefined) res.setHeader(key, value);
       }

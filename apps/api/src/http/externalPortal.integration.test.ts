@@ -32,4 +32,13 @@ describe('isolamento de verdade no roteador Fastify',()=>{
   expect(r.statusCode).toBe(200);expect(r.headers['content-type']).toContain('image/gif');
   expect(dbCalls).toBe(1); // handler do pixel tenta marcar abertura; autenticação não consulta o banco
  });
+ it('newsletter e formulário do site: chegam pelo portal e pela rede interna; secreto forjado não passa',async()=>{
+  const reached = async (url: string, headers: Record<string,string>) => { const before=dbCalls; const r=await app.inject({method:'POST',url,headers:{'content-type':'application/json',...headers},payload:{email:'a@b.test'}}); return {status:r.statusCode, db:dbCalls>before}; };
+  // chega ao handler (que consulta o banco, indisponível neste teste) = não foi barrado na fronteira
+  expect((await reached('/api/v1/hooks/news/site/'+token,{'x-revops-external-gateway':secret,origin:'https://grupobkt.com.br'})).db).toBe(true);
+  expect((await reached('/api/v1/hooks/news/site/'+token,{})).db).toBe(true);
+  expect((await reached('/api/v1/hooks/site/'+token,{'x-revops-external-gateway':secret})).db).toBe(true);
+  expect(await reached('/api/v1/hooks/news/site/'+token,{'x-revops-external-gateway':'forjado'})).toEqual({status:404,db:false});
+  expect(await reached('/api/v1/hooks/zapi/'+token,{'x-revops-external-gateway':secret})).toEqual({status:404,db:false});
+ });
 });
