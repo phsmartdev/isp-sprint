@@ -1,4 +1,5 @@
 /** Modelos de proposta (arte + campos variáveis) e geração do PDF da proposta na oportunidade. */
+import { sequenceStatus } from '../services/proposalNumber';
 import { GenBody, branchDefaultTemplate, generateProposal, renderProposal } from '../services/proposalGen';
 import { todayIn } from '../services/vacations';
 import { normalizeSections, proposalTitle, validityDate, normalizeBody, normalizeLook, DEFAULT_BODY_LOOK, LEGACY_BODY_LOOK, standardTemplate } from '@isp/domain';
@@ -138,6 +139,41 @@ export const proposalRoutes = [
       const [t] = await app.db.update(s.proposalTemplates).set({ ...body, updatedAt: new Date() }).where(eq(s.proposalTemplates.id, params.id)).returning();
       await audit(app.db, req, { action: 'proposal_template.update', entityType: 'proposal_template', entityId: params.id, metadata: { name: body.name, fields: body.fields.length } });
       return t;
+    },
+  }),
+  defineRoute({
+    method: 'GET',
+    url: '/admin/proposal-templates/:id/numeracao',
+    summary: 'Numeração sequencial do modelo: última proposta informada, próximo número, reservados e a fila de devolvidos (ADR-151)',
+    tag: 'Propostas',
+    ...ADMIN,
+    params: IdParams,
+    handler: async ({ app, auth, params }) => {
+      const st = await sequenceStatus(app.db, auth.tenantId, params.id);
+      if (!st) throw notFound('Modelo não encontrado.');
+      return st;
+    },
+  }),
+  defineRoute({
+    method: 'PUT',
+    url: '/admin/proposal-templates/:id/numeracao',
+    summary: 'Liga a numeração sequencial do modelo informando a última proposta gerada (o sistema gera a próxima), ou desliga',
+    tag: 'Propostas',
+    ...ADMIN,
+    params: IdParams,
+    body: z.object({
+      enabled: z.boolean(),
+      last: z.number().int().min(0).max(99_999_999).nullable().default(null),
+      prefix: z.string().trim().max(20).regex(/^[\p{L}\p{N} ./_-]*$/u, 'Use letras, números e . / _ -').nullable().default(null),
+      digits: z.number().int().min(0).max(10).default(0),
+    }),
+    handler: async ({ app, auth, params, body, req }) => {
+      const tpl = await templateOr404(app.db, auth.tenantId, params.id);
+      if (tpl.purpose !== 'proposta') throw unprocessable('A numeração sequencial é dos modelos de proposta.');
+      if (body.enabled && body.last == null) throw unprocessable('Informe o número da última proposta gerada.', [{ path: 'last', message: 'Obrigatório' }]);
+      await app.db.update(s.proposalTemplates).set({ seqLast: body.enabled ? body.last : null, seqPrefix: body.prefix || null, seqDigits: body.digits, updatedAt: new Date() }).where(eq(s.proposalTemplates.id, params.id));
+      await audit(app.db, req, { action: 'proposal_template.numbering', entityType: 'proposal_template', entityId: params.id, metadata: body });
+      return sequenceStatus(app.db, auth.tenantId, params.id);
     },
   }),
   defineRoute({

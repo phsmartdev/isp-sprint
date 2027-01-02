@@ -1254,3 +1254,16 @@ Regras:
 - **Apresentação da gamificação:** `/playbooks/apresentacao-gamificacao`, 7 slides animados e interativos (simulador de tipo de venda, divisão da venda, curso, meta), lendo a regra aprovada. Botão "Apresentação" na Gamificação e nos blocos de gamificação dos playbooks.
 
 **Testes:** `apps/api/test/crmLists.test.ts`, `certificates.test.ts`, `plannedData.test.ts`, `packages/domain/src/scoreJourneys.test.ts`, `DealProducts.test.tsx`, `tests/e2e/crmCartoesGamificacao.spec.ts`; `crm.spec.ts` ajustado (oito tipos; público/privado obrigatório na abertura).
+
+## ADR-151 — Numeração sequencial da proposta e tela de aprovação repaginada (pedidos do Paulo, 01/01/2027)
+
+**Contexto:** a numeração por data (PC AAMMDD) não segue a sequência que a BK já usa nas propostas, e a tela de aprovação misturava números indisponíveis (total pago, mensalidades pagas), a viabilidade em negociações de consumo de contrato e um impacto financeiro único, sem a proposta à vista.
+
+**Decisão:**
+- **Numeração por modelo:** em Configurações → Modelos de proposta, o modelo pode ligar a numeração sequencial informando a última proposta gerada (com prefixo e zeros à esquerda opcionais). A próxima proposta gerada pelo modelo recebe `última + 1`. Migração `0293_proposal_sequence` (`proposal_templates.seq_last/seq_prefix/seq_digits` e `proposal_number_reservations`).
+- **Só vale aprovada:** o número nasce **reservado**. Aprovação do pedido (ou venda fechada) **confirma**; reprovação (ou negociação perdida) **libera**: sai da oportunidade e volta para a fila. A próxima proposta usa primeiro o menor número da fila. Pedir correção mantém a reserva. Tudo sob o mesmo advisory lock da numeração. Modelo sem numeração ligada segue PC AAMMDD. Rotas `GET/PUT /admin/proposal-templates/:id/numeracao` (Configurações, total).
+- **Botão "Pedir aprovação"** logo após "Gerar proposta" na oportunidade.
+- **Tela de aprovação:** cabeçalho com o pedido (tipo, valor, desconto, alçada), índice das seções, **Impacto financeiro em três partes** — incremento de venda (itens pontuais + ativação), consumo de contrato (debita o empenhado, não é venda nova) e recorrente (mensal e na vigência) — e **a proposta na tela** (última proposta anexada, páginas desenhadas com pdf.js a partir do anexo; Abrir e Baixar). A CSP do portal não permite iframe, por isso o PDF é desenhado em canvas.
+- **Removidos:** "Total histórico pago", "Total efetivamente pago" e "Mensalidades pagas"; a pendência "Viabilidade econômica incompleta" saiu do parecer; em **consumo de contrato** a viabilidade econômica não aparece (`showViability: false`).
+
+**Testes:** `apps/api/test/proposalSequence.test.ts` (reserva, fila, confirmação, perda, rota e campos da análise); `tests/e2e/approvals.spec.ts` (tela repaginada).

@@ -12,6 +12,7 @@ import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from 'd
 import { z } from 'zod';
 import { OpportunityCreate, OpportunityListQuery, OpportunityTransition, OpportunityUpdate, SALE_TYPE_LABELS, stageAppliesTo, type SaleTypeKey } from '@isp/shared';
 import { assertLossReason } from '../services/lossReasons';
+import { confirmProposalNumber, releaseProposalNumber } from '../services/proposalNumber';
 import { pipelinesOf, resolvePipeline, getActiveInstruction } from '../services/instructions';
 import { checkStageRequirements } from '../services/requirements';
 import { notifyDealWon } from '../services/alerts';
@@ -498,6 +499,9 @@ export const opportunityRoutes = [
         }
         const now = new Date();
         const reopening = TERMINAL_STAGES.includes(from);
+        // numeração da proposta (ADR-151): venda fechada confirma; perdida devolve o número ainda não aprovado
+        if (body.toStage === 'ganha') await confirmProposalNumber(tx, auth.tenantId, params.id);
+        if (body.toStage === 'perdida') await releaseProposalNumber(tx, auth.tenantId, params.id);
         const updated = await tx
           .update(s.opportunities)
           .set({

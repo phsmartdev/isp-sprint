@@ -2045,6 +2045,13 @@
       "when": 1801691704000,
       "tag": "0292_crm_tipos_motivos_medidas",
       "breakpoints": true
+    },
+    {
+      "idx": 292,
+      "version": "7",
+      "when": 1801778104000,
+      "tag": "0293_proposal_sequence",
+      "breakpoints": true
     }
   ]
 }

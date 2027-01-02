@@ -220,7 +220,7 @@ export function buildOpinion(i: OpinionInput): Opinion {
     if (i.lifecycle === 'cancelado') o.strategic.push({ text: 'Cliente cancelado retornando: há histórico anterior a considerar.', source: 'Cadastro do cliente' });
     if (i.activeContracts > 0) o.favorable.push({ text: `${i.activeContracts} contrato(s) ativo(s).`, source: 'Gestão de Contratos' });
     if (i.relationshipMonths !== null && i.relationshipMonths >= 12) o.favorable.push({ text: `Relacionamento de ${fmtMonths(i.relationshipMonths)}.`, source: 'Cadastro, contratos e vendas' });
-    if (!i.paymentsAvailable) o.pending.push({ text: 'Total pago, pontualidade e inadimplência aguardam a integração com o IXC.', source: 'Financeiro' });
+    if (!i.paymentsAvailable) o.pending.push({ text: 'Pontualidade e inadimplência aguardam a integração com o IXC.', source: 'Financeiro' });
   } else {
     if (i.leadSource) o.strategic.push({ text: `Novo cliente vindo de ${i.leadSource}.`, source: 'Origem do lead' });
     if (cls?.potential) o.strategic.push({ text: `Potencial comercial: ${cls.potential}.`, source: 'Classificação estratégica do cadastro' });

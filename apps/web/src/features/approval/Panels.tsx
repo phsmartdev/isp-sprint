@@ -47,10 +47,9 @@ export function ExecutiveSummary({ a }: { a: Analysis }) {
   const base = a.kind.kind === 'base';
   return (
     <section className="card overflow-hidden" aria-labelledby="exec-h">
-      <div className="flex flex-wrap items-center gap-3 bg-navy px-5 py-3 text-white">
-        <h2 id="exec-h" className="text-md font-bold">Resumo para o aprovador</h2>
-        <span className="rounded-sm bg-white/10 px-2 py-0.5 text-xs font-semibold">{e.kindLabel}</span>
-        {e.decisionAsked && <p className="ml-auto text-sm font-semibold text-lime">{e.decisionAsked}</p>}
+      <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+        <h2 id="exec-h" className="text-md font-bold text-ink">Resumo para o aprovador</h2>
+        <Chip tone="neutral">{e.kindLabel}</Chip>
       </div>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-4 p-5 md:grid-cols-3 2xl:grid-cols-4">
         <Fact label="Cliente" value={e.customer} />
@@ -59,7 +58,6 @@ export function ExecutiveSummary({ a }: { a: Analysis }) {
             <Fact label="Classe estratégica" value={e.classKey ?? 'Não classificado'} />
             <Fact label="Perfil pagador" value={e.payerProfile ?? 'Não informado'} />
             <Fact label="Tempo de relacionamento" value={e.relationshipMonths === null ? '—' : fmtMonths(e.relationshipMonths)} />
-            <Fact label="Total histórico pago" value="—" kind="indisponivel" source={e.totalPaid?.source} />
             <Fact label="Receita mensal atual" value={brl(e.monthlyRevenueCents)} kind="contratado" />
             <Fact label="Contratos ativos" value={e.activeContracts ?? 0} />
           </>
@@ -69,7 +67,7 @@ export function ExecutiveSummary({ a }: { a: Analysis }) {
             <Fact label="Margem prevista" value={pct(e.newMarginBp)} kind="estimado" />
             <Fact label="Receita em 12 meses" value={brl(a.projections.revenue12mCents)} kind="projetado" />
             <Fact label="Payback" value={months(e.paybackMonths)} kind="estimado" />
-            <Fact label="Viabilidade" value={e.viabilityComplete ? 'Completa' : 'Incompleta'} />
+            {a.showViability !== false && <Fact label="Viabilidade" value={e.viabilityComplete ? 'Completa' : 'Incompleta'} />}
           </>
         )}
         <Fact label="Receita incremental" value={e.incrementalRevenueCents === null ? '—' : `${brl(e.incrementalRevenueCents)}/mês`} kind="projetado" />
@@ -135,8 +133,6 @@ export function CustomerIntelligence({ a }: { a: Analysis }) {
             <Fact label="Início do relacionamento" value={fmtDate(i.relationshipStart)} />
             <Fact label="Tempo de relacionamento" value={i.relationshipMonths === null ? '—' : fmtMonths(i.relationshipMonths)} />
             <Fact label="Receita mensal atual" value={brl(i.monthlyRevenueCents.value)} kind="contratado" source={i.monthlyRevenueCents.source} />
-            <Fact label="Total efetivamente pago" value="—" kind="indisponivel" source={i.totalPaid.source} />
-            <Fact label="Mensalidades pagas" value="—" kind="indisponivel" source={i.paidInstallments.source} />
             <Fact label="Inadimplência atual" value="—" kind="indisponivel" source={i.delinquency.source} hint={i.delinquency.cadastro} />
             <Fact label="Histórico de atrasos" value="—" kind="indisponivel" source={i.lateHistory.source} />
             <Fact label="Pontualidade" value="—" kind="indisponivel" source={i.punctuality.source} />
@@ -187,7 +183,7 @@ export function NewCustomerPanel({ a }: { a: Analysis }) {
   const c = a.customer;
   const v = a.economics;
   return (
-    <Section title="Novo cliente: dados, potencial e viabilidade">
+    <Section title={a.showViability === false ? 'Novo cliente: dados e potencial' : 'Novo cliente: dados, potencial e viabilidade'}>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <dl className="grid grid-cols-2 gap-x-5 gap-y-3">
           <Fact label="Cliente" value={c?.name ?? o.title} />
@@ -219,8 +215,9 @@ export function ViabilityStrip({ a }: { a: Analysis }) {
   const o = a.opportunity;
   const items: { ok: boolean | null; text: string }[] = [
     { ok: o.coverageStatus === 'elegivel' ? true : o.coverageStatus === 'inelegivel' ? false : null, text: `Cobertura: ${({ nao_consultada: 'não consultada', pendente: 'pendente', elegivel: 'atendida', inelegivel: 'sem cobertura', indeterminada: 'indeterminada' } as Record<string, string>)[o.coverageStatus] ?? o.coverageStatus}` },
-    { ok: v ? v.verdict === 'viavel' : null, text: v ? `Viabilidade econômica no preço proposto: ${ECON_VERDICT_LABELS[v.verdict as keyof typeof ECON_VERDICT_LABELS] ?? v.verdict}` : 'Viabilidade econômica não calculada' },
-    ...(v?.missing.length ? [{ ok: false, text: `Falta: ${v.missing.join(', ')}` }] : []),
+    // consumo de contrato não pede viabilidade econômica (ADR-151)
+    ...(a.showViability === false ? [] : [{ ok: v ? v.verdict === 'viavel' : null, text: v ? `Viabilidade econômica no preço proposto: ${ECON_VERDICT_LABELS[v.verdict as keyof typeof ECON_VERDICT_LABELS] ?? v.verdict}` : 'Viabilidade econômica não calculada' }]),
+    ...(a.showViability !== false && v?.missing.length ? [{ ok: false, text: `Falta: ${v.missing.join(', ')}` }] : []),
   ];
   return (
     <div className="mt-4 flex flex-wrap gap-2" aria-label="Viabilidade da proposta">
@@ -356,7 +353,7 @@ export function MarginPanel({ a }: { a: Analysis }) {
         })}
       </ol>
       {req.exceptional && <p className="mt-3 rounded-md bg-danger-soft px-3 py-2 text-sm text-danger">Fora da política comercial: exige aprovação excepcional da Diretoria.</p>}
-      <p className="mt-3 text-xs text-muted">O total histórico pago nunca é usado como margem disponível para desconto. Custos atuais vêm da viabilidade calculada em cada venda (estimativa).</p>
+      <p className="mt-3 text-xs text-muted">Custos atuais vêm da viabilidade calculada em cada venda (estimativa).</p>
     </Section>
   );
 }

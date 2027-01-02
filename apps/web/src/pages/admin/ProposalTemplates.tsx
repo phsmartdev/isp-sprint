@@ -136,6 +136,7 @@ function Editor({ template, systemVariables, branches, onClose }: { template: Te
             </fieldset>
           ) : <p className="rounded-md bg-surface-2 p-3 text-sm text-muted">Selecione um campo na arte para editar, ou use “Adicionar campo”.</p>}
 
+          {t.purpose === 'proposta' && <ProposalNumbering templateId={t.id} />}
           {t.purpose === 'proposta' && <BranchDefaults templateId={t.id} branches={branches} current={t.defaultBranchIds ?? []} />}
           {t.purpose === 'proposta' && <SectionsPanel s={normalizeSections(t.sections)} pages={t.pages.length} vars={allVars} set={(sections) => update({ sections })} />}
 
@@ -305,6 +306,46 @@ function BranchDefaults({ templateId, branches, current }: { templateId: string;
       <legend className="px-1 text-sm font-semibold text-ink">Padrão nas filiais</legend>
       <p className="text-xs text-muted">Ao entrar na etapa Proposta sem proposta anexada, a oportunidade dessas filiais ganha a proposta neste modelo (PC AAMMDD - Nome da Conta.pdf), editável na aba Anexos. Cada filial tem um só modelo padrão.</p>
       {branches.map((b) => <label key={b.id} className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={sel.includes(b.id)} onChange={(e) => { const next = e.target.checked ? [...sel, b.id] : sel.filter((x) => x !== b.id); setSel(next); m.mutate(next); }} />{b.name}</label>)}
+    </fieldset>
+  );
+}
+
+type SeqStatus = { enabled: boolean; last: number | null; prefix: string | null; digits: number; next: string | null; queue: string[]; reserved: { number: string; opportunityCode: number | null }[] };
+/** Numeração sequencial (ADR-151): informa a última proposta gerada; o sistema gera a próxima. Só vale se aprovada; reprovada ou perdida volta para a fila. */
+function ProposalNumbering({ templateId }: { templateId: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ['admin', 'proposal-numbering', templateId], queryFn: () => api<SeqStatus>(`/admin/proposal-templates/${templateId}/numeracao`) });
+  const [form, setForm] = useState<{ enabled: boolean; last: string; prefix: string; digits: string } | null>(null);
+  const d = q.data;
+  const f = form ?? (d ? { enabled: d.enabled, last: d.last == null ? '' : String(d.last), prefix: d.prefix ?? '', digits: String(d.digits) } : null);
+  const m = useMutation({
+    mutationFn: () => api<SeqStatus>(`/admin/proposal-templates/${templateId}/numeracao`, { method: 'PUT', body: { enabled: f!.enabled, last: f!.last === '' ? null : Number(f!.last), prefix: f!.prefix || null, digits: Number(f!.digits || 0) } }),
+    onSuccess: (r) => { qc.setQueryData(['admin', 'proposal-numbering', templateId], r); setForm(null); toast({ tone: 'success', message: 'Numeração salva' }); },
+    onError: (e) => toast({ tone: 'error', message: (e as Error).message }),
+  });
+  if (!f || !d) return null;
+  const set = (p: Partial<typeof f>) => setForm({ ...f, ...p });
+  const preview = f.enabled && f.last !== '' ? `${f.prefix}${String(Number(f.last) + 1).padStart(Number(f.digits || 0), '0')}` : null;
+  return (
+    <fieldset className="space-y-3 border border-line p-3">
+      <legend className="px-1 text-sm font-semibold text-ink">Numeração da proposta</legend>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-primary" checked={f.enabled} onChange={(e) => set({ enabled: e.target.checked })} />Usar numeração sequencial neste modelo</label>
+      <p className="text-xs text-muted">Informe a última proposta gerada; o sistema gera a próxima. O número só vale quando a proposta é aprovada (ou a venda fechada). Reprovada ou perdida, ele volta para a fila e a próxima proposta usa esse número. Desligado, o número segue o padrão PC AAMMDD.</p>
+      {f.enabled && (
+        <div className="grid gap-3 sm:grid-cols-3">
+          <FormField label="Última proposta gerada" htmlFor="seq-last"><Input id="seq-last" type="number" min={0} value={f.last} onChange={(e) => set({ last: e.target.value })} /></FormField>
+          <FormField label="Prefixo (opcional)" htmlFor="seq-prefix"><Input id="seq-prefix" value={f.prefix} maxLength={20} placeholder="Ex.: PC 2027/" onChange={(e) => set({ prefix: e.target.value })} /></FormField>
+          <FormField label="Dígitos (zeros à esquerda)" htmlFor="seq-digits"><Input id="seq-digits" type="number" min={0} max={10} value={f.digits} onChange={(e) => set({ digits: e.target.value })} /></FormField>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        {d.enabled && d.next && <Chip tone="blue">Próxima: {form ? preview ?? d.next : d.next}</Chip>}
+        {!d.enabled && preview && <Chip tone="blue">Próxima: {preview}</Chip>}
+        {d.queue.length > 0 && <Chip tone="yellow">Na fila: {d.queue.join(', ')}</Chip>}
+        {d.reserved.map((r) => <Chip key={r.number} tone="neutral">{r.number} aguardando aprovação{r.opportunityCode ? ` (OP-${r.opportunityCode})` : ''}</Chip>)}
+        <Button size="sm" className="ml-auto" loading={m.isPending} disabled={!form} onClick={() => m.mutate()}>Salvar numeração</Button>
+      </div>
     </fieldset>
   );
 }
