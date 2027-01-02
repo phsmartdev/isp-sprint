@@ -477,6 +477,31 @@ export const academyRoutes = [
     },
   }),
 
+  defineRoute({
+    method: 'POST', url: '/academia/trilhas/:id/desinscrever',
+    summary: 'Tira pessoas inscritas da trilha. Quem já concluiu fica (o histórico não se apaga); aulas assistidas e tentativas ficam guardadas caso a pessoa volte',
+    ...A, params: IdParams,
+    body: z.object({ userIds: z.array(uuid).min(1, 'Escolha ao menos uma pessoa.').max(500), reason: z.string().trim().min(5, 'Explique o motivo (ao menos 5 caracteres).').max(500) }),
+    handler: async ({ app, auth, params, body, req }) => {
+      const t = await loadTrack(app.db, auth, params.id);
+      // mesma regra de quem atribui: quem edita a trilha, ou a liderança só para as pessoas que lidera
+      if (!(await canEditTrack(app.db, auth, t))) {
+        const f = await followedUserIds(app.db, auth);
+        if (!f.all && !f.ids.size) throw forbidden('Você não tira pessoas das trilhas.');
+        if (!f.all && body.userIds.some((u) => !f.ids.has(u))) throw forbidden('A liderança tira só as pessoas dos times que lidera.');
+      }
+      const ids = [...new Set(body.userIds)];
+      const rows = await app.db.select({ id: s.academyEnrollments.id, userId: s.academyEnrollments.userId, completedAt: s.academyEnrollments.completedAt })
+        .from(s.academyEnrollments).where(and(eq(s.academyEnrollments.trackId, t.id), eq(s.academyEnrollments.tenantId, auth.tenantId), inArray(s.academyEnrollments.userId, ids)));
+      const keep = rows.filter((r) => r.completedAt);
+      const drop = rows.filter((r) => !r.completedAt);
+      if (drop.length) await app.db.delete(s.academyEnrollments).where(inArray(s.academyEnrollments.id, drop.map((r) => r.id)));
+      if (drop.length) await trackEvent(app.db, auth, t.id, null, 'desinscricao', `${drop.length} pessoa(s) retirada(s): ${body.reason}`);
+      await audit(app.db, req, { action: 'academy_track.unenroll', entityType: 'academy_track', entityId: t.id, metadata: { removed: drop.map((r) => r.userId), keptCompleted: keep.map((r) => r.userId), reason: body.reason } });
+      return { removed: drop.length, completedKept: keep.length, notEnrolled: ids.length - rows.length };
+    },
+  }),
+
   // ------------------------------------------------------------------ aprendizagem
   defineRoute({
     method: 'GET', url: '/academia/catalogo', summary: 'Trilhas de Aprendizagem: as publicadas que a pessoa pode ver', ...A,

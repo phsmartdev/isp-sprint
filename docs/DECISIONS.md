@@ -1267,3 +1267,15 @@ Regras:
 - **Removidos:** "Total histórico pago", "Total efetivamente pago" e "Mensalidades pagas"; a pendência "Viabilidade econômica incompleta" saiu do parecer; em **consumo de contrato** a viabilidade econômica não aparece (`showViability: false`).
 
 **Testes:** `apps/api/test/proposalSequence.test.ts` (reserva, fila, confirmação, perda, rota e campos da análise); `tests/e2e/approvals.spec.ts` (tela repaginada).
+
+## ADR-152 — Tirar pessoas inscritas das trilhas da Academia (pedido do Paulo, 02/01/2027)
+
+**Contexto:** não havia como desfazer uma inscrição ou atribuição de trilha.
+
+**Decisão:** em Academia → Acompanhamento, na lista de pessoas da trilha, marca-se quem sai (ou todas) e "Tirar da trilha", com motivo obrigatório. Rota `POST /academia/trilhas/:id/desinscrever` com a mesma regra de quem atribui: quem edita a trilha, ou a liderança só para as pessoas dos times que lidera.
+- **Quem já concluiu não sai:** a conclusão e o certificado são histórico.
+- A inscrição é removida, mas as aulas assistidas e as tentativas da prova ficam guardadas; se a pessoa voltar, continua de onde parou.
+- Fica no histórico da trilha ("Tirou pessoas da trilha" + motivo) e na auditoria.
+- Trilha obrigatória: a inscrição automática só acontece ao publicar uma nova versão; nessa hora quem é do público volta a receber a trilha.
+
+**Testes:** `apps/api/test/academy.test.ts`, `tests/e2e/academia.spec.ts`.

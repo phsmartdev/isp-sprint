@@ -132,9 +132,33 @@ type Follow = {
   people: { userId: string; name: string; teams: string[]; source: string | null; dueOn: string | null; pct: number; hours: number; lastAt: string | null; status: EnrollmentStatus | 'nao_inscrito'; completedAt: string | null; quiz: { attempts: number; best: number | null; passed: boolean; passPct: number } | null }[];
   teams: { id: string; name: string }[];
 };
+function UnenrollModal({ trackId, title, people, userIds, onClose }: { trackId: string; title: string; people: string[]; userIds: string[]; onClose: (done: boolean) => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [reason, setReason] = useState('');
+  const m = useMutation({
+    mutationFn: () => api<{ removed: number; completedKept: number }>(`/academia/trilhas/${trackId}/desinscrever`, { method: 'POST', body: { userIds, reason } }),
+    onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['academia'] }); toast({ tone: 'success', message: `${r.removed} pessoa(s) retirada(s) da trilha${r.completedKept ? `; ${r.completedKept} já tinha(m) concluído e ficou(aram)` : ''}` }); onClose(true); },
+    onError: (e) => toast({ tone: 'error', message: errMsg(e) }),
+  });
+  return (
+    <Modal open onClose={() => onClose(false)} title={`Tirar da trilha: ${title}`} footer={<><Button onClick={() => onClose(false)}>Cancelar</Button><Button variant="danger" loading={m.isPending} disabled={reason.trim().length < 5} onClick={() => m.mutate()}>Tirar {userIds.length} pessoa(s)</Button></>}>
+      <div className="space-y-3 text-sm">
+        <p className="text-text">Sai{userIds.length > 1 ? 'em' : ''} da trilha: <b className="text-ink">{people.join(', ')}</b>.</p>
+        <p className="text-muted">A trilha deixa de aparecer em Minha Aprendizagem e o prazo some. As aulas assistidas e as tentativas da prova ficam guardadas: se a pessoa se inscrever de novo, continua de onde parou. Fica registrado no histórico da trilha.</p>
+        <FormField label="Motivo" htmlFor="un-r" required><Textarea id="un-r" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex.: inscrição por engano, mudou de função" className="min-h-[72px]" /></FormField>
+      </div>
+    </Modal>
+  );
+}
+
 function FollowUp() {
   const [trilha, setTrilha] = useState(''), [time, setTime] = useState('');
   const r = useQuery({ queryKey: ['academia', 'acompanhamento', trilha, time], queryFn: () => api<Follow>(`/academia/acompanhamento${qs({ trilha: trilha || undefined, time: time || undefined })}`) });
+  // tirar pessoas inscritas da trilha (quem concluiu fica; o progresso guardado volta se a pessoa se inscrever de novo)
+  const [sel, setSel] = useState<string[]>([]);
+  const [removing, setRemoving] = useState(false);
+  useEffect(() => setSel([]), [trilha, time]);
   const pct = (v: number | null) => (v === null ? '—' : `${v.toLocaleString('pt-BR')}%`);
   return (
     <section aria-label="Acompanhamento" className="space-y-3">
@@ -164,11 +188,19 @@ function FollowUp() {
                 ))}</tbody>
               </table></div>
             )}
-            {trilha && (
+            {trilha && (() => {
+              const removable = d.people.filter((p) => p.status !== 'nao_inscrito' && p.status !== 'concluida').map((p) => p.userId);
+              const all = removable.length > 0 && removable.every((u) => sel.includes(u));
+              return (<>
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="text-sm text-muted">{sel.length ? `${sel.length} pessoa(s) selecionada(s)` : 'Marque as pessoas inscritas para tirar da trilha. Quem já concluiu não sai.'}</p>
+                <Button size="sm" variant="danger" className="ml-auto" icon={<X className="h-4 w-4" />} disabled={!sel.length} onClick={() => setRemoving(true)}>Tirar da trilha{sel.length ? ` (${sel.length})` : ''}</Button>
+              </div>
               <div className="overflow-x-auto border border-line bg-surface"><table className="w-full min-w-[820px] text-left text-sm" aria-label="Pessoas na trilha">
-                <thead className="bg-surface-2 text-xs text-muted"><tr>{['Pessoa', 'Time', 'Situação', 'Progresso', 'Prova', 'Horas', 'Prazo', 'Última atividade'].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}</tr></thead>
+                <thead className="bg-surface-2 text-xs text-muted"><tr><th className="w-10 px-4 py-2.5"><input type="checkbox" className="h-4 w-4 accent-primary" aria-label="Selecionar todas as pessoas inscritas" disabled={!removable.length} checked={all} onChange={(e) => setSel(e.target.checked ? removable : [])} /></th>{['Pessoa', 'Time', 'Situação', 'Progresso', 'Prova', 'Horas', 'Prazo', 'Última atividade'].map((h) => <th key={h} className="px-4 py-2.5 font-medium">{h}</th>)}</tr></thead>
                 <tbody>{d.people.map((p) => (
-                  <tr key={p.userId} className="border-t border-line">
+                  <tr key={p.userId} className={clsx('border-t border-line', sel.includes(p.userId) && 'bg-danger-soft/40')}>
+                    <td className="px-4 py-2.5">{removable.includes(p.userId) && <input type="checkbox" className="h-4 w-4 accent-primary" aria-label={`Selecionar ${p.name}`} checked={sel.includes(p.userId)} onChange={(e) => setSel(e.target.checked ? [...sel, p.userId] : sel.filter((x) => x !== p.userId))} />}</td>
                     <td className="px-4 py-2.5 font-semibold text-ink">{p.name}</td><td className="px-4 py-2.5 text-xs">{p.teams.join(', ') || '—'}</td>
                     <td className={clsx('px-4 py-2.5', p.status === 'atrasada' && 'text-danger', p.status === 'concluida' && 'text-[#15803D]')}>{p.status === 'nao_inscrito' ? 'Não inscrita' : ENROLLMENT_STATUS_LABELS[p.status]}</td>
                     <td className="px-4 py-2.5"><div className="flex items-center gap-2"><Bar pct={p.pct} className="w-24" /><span className="num text-xs">{p.pct.toLocaleString('pt-BR')}%</span></div></td>
@@ -177,7 +209,9 @@ function FollowUp() {
                   </tr>
                 ))}</tbody>
               </table></div>
-            )}
+              {removing && <UnenrollModal trackId={trilha} title={d.tracks.find((x) => x.id === trilha)?.title ?? ''} people={d.people.filter((p) => sel.includes(p.userId)).map((p) => p.name)} userIds={sel} onClose={(done) => { setRemoving(false); if (done) setSel([]); }} />}
+              </>);
+            })()}
           </>
         );
       })()}
@@ -204,7 +238,7 @@ type EditorData = {
 };
 const EMPTY_META: TrackMetaForm = { title: '', description: '', objectives: '', competencies: '', ownerTeamId: '', curatorId: '', visibility: 'corporativo', teamIds: [], costCenterIds: [], profiles: [], userIds: [], mode: 'livre', level: 'basico', workloadMinutes: '', dueDays: '', minWatchPct: 90, progressMethod: 'quantidade', sequential: false, certificate: true };
 const VERSION_LABELS: Record<string, string> = { revisao_gerencia: 'Em análise da Gerência', homologacao_diretoria: 'Em homologação da Diretoria', publicada: 'Publicada', substituida: 'Substituída', rejeitada: 'Rejeitada', ajustes: 'Ajustes pedidos' };
-const EVENT_LABELS: Record<string, string> = { criada: 'Criou a trilha', editada: 'Editou', sincronizada: 'Conferiu os vídeos no YouTube', academia_enviada: 'Enviou para aprovação', academia_publicada: 'Aprovou e publicou', academia_ajustes: 'Pediu ajustes', academia_rejeitada: 'Rejeitou', academia_atribuida: 'Atribuiu', academia_obrigatoria: 'Enviou a obrigatória', arquivada: 'Arquivou', reativada: 'Reativou', inscricao: 'Inscrição', concluida: 'Concluiu', prova: 'Fez a prova', certificado: 'Recebeu o certificado' };
+const EVENT_LABELS: Record<string, string> = { desinscricao: 'Tirou pessoas da trilha', criada: 'Criou a trilha', editada: 'Editou', sincronizada: 'Conferiu os vídeos no YouTube', academia_enviada: 'Enviou para aprovação', academia_publicada: 'Aprovou e publicou', academia_ajustes: 'Pediu ajustes', academia_rejeitada: 'Rejeitou', academia_atribuida: 'Atribuiu', academia_obrigatoria: 'Enviou a obrigatória', arquivada: 'Arquivou', reativada: 'Reativou', inscricao: 'Inscrição', concluida: 'Concluiu', prova: 'Fez a prova', certificado: 'Recebeu o certificado' };
 let seq = 0;
 const k = () => `n${++seq}`;
 const toForm = (t: EditorData['track']): TrackMetaForm => ({ title: t.title, description: t.description ?? '', objectives: t.objectives.join('\n'), competencies: t.competencies.join(', '), ownerTeamId: t.ownerTeamId ?? '', curatorId: t.curatorId ?? '', visibility: t.visibility, teamIds: t.teamIds, costCenterIds: t.costCenterIds, profiles: t.profiles, userIds: t.userIds, mode: t.mode, level: t.level, workloadMinutes: t.workloadMinutes ? String(t.workloadMinutes) : '', dueDays: t.dueDays ? String(t.dueDays) : '', minWatchPct: t.minWatchPct, progressMethod: t.progressMethod, sequential: t.sequential, certificate: t.certificate });
