@@ -21,7 +21,8 @@ export async function ensureProposalNumber(db: DbOrTx, tenantId: string, opportu
   let n: string;
   if (tpl && tpl.seqLast != null) {
     const [free] = await db.select({ id: s.proposalNumberReservations.id, seq: s.proposalNumberReservations.seq }).from(s.proposalNumberReservations)
-      .where(and(eq(s.proposalNumberReservations.templateId, tpl.id), eq(s.proposalNumberReservations.status, 'liberada'), sql`${s.proposalNumberReservations.seq} > 0`))
+      // devolvido, ou reservado por uma oportunidade que foi excluída (a FK zera a oportunidade)
+      .where(and(eq(s.proposalNumberReservations.templateId, tpl.id), sql`(${s.proposalNumberReservations.status} = 'liberada' or (${s.proposalNumberReservations.status} = 'reservada' and ${s.proposalNumberReservations.opportunityId} is null))`))
       .orderBy(asc(s.proposalNumberReservations.seq)).limit(1);
     if (free) {
       n = formatSeq(free.seq, tpl.seqPrefix, tpl.seqDigits);
@@ -64,7 +65,7 @@ export async function sequenceStatus(db: DbOrTx, tenantId: string, templateId: s
     .from(s.proposalNumberReservations).leftJoin(s.opportunities, eq(s.opportunities.id, s.proposalNumberReservations.opportunityId))
     .where(and(eq(s.proposalNumberReservations.templateId, templateId), ne(s.proposalNumberReservations.status, 'confirmada'))).orderBy(asc(s.proposalNumberReservations.seq));
   const [m] = await db.select({ m: max(s.proposalNumberReservations.seq) }).from(s.proposalNumberReservations).where(eq(s.proposalNumberReservations.templateId, templateId));
-  const queue = rows.filter((r) => r.status === 'liberada').map((r) => r.number);
+  const queue = rows.filter((r) => r.status === 'liberada' || !r.opportunityId).map((r) => r.number);
   const next = tpl.seqLast == null ? null : queue[0] ?? formatSeq(Math.max(tpl.seqLast, m?.m ?? 0) + 1, tpl.seqPrefix, tpl.seqDigits);
-  return { enabled: tpl.seqLast != null, last: tpl.seqLast, prefix: tpl.seqPrefix, digits: tpl.seqDigits, next, queue, reserved: rows.filter((r) => r.status === 'reservada').map((r) => ({ number: r.number, opportunityCode: r.code })) };
+  return { enabled: tpl.seqLast != null, last: tpl.seqLast, prefix: tpl.seqPrefix, digits: tpl.seqDigits, next, queue, reserved: rows.filter((r) => r.status === 'reservada' && r.opportunityId).map((r) => ({ number: r.number, opportunityCode: r.code })) };
 }

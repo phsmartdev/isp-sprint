@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS "proposal_number_reservations" (
   "template_id" uuid NOT NULL REFERENCES "proposal_templates"("id") ON DELETE CASCADE,
   "seq" integer NOT NULL,
   "number" text NOT NULL,
-  "opportunity_id" uuid REFERENCES "opportunities"("id"),
+  "opportunity_id" uuid REFERENCES "opportunities"("id") ON DELETE SET NULL,
   "status" text NOT NULL DEFAULT 'reservada',
   "created_at" timestamptz NOT NULL DEFAULT now(),
   "updated_at" timestamptz NOT NULL DEFAULT now(),
