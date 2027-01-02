@@ -1290,3 +1290,19 @@ Regras:
 - Migração `0294_proposal_company_signature`: para a BKT (tenant BKT* ou filial com CNPJ 18.929.415/0001-00) preenche os modelos de proposta ainda sem dados com razão social, CNPJ, IE, endereço, CEP, telefone, e-mail, Banco Santander (033), agência 4505, conta corrente 13006722-5, e a assinatura do Diretor Executivo com o fundo removido. Nada configurado é sobrescrito.
 
 **Testes:** `apps/api/test/proposalTemplateCompany.test.ts`, `tests/e2e/proposalBody.spec.ts`.
+
+## ADR-154 — Coleta da newsletter, do formulário do WordPress e do conteúdo do site (pedido do Paulo, 02/01/2027)
+
+**Problema:** a newsletter não coletava leitura, cliques, confirmações nem inscrições do site, o formulário do WordPress não virava lead e o conteúdo do site não aparecia.
+**Causas encontradas:**
+1. Na VM, só o portal externo (clientes.bktele.com.br) é alcançado pela internet, e o gateway dele liberava apenas pesquisa, kickoff, jornadas, avisos, apresentação e arquivos. Pixel, clique, confirmação, saída e inscrição da newsletter e o webhook do formulário do site não passavam. Os e-mails e o endereço mostrado para o WordPress usavam o endereço interno do RevOps (revops.bktele.com.br), que a internet não abre.
+2. O webhook do formulário só aceitava JSON. Elementor e Contact Form 7 mandam urlencoded ou multipart, com nomes como `form_fields[email]`, `your-email` ou o rótulo do campo ("E-mail", "Seu nome").
+3. A leitura do WordPress não seguia o redirecionamento (sem www → www), não mandava User-Agent (firewalls recusam), não tinha a alternativa `?rest_route=`, procurava os cases só em `bkt_case` e deixava os títulos com entidades HTML (`&#8211;`). O teste dizia só "não respondeu".
+
+**Decisão:**
+- Gateway e servidor liberam só as rotas da newsletter (`/public/news/...`, `/hooks/news/...`) e `/hooks/site/:token`. Nessas rotas o gateway aceita formulário de outro domínio (JSON, urlencoded, multipart; arquivos ignorados), repassa o User-Agent (robô de e-mail não conta como leitura), devolve o redirecionamento do clique só para https e mantém a política de segurança das páginas da newsletter. Essas rotas também respondem pela rede interna. As outras rotas de integração continuam fechadas para a internet.
+- Links da newsletter, o endereço de inscrição pelo site e o webhook do formulário mostrado em Integrações passam a usar o endereço do portal, quando existe (`internetUrl`).
+- `formFields.ts`: um leitor único dos formulários (Elementor simples e avançado, CF7, WPForms, formulário próprio), que acha nome, e-mail, telefone, mensagem, empresa etc. pelo nome ou pelo rótulo. Se nenhum campo tiver nome de e-mail, usa o único valor com cara de e-mail. Formulário sem contato é recusado e o motivo fica no registro, com os campos recebidos.
+- Leitura do WordPress: segue redirecionamentos só entre os domínios da BKT, manda User-Agent, tenta `?rest_route=`, descobre o endereço REST dos cases, decodifica os títulos e mostra o erro exato no teste ("acesso negado (403)…", "sem conexão… (ENOTFOUND)").
+
+**Para valer na VM:** atualizar o RevOps e rodar de novo `sudo bash /opt/revops/deploy/vm/ativar-portal.sh clientes.bktele.com.br` (instala o novo gateway e o `location /api/v1/hooks/` no nginx do portal). Depois disso, o WordPress usa o novo endereço do webhook mostrado em Integrações › Formulário do site e na newsletter.

@@ -94,6 +94,20 @@ server {
    proxy_set_header Origin \$http_origin;
    proxy_set_header Sec-Fetch-Site \$http_sec_fetch_site;
    proxy_set_header Content-Type \$content_type;
+   proxy_set_header User-Agent \$http_user_agent;
+   proxy_set_header X-Real-IP \$remote_addr;
+   proxy_read_timeout 25s;
+ }
+ # newsletter (inscrição, confirmação, saída) e formulário do site (WordPress): o gateway libera só esses endereços
+ location ^~ /api/v1/hooks/ {
+   proxy_pass http://127.0.0.1:3334;
+   proxy_http_version 1.1;
+   proxy_pass_request_headers off;
+   proxy_set_header Host $DOMAIN;
+   proxy_set_header Origin \$http_origin;
+   proxy_set_header Sec-Fetch-Site \$http_sec_fetch_site;
+   proxy_set_header Content-Type \$content_type;
+   proxy_set_header User-Agent \$http_user_agent;
    proxy_set_header X-Real-IP \$remote_addr;
    proxy_read_timeout 25s;
  }

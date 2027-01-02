@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import { parseMultipart, parseUrlencoded } from './services/formFields';
 import { mcpRoutes, registerMcp } from './routes/mcp';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
@@ -7,7 +8,7 @@ import rateLimit from '@fastify/rate-limit';
 import { randomUUID } from 'node:crypto';
 import type { BuildIdentity } from '@isp/shared';
 declare const __REVOPS_BUILD__: BuildIdentity | undefined;
-import { externalRoute, externalRouteTemplate, portalSecretMatches } from './http/externalPortal';
+import { bothWaysRoute, externalRoute, externalRouteTemplate, portalSecretMatches } from './http/externalPortal';
 import { sql } from 'drizzle-orm';
 import type { Config } from './config';
 import type { DB } from './db/client';
@@ -206,9 +207,15 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
   app.addContentTypeParser('text/plain', { parseAs: 'string' }, (req, body, done) => { (req as { rawBody: string | null }).rawBody = String(body); done(null, String(body)); });
   // o GLPI envia o webhook sem Content-Type: só o endereço dele aceita outros tipos (corpo como texto)
   // OAuth das IAs (token, revogação) e inscrição ou saída da newsletter: formulário urlencoded, só nesses endereços
+  // formulários do site (WordPress: Elementor e Contact Form 7 mandam urlencoded ou multipart) também
+  const siteForm = (url: string) => url.startsWith('/api/v1/hooks/news/') || url.startsWith('/api/v1/hooks/site/');
   app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (req, body, done) => {
-    if (!req.url.startsWith('/api/oauth/') && !req.url.startsWith('/api/v1/hooks/news/')) { const e = new Error('Tipo de conteúdo não aceito') as Error & { statusCode: number }; e.statusCode = 415; done(e); return; }
-    done(null, Object.fromEntries(new URLSearchParams(String(body))));
+    if (!req.url.startsWith('/api/oauth/') && !siteForm(req.url)) { const e = new Error('Tipo de conteúdo não aceito') as Error & { statusCode: number }; e.statusCode = 415; done(e); return; }
+    done(null, req.url.startsWith('/api/oauth/') ? Object.fromEntries(new URLSearchParams(String(body))) : parseUrlencoded(String(body)));
+  });
+  app.addContentTypeParser('multipart/form-data', { parseAs: 'buffer', bodyLimit: 1_000_000 }, (req, body, done) => {
+    if (!siteForm(req.url)) { const e = new Error('Tipo de conteúdo não aceito') as Error & { statusCode: number }; e.statusCode = 415; done(e); return; }
+    done(null, parseMultipart(body as Buffer, String(req.headers['content-type'] ?? '')));
   });
   // partes de anexo grande do GLPI (8 MB cada): binário cru, só neste endereço
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, (req, body, done) => {
@@ -240,7 +247,7 @@ export async function buildApp(opts: { config: Config; db: DB; logger?: boolean;
       if ((gateway !== undefined || fromPortal) && (!external || !portalSecretMatches(config, gateway))) {
         return sendProblem(reply, req, { status: 404, title: 'Não encontrado', detail: 'Rota inexistente.' });
       }
-      if (external && (!externalRoute(req.method, req.url) || !portalSecretMatches(config, gateway))) {
+      if (external && !(bothWaysRoute(req.routeOptions.url ?? '') && gateway === undefined) && (!externalRoute(req.method, req.url) || !portalSecretMatches(config, gateway))) {
         return sendProblem(reply, req, { status: 404, title: 'Não encontrado', detail: 'Rota inexistente.' });
       }
     }

@@ -28,3 +28,27 @@ test('gateway não transmite credenciais, não segue redirecionamentos e bloquei
   r=await fetch(base+'/api/v1/public/journey/'+t,{redirect:'manual'});assert.equal(r.status,502);assert.equal(r.headers.get('location'),null);
  }finally{gateway.closeAllConnections();upstream.closeAllConnections();await Promise.all([new Promise(r=>gateway.close(r)),new Promise(r=>upstream.close(r))]);}
 });
+test('newsletter e formulário do site: rotas próprias, formulário de outro domínio, clique redireciona só para https',async()=>{
+ const n='B'.repeat(32), u='0'.repeat(8)+'-0000-0000-0000-'+'0'.repeat(12);
+ for(const p of ['o','ver','confirmar','sair','inscrever','convite']) assert.equal(allowed('GET','/api/v1/public/news/'+p+'/'+n),true);
+ assert.equal(allowed('GET','/api/v1/public/news/c/'+n+'/3'),true); assert.equal(allowed('GET','/api/v1/public/news/img/'+u+'/'+u),true);
+ for(const p of ['confirmar','sair','site','inscrever','convite']) assert.equal(allowed('POST','/api/v1/hooks/news/'+p+'/'+n),true);
+ assert.equal(allowed('POST','/api/v1/hooks/site/'+'x'.repeat(40)),true);
+ for(const p of ['/api/v1/hooks/zapi/'+'x'.repeat(40),'/api/v1/hooks/glpi/'+'x'.repeat(40),'/api/v1/public/news/c/'+n+'/9999','/api/v1/hooks/news/apagar/'+n,'/api/v1/public/news/o/'+n+'/../x']) assert.equal(allowed('POST',p)||allowed('GET',p),false);
+ let seen;
+ const upstream=http.createServer((req,res)=>{let b='';req.on('data',c=>b+=c);req.on('end',()=>{seen={h:req.headers,b};
+  if(req.url.includes('/news/c/')){res.writeHead(302,{location:req.url.endsWith('/1')?'https://grupobkt.com.br/post/':'javascript:alert(1)'});res.end();return;}
+  res.writeHead(202,{'content-type':'application/json','content-security-policy':"default-src 'none'; form-action 'self'"});res.end('{"ok":true}');});});
+ await new Promise(r=>upstream.listen(0,'127.0.0.1',r));
+ const gateway=createGateway({origin,secret,upstreamPort:upstream.address().port});
+ await new Promise(r=>gateway.listen(0,'127.0.0.1',r));
+ const base='http://127.0.0.1:'+gateway.address().port;
+ try{
+  let r=await fetch(base+'/api/v1/hooks/site/'+'x'.repeat(40),{method:'POST',headers:{origin:'https://grupobkt.com.br','content-type':'application/x-www-form-urlencoded'},body:'nome=Ana&email=ana%40x.test'});
+  assert.equal(r.status,202);assert.equal(seen.h['content-type'],'application/x-www-form-urlencoded');assert.equal(seen.b,'nome=Ana&email=ana%40x.test');assert.equal(seen.h['x-revops-external-gateway'],secret);assert.equal(seen.h.origin,undefined);
+  assert.equal(r.headers.get('content-security-policy'),"default-src 'none'; form-action 'self'");
+  r=await fetch(base+'/api/v1/hooks/news/site/'+n,{method:'POST',headers:{'content-type':'image/png'},body:'x'});assert.equal(r.status,415);
+  r=await fetch(base+'/api/v1/public/news/c/'+n+'/1',{redirect:'manual'});assert.equal(r.status,302);assert.equal(r.headers.get('location'),'https://grupobkt.com.br/post/');
+  r=await fetch(base+'/api/v1/public/news/c/'+n+'/2',{redirect:'manual'});assert.equal(r.status,502);assert.equal(r.headers.get('location'),null);
+ }finally{gateway.closeAllConnections();upstream.closeAllConnections();await Promise.all([new Promise(r=>gateway.close(r)),new Promise(r=>upstream.close(r))]);}
+});

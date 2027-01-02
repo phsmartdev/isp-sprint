@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { decryptSecret } from './email';
+import { plainText } from './feedReader';
 
 type Row = typeof s.integrations.$inferSelect;
 type DigitalKind = 'wordpress' | 'ga4';
@@ -103,29 +104,74 @@ async function readGa4(row: Row) {
   return summarizeGa4(await res.json());
 }
 
-const postsSchema = z.array(z.object({id:z.number(),date:z.string(),link:z.string(),title:z.object({rendered:z.string()})})).max(20);
-async function readCollection(origin: string, collection: 'posts'|'bkt_case', request: typeof fetch) {
-  const url = new URL('/wp-json/wp/v2/'+collection,origin);
-  url.search = new URLSearchParams({per_page:'20',status:'publish',orderby:'date',order:'desc',_fields:'id,date,link,title'}).toString();
-  const res = await request(url, {redirect:'error',signal:AbortSignal.timeout(8000),headers:{Accept:'application/json'}});
-  if (!res.ok) throw new Error('A API REST pública do WordPress não respondeu.');
+const postsSchema = z.array(z.object({id:z.number(),date:z.string(),link:z.string(),title:z.object({rendered:z.string()}).optional()}).passthrough()).max(50);
+/** Hosts que podem responder pelo site: o WordPress pode redirecionar entre eles (sem www → www, domínio antigo → grupobkt). */
+const REDIRECT_HOSTS = [...BKT_HOSTS, 'bktele.com.br', 'www.bktele.com.br'];
+const WP_UA = 'BKT-RevOps/1.0 (leitura do site; +https://grupobkt.com.br)';
+/** Título do WordPress vem em HTML (&#8211;, &amp;, <em>): texto limpo, igual ao que aparece no site. */
+export function wpText(html: string) { return plainText(html).replace(/\s+/g, ' ').trim(); }
+class WpError extends Error {}
+/**
+ * GET na REST API pública. Segue redirecionamentos só entre os hosts da BKT e, se /wp-json/ não existir
+ * (links permanentes "simples" ou bloqueio do caminho), tenta o formato ?rest_route=. Erro diz exatamente o que aconteceu.
+ */
+async function wpGet(origin: string, route: string, params: Record<string,string>, request: typeof fetch) {
+  const urls = [new URL('/wp-json'+route, origin), new URL('/', origin)];
+  urls[0]!.search = new URLSearchParams(params).toString();
+  urls[1]!.search = new URLSearchParams({rest_route: route, ...params}).toString();
+  let last = '';
+  for (const first of urls) {
+    let url = first;
+    for (let hop = 0; hop < 5; hop++) {
+      let res: Response;
+      try { res = await request(url, {redirect:'manual',signal:AbortSignal.timeout(10000),headers:{Accept:'application/json','User-Agent':WP_UA}}); }
+      catch (e) { const m = e instanceof Error ? `${e.name === 'TimeoutError' ? 'tempo esgotado (10 s)' : e.message}${(e as {cause?:{code?:string}}).cause?.code ? ` (${(e as {cause:{code:string}}).cause.code})` : ''}` : 'falha de rede'; throw new WpError(`Sem conexão com ${url.hostname}: ${m}.`); }
+      if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get('location'); if (!loc) { last = `redirecionamento ${res.status} sem destino`; break; }
+        const next = new URL(loc, url);
+        if (next.protocol !== 'https:' || !REDIRECT_HOSTS.includes(next.hostname)) throw new WpError(`O site redirecionou para ${next.host}, fora dos endereços da BKT.`);
+        url = next; continue;
+      }
+      const type = res.headers.get('content-type') ?? '';
+      if (res.ok && type.includes('json')) return res;
+      last = res.ok ? `respondeu ${type.split(';')[0] || 'sem tipo'} em vez de JSON (API REST desligada ou bloqueada por plugin de segurança)` : res.status === 401 || res.status === 403 ? `acesso negado (${res.status}): a API REST pública está bloqueada para visitantes (plugin de segurança ou firewall)` : res.status === 404 ? 'a API REST não foi encontrada (404)' : `erro ${res.status}`;
+      break;
+    }
+  }
+  throw new WpError(`O WordPress não entregou ${route}: ${last}.`);
+}
+/** Tipo de conteúdo dos cases: o endereço REST pode não ser "bkt_case" (rest_base próprio). */
+async function caseBase(origin: string, request: typeof fetch) {
+  try {
+    const res = await wpGet(origin, '/wp/v2/types', {}, request);
+    const types = z.record(z.string(), z.object({slug:z.string(),rest_base:z.string().optional()}).passthrough()).parse(await res.json());
+    const t = Object.values(types).find((x) => x.slug === 'bkt_case') ?? Object.values(types).find((x) => /case/i.test(x.slug));
+    return t ? (t.rest_base || t.slug) : 'bkt_case';
+  } catch { return 'bkt_case'; }
+}
+async function readCollection(origin: string, collection: string, request: typeof fetch) {
+  const res = await wpGet(origin, '/wp/v2/'+collection, {per_page:'20',orderby:'date',order:'desc',_fields:'id,date,link,title'}, request);
   const rawTotal = res.headers.get('x-wp-total');
   const total = rawTotal !== null && /^\d+$/.test(rawTotal) && Number.isSafeInteger(Number(rawTotal)) ? Number(rawTotal) : null;
-  const posts = postsSchema.parse(await res.json()).flatMap(p => {
+  let body: unknown; try { body = await res.json(); } catch { throw new WpError(`O WordPress respondeu ${collection} com um JSON inválido.`); }
+  const parsed = postsSchema.safeParse(body); if (!parsed.success) throw new WpError(`O WordPress respondeu ${collection} num formato inesperado.`);
+  const posts = parsed.data.flatMap(p => {
     try { const link = new URL(p.link); if (link.protocol !== 'https:' || !BKT_HOSTS.includes(link.hostname) || link.username || link.password || link.port) return []; } catch { return []; }
-    return [{id:p.id,title:p.title.rendered.replace(/<[^>]*>/g,'').slice(0,250),date:p.date.slice(0,10),link:p.link}];
+    const title = wpText(p.title?.rendered ?? '').slice(0,250);
+    return /^\d{4}-\d{2}-\d{2}/.test(p.date) ? [{id:p.id,title:title || '(sem título)',date:p.date.slice(0,10),link:p.link}] : [];
   });
   return {total,posts};
 }
 export async function readWordpressCollections(site: string, request: typeof fetch = fetch) {
   const origin = wordpressOrigin(site);
-  const [articles,cases] = await Promise.allSettled([readCollection(origin,'posts',request),readCollection(origin,'bkt_case',request)]);
-  if (articles.status==='rejected' && cases.status==='rejected') throw new Error('WordPress indisponível.');
+  const [articles,cases] = await Promise.allSettled([readCollection(origin,'posts',request),caseBase(origin,request).then(b=>readCollection(origin,b,request))]);
+  if (articles.status==='rejected' && cases.status==='rejected') throw articles.reason instanceof WpError ? articles.reason : new Error('WordPress indisponível.');
   return {
     status:'ready' as const,
     total:articles.status==='fulfilled'?articles.value.total:null,
     posts:articles.status==='fulfilled'?articles.value.posts:[],
     articlesStatus:articles.status==='fulfilled'?'ready' as const:'error' as const,
+    articlesError:articles.status==='rejected'?String((articles.reason as Error).message):null,
     caseTotal:cases.status==='fulfilled'?cases.value.total:null,
     cases:cases.status==='fulfilled'?cases.value.posts:[],
     casesStatus:cases.status==='fulfilled'?'ready' as const:'error' as const,
@@ -160,6 +206,6 @@ export async function marketingDigital(db: DbOrTx, tenantId: string) {
 export async function testDigital(row: Row, kind: DigitalKind) {
   try {
     if(kind==='ga4'){const data=await readGa4(row);return {ok:true,message:data.status==='waiting'?'Propriedade autorizada. Aguardando coleta de dados do site.':'Propriedade autorizada; métricas recebidas.'};}
-    const data=await readWordpress(row);return {ok:true,message:`WordPress respondeu. Artigos: ${data.articlesStatus==='error'?'indisponíveis':data.total??`${data.posts.length} recentes`}; cases: ${data.casesStatus==='error'?'indisponíveis':data.caseTotal??`${data.cases.length} recentes`}.`};
-  } catch { return {ok:false,message:kind==='ga4'?'Não foi possível consultar a propriedade. Confira ID, chave, leitor na propriedade e Data API habilitada.':'Não foi possível consultar a REST API pública; confira o endereço e o acesso a /wp-json/wp/v2/posts.'}; }
+    const data=await readWordpress(row);const last=data.posts[0];return {ok:data.articlesStatus==='ready',message:`WordPress respondeu. Artigos: ${data.articlesStatus==='error'?`indisponíveis (${data.articlesError})`:`${data.total??data.posts.length}${last?`; o mais recente: "${last.title}" (${last.date.split('-').reverse().join('/')})`:''}`}; cases: ${data.casesStatus==='error'?'indisponíveis':data.caseTotal??`${data.cases.length} recentes`}.`};
+  } catch (e) { return {ok:false,message:kind==='ga4'?'Não foi possível consultar a propriedade. Confira ID, chave, leitor na propriedade e Data API habilitada.':e instanceof WpError?e.message:'Não foi possível consultar a REST API pública; confira o endereço e o acesso a /wp-json/wp/v2/posts.'}; }
 }
