@@ -3,7 +3,7 @@ import type { FastifyRequest } from 'fastify';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { natureOf, type OpportunityReason } from '@isp/domain';
-import type { ContactCreate, DeliveryAddressInput, OpportunityDetails } from '@isp/shared';
+import { fieldsForSaleKind, stageAppliesTo, type ContactCreate, type DeliveryAddressInput, type OpportunityDetails } from '@isp/shared';
 import type { DbOrTx } from '../db/client';
 import * as s from '../db/schema';
 import { mergeCustom } from './customFields';
@@ -102,9 +102,11 @@ export async function createOpportunity(tx: DbOrTx, auth: AuthContext, req: Fast
   }
   const pipeline = await resolvePipeline(tx, auth.tenantId, { pipelineId: input.pipelineId, segment, userId: auth.userId, total: level(auth, 'oportunidades') === 'total' });
   // etapa inicial escolhida na abertura (só etapas abertas); sem escolha, a primeira
-  const chosen = input.stage ? pipeline.stages.find((st) => st.key === input.stage && st.kind === 'open') : undefined;
+  // etapas marcadas para outros tipos de venda não servem de início (ADR-150)
+  const openForKind = pipeline.stages.filter((st) => st.kind === 'open' && stageAppliesTo(st, input.saleKind));
+  const chosen = input.stage ? openForKind.find((st) => st.key === input.stage) : undefined;
   if (input.stage && !chosen) throw unprocessable('Etapa inicial inválida.', [{ path: 'stage', message: 'Escolha uma etapa aberta deste tipo de venda' }]);
-  const firstStage = chosen ?? pipeline.stages.find((st) => st.kind === 'open')!;
+  const firstStage = chosen ?? openForKind[0] ?? pipeline.stages.find((st) => st.kind === 'open')!;
 
   if (input.leadId) {
     const [l] = await tx.select({ id: s.leads.id }).from(s.leads).where(and(eq(s.leads.id, input.leadId), eq(s.leads.tenantId, auth.tenantId))).limit(1);
@@ -156,7 +158,7 @@ export async function createOpportunity(tx: DbOrTx, auth: AuthContext, req: Fast
   }
   await audit(tx, req, { action: 'opportunity.create', entityType: 'opportunity', entityId: opp!.id });
   // campo obrigatório só vale para o tipo de venda escolhido (ou para todos, se não tiver tipo)
-  const missing = pipeline.fields.filter((f) => (!f.saleKinds?.length || (input.saleKind && f.saleKinds.includes(input.saleKind))) && f.required && (input.custom?.[f.key] === undefined || input.custom?.[f.key] === null || input.custom?.[f.key] === ''));
+  const missing = fieldsForSaleKind(pipeline.fields, input.saleKind).filter((f) => f.required && (input.custom?.[f.key] === undefined || input.custom?.[f.key] === null || input.custom?.[f.key] === ''));
   if (missing.length) throw unprocessable(`Preencha: ${missing.map((f) => f.label).join(', ')}.`, missing.map((f) => ({ path: `custom.${f.key}`, message: 'Obrigatório' })));
   // licitação: o projeto nasce com a oportunidade (uma vez só, mesmo com reprocessamento)
   if (input.saleKind ? input.saleKind === 'licitacao' : pipeline.key === 'licitacao') await syncBidProject(tx, auth, opp!.id, true);

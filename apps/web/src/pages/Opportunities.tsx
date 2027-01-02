@@ -17,6 +17,7 @@ import { PageHeader } from '../components/layout/PageHeader';
 import { CLOSING_TAG, SourceChip, StageChip, inkOf, productLabel, stageColor } from '../components/badges';
 import { TransitionDialog, needsDialog, type TransitionRequest } from '../features/TransitionDialog';
 import { useTransitionMutation } from '../features/useTransition';
+import { stageAppliesTo } from '@isp/shared';
 import { OppActionDialog, type OppAction } from '../features/OppActionDialog';
 import { OutcomeCelebration, type Outcome } from '../features/opportunity/Outcome';
 
@@ -41,7 +42,7 @@ function CardMenu({ opp, onMove, stages, onAction }: { opp: Opportunity; onMove:
           ) : (<>
           <li><button role="menuitem" className="w-full px-3 py-1.5 text-left font-semibold text-ink hover:bg-surface-2" onClick={() => { setOpen(false); onAction(opp.paused ? 'retomar' : 'pausar'); }}>{opp.paused ? 'Retomar negociação' : 'Pausar negociação'}</button></li>
           <li className="mt-1 border-t border-line px-3 pb-1 pt-2 text-xs text-muted">Mover para</li>
-          {stages.filter((s) => s.key !== opp.stage && s.kind === 'open').map((s, i) => (
+          {stages.filter((s) => s.key !== opp.stage && s.kind === 'open' && stageAppliesTo(s, opp.saleKind)).map((s, i) => (
             <li key={s.key}>
               <button role="menuitem" className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-surface-2" onClick={() => { setOpen(false); onMove(s.key); }}>
                 <span className="h-2.5 w-2.5 rounded-circle" style={{ background: stageColor(s.key, s.color, i) }} aria-hidden />

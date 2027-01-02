@@ -1237,3 +1237,20 @@ Regras:
 - **Onde aparece.** Dados Planejados: etiqueta "vale R$ …" na linha e botão "Vincular oportunidade". Tarefa: seção no detalhe. Oportunidade: "Chamados do GLPI vinculados". Celular: etiqueta na lista de chamados, card "Quanto vale para a BK" no chamado e o valor no impacto das exceções do Hoje.
 
 **Testes:** `apps/api/test/ticketDeals.test.ts`, `tests/e2e/taskDeal.spec.ts`, caso novo em `tests/e2e/gestaoMobile.spec.ts`.
+
+## ADR-150 — CRM, cartões, proposta, Dados Planejados e gamificação (pedidos do Paulo, 01/01/2027)
+
+- **Tipos de venda:** além de Licitação, Adesão à Ata, Consumo de Contrato e Venda Consultiva, agora Cortesia, Permuta, Upgrade e Downgrade (`SALE_TYPE_KEYS`).
+- **Etapas por tipo de venda:** `pipeline_stages.sale_kinds` (0292). Vazio = todos. A migração marca as etapas com "Licitação" no nome só para licitação e as com "Sucesso" para licitação, adesão e venda consultiva (fora consumo, upgrade, downgrade, permuta e cortesia). O servidor recusa mover para etapa fora do tipo; as telas só oferecem as etapas do tipo. Ajuste em Configurações → Jornadas → Etapas.
+- **Consumo de contrato sem formulário próprio:** a seção "Informações de Consumo de Contrato" saiu (`fieldsForSaleKind`); o consumo vem dos itens do contrato.
+- **Motivos de perda cadastráveis:** `loss_reasons` (lista inicial = os sete de antes, mesmas chaves). Configurações → Motivos de perda. Em uso, excluir só desativa (histórico e relatórios mantêm o rótulo). Motivo fora da lista ou desativado é recusado.
+- **Canais de entrada:** incluir e excluir (exclusão lógica, `lead_sources.deleted_at`; cadastrar o mesmo nome de novo restaura). Atalho "Incluir ou excluir canais" no formulário para a administração.
+- **Campanha:** saiu do formulário do CRM (o dado antigo continua no banco).
+- **Cartões:** rodapé do cartão quebra em linhas (nada vaza do frame); matriz RACI saiu do cartão (vínculo existente fica salvo); checklist em leitura com botão Editar por item e Salvar/Cancelar.
+- **Proposta:** número do item editável (grava `item_code`, sai na proposta e casa com o nº do item do contrato no consumo, para baixar do saldo empenhado) e medidas próprias (`item_units`, ex.: UST; Configurações → Medidas ou "+ Nova medida" na linha).
+- **Dados Planejados:** a lista mostra só menção sem resposta e aprovação aguardando em chamado aberto; respondidas continuam na contagem do período.
+- **Cursos e livros:** envio sempre disponível (mesmo sem pontos na regra), livro lido (autor, páginas, arquivo opcional) e campo obrigatório "como o conteúdo soma às suas funções ou habilidades para o negócio", mostrado a quem valida. Livro não soma pontos de certificado.
+- **Gamificação:** por jornada, pontos do ganho por tipo de venda (`wonBySaleKind`; 0 = não pontua) e divisão fixa opcional (`winOwnerShareBp`): a parte do vendedor e o resto, por igual, entre quem concluiu tarefas da jornada na oportunidade (ex.: 30 pts, 70% → 21 + 9 divididos). Sem divisão fixa, segue a proporção dos pontos das tarefas.
+- **Apresentação da gamificação:** `/playbooks/apresentacao-gamificacao`, 7 slides animados e interativos (simulador de tipo de venda, divisão da venda, curso, meta), lendo a regra aprovada. Botão "Apresentação" na Gamificação e nos blocos de gamificação dos playbooks.
+
+**Testes:** `apps/api/test/crmLists.test.ts`, `certificates.test.ts`, `plannedData.test.ts`, `packages/domain/src/scoreJourneys.test.ts`, `DealProducts.test.tsx`, `tests/e2e/crmCartoesGamificacao.spec.ts`; `crm.spec.ts` ajustado (oito tipos; público/privado obrigatório na abertura).

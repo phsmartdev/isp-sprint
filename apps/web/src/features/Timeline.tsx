@@ -2,6 +2,7 @@
  * Comentários e histórico da negociação: comentários formais (com @), alterações de campos com antes → depois,
  * etapas, atividades, aprovações e envios. Tudo append-only: nada aqui é editado ou apagado.
  */
+import { useLookups } from '../lib/hooks';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
@@ -57,7 +58,7 @@ function fmtValue(key: string, v: unknown, labels: Record<string, string>) {
   return String(v);
 }
 
-function describe(i: TimelineItem): string {
+function describe(i: TimelineItem, lossLabels: Record<string, string> = {}): string {
   if (i.kind === 'activity') {
     const t = i.activityType ? ACTIVITY_TYPE_LABELS[i.activityType as ActivityType] ?? 'Atividade' : 'Atividade';
     const verb = { created: 'agendada', completed: 'concluída', reopened: 'reaberta', rescheduled: 'reagendada', assigned: 'reatribuída', updated: 'editada' }[i.type] ?? i.type;
@@ -68,8 +69,8 @@ function describe(i: TimelineItem): string {
     case 'importado': return i.payload?.atualizado ? 'Atualizada pela importação de dados' : `Importada do ${i.payload?.source === 'rdstation_crm' ? 'RD Station' : 'arquivo'}${i.payload?.sourceId ? ` (ID ${String(i.payload.sourceId)})` : ''}`;
     case 'nota_importada': return `Anotação importada: ${String(i.payload?.text ?? '').slice(0, 280)}`;
     case 'stage_changed': {
-      const loss = i.payload?.lossReason as LossReason | undefined;
-      return `Etapa: ${st(i.fromValue)} → ${st(i.toValue)}${loss ? ` (motivo: ${LOSS_REASON_LABELS[loss]})` : ''}`;
+      const loss = i.payload?.lossReason as string | undefined;
+      return `Etapa: ${st(i.fromValue)} → ${st(i.toValue)}${loss ? ` (motivo: ${lossLabels[loss] ?? LOSS_REASON_LABELS[loss as LossReason] ?? loss})` : ''}`;
     }
     case 'reopened': return `Reaberta: ${st(i.fromValue)} → ${st(i.toValue)}`;
     case 'paused': return `Negociação pausada${i.toValue ? ` até ${fmtDate(i.toValue)}` : ''}`;
@@ -128,6 +129,7 @@ function group(items: TimelineItem[]): Entry[] {
 }
 
 export function Timeline({ opportunityId }: { opportunityId: string }) {
+  const lossLabels = Object.fromEntries((useLookups().data?.lossReasons ?? []).map((r) => [r.key, r.label]));
   const { me } = useAuth();
   const qc = useQueryClient();
   const toast = useToast();
@@ -191,7 +193,7 @@ export function Timeline({ opportunityId }: { opportunityId: string }) {
           ) : (
             <li key={`${i.kind}-${i.id}`} className="relative">
               <span className={clsx('absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-circle border-2 border-surface', i.kind === 'activity' ? 'bg-sky' : i.toValue === 'ganha' ? 'bg-success' : i.toValue === 'perdida' ? 'bg-danger' : category(i) === 'alteracoes' ? 'bg-faint' : 'bg-primary')} aria-hidden />
-              <p className="text-sm text-ink">{describe(i)}{i.count && i.count > 1 ? <span className="text-xs text-muted"> ({i.count} salvamentos)</span> : null}</p>
+              <p className="text-sm text-ink">{describe(i, lossLabels)}{i.count && i.count > 1 ? <span className="text-xs text-muted"> ({i.count} salvamentos)</span> : null}</p>
               {i.changes && Object.keys(i.changes).length > 0 && (
                 <ul className="mt-1 space-y-0.5 text-sm">
                   {Object.entries(i.changes).map(([k, v]) => (

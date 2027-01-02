@@ -254,7 +254,7 @@ function CardView({ i, onOpen }: { i: Item; onOpen: () => void }) {
   return (
     <article ref={setNodeRef} {...attributes} {...listeners} aria-label={`${i.ref} ${i.title}`}
       style={transform ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` } : undefined}
-      className={clsx('cursor-pointer border bg-surface p-2.5 shadow-sm hover:border-primary/50', i.overdue ? 'border-danger/60' : 'border-line', isDragging && 'opacity-70 shadow-overlay')}
+      className={clsx('min-w-0 cursor-pointer overflow-hidden border bg-surface p-2.5 shadow-sm hover:border-primary/50', i.overdue ? 'border-danger/60' : 'border-line', isDragging && 'opacity-70 shadow-overlay')}
       onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter') onOpen(); }}>
       <div className="flex flex-wrap items-center gap-1">
         {i.category ? <span className={clsx('px-1.5 py-0.5 text-2xs font-bold', CAT_COLOR[i.category])} title={i.categoryAuto ? 'Automática: ligada a oportunidade' : undefined}>{CAPACITY_CATEGORY_SHORT[i.category]}</span> : <span className="bg-surface-2 px-1.5 py-0.5 text-2xs font-semibold text-muted">Sem categoria</span>}
@@ -265,11 +265,12 @@ function CardView({ i, onOpen }: { i: Item; onOpen: () => void }) {
         {i.protectedCommitment && <span className="inline-flex items-center gap-0.5 bg-surface-2 px-1.5 py-0.5 text-2xs font-bold text-ink" title="Compromisso protegido"><ShieldCheck className="h-3 w-3" aria-hidden />Protegido</span>}
         {i.priority === 'alta' && <span className="bg-danger-soft px-1.5 py-0.5 text-2xs font-bold text-danger">Alta</span>}
       </div>
-      <p className="mt-1.5 text-sm font-semibold leading-snug text-ink">{i.title}</p>
+      <p className="mt-1.5 break-words text-sm font-semibold leading-snug text-ink [overflow-wrap:anywhere]">{i.title}</p>
       {i.link && <p className="mt-1 truncate text-xs text-muted">{i.link.label}{i.link.valueCents ? ` · ${fmtBRL(i.link.valueCents)}/mês` : ''}</p>}
-      <div className="mt-2 flex items-center gap-2 whitespace-nowrap text-2xs text-muted">
-        <span className="num font-semibold">{i.ref}</span>
-        <span className="min-w-0 truncate">{TASK_ORIGIN_LABELS[i.origin]}</span>
+      {/* rodapé quebra em linhas no cartão estreito (nada vaza do frame) */}
+      <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted [&>*]:whitespace-nowrap">
+        <span className="num font-semibold" title={`Origem: ${TASK_ORIGIN_LABELS[i.origin]}`}>{i.ref}</span>
+        <span className="sr-only">Origem: {TASK_ORIGIN_LABELS[i.origin]}</span>
         {(i.remainingMinutes ?? i.estimateMinutes) != null
           ? <span className="num inline-flex items-center gap-0.5 font-semibold text-ink" title={`Esforço restante${i.estimateMinutes ? ` · estimado ${fmtMinutes(i.estimateMinutes)}` : ''}`}><Clock3 className="h-3 w-3" aria-hidden />{i.column === 'concluido' ? fmtMinutes(i.estimateMinutes ?? 0) : `Restam ${fmtMinutes(i.remainingMinutes ?? i.estimateMinutes ?? 0)}`}</span>
           : i.column !== 'concluido' ? <span className="inline-flex items-center gap-0.5 italic" title="Informe o esforço restante no Planejamento da tarefa"><Clock3 className="h-3 w-3" aria-hidden />Sem esforço</span> : null}

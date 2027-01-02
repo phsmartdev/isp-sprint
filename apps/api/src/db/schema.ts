@@ -273,6 +273,8 @@ export const leadSources = pgTable(
     name: text('name').notNull(),
     active: boolean('active').notNull().default(true),
     createdAt: createdAt(),
+    /** excluído pela administração (ADR-150): some das telas; registros antigos guardam a origem */
+    deletedAt: ts('deleted_at'),
   },
   (t) => ({ uq: uniqueIndex('lead_sources_tenant_name_uq').on(t.tenantId, t.name) }),
 );
@@ -497,6 +499,8 @@ export const pipelineStages = pgTable(
     kind: text('kind').notNull().default('open'),
     color: text('color'),
     /** Exigências para ENTRAR na etapa: { proposta, plano, proximaAcao, respostasObrigatorias }. */
+    /** tipos de venda em que a etapa aparece (vazio = todos) — ADR-150 */
+    saleKinds: text('sale_kinds').array().notNull().default(sql`'{}'::text[]`),
     requirements: jsonb('requirements').$type<{ proposta?: boolean; plano?: boolean; proximaAcao?: boolean; respostasObrigatorias?: boolean }>().notNull().default({}),
     active: boolean('active').notNull().default(true),
   },
@@ -7122,9 +7126,15 @@ export const gamificationCertificates = pgTable('gamification_certificates', {
   area: text('area').notNull(),
   hours: integer('hours').notNull(),
   completedOn: date('completed_on', { mode: 'string' }).notNull(),
-  fileName: text('file_name').notNull(),
-  mime: text('mime').notNull(),
-  data: bytea('data').notNull(),
+  /** curso (certificado) ou livro lido — ADR-150 */
+  kind: text('kind').notNull().default('curso'),
+  author: text('author'),
+  pages: integer('pages'),
+  /** como o conteúdo soma às funções ou habilidades da pessoa para o negócio */
+  relevance: text('relevance'),
+  fileName: text('file_name'),
+  mime: text('mime'),
+  data: bytea('data'),
   status: text('status').notNull().default('pendente'),
   decidedBy: uuid('decided_by').references(() => users.id),
   decidedAt: ts('decided_at'),
@@ -9548,3 +9558,25 @@ export const glpiTicketOpportunities = pgTable('glpi_ticket_opportunities', {
   createdBy: uuid('created_by').notNull().references(() => users.id),
   createdAt: createdAt(),
 }, (t) => ({ uq: uniqueIndex('glpi_ticket_opportunities_uq').on(t.tenantId, t.glpiId, t.opportunityId) }));
+
+/** Motivos de perda cadastráveis pela empresa (ADR-150). A chave fica na oportunidade; o rótulo pode mudar. */
+export const lossReasons = pgTable('loss_reasons', {
+  id: id(),
+  tenantId: tenantId(),
+  key: text('key').notNull(),
+  label: text('label').notNull(),
+  position: integer('position').notNull().default(0),
+  active: boolean('active').notNull().default(true),
+  createdAt: createdAt(),
+}, (t) => ({ uq: uniqueIndex('loss_reasons_tenant_key_uq').on(t.tenantId, t.key) }));
+
+/** Medidas próprias da empresa para os itens (ex.: UST), além de Un, Km, R$ e H (ADR-150). */
+export const itemUnits = pgTable('item_units', {
+  id: id(),
+  tenantId: tenantId(),
+  label: text('label').notNull(),
+  description: text('description'),
+  createdBy: uuid('created_by').references(() => users.id),
+  createdAt: createdAt(),
+  deletedAt: ts('deleted_at'),
+});

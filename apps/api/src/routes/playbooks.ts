@@ -359,7 +359,7 @@ export const playbookCentralRoutes = [
         levels: st.competencyLevels.map((l) => ({ key: l.key, name: l.name, rank: l.rank, expectedMonthlyPoints: l.expectedMonthlyPoints, scoresTasks: l.scoresTasks, weights: l.weights })),
         dispersionYellowBp: st.dispersionYellowBp, dispersionRedBp: st.dispersionRedBp,
         bonuses: st.bonuses,
-        journeys: (st.journeys ?? []).map((j) => ({ key: j.key, name: j.name, wonPoints: j.wonPoints, tasks: j.components.map((c) => ({ key: c.key, name: c.name, points: c.points, dueDays: c.dueDays, level: c.level ?? null, levelName: c.level ? lv.get(c.level)?.name ?? null : null, levelRank: c.level ? lv.get(c.level)?.rank ?? null : null })) })),
+        journeys: (st.journeys ?? []).map((j) => ({ key: j.key, name: j.name, wonPoints: j.wonPoints, wonBySaleKind: j.wonBySaleKind ?? {}, winOwnerShareBp: j.winOwnerShareBp ?? null, tasks: j.components.map((c) => ({ key: c.key, name: c.name, points: c.points, dueDays: c.dueDays, level: c.level ?? null, levelName: c.level ? lv.get(c.level)?.name ?? null : null, levelRank: c.level ? lv.get(c.level)?.rank ?? null : null })) })),
         events: Object.entries(st.points).filter(([, v]) => v > 0).map(([k, v]) => ({ key: k, label: label.get(k as never) ?? k, points: v })),
         participationMultiplierBp: st.participationMultiplierBp,
         support: st.support ?? null,

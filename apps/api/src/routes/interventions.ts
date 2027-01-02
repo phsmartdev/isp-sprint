@@ -1,4 +1,5 @@
 /** Gestão de Times — Fase 5: intervenções (vermelho, dois amarelos seguidos, revisão do primeiro amarelo), prazos e escalonamento. */
+import { lossReasonLabels } from '../services/lossReasons';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { OPEN_INTERVENTION, addDaysIso, DEFAULT_INTERVENTION_CONFIG, EMPTY_ANALYSIS, ISHIKAWA_CATEGORIES, periodRange, actionTaskNotes, planConclusionBlockers, planProgress, validateW2H, type TaskStatus, LOSS_REASON_LABELS, analysisGaps, diagnosisFrom, paretoRows, type AnalysisContent } from '@isp/domain';
@@ -366,7 +367,7 @@ export const interventionRoutes = [
            and (be.occurred_at at time zone ${auth.timezone})::date between ${period.from}::date and ${period.to}::date
            ${who.users === 'all' ? sql`` : sql`and be.owner_id in (${sql.join(who.users.map((u) => sql`${u}::uuid`), sql`, `)})`}
          group by o.loss_reason`);
-      const labels = LOSS_REASON_LABELS as Record<string, string>;
+      const labels = await lossReasonLabels(app.db, auth.tenantId);
       const items = rows.rows.map((r) => ({ label: r.reason ? labels[r.reason] ?? r.reason : 'Sem motivo informado', value: q.source === 'motivos_perda' ? r.n : Math.round(Number(r.value)) / 100 }));
       return { items, sample: rows.rows.reduce((a, r) => a + r.n, 0), period };
     },

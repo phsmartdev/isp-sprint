@@ -88,6 +88,37 @@ export const QuestionSchema = z.object({
   obrigatoria: z.boolean().default(false),
 });
 
+export const SALE_TYPE_KEYS = ['licitacao', 'adesao_ata', 'consumo_contrato', 'venda_consultiva', 'cortesia', 'permuta', 'upgrade', 'downgrade'] as const;
+export type SaleTypeKey = (typeof SALE_TYPE_KEYS)[number];
+export const SALE_TYPE_LABELS: Record<SaleTypeKey, string> = {
+  licitacao: 'Licitação', adesao_ata: 'Adesão à Ata', consumo_contrato: 'Consumo de Contrato', venda_consultiva: 'Venda Consultiva',
+  cortesia: 'Cortesia', permuta: 'Permuta', upgrade: 'Upgrade', downgrade: 'Downgrade',
+};
+export const SALE_TYPE_HINTS: Record<SaleTypeKey, string> = {
+  licitacao: 'Disputas em pregão, dispensa ou inexigibilidade.', adesao_ata: 'Adesão de outro órgão a uma ata de registro de preços.',
+  consumo_contrato: 'Nova demanda dentro de um contrato que já existe.', venda_consultiva: 'Clientes privados: necessidade, expansão, modernização ou relacionamento.',
+  cortesia: 'Serviço cedido sem cobrança (relacionamento, patrocínio ou compensação).', permuta: 'Serviço trocado por produto, serviço ou mídia do cliente.',
+  upgrade: 'Cliente da base que aumenta o serviço contratado.', downgrade: 'Cliente da base que reduz o serviço contratado.',
+};
+/** Tipos de venda que não acionam o Sucesso do Cliente: manutenção da base, sem venda nova (pedido do Paulo, 01/01/2027). */
+export const SALE_KINDS_WITHOUT_CS: readonly SaleTypeKey[] = ['consumo_contrato', 'upgrade', 'downgrade', 'permuta', 'cortesia'];
+/** Tipos de venda sem formulário próprio no deal: o consumo sai dos itens do contrato (pedido do Paulo, 01/01/2027). */
+export const SALE_KINDS_WITHOUT_FORM: readonly SaleTypeKey[] = ['consumo_contrato'];
+/** Campos do funil que valem para o tipo de venda (vazio = todos os tipos; consumo de contrato não tem formulário). */
+export function fieldsForSaleKind<T extends { saleKinds?: string[] | null }>(fields: T[], saleKind: string | null | undefined): T[] {
+  if (saleKind && (SALE_KINDS_WITHOUT_FORM as readonly string[]).includes(saleKind)) return [];
+  return fields.filter((f) => !f.saleKinds?.length || (!!saleKind && f.saleKinds.includes(saleKind)));
+}
+/** A etapa vale para o tipo de venda? Etapa sem tipos marcados vale para todos; com tipos, só para eles. */
+export const stageAppliesTo = (stage: { saleKinds?: string[] | null }, saleKind: string | null | undefined) => !stage.saleKinds?.length || (!!saleKind && stage.saleKinds.includes(saleKind));
+/** Tipos marcados por padrão nas etapas Licitação e Sucesso do Cliente (pelo nome ou chave da etapa). */
+export function defaultStageSaleKinds(stage: { key: string; name: string }): SaleTypeKey[] {
+  const n = `${stage.key} ${stage.name}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (/licitac/.test(n)) return ['licitacao'];
+  if (/sucesso/.test(n)) return SALE_TYPE_KEYS.filter((k) => !SALE_KINDS_WITHOUT_CS.includes(k));
+  return [];
+}
+
 export const StageSchema = z.object({
   chave: slug,
   nome: text(40),
@@ -104,6 +135,8 @@ export const StageSchema = z.object({
     .default({}),
   perguntas: z.array(QuestionSchema).max(30).default([]),
   dicas: z.array(text(300)).max(10).default([]),
+  /** Tipos de venda em que a etapa aparece. Vazio ou ausente = todos. */
+  tiposVenda: z.array(z.enum(SALE_TYPE_KEYS)).optional(),
 });
 
 // ------------------------------------------------------------------ campos personalizados e automações
@@ -126,13 +159,6 @@ export function isValidCnpj(v: string) {
 export const FISCAL_KINDS = ['venda', 'servico', 'locacao'] as const;
 export type FiscalKind = (typeof FISCAL_KINDS)[number];
 export const FISCAL_KIND_LABELS: Record<FiscalKind, string> = { venda: 'Venda', servico: 'Prestação de serviço', locacao: 'Aluguel' };
-export const SALE_TYPE_KEYS = ['licitacao', 'adesao_ata', 'consumo_contrato', 'venda_consultiva'] as const;
-export type SaleTypeKey = (typeof SALE_TYPE_KEYS)[number];
-export const SALE_TYPE_LABELS: Record<SaleTypeKey, string> = { licitacao: 'Licitação', adesao_ata: 'Adesão à Ata', consumo_contrato: 'Consumo de Contrato', venda_consultiva: 'Venda Consultiva' };
-export const SALE_TYPE_HINTS: Record<SaleTypeKey, string> = {
-  licitacao: 'Disputas em pregão, dispensa ou inexigibilidade.', adesao_ata: 'Adesão de outro órgão a uma ata de registro de preços.',
-  consumo_contrato: 'Nova demanda dentro de um contrato que já existe.', venda_consultiva: 'Clientes privados: necessidade, expansão, modernização ou relacionamento.',
-};
 export const FieldSchema = z.object({
   chave: slug,
   rotulo: text(60),

@@ -8,7 +8,8 @@ import { BadgeRules } from '../gamification/Badges';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Calculator, Scale, Target } from 'lucide-react';
+import { Calculator, Play, Scale, Target } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { planSummary, simulateScore, taskPointsWith, unitsNeeded, type GamificationBonuses } from '@isp/domain';
 import { api } from '../../lib/api';
 import { Input, Select } from '../../components/ui/primitives';
@@ -44,6 +45,7 @@ function Shell({ title, icon, children }: { title: string; icon: ReactNode; chil
         {icon}
         <h3 className="font-display text-base font-bold">{title}</h3>
         {q.data?.approved && <span className="ml-auto text-xs text-white/70">regra vigente · versão {q.data.version}</span>}
+        <Link to="/playbooks/apresentacao-gamificacao" className={clsx('inline-flex items-center gap-1 rounded-full bg-lime px-3 py-1 text-xs font-bold text-navy hover:brightness-110', !q.data?.approved && 'ml-auto')}><Play className="h-3.5 w-3.5" aria-hidden />Apresentação</Link>
       </header>
       {q.isLoading ? <p className="p-5 text-sm text-muted">Carregando a regra vigente…</p>
         : q.isError ? <p className="p-5 text-sm text-danger">Não foi possível carregar a regra da gamificação agora.</p>

@@ -1,4 +1,4 @@
-import { SALE_TYPE_HINTS, SALE_TYPE_KEYS, SALE_TYPE_LABELS, type SaleTypeKey } from '@isp/shared';
+import { SALE_TYPE_HINTS, SALE_TYPE_KEYS, SALE_TYPE_LABELS, fieldsForSaleKind, stageAppliesTo, type SaleTypeKey } from '@isp/shared';
 import { JourneyScore } from '../features/gamification/Gamification';
 import { LinkedTasks } from '../features/tasks/shared';
 import { TaskDrawer } from '../features/tasks/TaskDrawer';
@@ -87,7 +87,6 @@ export function NewOpportunityPage() {
   const [contact, setContact] = useState<ContactHit | null>(null);
   const [cs, setCs] = useState<'' | 'sim' | 'nao'>('');
   const [sourceId, setSourceId] = useState('');
-  const [campaignId, setCampaignId] = useState('');
   const [planId, setPlanId] = useState('');
   const [ownerId, setOwnerId] = useState('');
   const [referencePricing, setReferencePricing] = useState(false);
@@ -105,7 +104,7 @@ export function NewOpportunityPage() {
   // abertura por tipo de venda: só as jornadas de tipo de venda
   // tipo de venda é opção do formulário; o funil é o de vendas Corporativo (pedido do Paulo, 23/10)
   const journey = (lookups.data?.pipelines ?? []).find((p) => p.key === 'empresarial' && p.allowed);
-  const kindFields = (journey?.fields ?? []).filter((f) => !f.saleKinds?.length || (!!saleKind && f.saleKinds.includes(saleKind)));
+  const kindFields = fieldsForSaleKind(journey?.fields ?? [], saleKind || null);
   const fieldName = (path: string) => {
     if (path.startsWith('custom.')) return kindFields.find((f) => f.key === path.slice(7))?.label ?? path.slice(7);
     if (path.startsWith('deliveryAddresses.')) return `Endereço ${Number(path.split('.')[1]) + 2} de entrega`;
@@ -124,7 +123,6 @@ export function NewOpportunityPage() {
           title: title.trim() || null,
           leadId: params.get('leadId') || null,
           sourceId: sourceId || null,
-          campaignId: campaignId || null,
           channel: lookups.data?.sources.find((s) => s.id === sourceId)?.name ?? null,
           planId: null,
           ownerId: ownerId || null,
@@ -197,8 +195,8 @@ export function NewOpportunityPage() {
               {journey && (
                 <FormField label="Etapa do funil" htmlFor="no-stage" hint="Em branco: a primeira etapa">
                   <Select id="no-stage" value={stage} onChange={(e) => setStage(e.target.value)}>
-                    <option value="">{journey.stages.find((x) => x.kind === 'open')?.name ?? 'Primeira etapa'}</option>
-                    {journey.stages.filter((x) => x.kind === 'open').slice(1).map((x) => <option key={x.key} value={x.key}>{x.name}</option>)}
+                    <option value="">{journey.stages.find((x) => x.kind === 'open' && stageAppliesTo(x, saleKind || null))?.name ?? 'Primeira etapa'}</option>
+                    {journey.stages.filter((x) => x.kind === 'open' && stageAppliesTo(x, saleKind || null)).slice(1).map((x) => <option key={x.key} value={x.key}>{x.name}</option>)}
                   </Select>
                 </FormField>
               )}
@@ -208,16 +206,10 @@ export function NewOpportunityPage() {
                   {lookups.data?.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </Select>
               </FormField>
-              <FormField label="Canal de entrada" htmlFor="no-source">
+              <FormField label="Canal de entrada" htmlFor="no-source" labelAction={level('configuracoes') === 'total' ? <Link to="/settings/sources" className="text-xs font-semibold text-primary hover:underline">Incluir ou excluir canais</Link> : undefined}>
                 <Select id="no-source" value={sourceId} onChange={(e) => setSourceId(e.target.value)}>
                   <option value="">Não informado</option>
                   {lookups.data?.sources.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </Select>
-              </FormField>
-              <FormField label="Campanha" htmlFor="no-campaign" hint="Liga a venda ao resultado da campanha">
-                <Select id="no-campaign" value={campaignId} onChange={(e) => setCampaignId(e.target.value)}>
-                  <option value="">Nenhuma</option>
-                  {lookups.data?.campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </Select>
               </FormField>
               <FormField label="Responsável" htmlFor="no-owner" hint={assign ? 'Em branco: você' : 'Você'}>
@@ -732,12 +724,13 @@ export function OpportunityWorkspacePage() {
   const plans = lookups.data?.plans ?? [];
   const selectedPlan = lookups.data?.plans.find((p) => p.id === f.planId);
   const pipeline = lookups.data?.pipelines.find((p) => p.id === opp.pipelineId);
-  const stages = pipeline?.stages ?? [];
+  // etapas que valem para o tipo de venda da oportunidade (ex.: Licitação só em licitação) — ADR-150
+  const stages = (pipeline?.stages ?? []).filter((st) => st.kind !== 'open' || stageAppliesTo(st, opp.saleKind) || st.key === opp.stage);
   const current = stages.find((s) => s.key === opp.stage);
   const workPrefill = { opportunityId: opp.id, contactId: opp.contactId, label: `OP-${opp.code} · ${opp.contactName}`, kind: 'implantacao' as const, name: `Implantação ${opp.contactName}` };
   const interactions = (acts.data?.items ?? []).filter((x) => x.type !== 'tarefa');
   const kindLabel = opp.saleKind ? SALE_TYPE_LABELS[opp.saleKind as SaleTypeKey] : null;
-  const kindFields = (pipeline?.fields ?? []).filter((x) => !x.saleKinds?.length || (!!opp.saleKind && x.saleKinds.includes(opp.saleKind)));
+  const kindFields = fieldsForSaleKind(pipeline?.fields ?? [], opp.saleKind);
   const unmetFields = kindFields.filter((x) => x.required && (f.custom[x.key] === undefined || f.custom[x.key] === null || f.custom[x.key] === '')).map((x) => x.label);
 
   const requestMove = (to: string) => {
@@ -769,7 +762,7 @@ export function OpportunityWorkspacePage() {
           <dt className="text-muted">Criada</dt><dd className="num text-text">{fmtDateTime(opp.createdAt)}</dd>
           <dt className="text-muted">Na etapa há</dt><dd className="num text-text">{opp.daysInStage} dia(s)</dd>
           {(opp.wonAt || opp.lostAt) && (<><dt className="text-muted">Encerrada</dt><dd className="num text-text">{fmtDate(opp.wonAt ?? opp.lostAt)}</dd></>)}
-          {opp.lossReason && (<><dt className="text-muted">Perda</dt><dd className="text-text">{LOSS_REASON_LABELS[opp.lossReason as LossReason] ?? opp.lossReason}</dd></>)}
+          {opp.lossReason && (<><dt className="text-muted">Perda</dt><dd className="text-text">{lookups.data?.lossReasons?.find((r) => r.key === opp.lossReason)?.label ?? LOSS_REASON_LABELS[opp.lossReason as LossReason] ?? opp.lossReason}</dd></>)}
           {opp.condominiumId && opp.stage !== 'perdida' && (<><dt className="text-muted">Porta CTO</dt><dd className="text-text">{opp.stage !== 'ganha' ? 'Reservada (libera se perder)' : opp.portReleasedAt ? `Liberada em ${fmtDate(opp.portReleasedAt)}` : 'Ocupada'}</dd></>)}
           {opp.duplicatedFromId && (<><dt className="text-muted">Origem</dt><dd><Link className="link" to={`/opportunities/${opp.duplicatedFromId}`}>oportunidade anterior</Link></dd></>)}
         </dl>
@@ -781,7 +774,7 @@ export function OpportunityWorkspacePage() {
         {/* coluna estreita: as grades internas dos formulários viram uma coluna só */}
         <div className="mt-4 space-y-3 [&_.grid>*]:!col-span-1 [&_.grid]:!grid-cols-1">
           <SavableSection id="dados" title="Dados do deal" summary={f.title} editable={editable} startEditing={!f.title.trim()} onSave={a.save}
-            view={[['Nome', f.title || 'Não informado'], ['Tipo de venda', kindLabel ?? 'Não informado'], ['Filial', lookups.data?.branches.find((b) => b.id === opp.branchId)?.name ?? 'Não informada'], ['Responsável', opp.ownerName ?? '—'], ['Canal', lookups.data?.sources.find((x) => x.id === f.sourceId)?.name ?? 'Não informado'], ['Campanha', lookups.data?.campaigns.find((x) => x.id === f.campaignId)?.name ?? 'Nenhuma']]}>
+            view={[['Nome', f.title || 'Não informado'], ['Tipo de venda', kindLabel ?? 'Não informado'], ['Filial', lookups.data?.branches.find((b) => b.id === opp.branchId)?.name ?? 'Não informada'], ['Responsável', opp.ownerName ?? '—'], ['Canal', lookups.data?.sources.find((x) => x.id === f.sourceId)?.name ?? 'Não informado']]}>
             <FormField label="Nome do deal" htmlFor="ws-title"><Input id="ws-title" value={f.title} disabled={!editable} onChange={(e) => set('title', e.target.value)} /></FormField>
             {pipeline?.key === 'empresarial' && (
               <FormField label="Tipo de venda" htmlFor="ws-kind" hint={a.dirty ? 'Aguarde salvar para trocar' : undefined}>
@@ -805,16 +798,10 @@ export function OpportunityWorkspacePage() {
                 </Select>
               </FormField>
             )}
-            <FormField label="Canal de entrada" htmlFor="ws-source">
+            <FormField label="Canal de entrada" htmlFor="ws-source" labelAction={level('configuracoes') === 'total' ? <Link to="/settings/sources" className="text-xs font-semibold text-primary hover:underline">Incluir ou excluir canais</Link> : undefined}>
               <Select id="ws-source" value={f.sourceId} disabled={!editable} onChange={(e) => set('sourceId', e.target.value)}>
                 <option value="">Não informado</option>
                 {lookups.data?.sources.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-              </Select>
-            </FormField>
-            <FormField label="Campanha" htmlFor="ws-campaign">
-              <Select id="ws-campaign" value={f.campaignId} disabled={!editable} onChange={(e) => set('campaignId', e.target.value)}>
-                <option value="">Nenhuma</option>
-                {lookups.data?.campaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </Select>
             </FormField>
           </SavableSection>

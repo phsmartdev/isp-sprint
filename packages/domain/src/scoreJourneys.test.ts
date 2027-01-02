@@ -53,3 +53,24 @@ describe('jornadas de pontuação', () => {
     expect(c[1]!.bonus).toEqual({ onTime: true, adherence: true, levelsAbove: 0 });
   });
 });
+
+import { journeyCredits as jc2, wonPointsFor } from './scoreJourneys';
+describe('ganho por tipo de venda e divisão vendedor × participantes (ADR-150)', () => {
+  const j = { key: 'corp', name: 'Corporativo', pipelineId: 'p', wonPoints: 30, wonBySaleKind: { consumo_contrato: 6 }, winOwnerShareBp: 7000,
+    components: [{ key: 'diag', name: 'Diagnóstico', stageKey: null, points: 5, dueDays: 2 }] };
+  const task = (userId: string) => ({ opportunityId: 'o1', ref: 'corp:diag', userId, inPeriod: true });
+  it('30 pts, 70% do vendedor: 21 para ele e 9 divididos por igual entre os participantes', () => {
+    const c = jc2([j], [task('vend'), task('adm1'), task('adm2')], [{ opportunityId: 'o1', pipelineId: 'p', ownerId: 'vend', saleKind: 'venda_consultiva' }]).filter((x) => x.source === 'ganho');
+    expect(c.map((x) => [x.userId, x.points]).sort()).toEqual([['adm1', 4.5], ['adm2', 4.5], ['vend', 21]]);
+  });
+  it('consumo de contrato vale menos (manutenção), com a mesma divisão', () => {
+    expect(wonPointsFor(j, 'consumo_contrato')).toBe(6);
+    const c = jc2([j], [task('vend'), task('adm1')], [{ opportunityId: 'o1', pipelineId: 'p', ownerId: 'vend', saleKind: 'consumo_contrato' }]).filter((x) => x.source === 'ganho');
+    expect(c.map((x) => [x.userId, x.points]).sort()).toEqual([['adm1', 1.8], ['vend', 4.2]]);
+  });
+  it('sem participantes, o vendedor leva tudo; tipo com 0 não pontua', () => {
+    const c = jc2([j], [], [{ opportunityId: 'o1', pipelineId: 'p', ownerId: 'vend', saleKind: 'licitacao' }]).filter((x) => x.source === 'ganho');
+    expect(c).toEqual([expect.objectContaining({ userId: 'vend', points: 30 })]);
+    expect(jc2([{ ...j, wonBySaleKind: { cortesia: 0 } }], [task('vend')], [{ opportunityId: 'o1', pipelineId: 'p', ownerId: 'vend', saleKind: 'cortesia' }]).filter((x) => x.source === 'ganho')).toEqual([]);
+  });
+});

@@ -131,10 +131,13 @@ export const plannedDataRoutes = [
       const watched = await app.db.select().from(s.glpiQueueTickets).where(and(eq(s.glpiQueueTickets.tenantId, auth.tenantId), isNull(s.glpiQueueTickets.removedAt),
         sql`(jsonb_array_length(${s.glpiQueueTickets.mentions}) > 0 or jsonb_array_length(${s.glpiQueueTickets.approvals}) > 0)`));
       const inPeriodIso = (v: string | null) => !!v && inPeriod(new Date(v));
-      const mentions = watched.filter(isWatched).flatMap((r) => r.mentions.filter((m) => personOk(m.userId) && (!m.answeredAt || inPeriodIso(m.at))).map((m) => ({
+      // a lista mostra só o que ainda pede ação: menção sem resposta e aprovação aguardando, em chamado aberto
+      // (respondidas e chamados fechados saem da lista — pedido do Paulo, 01/01/2027); as respondidas do período seguem na contagem
+      const answeredInPeriod = watched.filter(isWatched).flatMap((r) => r.mentions.filter((m) => personOk(m.userId) && m.answeredAt && inPeriodIso(m.at))).length;
+      const mentions = watched.filter(isWatched).filter((r) => isOpenStatus(r.status)).flatMap((r) => r.mentions.filter((m) => personOk(m.userId) && !m.answeredAt).map((m) => ({
         id: `${r.id}:${m.userId}`, glpiId: r.glpiId, title: r.title, client: r.entityName, person: m.name, by: m.by, at: m.at, answeredAt: m.answeredAt, statusName: r.statusName, glpiUrl: link(r.glpiId),
       }))).sort((a, b) => Number(!!a.answeredAt) - Number(!!b.answeredAt) || (b.at ?? '').localeCompare(a.at ?? ''));
-      const approvals = watched.flatMap((r) => r.approvals.filter((a) => a.status === 2 && personOk(a.userId, a.groupId)).map((a) => ({
+      const approvals = watched.filter((r) => isOpenStatus(r.status)).flatMap((r) => r.approvals.filter((a) => a.status === 2 && personOk(a.userId, a.groupId)).map((a) => ({
         id: `${r.id}:${a.validationId}`, glpiId: r.glpiId, title: r.title, client: r.entityName, approver: a.name, isGroup: a.groupId != null, requester: a.requester, at: a.at,
         waiting: a.at ? dueText(new Date(a.at), now).replace(/^vence(u)? /, '') : null, statusName: r.statusName, glpiUrl: link(r.glpiId),
       }))).sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''));
@@ -147,7 +150,7 @@ export const plannedDataRoutes = [
         // 1º atendimento: da abertura até a primeira mensagem de alguém do Comercial ligado ao GLPI
         firstResponseMin: (() => { const xs = enriched.filter((x) => x.r.firstResponseAt && inPeriod(x.r.openedAt)).map((x) => (x.r.firstResponseAt!.getTime() - x.r.openedAt.getTime()) / 60_000).filter((m) => m >= 0); return xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null; })(),
         firstResponseCount: enriched.filter((x) => x.r.firstResponseAt && inPeriod(x.r.openedAt)).length,
-        mentionsOpen: mentions.filter((m) => !m.answeredAt).length, mentions: mentions.length, approvalsPending: approvals.length,
+        mentionsOpen: mentions.length, mentions: mentions.length + answeredInPeriod, approvalsPending: approvals.length,
         oldestLate: (() => { const l = open.filter((x) => x.sit === 'atrasado').sort((a, b) => a.due!.getTime() - b.due!.getTime())[0]; return l ? { glpiId: l.r.glpiId, dueText: dueText(l.due, now), unassigned: !l.r.glpiUserIds.length, group: l.r.groupNames.join(', ') } : null; })(),
       };
       // volume por dia (abertos e resolvidos no período)

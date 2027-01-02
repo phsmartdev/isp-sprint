@@ -36,7 +36,7 @@ export async function pipelinesOf(db: DbOrTx, tenantId: string, opts: { includeI
       'id', p.id, 'tenantId', p.tenant_id, 'key', p.key, 'name', p.name, 'description', p.description, 'segments', p.segments,
       'isDefault', p.is_default, 'position', p.position, 'active', p.active, 'createdAt', p.created_at,
       'stages', coalesce((select json_agg(json_build_object('id', st.id, 'tenantId', st.tenant_id, 'pipelineId', st.pipeline_id, 'key', st.key, 'name', st.name, 'position', st.position,
-          'isTerminal', st.is_terminal, 'kind', st.kind, 'color', st.color, 'requirements', st.requirements, 'active', st.active) order by st.position)
+          'isTerminal', st.is_terminal, 'kind', st.kind, 'color', st.color, 'requirements', st.requirements, 'active', st.active, 'saleKinds', st.sale_kinds) order by st.position)
         from pipeline_stages st where st.pipeline_id = p.id and st.active), '[]'),
       'members', coalesce((select json_agg(json_build_object('pipelineId', pm.pipeline_id, 'userId', pm.user_id, 'email', u.email, 'name', u.name))
         from pipeline_members pm join users u on u.id = pm.user_id where pm.pipeline_id = p.id), '[]'),
@@ -86,6 +86,7 @@ async function journeysFromDb(db: DbOrTx, tenantId: string, stored: Instruction)
           exige: { proposta: false, plano: false, proximaAcao: false, respostasObrigatorias: false, ...(st.requirements ?? {}) },
           perguntas: o?.perguntas ?? [],
           dicas: o?.dicas ?? [],
+          tiposVenda: ((st as { saleKinds?: string[] }).saleKinds ?? []) as never,
         };
       }),
       membros: p.members.map((m) => m.email.toLowerCase()),
@@ -207,7 +208,7 @@ export async function applyJourneys(tx: DbOrTx, tenantId: string, journeys: Inst
     keep.push(p!.id);
     ids.set(j.chave, p!.id);
     for (const [ei, e] of j.etapas.entries()) {
-      const values = { name: e.nome, position: ei, kind: KIND[e.tipo], isTerminal: e.tipo !== 'aberta', color: e.cor ?? null, requirements: e.exige, active: true };
+      const values = { name: e.nome, position: ei, kind: KIND[e.tipo], isTerminal: e.tipo !== 'aberta', color: e.cor ?? null, requirements: e.exige, active: true, saleKinds: e.tipo === 'aberta' ? e.tiposVenda ?? [] : [] };
       await tx.insert(s.pipelineStages).values({ tenantId, pipelineId: p!.id, key: e.chave, ...values }).onConflictDoUpdate({ target: [s.pipelineStages.pipelineId, s.pipelineStages.key], set: values });
     }
     await tx.update(s.pipelineStages).set({ active: false }).where(and(eq(s.pipelineStages.pipelineId, p!.id), notInArray(s.pipelineStages.key, j.etapas.map((e) => e.chave))));

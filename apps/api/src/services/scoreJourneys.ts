@@ -54,8 +54,8 @@ export async function journeyCreditsBetween(db: DbOrTx, tenantId: string, from: 
   const journeys: ScoreJourney[] = st.journeys ?? [];
   if (!journeys.length) return [];
   const pipes = journeys.map((j) => j.pipelineId);
-  const wins = await db.execute<{ id: string; pipeline_id: string; owner_id: string }>(sql`
-    select o.id, o.pipeline_id, o.owner_id from opportunities o
+  const wins = await db.execute<{ id: string; pipeline_id: string; owner_id: string; sale_kind: string | null }>(sql`
+    select o.id, o.pipeline_id, o.owner_id, o.sale_kind from opportunities o
      where o.tenant_id = ${tenantId} and o.deleted_at is null and o.stage = 'ganha' and o.won_at is not null and o.pipeline_id in ${pipes}
        and (o.won_at at time zone ${tz})::date between ${from}::date and ${to}::date`);
   const winIds = wins.rows.map((w) => w.id);
@@ -67,7 +67,7 @@ export async function journeyCreditsBetween(db: DbOrTx, tenantId: string, from: 
      where a.tenant_id = ${tenantId} and a.deleted_at is null and a.completed_at is not null and a.score_component is not null
        and (((a.completed_at at time zone ${tz})::date between ${from}::date and ${to}::date) ${winIds.length ? sql`or a.opportunity_id in ${winIds}` : sql``})`);
   const ctx = await journeyContext(db, tenantId, st);
-  return journeyCredits(journeys, tasks.rows.map((t) => ({ taskId: t.id, opportunityId: t.opportunity_id, ref: t.ref, userId: t.user_id, inPeriod: t.in_period, onTime: t.on_time, approved: t.approved })), wins.rows.map((w) => ({ opportunityId: w.id, pipelineId: w.pipeline_id, ownerId: w.owner_id })), ctx);
+  return journeyCredits(journeys, tasks.rows.map((t) => ({ taskId: t.id, opportunityId: t.opportunity_id, ref: t.ref, userId: t.user_id, inPeriod: t.in_period, onTime: t.on_time, approved: t.approved })), wins.rows.map((w) => ({ opportunityId: w.id, pipelineId: w.pipeline_id, ownerId: w.owner_id, saleKind: w.sale_kind })), ctx);
 }
 
 export const asExtra = (cs: JourneyCredit[]): ExtraPoints[] => cs.map((c) => ({ userId: c.userId, points: c.points, extra: c.extra }));
@@ -79,7 +79,7 @@ export const asExtra = (cs: JourneyCredit[]): ExtraPoints[] => cs.map((c) => ({ 
  */
 export async function opportunityPointsFor(db: DbOrTx, tenantId: string, st: GamificationSettings, opportunityId: string, userId: string) {
   const journeys: ScoreJourney[] = st.journeys ?? [];
-  const [o] = (await db.execute<{ id: string; pipeline_id: string; owner_id: string; won: boolean }>(sql`select id, pipeline_id, owner_id, (stage = 'ganha' and won_at is not null) won from opportunities where id = ${opportunityId} and tenant_id = ${tenantId}`)).rows;
+  const [o] = (await db.execute<{ id: string; pipeline_id: string; owner_id: string; won: boolean; sale_kind: string | null }>(sql`select id, pipeline_id, owner_id, sale_kind, (stage = 'ganha' and won_at is not null) won from opportunities where id = ${opportunityId} and tenant_id = ${tenantId}`)).rows;
   if (!o) return null;
   let tasks = 0, extra = 0, win = 0;
   if (journeys.some((j) => j.pipelineId === o.pipeline_id)) {
@@ -87,7 +87,7 @@ export async function opportunityPointsFor(db: DbOrTx, tenantId: string, st: Gam
       select a.id, a.score_component as ref, coalesce(a.completed_by, a.owner_id) as user_id, (a.due_at is not null and a.completed_at <= a.due_at) as on_time, (a.qualification = 'aprovada') as approved
         from activities a where a.tenant_id = ${tenantId} and a.opportunity_id = ${opportunityId} and a.deleted_at is null and a.completed_at is not null and a.score_component is not null`)).rows;
     const ctx = await journeyContext(db, tenantId, st);
-    const credits = journeyCredits(journeys, rows.map((t) => ({ taskId: t.id, opportunityId, ref: t.ref, userId: t.user_id, inPeriod: true, onTime: t.on_time, approved: t.approved })), o.won ? [{ opportunityId, pipelineId: o.pipeline_id, ownerId: o.owner_id }] : [], ctx);
+    const credits = journeyCredits(journeys, rows.map((t) => ({ taskId: t.id, opportunityId, ref: t.ref, userId: t.user_id, inPeriod: true, onTime: t.on_time, approved: t.approved })), o.won ? [{ opportunityId, pipelineId: o.pipeline_id, ownerId: o.owner_id, saleKind: o.sale_kind }] : [], ctx);
     for (const c of credits.filter((x) => x.userId === userId)) { if (c.source === 'ganho') win += c.points; else if (c.extra) extra += c.points; else tasks += c.points; }
   }
   // eventos de negócio da oportunidade (dela, das tarefas e do contrato) com crédito da pessoa

@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { ArrowDown, ArrowUp, Download, ExternalLink, Link2, Lock, Paperclip, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Download, ExternalLink, Link2, Lock, Paperclip, Pencil, Trash2 } from 'lucide-react';
 import { BOARD_KEYS, BOARD_LABELS, CHECKLIST_STATUS_LABELS, CHECKLIST_STATUSES, type BoardKey, type CardType, type ChecklistStatus } from '@isp/domain';
 import { api, qs } from '../../lib/api';
 import { fmtBRL, fmtDate } from '../../lib/format';
@@ -69,7 +69,6 @@ function Checklist({ w }: { w: Work }) {
     if (!draft.text.trim()) return;
     run.mutate({ op: 'add', text: draft.text.trim(), ownerId: draft.ownerId || null, dueOn: draft.dueOn || null, plannedCents: draft.planned === null ? null : Math.round(draft.planned * 100) }, { onSuccess: () => setDraft({ text: '', ownerId: draft.ownerId, dueOn: '', planned: null }) });
   };
-  const upd = (itemId: string, patch: Record<string, unknown>) => run.mutate({ op: 'update', itemId, ...patch });
   const name = (id: string | null) => users.find((u) => u.id === id)?.name ?? '—';
 
   return (
@@ -90,51 +89,17 @@ function Checklist({ w }: { w: Work }) {
           )}
         </div>
       )}
-      {!w.checklist.length ? <p className="text-sm text-muted">Nenhum item. Quebre o trabalho em passos com responsável e prazo.</p> : (
-        <ol className="divide-y divide-line border border-line" aria-label="Itens do checklist">
-          {w.checklist.map((i, n) => {
-            const exec = w.can.tick || i.mine;
-            return (
-              <li key={i.id} className={clsx('space-y-2 px-3 py-2.5', i.done && 'bg-surface-2')}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Select aria-label={`Situação: ${i.text}`} value={i.status} disabled={!exec || run.isPending} onChange={(e) => upd(i.id, { status: e.target.value })}
-                    className={clsx('h-8 w-40 shrink-0 border text-xs font-semibold', STATUS_TONE[i.status])}>
-                    {CHECKLIST_STATUSES.map((s) => <option key={s} value={s}>{CHECKLIST_STATUS_LABELS[s]}</option>)}
-                  </Select>
-                  {w.can.edit ? <Input aria-label="Item" defaultValue={i.text} className={clsx('h-8 min-w-0 flex-1', i.done && 'text-muted line-through')} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== i.text) upd(i.id, { text: v }); }} />
-                    : <span className={clsx('min-w-0 flex-1 text-sm font-semibold text-ink', i.done && 'text-muted line-through')}>{i.text}</span>}
-                  {w.can.edit && (
-                    <span className="flex">
-                      <button type="button" className="p-1.5 text-muted hover:text-ink disabled:opacity-30" aria-label={`Subir ${i.text}`} disabled={n === 0} onClick={() => run.mutate({ op: 'move', itemId: i.id, to: n - 1 })}><ArrowUp className="h-4 w-4" /></button>
-                      <button type="button" className="p-1.5 text-muted hover:text-ink disabled:opacity-30" aria-label={`Descer ${i.text}`} disabled={n === w.checklist.length - 1} onClick={() => run.mutate({ op: 'move', itemId: i.id, to: n + 1 })}><ArrowDown className="h-4 w-4" /></button>
-                      <button type="button" className="p-1.5 text-danger hover:bg-danger-soft" aria-label={`Retirar ${i.text}`} onClick={() => run.mutate({ op: 'remove', itemId: i.id })}><Trash2 className="h-4 w-4" /></button>
-                    </span>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                  <FormField label="Responsável" htmlFor={`ck-o-${i.id}`}>
-                    {w.can.edit ? <Select id={`ck-o-${i.id}`} className="h-8" value={i.ownerId ?? ''} onChange={(e) => upd(i.id, { ownerId: e.target.value || null })}><option value="">Sem responsável</option>{people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select>
-                      : <p className="text-sm text-ink">{name(i.ownerId)}</p>}
-                  </FormField>
-                  <FormField label="Prazo" htmlFor={`ck-d-${i.id}`}>
-                    {w.can.edit ? <Input id={`ck-d-${i.id}`} type="date" className={clsx('h-8', i.late && 'border-danger text-danger')} value={i.dueOn ?? ''} onChange={(e) => upd(i.id, { dueOn: e.target.value || null })} />
-                      : <p className={clsx('text-sm', i.late ? 'font-semibold text-danger' : 'text-ink')}>{i.dueOn ? fmtDate(i.dueOn) : '—'}</p>}
-                  </FormField>
-                  <FormField label="Previsto" htmlFor={`ck-p-${i.id}`}>
-                    {w.can.edit ? <MoneyField id={`ck-p-${i.id}`} cents={i.plannedCents} onSave={(v) => upd(i.id, { plannedCents: v })} /> : <p className="num text-sm text-ink">{i.plannedCents === null ? '—' : fmtBRL(i.plannedCents)}</p>}
-                  </FormField>
-                  <FormField label="Realizado" htmlFor={`ck-a-${i.id}`}>
-                    {exec ? <MoneyField id={`ck-a-${i.id}`} cents={i.actualCents} onSave={(v) => upd(i.id, { actualCents: v })} /> : <p className="num text-sm text-ink">{i.actualCents === null ? '—' : fmtBRL(i.actualCents)}</p>}
-                  </FormField>
-                </div>
-                {i.late && <p className="text-xs font-semibold text-danger">Prazo vencido em {fmtDate(i.dueOn!)}</p>}
-              </li>
-            );
-          })}
+      {!w.checklist.length ? <p className="rounded-md border border-dashed border-line-strong px-4 py-5 text-center text-sm text-muted">Nenhum item. Quebre o trabalho em passos com responsável e prazo.</p> : (
+        <ol className="space-y-2" aria-label="Itens do checklist">
+          {w.checklist.map((i, n) => (
+            <ChecklistRow key={i.id} i={i} n={n} last={n === w.checklist.length - 1} w={w} people={people} name={name} busy={run.isPending}
+              upd={(patch, done) => run.mutate({ op: 'update', itemId: i.id, ...patch }, { onSuccess: done })}
+              move={(to) => run.mutate({ op: 'move', itemId: i.id, to })} remove={() => run.mutate({ op: 'remove', itemId: i.id })} />
+          ))}
         </ol>
       )}
       {w.can.edit && (
-        <form className="mt-3 grid grid-cols-1 gap-2 border border-dashed border-line-strong p-3 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <form aria-label="Incluir no checklist" className="mt-3 grid grid-cols-1 gap-2 rounded-md border border-line bg-surface-2/50 p-3 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); add(); }}>
           <FormField label="Novo item" htmlFor={`ck-new-${w.card.id}`} className="sm:col-span-4"><Input id={`ck-new-${w.card.id}`} value={draft.text} maxLength={200} placeholder="O que fazer" onChange={(e) => setDraft({ ...draft, text: e.target.value })} /></FormField>
           <FormField label="Responsável" htmlFor={`ck-new-o-${w.card.id}`}><Select id={`ck-new-o-${w.card.id}`} value={draft.ownerId} onChange={(e) => setDraft({ ...draft, ownerId: e.target.value })}><option value="">Sem responsável</option>{people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></FormField>
           <FormField label="Prazo" htmlFor={`ck-new-d-${w.card.id}`}><Input id={`ck-new-d-${w.card.id}`} type="date" value={draft.dueOn} onChange={(e) => setDraft({ ...draft, dueOn: e.target.value })} /></FormField>
@@ -147,12 +112,95 @@ function Checklist({ w }: { w: Work }) {
   );
 }
 
-/** Valor em reais salvo ao sair do campo (só quando mudou). */
-function MoneyField({ id, cents, onSave }: { id: string; cents: number | null; onSave: (v: number | null) => void }) {
-  const [v, setV] = useState<number | null>(cents === null ? null : cents / 100);
-  const save = () => { const next = v === null ? null : Math.round(v * 100); if (next !== cents) onSave(next); };
-  return <div onBlur={save}><MoneyInput id={id} value={v} onChange={setV} /></div>;
+/**
+ * Item do checklist: em leitura por padrão (texto, responsável, prazo e custos), com a situação sempre à mão para quem
+ * executa e o botão Editar ao lado; editar abre o formulário do item e Salvar volta para a leitura (pedido do Paulo, 01/01/2027).
+ */
+function ChecklistRow({ i, n, last, w, people, name, busy, upd, move, remove }: {
+  i: Item; n: number; last: boolean; w: Work; people: { id: string; name: string }[]; name: (id: string | null) => string; busy: boolean;
+  upd: (patch: Record<string, unknown>, done?: () => void) => void; move: (to: number) => void; remove: () => void;
+}) {
+  const exec = w.can.tick || i.mine;
+  const canEdit = w.can.edit || exec;
+  const [editing, setEditing] = useState(false);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const [f, setF] = useState({ text: i.text, ownerId: i.ownerId ?? '', dueOn: i.dueOn ?? '', planned: i.plannedCents === null ? null : i.plannedCents / 100, actual: i.actualCents === null ? null : i.actualCents / 100 });
+  const open = () => { setF({ text: i.text, ownerId: i.ownerId ?? '', dueOn: i.dueOn ?? '', planned: i.plannedCents === null ? null : i.plannedCents / 100, actual: i.actualCents === null ? null : i.actualCents / 100 }); setEditing(true); };
+  const cents = (v: number | null) => (v === null ? null : Math.round(v * 100));
+  const save = () => {
+    const patch: Record<string, unknown> = {};
+    if (w.can.edit) {
+      if (f.text.trim() && f.text.trim() !== i.text) patch.text = f.text.trim();
+      if ((f.ownerId || null) !== i.ownerId) patch.ownerId = f.ownerId || null;
+      if ((f.dueOn || null) !== i.dueOn) patch.dueOn = f.dueOn || null;
+      if (cents(f.planned) !== i.plannedCents) patch.plannedCents = cents(f.planned);
+    }
+    if (exec && cents(f.actual) !== i.actualCents) patch.actualCents = cents(f.actual);
+    if (!Object.keys(patch).length) { setEditing(false); return; }
+    upd(patch, () => setEditing(false));
+  };
+  const meta = [
+    i.ownerId ? name(i.ownerId) : 'Sem responsável',
+    i.dueOn ? `até ${fmtDate(i.dueOn)}` : 'sem prazo',
+    ...(i.plannedCents !== null ? [`previsto ${fmtBRL(i.plannedCents)}`] : []),
+    ...(i.actualCents !== null ? [`realizado ${fmtBRL(i.actualCents)}`] : []),
+  ];
+  return (
+    <li className={clsx('rounded-md border bg-surface transition-colors', editing ? 'border-primary/60 shadow-sm' : 'border-line hover:border-line-strong', i.done && !editing && 'bg-surface-2/60')}>
+      <div className="flex items-start gap-3 px-3 py-2.5">
+        <span className="num mt-1 w-5 shrink-0 text-right text-xs font-semibold text-faint" aria-hidden>{n + 1}</span>
+        <div className="min-w-0 flex-1">
+          <p className={clsx('break-words text-sm font-semibold [overflow-wrap:anywhere]', i.done ? 'text-muted line-through' : 'text-ink')}>{i.text}</p>
+          <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted">
+            {meta.map((m, k) => <span key={k} className={clsx(k === 1 && i.late && 'font-semibold text-danger')}>{k > 0 && <span aria-hidden className="mr-2 text-faint">·</span>}{m}</span>)}
+          </p>
+          {i.late && <p className="mt-0.5 text-xs font-semibold text-danger">Prazo vencido em {fmtDate(i.dueOn!)}</p>}
+        </div>
+        <Select aria-label={`Situação: ${i.text}`} value={i.status} disabled={!exec || busy} onChange={(e) => upd({ status: e.target.value })}
+          className={clsx('h-8 w-36 shrink-0 rounded-full border text-xs font-semibold', STATUS_TONE[i.status])}>
+          {CHECKLIST_STATUSES.map((s) => <option key={s} value={s}>{CHECKLIST_STATUS_LABELS[s]}</option>)}
+        </Select>
+        {canEdit && !editing && <Button size="sm" variant="ghost" icon={<Pencil className="h-3.5 w-3.5" />} aria-label={`Editar ${i.text}`} onClick={open}>Editar</Button>}
+      </div>
+      {editing && (
+        <div className="space-y-3 border-t border-line px-3 pb-3 pt-3">
+          {w.can.edit && <FormField label="Item" htmlFor={`ck-t-${i.id}`}><Input id={`ck-t-${i.id}`} value={f.text} maxLength={200} onChange={(e) => setF({ ...f, text: e.target.value })} /></FormField>}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <FormField label="Responsável" htmlFor={`ck-o-${i.id}`}>
+              {w.can.edit ? <Select id={`ck-o-${i.id}`} className="h-9" value={f.ownerId} onChange={(e) => setF({ ...f, ownerId: e.target.value })}><option value="">Sem responsável</option>{people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select>
+                : <p className="py-2 text-sm text-ink">{name(i.ownerId)}</p>}
+            </FormField>
+            <FormField label="Prazo" htmlFor={`ck-d-${i.id}`}>
+              {w.can.edit ? <Input id={`ck-d-${i.id}`} type="date" className="h-9" value={f.dueOn} onChange={(e) => setF({ ...f, dueOn: e.target.value })} /> : <p className="py-2 text-sm text-ink">{i.dueOn ? fmtDate(i.dueOn) : '—'}</p>}
+            </FormField>
+            <FormField label="Previsto" htmlFor={`ck-p-${i.id}`}>
+              {w.can.edit ? <MoneyInput id={`ck-p-${i.id}`} value={f.planned} onChange={(v) => setF({ ...f, planned: v })} /> : <p className="num py-2 text-sm text-ink">{i.plannedCents === null ? '—' : fmtBRL(i.plannedCents)}</p>}
+            </FormField>
+            <FormField label="Realizado" htmlFor={`ck-a-${i.id}`}>
+              {exec ? <MoneyInput id={`ck-a-${i.id}`} value={f.actual} onChange={(v) => setF({ ...f, actual: v })} /> : <p className="num py-2 text-sm text-ink">{i.actualCents === null ? '—' : fmtBRL(i.actualCents)}</p>}
+            </FormField>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {w.can.edit && (
+              <span className="flex items-center">
+                <button type="button" className="p-1.5 text-muted hover:text-ink disabled:opacity-30" aria-label={`Subir ${i.text}`} disabled={n === 0} onClick={() => move(n - 1)}><ArrowUp className="h-4 w-4" /></button>
+                <button type="button" className="p-1.5 text-muted hover:text-ink disabled:opacity-30" aria-label={`Descer ${i.text}`} disabled={last} onClick={() => move(n + 1)}><ArrowDown className="h-4 w-4" /></button>
+                {confirmDel
+                  ? <span className="ml-1 flex items-center gap-1"><Button size="sm" variant="danger" onClick={remove}>Retirar item</Button><Button size="sm" variant="ghost" onClick={() => setConfirmDel(false)}>Não</Button></span>
+                  : <button type="button" className="p-1.5 text-danger hover:bg-danger-soft" aria-label={`Retirar ${i.text}`} onClick={() => setConfirmDel(true)}><Trash2 className="h-4 w-4" /></button>}
+              </span>
+            )}
+            <span className="ml-auto flex gap-2">
+              <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancelar</Button>
+              <Button size="sm" variant="primary" loading={busy} disabled={w.can.edit && !f.text.trim()} onClick={save}>Salvar</Button>
+            </span>
+          </div>
+        </div>
+      )}
+    </li>
+  );
 }
+
 
 // ------------------------------------------------------------------ evidências
 function Evidences({ w }: { w: Work }) {

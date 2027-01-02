@@ -6,7 +6,7 @@
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { PeriodQuery } from '@isp/shared';
-import { LOSS_REASON_LABELS, type LossReason } from '@isp/domain';
+import { lossReasonLabels } from '../services/lossReasons';
 import { defineRoute } from '../http/route';
 import * as s from '../db/schema';
 import { ownerScope } from '../services/scope';
@@ -78,6 +78,7 @@ export const insightsRoutes = [
       // comercial: leads e vendas perdidas no período, motivos de perda (objeções)
       const oppScope = oppScopeFor(auth, 'inteligencia');
       const [leads] = await app.db.select({ n: sql<number>`count(*)::int` }).from(s.leads).where(and(leadScopeFor(auth, 'inteligencia'), p.inCur(s.leads.createdAt)));
+      const reasonLabels = await lossReasonLabels(app.db, auth.tenantId);
       const lost = await app.db.select({ reason: s.opportunities.lossReason, value: s.opportunities.valueCents }).from(s.opportunities).where(and(oppScope, eq(s.opportunities.stage, 'perdida'), p.inCur(s.opportunities.lostAt)));
       const [won] = await app.db.select({ n: sql<number>`count(*)::int`, v: sql<number>`coalesce(sum(${s.opportunities.valueCents}),0)::bigint` }).from(s.opportunities).where(and(oppScope, eq(s.opportunities.stage, 'ganha'), p.inCur(s.opportunities.wonAt)));
       const [open] = await app.db.select({ n: sql<number>`count(*)::int` }).from(s.opportunities).where(and(oppScope, sql`${s.opportunities.stage} not in ('ganha','perdida')`));
@@ -125,7 +126,7 @@ export const insightsRoutes = [
           lost: lost.length,
           lostCents: lost.reduce((a, l) => a + (l.value ?? 0), 0),
           openOpportunities: open?.n ?? 0,
-          lossReasons: reasons(lost.map((l) => (l.reason ? LOSS_REASON_LABELS[l.reason as LossReason] ?? l.reason : null))),
+          lossReasons: reasons(lost.map((l) => (l.reason ? reasonLabels[l.reason] ?? l.reason : null))),
         },
         cohorts,
       };

@@ -3,11 +3,12 @@
  * a minha nota (mês e ano, de onde vieram os pontos), o time para a liderança (média, dispersão e notas) e o Badge Ouro.
  * Sem ranking nem pódio: comparação pública pode constranger quem não fica em primeiro.
  */
+import { SALE_TYPE_KEYS, SALE_TYPE_LABELS } from '@isp/shared';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Settings2, Trophy, Trash2, Plus } from 'lucide-react';
+import { Settings2, Trophy, Trash2, Plus, Play } from 'lucide-react';
 import { BUSINESS_EVENT_TYPES } from '@isp/domain';
 import { api } from '../../lib/api';
 import { fmtDate } from '../../lib/format';
@@ -38,6 +39,7 @@ export function GamificationPage() {
   const header = (
     <PageHeader icon={<Trophy />} title="Gamificação" subtitle="Colaboração acima da competição: a média do time entra na nota de cada pessoa, com pesos por hierarquia, e ajudar o colega vale mais. A liderança acompanha a dispersão do time."
       actions={<div className="flex flex-wrap items-center gap-2">
+        <Link to="/playbooks/apresentacao-gamificacao" className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong px-3 text-sm font-semibold text-ink hover:bg-surface-2"><Play className="h-4 w-4 text-primary" aria-hidden />Apresentação</Link>
         {!d.pending && <Input aria-label="Mês" type="month" className="h-10 w-[170px]" value={month || d.month} onChange={(e) => setMonth(e.target.value)} />}
         {d.canConfigure && <Button variant="outline" icon={<Settings2 className="h-4 w-4" />} onClick={() => setRules(true)}>Regra de pontuação</Button>}
       </div>} />
@@ -297,7 +299,7 @@ function JourneysEditor({ value, pipelines, levels, onChange }: { value: Journey
   const unique = (base: string, used: string[]) => { let k = base, n = 2; while (used.includes(k)) k = `${base}_${n++}`; return k; };
   return (
     <fieldset className="mt-3"><legend className="text-sm font-semibold text-ink">Jornadas com pesos por tarefa</legend>
-      <p className="text-xs text-muted">A tarefa nasce quando a oportunidade entra na etapa. Concluir pontua quem concluiu; excluir ou reabrir tira os pontos. No negócio ganho, o peso do ganho é dividido entre quem trabalhou nas tarefas.</p>
+      <p className="text-xs text-muted">A tarefa nasce quando a oportunidade entra na etapa. Concluir pontua quem concluiu; excluir ou reabrir tira os pontos. No negócio ganho, o peso do ganho vale conforme o tipo de venda e é dividido entre o vendedor e quem participou.</p>
       <div className="mt-2 space-y-3">
         {value.map((j, i) => {
           const p = pipelines.find((x) => x.id === j.pipelineId);
@@ -309,6 +311,7 @@ function JourneysEditor({ value, pipelines, levels, onChange }: { value: Journey
                 <FormField label="Pontos do negócio ganho" htmlFor={`j-won-${i}`}><Input id={`j-won-${i}`} inputMode="numeric" className="num h-9 w-[110px]" value={String(j.wonPoints)} onChange={(e) => set(i, { wonPoints: Number(e.target.value.replace(/\D/g, '') || 0) })} /></FormField>
                 <button type="button" className="mb-2 p-1 text-muted hover:text-danger" aria-label={`Tirar jornada ${j.name}`} onClick={() => onChange(value.filter((_, k) => k !== i))}><Trash2 className="h-4 w-4" /></button>
               </div>
+              <WinRules j={j} onChange={(x) => set(i, x)} />
               <table className="mt-2 w-full text-sm">
                 <thead className="text-xs text-muted"><tr><th className="py-1 text-left font-medium">Tarefa</th><th className="py-1 text-left font-medium">Etapa</th><th className="py-1 text-left font-medium">Alçada</th><th className="py-1 text-left font-medium">Pontos</th><th className="py-1 text-left font-medium">Prazo (dias)</th><th /></tr></thead>
                 <tbody>
@@ -472,3 +475,47 @@ function CertificateRuleEditor({ v, setV }: { v: GamSettings; setV: (x: GamSetti
     </fieldset>
   );
 }
+
+/**
+ * Ganho por tipo de venda e divisão (ADR-150): nem toda venda é venda — consumo de contrato é manutenção e pode valer
+ * menos (ou zero); e a venda não é só do vendedor: a parte dele fica com ele e o resto vai, por igual, a quem participou.
+ */
+function WinRules({ j, onChange }: { j: JourneyDef; onChange: (x: Partial<JourneyDef>) => void }) {
+  const by = j.wonBySaleKind ?? {};
+  const share = j.winOwnerShareBp;
+  const ex = wonExample(j);
+  return (
+    <details className="mt-3 border border-line bg-surface-2/40 px-3 py-2" open={!!Object.keys(by).length || share != null}>
+      <summary className="cursor-pointer text-sm font-semibold text-ink">Ganho por tipo de venda e divisão entre vendedor e participantes</summary>
+      <div className="mt-3 space-y-3">
+        <div>
+          <p className="text-xs text-muted">Em branco, o tipo vale os {j.wonPoints} pts do negócio ganho. Use 0 para não pontuar como venda.</p>
+          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {SALE_TYPE_KEYS.map((k) => (
+              <FormField key={k} label={SALE_TYPE_LABELS[k]} htmlFor={`won-${j.key}-${k}`}>
+                <Input id={`won-${j.key}-${k}`} inputMode="numeric" className="num h-9" placeholder={String(j.wonPoints)} value={by[k] == null ? '' : String(by[k])}
+                  onChange={(e) => { const v = e.target.value.replace(/\D/g, ''); const next = { ...by }; if (v === '') delete next[k]; else next[k] = Math.min(10_000, Number(v)); onChange({ wonBySaleKind: next }); }} />
+              </FormField>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex items-center gap-2 text-sm text-ink"><input type="checkbox" checked={share != null} onChange={(e) => onChange({ winOwnerShareBp: e.target.checked ? 7000 : null })} />Dividir o ganho: parte fixa do vendedor e o resto por igual entre os participantes</label>
+          {share != null && (
+            <FormField label="Parte do vendedor (%)" htmlFor={`share-${j.key}`}>
+              <Input id={`share-${j.key}`} inputMode="numeric" className="num h-9 w-24" value={String(Math.round(share / 100))} onChange={(e) => onChange({ winOwnerShareBp: Math.min(100, Number(e.target.value.replace(/\D/g, '') || 0)) * 100 })} />
+            </FormField>
+          )}
+        </div>
+        <p className="text-xs text-muted">{share == null ? 'Sem divisão fixa: o ganho é dividido na proporção dos pontos das tarefas de cada um.' : `Participantes são quem concluiu tarefas da jornada na oportunidade. Sem participantes, o vendedor leva tudo. ${ex}`}</p>
+      </div>
+    </details>
+  );
+}
+const wonExample = (j: JourneyDef) => {
+  if (j.winOwnerShareBp == null) return '';
+  const pts = j.wonBySaleKind?.venda_consultiva ?? j.wonPoints;
+  const mine = (pts * j.winOwnerShareBp) / 10_000;
+  const f = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
+  return `Ex.: venda consultiva de ${f(pts)} pts → ${f(mine)} para o vendedor e ${f(pts - mine)} divididos entre quem participou (${f((pts - mine) / 2)} cada, se forem 2).`;
+};

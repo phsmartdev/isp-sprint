@@ -657,7 +657,7 @@ export const adminRoutes = [
     summary: 'Origens de lead',
     tag: 'Administração',
     ...ADMIN,
-    handler: async ({ app, auth }) => ({ items: await app.db.select().from(s.leadSources).where(eq(s.leadSources.tenantId, auth.tenantId)).orderBy(asc(s.leadSources.name)) }),
+    handler: async ({ app, auth }) => ({ items: await app.db.select().from(s.leadSources).where(and(eq(s.leadSources.tenantId, auth.tenantId), isNull(s.leadSources.deletedAt))).orderBy(asc(s.leadSources.name)) }),
   }),
   defineRoute({
     method: 'POST',
@@ -667,7 +667,8 @@ export const adminRoutes = [
     ...ADMIN,
     body: SourceUpsert,
     handler: async ({ app, auth, body, req, reply }) => {
-      const [x] = await app.db.insert(s.leadSources).values({ tenantId: auth.tenantId, ...body }).returning();
+      // o mesmo nome de um canal excluído volta a valer (ADR-150): não duplica a origem dos registros antigos
+      const [x] = await app.db.insert(s.leadSources).values({ tenantId: auth.tenantId, ...body }).onConflictDoUpdate({ target: [s.leadSources.tenantId, s.leadSources.name], set: { deletedAt: null, active: true } }).returning();
       await audit(app.db, req, { action: 'source.create', entityType: 'source', entityId: x!.id, metadata: { name: x!.name } });
       reply.code(201);
       return x;
@@ -686,6 +687,20 @@ export const adminRoutes = [
       if (!x) throw notFound('Origem não encontrada.');
       await audit(app.db, req, { action: 'source.update', entityType: 'source', entityId: x.id, metadata: { name: x.name, active: x.active } });
       return x;
+    },
+  }),
+  defineRoute({
+    method: 'DELETE',
+    url: '/admin/sources/:id',
+    summary: 'Exclui o canal de entrada: some das telas e dos formulários; oportunidades e leads antigos guardam a origem (ADR-150)',
+    tag: 'Administração',
+    ...ADMIN,
+    params: IdParams,
+    handler: async ({ app, auth, params, req }) => {
+      const [x] = await app.db.update(s.leadSources).set({ deletedAt: new Date(), active: false }).where(and(eq(s.leadSources.id, params.id), eq(s.leadSources.tenantId, auth.tenantId), isNull(s.leadSources.deletedAt))).returning();
+      if (!x) throw notFound('Canal não encontrado.');
+      await audit(app.db, req, { action: 'source.delete', entityType: 'source', entityId: x.id, metadata: { name: x.name } });
+      return { ok: true };
     },
   }),
   // ------------------------------------------------------------------ logs

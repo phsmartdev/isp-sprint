@@ -23,6 +23,7 @@ function setup(hidden = false, onlyMonthly = false, bid = false, referencePricin
   const input = { ...initial, ...(referencePricing === undefined ? {} : { scopedBaskets: { recorrencia: { termMonths: 24 } } }), capex: initial.capex.filter((c) => selected.includes(c.kind as never)) };
   const settings = { marginTargetBp: 0, tmaMonthlyBp: 10, commissionBp: 0, lossPrivateBp: 100, lossPublicBp: 100, badDebtBp: 100, contingencyCapexBp: 200, contingencyOpexBp: 500, overheadBp: 0, incomeTaxBp: 757, paybackMaxPrivate: 6, paybackMaxPublic: 12, blockOutsidePolicy: true, netMarginTargetBp: 2000, netMarginMinBp: 900, netMarginMaxBp: 9900 };
   vi.mocked(api).mockImplementation(async (url, options) => {
+    if (url === '/item-units') return { id: 'u1', label: String((options?.body as { label?: string })?.label ?? '') } as never;
     if (options?.method === 'PUT') { requests.push(options.body as never); return { id: 'opp', rowVersion: 2 } as never; }
     if (url.endsWith('/items')) return { items, editable: true, rowVersion: 1, bid } as never;
     if (url.endsWith('/economics')) return { input: hidden ? null : input, editable: !hidden, financeHidden: hidden, settings: hidden ? null : settings, publicSector: false, emitter: { name: 'Filial de teste' }, fiscal: { today: '2026-12-04', branchId: 'branch', envelopes: [], basketDocs: [{ id: 'doc', name: 'NFS-E · Serviço', fiscalKind: 'servico', complete: true, percentBp: 1000, fixedCents: 0 }] } } as never;
@@ -36,6 +37,18 @@ function setup(hidden = false, onlyMonthly = false, bid = false, referencePricin
   return requests;
 }
 describe('produtos e custos por tipo de negócio', () => {
+  it('número do item editável e medida própria (UST) cadastrada na hora — ADR-150', async () => {
+    const requests = setup(false, true, false, false);
+    const recurrence = within(await screen.findByRole('region', { name: 'Negociação Recorrência' }));
+    fireEvent.change(recurrence.getByLabelText(/^Número do item /), { target: { value: '7' } });
+    const unit = recurrence.getAllByRole('combobox').find((el) => el.getAttribute('aria-label')?.startsWith('Medida '))!;
+    fireEvent.change(unit, { target: { value: '__nova' } });
+    fireEvent.change(await recurrence.findByLabelText('Nova medida'), { target: { value: 'UST' } });
+    fireEvent.click(recurrence.getByRole('button', { name: 'Ok' }));
+    await waitFor(() => expect(recurrence.getAllByRole('combobox').find((el) => el.getAttribute('aria-label')?.startsWith('Medida '))).toHaveProperty('value', 'x:UST'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar produtos e custos' })[0]!);
+    await waitFor(() => expect(requests[0]?.items).toContainEqual(expect.objectContaining({ itemCode: '7', unit: 'un', unitLabel: 'UST' })));
+  });
   it('abre catálogo sem herdar preço, oculta tipo por produto e salva preço referência separado', async () => {
     const requests = setup(false, true, false, true);
     const recurrence = await screen.findByRole('region', { name: 'Negociação Recorrência' });

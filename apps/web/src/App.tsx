@@ -102,6 +102,7 @@ const PublicSurveyPage = lazy(() => import('./survey-portal/SurveyLanding').then
 const SurveyPage = lazy(() => import('./pages/cs/Surveys').then((m) => ({ default: m.SurveyPage })));
 const PublicNoticePage = lazy(() => import('./pages/PublicNotice').then((m) => ({ default: m.PublicNoticePage })));
 const AbmBasics = lazy(() => import('./pages/playbooks/AbmBasics'));
+const GamificationShow = lazy(() => import('./pages/playbooks/GamificationShow').then((m) => ({ default: m.GamificationShow })));
 const InstitutionalPresentation = lazy(() => import('./pages/playbooks/Institutional').then((m) => ({ default: m.InstitutionalPresentation })));
 /** link público da apresentação institucional (/a/:token): sem login, só leitura */
 const PublicPresentation = lazy(() => import('./pages/playbooks/Institutional').then((m) => ({ default: function PublicPresentation() { const { token } = useParams(); return <m.InstitutionalPresentation publicToken={token} />; } })));
@@ -157,6 +158,8 @@ const ManagementViewPage = lazy(() => import('./pages/boards/ManagementView').th
 const NotificationCenterPage = lazy(() => import('./pages/admin/NotificationCenter').then((m) => ({ default: m.NotificationCenterPage })));
 const BoardsSettingsPage = lazy(() => import('./pages/admin/BoardsSettings').then((m) => ({ default: m.BoardsSettingsPage })));
 const AdminSources = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminSources })));
+const AdminLossReasons = lazy(() => import('./pages/admin/CrmLists').then((m) => ({ default: m.AdminLossReasons })));
+const AdminItemUnits = lazy(() => import('./pages/admin/CrmLists').then((m) => ({ default: m.AdminItemUnits })));
 const AdminIntegrations = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminIntegrations })));
 const AdminSecurity = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminSecurity })));
 const AdminBranding = lazy(() => import('./pages/admin/Admin').then((m) => ({ default: m.AdminBranding })));
@@ -214,6 +217,7 @@ export function App() {
       <Route path="/redefinir-senha" element={<ResetPasswordPage />} />
       <Route path="/mcp/autorizar" element={<RequireAuth><McpAuthorizePage /></RequireAuth>} />
       <Route path="/playbooks/abm-sem-complicacao" element={<RequireAuth><Suspense fallback={null}><AbmBasics /></Suspense></RequireAuth>} />
+      <Route path="/playbooks/apresentacao-gamificacao" element={<RequireAuth><Suspense fallback={null}><GamificationShow /></Suspense></RequireAuth>} />
       <Route path="/playbooks/apresentacao-institucional" element={<RequireAuth><Suspense fallback={null}><InstitutionalPresentation /></Suspense></RequireAuth>} />
       <Route path="/gestao-mobile/*" element={<RequireAuth><Suspense fallback={null}><GestaoMobile /></Suspense></RequireAuth>} />
       <Route path="/tour" element={<RequireAuth><Suspense fallback={null}><TourPage /></Suspense></RequireAuth>} />
@@ -371,6 +375,8 @@ export function App() {
           <Route path="proposals" element={<Navigate to="/settings/modelos?aba=propostas" replace />} />
           <Route path="contract-templates" element={<Navigate to="/settings/modelos?aba=contratos" replace />} />
           <Route path="sources" element={<AdminSources />} />
+          <Route path="motivos-perda" element={<AdminLossReasons />} />
+          <Route path="medidas" element={<AdminItemUnits />} />
           <Route path="quadros" element={<BoardsSettingsPage />} />
           <Route path="integrations" element={<AdminIntegrations />} />
           <Route path="webservice" element={<AdminWebservice />} />

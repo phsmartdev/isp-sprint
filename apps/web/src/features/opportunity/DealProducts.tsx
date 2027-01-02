@@ -196,12 +196,12 @@ export function DealProducts({ opp }: { opp: Opportunity }) {
         </div>}
         {references && <p className="px-4 pb-2 text-xs text-muted">Informe o preço máximo tabelado de cada produto em Editar valores. O preço comercial pode ficar em branco.</p>}
         <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm" aria-label={'Produtos de ' + BUSINESS_LABELS[kind]}><thead className="bg-surface-2 text-left text-xs text-muted"><tr>{['Item', 'Produto ou serviço', 'Medida', 'Qtd.', ...(scoped && monthly ? ['Banda', 'Anti-DDoS'] : []), ...(references ? ['Preço máx.'] : []), 'Preço unit.', 'Total', 'Observação', ''].map((h) => <th key={h} className={clsx('px-2 py-2 font-medium', h === 'Total' && 'text-right')}>{h}</th>)}</tr></thead><tbody>{rows.map((r, n) => <tr key={r.key} className="border-t border-line">
-          <td className="num w-10 px-2 py-2">{n + 1}</td><td className="w-full px-2 py-2"><Input aria-label={'Produto ou serviço ' + (index + 1) + '.' + (n + 1)} list="deal-products" className="h-9 min-w-48" value={r.description} disabled={!editable} readOnly={r.locked} title={r.locked ? 'Item do catálogo: para trocar, remova e busque outro' : undefined} onChange={(e) => {
+          <td className="w-16 px-2 py-2"><Input aria-label={'Número do item ' + (index + 1) + '.' + (n + 1)} title="Número do item na proposta (no consumo de contrato, o mesmo número do item do contrato, para baixar do saldo empenhado)" className="num h-9 w-14 px-1.5 text-center" value={r.itemCode ?? ''} placeholder={String(n + 1)} maxLength={20} disabled={!editable} onChange={(e) => updateItem(r.key, { itemCode: e.target.value.trim() ? e.target.value : null })} /></td><td className="w-full px-2 py-2"><Input aria-label={'Produto ou serviço ' + (index + 1) + '.' + (n + 1)} list="deal-products" className="h-9 min-w-48" value={r.description} disabled={!editable} readOnly={r.locked} title={r.locked ? 'Item do catálogo: para trocar, remova e busque outro' : undefined} onChange={(e) => {
             const v = e.target.value, c = products.find((p) => p.description.trim().toLowerCase() === v.trim().toLowerCase());
             const planCode = plans.find((p) => p.name.toLowerCase() === v.trim().toLowerCase())?.fiscalDocCode;
             updateItem(r.key, { description: v, ...(!r.doc ? { doc: (c?.fiscalDocTypeId && docs.some((d) => d.id === c.fiscalDocTypeId) ? c.fiscalDocTypeId : docs.find((d) => d.code === planCode)?.id) ?? suggestDoc(kind) } : {}), ...(c ? { unit: c.unit, ...(!scoped && !r.value.trim() ? { value: c.lastPriceDefined === false ? '' : moneyText(c.lastUnitCents) } : {}) } : {}) });
           }} /></td>
-          <td className="px-2 py-2"><Select aria-label={'Medida ' + r.key} className="h-9 w-24" value={r.unit} disabled={!editable || r.locked} onChange={(e) => updateItem(r.key, { unit: e.target.value as ItemUnit })}>{ITEM_UNITS.map((u) => <option key={u} value={u}>{ITEM_UNIT_LABELS[u]}</option>)}</Select></td><td className="px-2 py-2"><Input aria-label={'Quantidade ' + r.key} className="num h-9 w-20" value={r.quantity} disabled={!editable} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} /></td>
+          <td className="px-2 py-2"><UnitSelect label={'Medida ' + r.key} unit={r.unit} unitLabel={r.unitLabel ?? null} custom={lookups?.itemUnits ?? []} disabled={!editable || !!r.locked} onChange={(u) => updateItem(r.key, u)} /></td><td className="px-2 py-2"><Input aria-label={'Quantidade ' + r.key} className="num h-9 w-20" value={r.quantity} disabled={!editable} onChange={(e) => updateItem(r.key, { quantity: e.target.value })} /></td>
            {scoped && monthly && <>
              <td className="px-2 py-2"><div className="flex gap-1">
                <Input aria-label={'Banda de ' + r.description} inputMode="decimal" className="num h-9 w-20" value={r.bandwidth} disabled={!editable} onChange={(e) => updateItem(r.key, { bandwidth: e.target.value, ...(!e.target.value ? { linkProtected: false } : {}) })} />
@@ -304,3 +304,37 @@ const NegotiationCosts = memo(function NegotiationCosts({ kind, title, costs, ed
     <Modal open={pasting} onClose={() => setPasting(false)} title="Colar custos do Excel" footer={<><Button onClick={() => setPasting(false)}>Cancelar</Button><Button variant="primary" onClick={() => { addTable(text.split(/\r?\n/).map((l) => l.split('\t'))); setPasting(false); }}>Incluir custos</Button></>}><p className="mb-2 text-sm text-muted">Inclua os títulos Descrição, Quantidade e Valor unitário. A coluna Frequência é opcional e aceita Único ou Mensal.</p><Textarea aria-label="Custos colados" rows={8} value={text} onChange={(e) => setText(e.target.value)} /></Modal>
   </div>;
 });
+
+/**
+ * Medida do item: Un, Km, R$, H e as medidas da empresa (ex.: UST). Medida própria grava a base "un" com o rótulo dela
+ * (aparece na proposta e na medição). "Nova medida" cadastra na hora (ADR-150).
+ */
+function UnitSelect({ label, unit, unitLabel, custom, disabled, onChange }: { label: string; unit: ItemUnit; unitLabel: string | null; custom: { id: string; label: string; description: string | null }[]; disabled: boolean; onChange: (u: { unit: ItemUnit; unitLabel: string | null }) => void }) {
+  const qc = useQueryClient();
+  const [adding, setAdding] = useState(false), [name, setName] = useState(''), [err, setErr] = useState('');
+  const labels = [...new Set([...custom.map((c) => c.label), ...(unitLabel ? [unitLabel] : [])])];
+  const value = unitLabel ? `x:${unitLabel}` : unit;
+  const create = useMutation({
+    mutationFn: () => api<{ label: string }>('/item-units', { method: 'POST', body: { label: name.trim() } }),
+    onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['lookups'] }); onChange({ unit: 'un', unitLabel: r.label }); setAdding(false); setName(''); setErr(''); },
+    onError: (e) => setErr(errMsg(e)),
+  });
+  if (adding) return (
+    <span className="flex items-center gap-1">
+      <Input aria-label="Nova medida" autoFocus className="h-9 w-20" maxLength={20} placeholder="UST" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (name.trim()) create.mutate(); } if (e.key === 'Escape') setAdding(false); }} />
+      <Button size="sm" variant="primary" loading={create.isPending} disabled={!name.trim()} onClick={() => create.mutate()}>Ok</Button>
+      {err && <span role="alert" className="text-xs text-danger">{err}</span>}
+    </span>
+  );
+  return (
+    <Select aria-label={label} className="h-9 w-24" value={value} disabled={disabled} onChange={(e) => {
+      const v = e.target.value;
+      if (v === '__nova') { setAdding(true); return; }
+      onChange(v.startsWith('x:') ? { unit: 'un', unitLabel: v.slice(2) } : { unit: v as ItemUnit, unitLabel: null });
+    }}>
+      {ITEM_UNITS.map((u) => <option key={u} value={u}>{ITEM_UNIT_LABELS[u]}</option>)}
+      {labels.map((l) => <option key={l} value={`x:${l}`} title={custom.find((c) => c.label === l)?.description ?? undefined}>{l}</option>)}
+      <option value="__nova">+ Nova medida…</option>
+    </Select>
+  );
+}

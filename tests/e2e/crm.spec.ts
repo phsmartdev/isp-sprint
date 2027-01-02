@@ -15,6 +15,8 @@ async function newOpportunity(page: Page, name: string, opts: { type?: string } 
   await page.getByLabel('Nome do cliente').fill(name);
   await page.getByLabel('Tipo de venda').selectOption({ label: opts.type ?? 'Venda Consultiva' });
   await page.getByLabel('Filial').selectOption({ index: 1 });
+  // cliente novo: público ou privado é obrigatório na abertura
+  await page.getByRole('radio', { name: /^Privado/ }).check({ force: true });
   await page.getByRole('button', { name: 'Iniciar Negociação' }).click();
   await expect(page).toHaveURL(/\/opportunities\/[0-9a-f-]{36}$/);
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
@@ -127,13 +129,15 @@ test('Sprint: cria, salva sozinho, sobrevive a refresh sem zerar o tempo', async
   await expect(page.getByRole('navigation', { name: 'Etapas do funil' }).locator('[aria-current="step"]')).toContainText('Diagnóstico');
 });
 
-test('Nova oportunidade: tipo de venda obrigatório; só os quatro tipos; CNPJ e endereço do cliente; sem duplicar CNPJ', async ({ page }) => {
+test('Nova oportunidade: tipo de venda obrigatório; os oito tipos; CNPJ e endereço do cliente; sem duplicar CNPJ', async ({ page }) => {
   await login(page, 'lucas@yepnet.test');
   await page.goto('/opportunities/new');
   const tipo = page.getByLabel('Tipo de venda');
-  await expect(tipo.locator('option')).toHaveCount(5);
+  await expect(tipo.locator('option')).toHaveCount(9);
   const options = (await tipo.locator('option').allTextContents()).slice(1);
-  expect(options).toEqual(['Licitação', 'Adesão à Ata', 'Consumo de Contrato', 'Venda Consultiva']);
+  expect(options).toEqual(['Licitação', 'Adesão à Ata', 'Consumo de Contrato', 'Venda Consultiva', 'Cortesia', 'Permuta', 'Upgrade', 'Downgrade']);
+  // campanha saiu do CRM (pedido do Paulo, 01/01/2027)
+  await expect(page.getByLabel('Campanha')).toHaveCount(0);
   await expect(page.getByText('O que motivou o contato?')).toHaveCount(0);
   await expect(page.getByText('Prévia da viabilidade')).toHaveCount(0);
   // endereços são opcionais na abertura: recolhidos até serem pedidos
@@ -164,6 +168,7 @@ test('Nova oportunidade: tipo de venda obrigatório; só os quatro tipos; CNPJ e
   expect([at('lance_inicial'), at('lance_minimo'), at('modalidade_interna')]).toEqual([1, 2, 3].map((n) => at('tipo_disputa') + n));
   await page.getByLabel('Lance inicial').fill('100.000,00');
   await page.getByLabel('Lance mínimo').fill('80.000,00');
+  await page.getByRole('radio', { name: /^Público/ }).check({ force: true });
   await page.getByRole('button', { name: 'Iniciar Negociação' }).click();
   await expect(page).toHaveURL(/\/opportunities\/[0-9a-f-]{36}$/);
   await expect(page.getByRole('region', { name: 'Informações do deal' })).toContainText('Licitação');
@@ -211,6 +216,7 @@ test('Nova oportunidade: tipo de venda obrigatório; só os quatro tipos; CNPJ e
   await page.getByLabel('Filial').selectOption({ index: 1 });
   await page.getByLabel('Nome do cliente').fill('Outra Prefeitura');
   await page.getByLabel('CNPJ').fill(doc);
+  await page.getByRole('radio', { name: /^Público/ }).check({ force: true });
   await page.getByRole('button', { name: 'Iniciar Negociação' }).click();
   await expect(page.getByText(/Já existe uma conta com este CNPJ: Prefeitura E2E Tipo/).first()).toBeVisible();
 });
