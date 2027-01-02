@@ -182,6 +182,19 @@ test('academia: montar trilha, aprovar, assistir com progresso real e acompanhar
   await panel.getByRole('link').filter({ hasText: 'atribuiu uma trilha a você' }).first().click();
   await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
   await expect(page.getByText('Módulo não liberado')).toHaveCount(0);
+
+  // 9) a Gerência tira a pessoa inscrita da trilha (com motivo); quem concluiu não tem como ser marcado
+  await login(page, 'carlos@yepnet.test');
+  await page.goto('/playbooks?aba=academia');
+  await page.getByRole('region', { name: 'Acompanhamento' }).getByRole('button', { name: title }).click();
+  const people = page.getByRole('table', { name: 'Pessoas na trilha' });
+  await people.getByRole('checkbox', { name: 'Selecionar Mariana Costa' }).check();
+  await page.getByRole('button', { name: 'Tirar da trilha (1)' }).click();
+  const un = page.getByRole('dialog', { name: `Tirar da trilha: ${title}` });
+  await un.getByLabel('Motivo').fill('Inscrita por engano');
+  await un.getByRole('button', { name: 'Tirar 1 pessoa(s)' }).click();
+  await expect(page.getByText('1 pessoa(s) retirada(s) da trilha')).toBeVisible();
+  await expect(people.getByRole('row').filter({ hasText: 'Mariana Costa' })).not.toContainText('Não iniciada');
 });
 
 test('integrações: a tela abre com o cartão do YouTube (Academia) e a chave não aparece', async ({ page }) => {

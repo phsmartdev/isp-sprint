@@ -265,6 +265,23 @@ describe('Academia — Fase 1', () => {
     expect(c.tracks.find((t: { id: string }) => t.id === trackId).hours).toBeGreaterThan(0);
   });
 
+  it('tirar pessoas inscritas da trilha: motivo obrigatório, quem concluiu fica, liderança só no próprio time', async () => {
+    const id = async (email: string) => (await ctx.db.execute<{ id: string }>(sql`select id from users where email = ${email}`)).rows[0]!.id;
+    const [mar, luc] = [await id('mariana@yepnet.test'), await id('lucas@yepnet.test')];
+    expect((await lucas.post(`/academia/trilhas/${trackId}/desinscrever`, { userIds: [mar], reason: 'Inscrita por engano' })).statusCode).toBe(403);
+    expect((await carlos.post(`/academia/trilhas/${trackId}/desinscrever`, { userIds: [mar], reason: 'x' })).statusCode).toBe(422);
+    const r = ok(await carlos.post(`/academia/trilhas/${trackId}/desinscrever`, { userIds: [mar, luc], reason: 'Inscrita por engano' })).json();
+    expect(r).toEqual({ removed: 1, completedKept: 1, notEnrolled: 0 }); // Lucas concluiu: fica
+    expect(ok(await mariana.get('/academia/minha')).json().required.map((c: { id: string }) => c.id)).not.toContain(trackId);
+    const c = ok(await carlos.get(`/academia/acompanhamento?trilha=${trackId}`)).json();
+    expect(c.people.some((p: { name: string; status: string }) => p.name === 'Mariana Costa' && p.status !== 'nao_inscrito')).toBe(false);
+    expect(c.people.find((p: { name: string }) => p.name === 'Lucas Lima')).toMatchObject({ status: 'concluida' });
+    const ed = ok(await ana.get(`/academia/trilhas/${trackId}/editor`)).json();
+    expect(JSON.stringify(ed)).toContain('Inscrita por engano');
+    // volta a atribuir para os próximos passos
+    ok(await carlos.post(`/academia/trilhas/${trackId}/atribuir`, { userIds: [mar] }));
+  });
+
   it('playlist mudou: a sincronização aponta o que entrou e saiu; nova versão não muda a de quem já entrou', async () => {
     playlist = [V1, V2, V4];
     const sy = ok(await ana.post(`/academia/trilhas/${trackId}/sincronizar`)).json();
